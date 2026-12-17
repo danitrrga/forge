@@ -43,13 +43,15 @@ import hashlib
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tarfile
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from forge import cli, lib, toolchain, update  # noqa: E402
+from forge import cli, lib, plugins, sysutil, toolchain, update  # noqa: E402
 import sandbox  # noqa: E402
 if sys.platform == "win32":  # it passes on macOS, so it runs there
     sandbox.not_run("toolchain and update stay Linux-only (doctor SKIPs them off Linux): the suite drives a fake mise as shell scripts")
@@ -82,6 +84,7 @@ if a == ["ls", "--json"]:
     print(json.dumps(out))
     sys.exit(0)
 if a[:1] == ["install"] and len(a) > 1 and all("@" in x for x in a[1:]):
+    open(os.environ["FAKE_LOG"], "a").write("mise-env GITHUB_TOKEN=%%s\\n" %% os.environ.get("GITHUB_TOKEN"))
     if os.environ.get("FAKE_MISE_INSTALL_FAIL"):
         sys.stderr.write("mise ERROR Failed to install tools: %%s\\n" %% " ".join(a[1:]))
         sys.exit(1)
@@ -97,6 +100,8 @@ sys.exit(99)
 GIT = """#!%(py)s
 import json, os, sys
 a = sys.argv[1:]
+if a[:1] == ["ls-remote"]:  # before the call's own line, which stays the last of the log
+    open(os.environ["FAKE_LOG"], "a").write("ls-remote-env GIT_DIR=%%s\\n" %% os.environ.get("GIT_DIR"))
 open(os.environ["FAKE_LOG"], "a").write("git " + " ".join(a) + "\\n")
 if len(a) == 3 and a[0] == "ls-remote" and a[2] == "HEAD":
     sha = json.loads(os.environ["FAKE_LS"]).get(a[1])
@@ -105,6 +110,11 @@ if len(a) == 3 and a[0] == "ls-remote" and a[2] == "HEAD":
         sys.exit(0)
     sys.stderr.write("fatal: repository not found\\n")
     sys.exit(128)
+# Only what the code under test runs in a repository of this world goes to the real git (-C <folder of the world> rev-parse | pull | log):
+# a clone, a fetch or any other argv would leave the toy, so it is the fake's 99.
+if os.environ.get("FAKE_REAL_GIT") and len(a) > 2 and a[0] == "-C" and a[2] in ("rev-parse", "pull", "log") and \\
+        os.path.realpath(a[1]).startswith(os.path.realpath(os.environ["FAKE_WORLD"]) + os.sep):
+    os.execv(os.environ["FAKE_REAL_GIT"], [os.environ["FAKE_REAL_GIT"]] + a)
 sys.stderr.write("fake git: unexpected argv %%r\\n" %% (a,))
 sys.exit(99)
 """
@@ -168,7 +178,7 @@ def doc_base():
             tool("python", "3.15.2"),
             tool("npm:frozen-tool", "1.0.0", track="frozen", why="the build that ships a skill, so it moves with that skill and not with forge update"),
             tool("npm:same-tool", "1.0.0"),
-            tool("aqua:toy/browser", "0.1.0", when={"integration": "hindsight"}),
+            tool("aqua:toy/browser", "0.1.0", when={"integration": "agy"}),
             tool("http:toy-skills", OLD, track="latest", options={"url": TOY_URL, "checksum": OLD_SUM}),
         ],
         "pip": [tool("PyYAML", "6.0.0"), tool("native", "1.0.0"), tool("requests", "2.0.0")],
@@ -251,7 +261,7 @@ class World:
         with open(os.path.join(self.home, ".claude", "plugins", "installed_plugins.json"), "w") as fh:
             json.dump({"plugins": {"toy@market": [{"version": "1.2.3", "lastUpdated": "t1"}]}}, fh)
         with open(os.path.join(b, "forge.json"), "w") as fh:
-            json.dump({"integrations": {"hindsight": False}}, fh)
+            json.dump({"integrations": {"agy": False}}, fh)
         self.lock_file = os.path.join(self.root, "config", "forge.lock.json")
         self.env = {"HOME": self.home, "PATH": os.path.join(b, "bin"), "XDG_CONFIG_HOME": os.path.join(b, "xdg/config"),
                     "XDG_DATA_HOME": os.path.join(b, "xdg/data"), "XDG_STATE_HOME": os.path.join(b, "xdg/state"),
@@ -291,11 +301,14 @@ class World:
     def calls(self):
         return self.read(self.log).splitlines()
 
-    def run(self, *argv, may_write=(True, ""), web_pages=None, skills_exit=0, **env):
+    engine = None  # the folder lib.ROOT is while a run goes on, when the case holds the engine apart from the stack
+
+    def run(self, *argv, may_write=(True, ""), web_pages=None, skills_exit=0, win32=False, **env):
         """(exit code, output, {"fetched": urls, "skills": [what a `forge skills --apply` saw]}) of cli.main(argv) in this process, in this world."""
         e = dict(self.env, **env)
         saved = {k: os.environ.get(k) for k in e}
-        keep = (lib.ROOT, lib.HOME, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen)
+        keep = (lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen,
+                lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS)
         pages = web() if web_pages is None else web_pages
         seen = {"fetched": [], "skills": []}
 
@@ -312,7 +325,11 @@ class World:
         def no_network(*a, **k):
             raise AssertionError("urlopen reached in a test: %r" % (a,))
 
-        lib.ROOT, lib.HOME, lib.SETTINGS, toolchain.MANIFEST = self.root, self.home, os.path.join(self.base, "forge.json"), self.manifest
+        # self.root holds config/ (the toolchain manifest, the lock): it is the toy stack, lib.STACK
+        lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, toolchain.MANIFEST = self.engine or self.root, self.home, self.root, os.path.join(self.base, "forge.json"), self.manifest
+        lib.MACHINE = os.path.join(self.home, ".forge")
+        if win32:
+            sysutil.LINUX, sysutil.WINDOWS = False, True
         lib.settings.cache_clear()
         lib.may_write = lambda: may_write
         update.fetch, cli.cmd_skills, urllib.request.urlopen = fake_fetch, fake_skills, no_network
@@ -336,7 +353,8 @@ class World:
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
-            lib.ROOT, lib.HOME, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen = keep
+            (lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen,
+             lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS) = keep
             lib.settings.cache_clear()
         return code, out.getvalue(), seen
 
@@ -384,7 +402,7 @@ def cases(tmp):
     want("dry-run: a changed tool", line(out, "node").split(), ["node", "26.0.0", "->", "26.1.0", "latest"])
     want("dry-run: an unchanged tool says so", "(up to date)" in line(out, "npm:same-tool"), True)
     want("dry-run: a frozen tool is skipped with its why", ("skipped, frozen: the build that ships a skill" in line(out, "npm:frozen-tool"), "9.9.9" in out), (True, False))
-    want("dry-run: a tool whose integration is off is skipped with the reason", "skipped, the integration hindsight is not on" in line(out, "aqua:toy/browser"), True)
+    want("dry-run: a tool whose integration is off is skipped with the reason", "skipped, the integration agy is not on" in line(out, "aqua:toy/browser"), True)
     want("dry-run: an archive moves to the newest commit", line(out, "http:toy-skills").split()[:5], ["http:toy-skills", "aaaaaaaaaaaa", "->", "bbbbbbbbbbbb", "latest"])
     want("dry-run: a pip library with a wheel moves", line(out, "pip:PyYAML").split()[:4], ["pip:PyYAML", "6.0.0", "->", "6.0.1"])
     want("dry-run: a pip library whose latest has no wheel for python 3.15 is held, naming the reason",
@@ -398,6 +416,12 @@ def cases(tmp):
     want("dry-run: every mise latest ran with MISE_MINIMUM_RELEASE_AGE=0 from HOME",
          {tuple(l.split(" | ")[1:]) for l in latest}, {("age=0", "cwd=%s" % os.path.realpath(w.home))})
     want("dry-run: git ls-remote asked for the repository's HEAD", [l for l in w.calls() if l.startswith("git")], ["git ls-remote https://github.com/o/toy-skills HEAD"])
+    # a git hook's GIT_DIR must not aim the ls-remote at another repository's config.
+    # Red on 410d3a76 (WSL): "dry-run: ls-remote ran without the hook's GIT_DIR (two runs, both asked) = ['ls-remote-env GIT_DIR=None', 'ls-remote-env GIT_DIR=<decoy>/.git'], want ['ls-remote-env GIT_DIR=None', 'ls-remote-env GIT_DIR=None']"
+    # (the same GIT_DIR reached git ls-remote of an archive, and of forge plugin add/update, through the caller's environment).
+    w.run("update", GIT_DIR=os.path.join(w.base, "decoy", ".git"))
+    want("dry-run: ls-remote ran without the hook's GIT_DIR (two runs, both asked)",
+         [l for l in w.calls() if l.startswith("ls-remote-env")], ["ls-remote-env GIT_DIR=None"] * 2)
     want("dry-run: the archive was downloaded once, PyPI asked for the three libraries",
          sorted(seen["fetched"]), sorted([TOY_URL.replace("{{ version }}", NEW)] + [update.PYPI % n for n in ("PyYAML", "native", "requests")]))
 
@@ -616,10 +640,274 @@ def cases(tmp):
         want("%s: refused with a `!` line, nothing asked" % " ".join(argv), (code, out.startswith("! forge update"), [c for c in w.calls() if "latest" in c], seen["fetched"]), (1, True, [], []))
 
 
+REAL_GIT = shutil.which("git")
+GITENV = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="toy", GIT_AUTHOR_EMAIL="toy@example.test",
+              GIT_COMMITTER_NAME="toy", GIT_COMMITTER_EMAIL="toy@example.test")
+PIN_OLD, PIN_NEW = "c" * 40, "d" * 40
+KEY = "toy-key-not-a-secret"
+
+
+def git(cwd, *args):
+    """The real git, in a toy repository (setup and what a case reads back; the command under test reaches a fake whose other calls pass through)."""
+    r = subprocess.run([REAL_GIT, "-C", cwd] + list(args), capture_output=True, text=True, env=GITENV)
+    if r.returncode:
+        raise SystemExit("test setup: git %s in %s: %s" % (" ".join(args), cwd, r.stderr.strip()))
+    return r.stdout.strip()
+
+
+def tracked(w, path):
+    """`path` (a folder of this world) becomes a clone of a bare origin of its own, upstream set; returns the origin."""
+    origin = path + "-origin.git"
+    git(path, "init", "-q", "-b", "main")
+    git(path, "add", "-A")
+    git(path, "commit", "-q", "-m", "first")
+    git(os.path.dirname(path), "clone", "-q", "--bare", path, origin)
+    git(path, "remote", "add", "origin", origin)
+    git(path, "fetch", "-q", "origin")
+    git(path, "branch", "-q", "-u", "origin/main")
+    return origin
+
+
+def push(origin, name, text, subject):
+    """A commit that exists upstream and not in the clone."""
+    other = origin + "-other"
+    git(os.path.dirname(origin), "clone", "-q", origin, other)
+    with open(os.path.join(other, name), "w") as fh:
+        fh.write(text)
+    git(other, "add", "-A")
+    git(other, "commit", "-q", "-m", subject)
+    git(other, "push", "-q", "origin", "HEAD:main")
+    shutil.rmtree(other)
+
+
+def plugin_world(tmp, name, pinned=True, linked=False, pips=False):
+    """A toy stack whose toolchain.json pins plugin fwx at PIN_OLD (or, `linked`, links it to a folder of the person's own), the install
+    of PIN_OLD behind plugins/fwx, the secret store holding KEY, and upstream's newest commit PIN_NEW."""
+    d = doc_base() if not pips else {"tools": [], "pip": [tool("PyYAML", "6.0.0")]}
+    if pinned:
+        d["tools"].append(plugins.pin_entry("fwx", "o/fwx", PIN_OLD))
+    w = World(tmp, name, d)
+    w.env["FAKE_REAL_GIT"], w.env["FAKE_WORLD"] = REAL_GIT, w.base
+    old, new = (os.path.join(w.base, "installs", "fwx-" + v) for v in ("old", "new"))
+    for p in (old, new):
+        os.makedirs(p)
+    plug = os.path.join(w.home, ".forge", "plugins")
+    os.makedirs(plug)
+    mine = os.path.join(w.base, "mine")
+    os.makedirs(mine)
+    if pinned or linked:
+        os.symlink(old if pinned else mine, os.path.join(plug, "fwx"))
+    os.makedirs(os.path.join(w.home, ".forge", "credentials"))
+    with open(os.path.join(w.home, ".forge", "credentials", "secrets.json"), "w") as fh:
+        json.dump({"GITHUB_TOKEN": KEY}, fh)
+    w.link, w.old, w.new, w.mine = os.path.join(plug, "fwx"), old, new, mine
+    w.env["FAKE_WHERE"] = json.dumps({"http:fwx@" + PIN_NEW: new, "http:fwx@" + PIN_OLD: old})
+    w.env["FAKE_LS"] = json.dumps({"https://github.com/o/fwx.git": PIN_NEW})
+    return w
+
+
+def norm(w, out):
+    return out.replace(w.base, "<world>")
+
+
+def pin_version(w):
+    return next(t["version"] for t in json.load(open(w.manifest)).get("tools", []) if t.get("plugin") == "fwx")
+
+
+def fake_git_cases(tmp):
+    """The fake git hands the real one only `-C <folder of the world> rev-parse|pull|log`; anything else is its 99, so a regression that ran
+    `git clone https://...` or a fetch could not reach a network. Red on 23b4453b (every unexpected argv went to the real git):
+    "fake git: a clone of an https URL: exit = 128, want 99" (the real git tried to resolve the host)."""
+    w = plugin_world(tmp, "fakegit")
+    repo = os.path.join(w.base, "somerepo")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main")
+    fake = os.path.join(w.base, "bin", "git")
+    env = dict(w.env)
+    outside = os.path.join(os.path.dirname(w.base), "outside-repo")
+    os.makedirs(outside, exist_ok=True)
+    git(outside, "init", "-q", "-b", "main")
+    for label, argv, rc in (("a clone of an https URL", ["clone", "https://example.test/o/r.git", os.path.join(w.base, "c")], 99),
+                            ("a fetch in the world", ["-C", repo, "fetch", "origin"], 99),
+                            ("a pull outside the world", ["-C", outside, "pull", "--ff-only"], 99),
+                            ("a rev-parse in the world (control: it passes through)", ["-C", repo, "rev-parse", "--git-dir"], 0)):
+        r = subprocess.run([fake] + argv, env=env, capture_output=True, text=True)
+        want("fake git: %s: exit" % label, r.returncode, rc)
+
+
+def plugin_cases(tmp):
+    # a pin moves: both spellings run one implementation, so each prints the same lines
+    seen = {}
+    for spelling in (("update", "fwx", "--apply"), ("plugin", "update", "fwx", "--apply")):
+        w = plugin_world(tmp, "pin")
+        code, out, fetched = w.run(*spelling)
+        seen[spelling[0]] = (code, norm(w, out))
+        label = " ".join(spelling)
+        want("%s: exit 0" % label, code, 0)
+        want("%s: the pin is the upstream's newest commit" % label, pin_version(w), PIN_NEW)
+        want("%s: mise installed it with the key filled as at plugin add" % label,
+             [l.split(" | ")[0] for l in w.calls() if l.startswith("mise install") or l.startswith("mise-env")], ["mise install http:fwx@%s" % PIN_NEW, "mise-env GITHUB_TOKEN=%s" % KEY])
+        want("%s: the link follows the new install" % label, os.path.realpath(w.link), os.path.realpath(w.new))
+        want("%s: no toolchain entry was asked and nothing was fetched" % label, ([l for l in w.calls() if l.startswith("mise latest")], fetched["fetched"]), ([], []))
+        want("%s: the line says what moved" % label, "plugin fwx: %s -> %s" % (PIN_OLD[:7], PIN_NEW[:7]) in out, True)
+        want("%s: the manifest keeps the header and the url (the key is not written)" % label, (KEY in w.read(w.manifest), "{{ env.GITHUB_TOKEN | default(value='') }}" in w.read(w.manifest)), (False, True))
+        want("%s: the key is not in what it printed" % label, KEY in out, False)
+    want("update fwx and plugin update fwx print the same lines", seen["update"], seen["plugin"])
+
+    # a dry-run writes nothing and says what it would do
+    w = plugin_world(tmp, "pindry")
+    before = w.read(w.manifest)
+    code, out, _ = w.run("update", "fwx")
+    want("dry-run: (exit, manifest unchanged, no install, link unchanged, says would move)",
+         (code, w.read(w.manifest) == before, [l for l in w.calls() if "install" in l], os.path.realpath(w.link) == os.path.realpath(w.old), "would move" in out), (0, True, [], True, True))
+
+    # the pin is already the newest: nothing installs
+    w = plugin_world(tmp, "pinsame")
+    code, out, _ = w.run("update", "fwx", "--apply", FAKE_LS=json.dumps({"https://github.com/o/fwx.git": PIN_OLD}))
+    want("pin at upstream's newest: (exit, up to date, no install)", (code, "plugin fwx: up to date at %s" % PIN_OLD[:7] in out, [l for l in w.calls() if "install" in l]), (0, True, []))
+
+    # an install that fails leaves the old pin and the old link: nothing half moved
+    w = plugin_world(tmp, "pinfail")
+    before = w.read(w.manifest)
+    code, out, _ = w.run("update", "fwx", "--apply", FAKE_MISE_INSTALL_FAIL="1")
+    want("failed install: (exit, a `!` line, the pin is back, the link is the old one)",
+         (code, errline(out, "plugin fwx"), pin_version(w), os.path.realpath(w.link) == os.path.realpath(w.old)), (1, True, PIN_OLD, True))
+    want("failed install: the key is not in what it printed", KEY in out, False)
+
+    # a checkout lib.may_write refuses (a linked worktree, a copy) moves nothing: the pin, the install, the link, the engine and the stack
+    # are the person's real ones. Control (seen): with the may_write check of update.plugin_part removed, "forge update fwx --apply, may_write
+    # refuses: no mise install, ls-remote or pull, nothing fetched = (['git ls-remote https://github.com/o/fwx.git HEAD', 'mise install http:fwx@dddd...',
+    # 'git -C <world>/root pull --ff-only'], []), want ([], [])" (6 failures over the three spellings).
+    for spelling in (("update", "fwx", "--apply"), ("plugin", "update", "fwx", "--apply"), ("update", "forge", "--apply")):
+        w = plugin_world(tmp, "refused")
+        eng = os.path.join(w.home, ".forge", "engine")
+        os.makedirs(eng)
+        with open(os.path.join(eng, "README"), "w") as fh:
+            fh.write("one\n")
+        eng_origin, stack_origin = tracked(w, eng), tracked(w, w.root)
+        push(eng_origin, "NEWS", "two\n", "engine: second")
+        push(stack_origin, "note.txt", "new\n", "stack: second")
+        w.engine = eng
+        before = (w.read(w.manifest), os.path.realpath(w.link), git(eng, "rev-parse", "HEAD"), git(w.root, "rev-parse", "HEAD"))
+        refusal = "forge: toy refusal -- nothing written"
+        code, out, seen = w.run(*spelling, may_write=(False, refusal))
+        after = (w.read(w.manifest), os.path.realpath(w.link), git(eng, "rev-parse", "HEAD"), git(w.root, "rev-parse", "HEAD"))
+        label = "forge %s, may_write refuses" % " ".join(spelling)
+        want("%s: (exit, refusal printed, manifest, link and both HEADs unchanged)" % label, (code, refusal in out, after), (1, True, before))
+        want("%s: no mise install, ls-remote or pull, nothing fetched" % label,
+             ([l for l in w.calls() if "install" in l or "ls-remote" in l or " pull" in l], seen["fetched"]), ([], []))
+
+    # a linked (--edit) plugin is left alone with one line
+    w = plugin_world(tmp, "linked", pinned=False, linked=True)
+    code, out, _ = w.run("update", "fwx", "--apply")
+    said = [l for l in out.splitlines() if l.startswith("plugin fwx")]
+    want("linked plugin: (exit, one line naming the link, left alone, no install or ls-remote, link unchanged)",
+         (code, len(said), all(x in " ".join(said) for x in ("linked", "left alone", "--edit")), [l for l in w.calls() if "install" in l or "ls-remote" in l],
+          os.path.realpath(w.link) == os.path.realpath(w.mine)), (0, 1, True, [], True))
+
+    # the engine is plugin zero: a clone under ~/.forge moves by git; the checkout of a developer (not under ~/.forge) is left alone
+    w = plugin_world(tmp, "engine")
+    eng = os.path.join(w.home, ".forge", "engine")
+    os.makedirs(eng)
+    with open(os.path.join(eng, "README"), "w") as fh:
+        fh.write("one\n")
+    origin = tracked(w, eng)
+    push(origin, "NEWS", "two\n", "engine: second")
+    w.engine = eng
+    code, out, _ = w.run("update", "forge", "--apply")
+    want("engine clone: (exit, the new file arrived, the line names the commit that came in)",
+         (code, os.path.exists(os.path.join(eng, "NEWS")), "engine: pulled 1 commit(s)" in out and "engine: second" in out), (0, True, True))
+    want("engine clone: a second run is up to date", ("engine: up to date" in w.run("update", "forge", "--apply")[1]), True)
+    w = plugin_world(tmp, "engine-dev")
+    code, out, _ = w.run("update", "forge", "--apply")
+    want("a checkout that is no clone under ~/.forge: (exit, one line saying so, no pull)",
+         (code, len([l for l in out.splitlines() if l.startswith("engine")]), "not a git clone under ~/.forge" in out, [l for l in w.calls() if " pull" in l]), (0, 1, True, []))
+
+    # win32: the engine's git move and the pin moves run, the pip libraries are a SKIP naming Linux wheels only
+    w = plugin_world(tmp, "win", pips=True)
+    eng = os.path.join(w.home, ".forge", "engine")
+    os.makedirs(eng)
+    with open(os.path.join(eng, "README"), "w") as fh:
+        fh.write("one\n")
+    origin = tracked(w, eng)
+    push(origin, "NEWS", "two\n", "engine: second")
+    w.engine = eng
+    code, out, seen_win = w.run("update", "--all", "--apply", win32=True)
+    pip_line = line(out, "pip:PyYAML")
+    want("win32 --all: (exit, pin moved, engine pulled, link follows)",
+         (code, pin_version(w), os.path.exists(os.path.join(eng, "NEWS")), os.path.realpath(w.link) == os.path.realpath(w.new)), (0, PIN_NEW, True, True))
+    want("win32 --all: the pip libraries are a SKIP that names Linux wheels only, PyPI is not asked",
+         ("NOT RUN, NOT ARMED" in pip_line and "Linux wheels only" in pip_line, [u for u in seen_win["fetched"] if "pypi" in u]), (True, []))
+
+    # the stack: `git pull --ff-only` in ~/forge, what came in printed; no repository: one line; no fast-forward: nothing changes and what to run
+    w = plugin_world(tmp, "stack")
+    origin = tracked(w, w.root)
+    push(origin, "skills-note.txt", "new\n", "stack: a skill added elsewhere")
+    head = git(w.root, "rev-parse", "HEAD")
+    code, out, _ = w.run("update", "fwx", "--apply")
+    want("stack behind its origin: (exit, the commit arrived, the line says how many and which)",
+         (code, git(w.root, "rev-parse", "HEAD") != head, "stack: pulled 1 commit(s)" in out and "stack: a skill added elsewhere" in out), (0, True, True))
+    w = plugin_world(tmp, "stackdry")
+    origin = tracked(w, w.root)
+    push(origin, "skills-note.txt", "new\n", "stack: later")
+    head = git(w.root, "rev-parse", "HEAD")
+    code, out, _ = w.run("update", "fwx")
+    want("dry-run leaves the stack behind", (code, git(w.root, "rev-parse", "HEAD") == head, [l for l in w.calls() if " pull" in l]), (0, True, []))
+    w = plugin_world(tmp, "norepo")
+    code, out, _ = w.run("update", "fwx", "--apply")
+    said = [l for l in out.splitlines() if l.startswith("stack")]
+    want("~/forge is no repository: (exit, one line saying the stack is not tracked)", (code, len(said), "not tracked" in " ".join(said)), (0, 1, True))
+    # a git hook's GIT_DIR (or a session started from one) must not aim the pulls at another repository.
+    # Red on 23b4453b: "stack pulled under a decoy's GIT_DIR: (exit, stack HEAD moved, decoy HEAD unchanged) = (1, False, True), want (0, True, True)"
+    # (the pull ran in the decoy, which has no upstream: "cannot be fast-forwarded").
+    for what in ("stack", "engine"):
+        w = plugin_world(tmp, what + "-gitdir")
+        if what == "engine":
+            repo = os.path.join(w.home, ".forge", "engine")
+            os.makedirs(repo)
+            with open(os.path.join(repo, "README"), "w") as fh:
+                fh.write("one\n")
+            w.engine = repo
+        else:
+            repo = w.root
+        origin = tracked(w, repo)
+        push(origin, "NEWS", "two\n", "%s: second" % what)
+        decoy = os.path.join(w.base, "decoy")
+        os.makedirs(decoy)
+        git(decoy, "init", "-q", "-b", "main")
+        with open(os.path.join(decoy, "d.txt"), "w") as fh:
+            fh.write("decoy\n")
+        git(decoy, "add", "-A")
+        git(decoy, "commit", "-q", "-m", "decoy")
+        head, decoy_head = git(repo, "rev-parse", "HEAD"), git(decoy, "rev-parse", "HEAD")
+        code, out, _ = w.run("update", "forge" if what == "engine" else "fwx", "--apply", GIT_DIR=os.path.join(decoy, ".git"))
+        want("%s pulled under a decoy's GIT_DIR: (exit, %s HEAD moved, decoy HEAD unchanged)" % (what, what),
+             (code, git(repo, "rev-parse", "HEAD") != head, git(decoy, "rev-parse", "HEAD") == decoy_head), (0, True, True))
+
+    for how in ("local commit", "local edit"):
+        w = plugin_world(tmp, "stack-" + how.replace(" ", ""))
+        with open(os.path.join(w.root, "config", "note.txt"), "w") as fh:
+            fh.write("base\n")
+        origin = tracked(w, w.root)
+        push(origin, "config/note.txt", "upstream\n", "stack: upstream edit")
+        with open(os.path.join(w.root, "config", "note.txt"), "w") as fh:
+            fh.write("mine\n")
+        if how == "local commit":
+            git(w.root, "commit", "-q", "-am", "local")
+        head = git(w.root, "rev-parse", "HEAD")
+        code, out, _ = w.run("update", "fwx", "--apply")
+        want("stack with a %s in the way: (exit, HEAD and file as they were, a `!` line saying so and what to run)" % how,
+             (code, git(w.root, "rev-parse", "HEAD") == head, w.read(os.path.join(w.root, "config", "note.txt")), errline(out, "stack"), "git -C" in out and "cannot be fast-forwarded" in out),
+             (1, True, "mine\n", True, True))
+
+
+
 def main():
     tmp = sandbox.mkdtemp("update-test-")
     wheel_cases()
     cases(tmp)
+    fake_git_cases(tmp)
+    plugin_cases(tmp)
     for msg in failures:
         print("FAIL", msg)
     print("%d failure(s)" % len(failures))

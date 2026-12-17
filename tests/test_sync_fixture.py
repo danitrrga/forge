@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """scripts/sync/sync_agent_config.py writes ~/.claude.json, ~/.claude/settings.json,
-~/.codex/hooks.json, ~/.hindsight/coding-agent.json and, in every project, settings.local.json,
+~/.codex/hooks.json and, in every project, settings.local.json,
 .codex/ and .agents/. docs/archive/unify-plan.md (in the data history) is about to cut it into forge/ components, and the gate
 for every step is that nothing it prints or writes changes. This proves the generator's contract
 on a sandbox and records what it did, so a refactor can be diffed against the code before it.
@@ -100,13 +100,14 @@ class Sandbox:
     def __init__(self):
         self.root = sandbox.mkdtemp("forge-s0-")  # removed at exit however the run ends, unless FORGE_TEST_KEEP=1 or --keep
         self.forge, self.home, self.projects = (os.path.join(self.root, d) for d in ("forge", "home", "projects"))
+        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")  # lib.STACK and lib.MACHINE
         self.cjp = os.path.join(self.home, ".claude.json")
         self.settings = os.path.join(self.home, ".claude", "settings.json")
         self.log = os.path.join(self.root, "systemctl.log")
         self.claude_log = os.path.join(self.root, "claude.log")
         self.outputs, self.manifests, self.portal_keys = {}, {}, {}
         self._copy()
-        settings = os.path.join(self.forge, "config", "forge.json")
+        settings = os.path.join(self.stack, "config", "forge.json")
         doc = read_json(settings)
         # codex_harness: the fixture checks Codex's hook rows and .codex/config.toml. Red before,
         # with it false in the real config/forge.json: "FileNotFoundError: ... projects/<app>/.codex/config.toml".
@@ -114,7 +115,6 @@ class Sandbox:
         write_json(settings, doc)
         self._registry()
         self._framework()
-        self._local_plugins()
         self._secrets()
         git(self.forge, "init", "-q")
         git(self.forge, "add", "-A")
@@ -142,13 +142,13 @@ class Sandbox:
     def _copy_fixture_world(self):
         # The engine files plus the fixtures, for a copy that has no projects and skills of this machine's.
         sandbox.copy_engine(self.forge)
-        sandbox.seed(self.forge)
+        sandbox.seed(self.forge, stack=self.stack)
         # One toy skill, so relink has something to link and the stale links seeded for it to remove.
-        write(os.path.join(self.forge, "skills", "toy-common", "SKILL.md"), "---\nname: toy-common\ndescription: stub\n---\n")
+        write(os.path.join(self.stack, "skills", "toy-common", "SKILL.md"), "---\nname: toy-common\ndescription: stub\n---\n")
 
     def _registry(self):
         self.registry = {}
-        for p in sorted(glob.glob(os.path.join(self.forge, "config", "projects", "*.claude.json"))):
+        for p in sorted(glob.glob(os.path.join(self.stack, "config", "projects", "*.claude.json"))):
             name = os.path.basename(p)[:-len(".claude.json")]
             prof = read_json(p)
             prof["project_path"] = self.pp(name)
@@ -168,49 +168,30 @@ class Sandbox:
             self.registry[name] = prof
 
     def _framework(self):
-        """A project with `framework: true` (config/projects/fwx.claude.json on this machine) names a plugin source
-        in config/forge.json, `~/dev/Projects/.../plugins/fwx`, which `~` reads from the toy HOME: nothing there, so the
-        framework step printed "! framework -> ~/dev/.../marketplace.json does not exist" on every run, the second
-        --apply exited 1 ("a second --apply writes nothing ...: exit 1, lines [], changed []") and no run reached the
-        registration. The toy world gets a marketplace of its own and the generator its own `claude` (sandbox.stub_claude),
-        so what the machine's projects say about the framework never decides what this world does."""
-        self.framework = any(prof.get("framework") is True for prof in self.registry.values())
+        """A project that lists `plugins: ["fwx"]` (config/projects/fwx.claude.json on this machine) needs the plugin in the world's
+        plugins/: the copy of the engine leaves plugins/ out, so the toy world gets a folder of its own (a directory marketplace and a
+        manifest that asks for the settings file and the ignore block) and the generator its own `claude` (sandbox.stub_claude), so what
+        the machine's projects say about the plugin never decides what this world does."""
+        self.framework = any("fwx" in (prof.get("plugins") or []) for prof in self.registry.values())
         if not self.framework:
             return
-        self.plugin_src = os.path.join(self.root, "plugin-src")
+        self.plugin_src = os.path.join(self.forge, "plugins", "fwx")
         write_json(os.path.join(self.plugin_src, ".claude-plugin", "marketplace.json"),
-                   {"name": "toyfw", "plugins": [{"name": "toyfw", "source": "./"}]})
-        settings = os.path.join(self.forge, "config", "forge.json")
-        doc = read_json(settings)
-        doc["framework"] = dict(doc.get("framework") or {}, plugin_source={"source": "directory", "path": self.plugin_src})
-        write_json(settings, doc)
-
-    def _local_plugins(self):
-        """config/forge.json `local_plugins` of this machine names forge-owned plugin folders as `~/dev/Projects/.../plugins/<name>`,
-        which `~` reads from the toy HOME: nothing there, so the local_plugins step printed "! local plugin -> local_plugins[0]
-        ~/dev/Projects/forge/plugins/<name> is not a directory" on every run (the second session start was not quiet, the second
-        --apply and the forge session exited 1). Same cure as _framework: the toy world gets a marketplace of its own and the
-        key is set to it, whatever the copied forge.json holds, so the step runs here for real instead of reading this machine."""
-        self.local_src = os.path.join(self.root, "local-src")
-        write_json(os.path.join(self.local_src, ".claude-plugin", "marketplace.json"),
-                   {"name": "toylocal", "plugins": [{"name": "toylocal", "source": "./"}]})
-        settings = os.path.join(self.forge, "config", "forge.json")
-        doc = read_json(settings)
-        doc["local_plugins"] = [self.local_src]
-        write_json(settings, doc)
+                   {"name": "fwx", "plugins": [{"name": "fwx", "source": "./"}]})
+        write_json(os.path.join(self.plugin_src, "forge-plugin.json"), {"harness": ["claude"], "ignore": True, "settings": True, "worktrees": True})
 
     def _secrets(self):
         names = set()
-        for rel in ("config/mcp-registry.json", "config/hindsight-coding-agents.json"):
-            names |= set(re.findall(r"\$\{(\w+)\}", read(os.path.join(self.forge, rel))))
+        for rel in ("config/mcp-registry.json",):
+            names |= set(re.findall(r"\$\{(\w+)\}", read(os.path.join(self.stack, rel))))
         # A project's `env` value of the form ${NAME} is resolved from the secrets too (skills.write_settings_local).
-        for p in glob.glob(os.path.join(self.forge, "config", "projects", "*.claude.json")):
+        for p in glob.glob(os.path.join(self.stack, "config", "projects", "*.claude.json")):
             env = read_json(p).get("env")
             names |= {m.group(1) for v in (env.values() if isinstance(env, dict) else ())
                       for m in [re.fullmatch(r"\$\{(\w+)\}", v) if isinstance(v, str) else None] if m}
-        write_json(os.path.join(self.forge, "credentials", "secrets.json"), {n: "fake-" + n for n in sorted(names)}, 0o600)
+        write_json(os.path.join(self.machine, "credentials", "secrets.json"), {n: "fake-" + n for n in sorted(names)}, 0o600)
         # Every reader opens credentials/secrets.json (mcp.secrets_file); an old config/secrets.json the copy carried goes.
-        link = os.path.join(self.forge, "config", "secrets.json")
+        link = os.path.join(self.stack, "config", "secrets.json")
         if os.path.lexists(link):
             os.remove(link)
 
@@ -232,10 +213,10 @@ class Sandbox:
             "statusLine": {"type": "command", "command": "bash /opt/statusline.sh"},
             "hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "node /opt/herdr/herdr.js"}]}],
                       "SessionStart": [{"hooks": [{"type": "command", "command": 'node "/old/claude-sessionstart-hook.js"'}]}]}})
-        for s in sorted(os.listdir(os.path.join(self.forge, "skills"))):
-            if os.path.isdir(os.path.join(self.forge, "skills", s)):
+        for s in sorted(os.listdir(os.path.join(self.stack, "skills"))):
+            if os.path.isdir(os.path.join(self.stack, "skills", s)):
                 os.makedirs(os.path.join(h, ".claude", "skills"), exist_ok=True)
-                os.symlink(os.path.join(self.forge, "skills", s), os.path.join(h, ".claude", "skills", s))
+                os.symlink(os.path.join(self.stack, "skills", s), os.path.join(h, ".claude", "skills", s))
         # The fixture's forge.json has codex_harness true: --apply repairs this file like Claude's, and the entry
         # of forge's own (the exact command) stays, written as the row says. With the switch false it would
         # take that entry out and leave the rest (tests/test_codex_harness.py).
@@ -243,8 +224,6 @@ class Sandbox:
             "junk", {"hooks": [42, {"type": "command", "command": "node /old/hooks/read-injection-scanner.js", "timeout": 10},
                                {"type": "command", "command": "node %s/hooks/read-injection-scanner.js" % self.forge,
                                 "timeout": 10}]}]}})
-        write(os.path.join(h, ".hindsight", "coding-agents", "dist", "claude-hook.js"), "// stub runtime; knows autoInject\n")
-        write_json(os.path.join(h, ".hindsight", "coding-agents", ".install-origin.json"), {"commit": "63da8d7" + "0" * 33})
         os.makedirs(os.path.join(h, ".vscode", "extensions"))
         sandbox.stub_systemctl(os.path.join(self.root, "bin"), self.log)
         sandbox.stub_claude(os.path.join(self.root, "bin"), self.claude_log)
@@ -269,14 +248,14 @@ class Sandbox:
         return r.returncode, out
 
     def manifest(self):
-        """sandbox.manifest of the toy HOME, the projects and the forge copy's data/, the sandbox
+        """sandbox.manifest of the toy HOME, the projects and the machine folder (data/, state/), the sandbox
         path masked so two sandboxes compare equal. The ownership record (forge/owned.py) keeps the
         SHA-256 of each value forge wrote, and a value can hold the sandbox path (a hook's command),
         which no mask reaches inside a hash: its entry is the hash of the record with every "sum"
         dropped, so the files, kinds, `at`s and owners still compare. With the raw hash, two runs of
         the same code differed only in that file (gate diff: "owned.json f 600 <hash>", both ways)."""
-        m = sandbox.manifest(self.root, ("home", "projects", "forge/data"), mask=True)
-        rel = os.path.join("home", ".local", "state", "forge", "owned.json")
+        m = sandbox.manifest(self.root, ("home", "projects"), mask=True)
+        rel = os.path.join("home", ".forge", "state", "owned.json")
         if rel in m and m[rel][0] == "f":
             doc = read_json(os.path.join(self.root, rel))
             for claims in doc.get("claims", {}).values():
@@ -322,7 +301,7 @@ def exercise(sb, check):
         moved = changed(before, sb.manifests[step])
         # a .bak forge creates is claimed in the ownership record (forge/owned.py claim_backup), so the
         # first write of ~/.claude.json creates the registry: those two paths are expected, nothing else
-        record = ("home/.local/state/forge", "home/.local/state/forge/owned.json")
+        record = ("home/.forge/state", "home/.forge/state/owned.json")
         stray = [p for p in moved if not under(p, "projects/" + own) and p != "home/.claude.json" and p not in record]
         return code, out, moved, stray, [sb.norm(k) for k in cj_diff(cj0, read_json(cjp))]
 
@@ -365,8 +344,7 @@ def exercise(sb, check):
     seeds = {"warded": not any("claude-sessionstart-hook.js" in c for c in cmds),
              "foreign hook kept": "node /opt/herdr/herdr.js" in cmds,
              "model": st.get("model") == "sonnet",
-             "codex hooks.json repaired": isinstance(cx["hooks"]["Stop"], list)
-             and all(isinstance(g, dict) for g in cx["hooks"]["PostToolUse"])}
+             "codex hooks.json repaired": all(isinstance(g, dict) for g in cx["hooks"]["PostToolUse"])}  # forge writes no row under Stop: that key stays as it was
     check("--apply repairs the seeded user-scope files", all(seeds.values()), [k for k, v in seeds.items() if not v])
     dirty = git(sb.forge, "status", "--porcelain")
     check("--apply writes nothing git would track in the forge copy", not dirty, dirty.strip())
@@ -383,8 +361,8 @@ def exercise(sb, check):
     # marketplace add`, the second finds it in the registry. Only the stub runs (it is first on the toy PATH), and a
     # world without a framework project never calls it.
     cc = read(sb.claude_log).splitlines() if os.path.exists(sb.claude_log) else []
-    want_cc = ["plugin marketplace add %s --scope local" % d for d in ([sb.plugin_src] if sb.framework else []) + [sb.local_src]]
-    check("claude is the logging stub, called once per marketplace (framework, local plugin) over both --apply runs", cc == want_cc,
+    want_cc = ["plugin marketplace add %s --scope local" % d for d in ([sb.plugin_src] if sb.framework else [])]
+    check("claude is the logging stub, called once per marketplace (the framework's) over both --apply runs", cc == want_cc,
           "%s, want %s" % (cc, want_cc))
 
     seed_local(APP)
@@ -420,16 +398,7 @@ def exercise(sb, check):
     git(sb.forge, "worktree", "add", "-q", wt)
     for d in NEVER_COPY:  # as in a real forge worktree
         os.symlink(os.path.join("..", "forge", d), os.path.join(wt, d))
-    if not REAL:
-        # The engine's .gitignore leaves config/forge.json untracked, so `git worktree add` does not carry
-        # the seeded one over and the run stops at "! config/forge.json missing -- run bin/forge init"
-        # before it reaches the worktree line. Red before, in a pure engine clone: "FAIL a worktree --apply
-        # says so on its first line: ! config/forge.json missing -- run bin/forge init". A private
-        # checkout tracks it, so there the worktree has it already and this does not run.
-        for rel in ("config/forge.json",):
-            if not os.path.exists(os.path.join(wt, rel)):
-                os.makedirs(os.path.dirname(os.path.join(wt, rel)), exist_ok=True)
-                shutil.copy2(os.path.join(sb.forge, rel), os.path.join(wt, rel))
+    # The config is the stack's (~/forge), not the checkout's, so the worktree needs no copy of config/forge.json.
     d = read_json(cjp)
     d["projects"][sb.key(OLD_KEY)] = {"mcpServers": {"old": {"command": "old"}}}
     write_json(cjp, d, 0o644)
@@ -445,10 +414,10 @@ def exercise(sb, check):
     check("a worktree --apply writes nothing", not moved, "changed %s" % moved)
 
     touched = [s for s, m in sb.manifests.items() if {k: v for k, v in m.items() if under(k, "projects/" + FROZEN)} != portal0
-               or sb.portal_keys[s] != PORTAL_KEY or "forge/data/memory-lite/" + FROZEN in m]
+               or sb.portal_keys[s] != PORTAL_KEY or "home/.forge/data/memory-lite/" + FROZEN in m]
     check("the frozen Portal gets not a byte, in any run (dir, ~/.claude.json key, lite store)", not touched, touched)
 
-    p = os.path.join(sb.forge, "config", "projects", FROZEN + ".claude.json")
+    p = os.path.join(sb.stack, "config", "projects", FROZEN + ".claude.json")
     prof = read_json(p)
     prof.pop("frozen")
     write_json(p, prof)
@@ -482,7 +451,7 @@ def session_start(sb, proj):
     log = os.path.join(sb.root, "writes.log")
     write(log, "")
     # cli's own lock, not a step's write: made before the baseline, as any earlier sync made it.
-    lock = os.path.join(sb.home, ".local", "state", "forge", "sync.lock")
+    lock = os.path.join(sb.machine, "state", "sync.lock")
     if not os.path.exists(lock):
         write(lock, "")
     before = sb.manifest()
@@ -516,13 +485,15 @@ def unlogged(sb, before, after, logged):
 
 
 def changed_by_forge(before, after):
-    """changed(), less npm's own debug logs (~/.npm/_logs, from `npm root -g`) and the state and cache
+    """changed(), less npm's own debug logs (~/.npm/_logs, from `npm root -g`) and the state and cache (with the folders above them)
     mise makes on its first run in a fresh HOME (session start's checks run `mise ls` and `mise where`): theirs, not forge's.
-    Also the machine's marketplace registry and its directory: forge's `claude plugin marketplace add` (the local_plugins
-    step) makes them, `claude` writes the file and not forge's write log (and the session note does not carry the step's
-    "registered the marketplace" line), so session_cases checks the registry's content instead."""
+    Also the machine's marketplace registry and its directory: forge's `claude plugin marketplace add` (the framework step)
+    makes them: `claude` writes the file and not forge's write log."""
     return [p for p in changed(before, after) if not under(p, "home/.npm") and not under(p, "home/.local/state/mise")
             and not under(p, "home/.cache/mise") and p != "home/.cache"  # the directory mise made for its cache
+            # and the two above its state: forge's own state left ~/.local/state for ~/.forge/state, so no logged path under them
+            # accounts for them any more (red: "unlogged ['home/.local', 'home/.local/state']", mise's state/mise/incomplete-installs inside)
+            and p not in ("home/.local", "home/.local/state")
             and p not in ("home/.claude/plugins", "home/.claude/plugins/known_marketplaces.json")]
 
 
@@ -548,11 +519,6 @@ def session_cases(sb, check):
         check("a %s session start logs every path it changes, none outside the sandbox" % proj,
               code == 0 and logged and not missing and not outside(logged),
               "exit %d, %d logged, unlogged %s, outside %s" % (code, len(logged), missing[:8], outside(logged)))
-        if proj == "forge":
-            reg = os.path.join(sb.home, ".claude", "plugins", "known_marketplaces.json")
-            held = read_json(reg).get("toylocal", {}).get("source", {}).get("path") if os.path.exists(reg) else None
-            check("the forge session start registered the local plugin's marketplace in the toy registry", held == sb.local_src,
-                  "registry holds %r, want %r" % (held, sb.local_src))
         kept = [l for l, _ in stale[proj] if os.path.lexists(l) or l not in logged]
         check("a %s session start removes the stale links seeded for it, and logs each" % proj, not kept,
               "kept or unlogged %s" % [sb.norm(l) for l in kept])
@@ -568,8 +534,8 @@ def session_cases(sb, check):
     # Content current, mode loose: the writes the old pattern caught only by their wording
     # ("chmod 600 ~/.claude.json", "(content current, chmod 600 config.toml)") or not at all
     # ("(content current, mode corrected to 600)").
-    loose = {"forge": [os.path.join(sb.home, ".hindsight", "coding-agent.json")],
-             APP: [sb.cjp, os.path.join(sb.pp(APP), ".codex", "config.toml")]}
+    loose = {"forge": [sb.cjp],
+             APP: [os.path.join(sb.pp(APP), ".codex", "config.toml")]}
     for proj in ("forge", APP):
         for p in loose[proj]:
             os.chmod(p, 0o644)
@@ -581,7 +547,7 @@ def session_cases(sb, check):
     code, msg, logged, before, after = session_start(sb, FROZEN)
     check("a frozen project's session start logs nothing and writes nothing",
           code == 0 and not logged and not msg and not changed_by_forge(before, after), "logged %s, note %r" % (logged[:8], msg))
-    p = os.path.join(sb.forge, "config", "projects", FROZEN + ".claude.json")
+    p = os.path.join(sb.stack, "config", "projects", FROZEN + ".claude.json")
     prof = read_json(p)
     prof.pop("frozen")
     write_json(p, prof)

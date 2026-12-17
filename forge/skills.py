@@ -23,6 +23,58 @@ def skill_dirs(path):
            if os.path.isdir(path) else []
 
 
+def _walk(base, rel=(), seen=()):
+    """[(group folders, name, path)] of every skill leaf under `base`: a folder (or a link to one) that holds a SKILL.md is a leaf and
+    is not entered; one without is a group and is. `_` and `.` folders are left out. The flat layout is the same walk with no group."""
+    out = []
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return out
+    for d in names:
+        path = os.path.join(base, d)
+        if d.startswith(("_", ".")) or not os.path.isdir(path):
+            continue
+        if os.path.isfile(os.path.join(path, "SKILL.md")):
+            out.append((rel, d, path))
+            continue
+        real = os.path.realpath(path)
+        if real not in seen and len(rel) < 4:
+            out += _walk(path, rel + (d,), seen + (real,))
+    return out
+
+
+def leaves(base):
+    """({leaf name: its path}, [(name, first path, second path)] for each leaf name a second folder also holds): the skills under `base`,
+    groups flattened. A group is only a folder; it is never a skill's name. The first path in sorted order keeps the name."""
+    found, clashes = {}, []
+    for _, name, path in _walk(base):
+        if name in found:
+            clashes.append((name, found[name], path))
+        else:
+            found[name] = path
+    return found, clashes
+
+
+def groups(base):
+    """{group: [its leaf names]} for each folder of `base` that is a group, nested ones by their path (`marketing`, `marketing/seo`): a
+    group holds every leaf below it. What `@group` in a project's skills means."""
+    out = {}
+    for rel, name, _ in _walk(base):
+        for i in range(1, len(rel) + 1):
+            out.setdefault("/".join(rel[:i]), []).append(name)
+    return {g: sorted(set(n)) for g, n in out.items()}
+
+
+def expand_groups(names, table):
+    """`names` with each `@group` replaced by the leaves `table` (groups()) lists for it, in place and once; an unknown group stays as written, so
+    the doctor's reference check names it."""
+    out = []
+    for n in names or []:
+        out += table[n[1:]] if isinstance(n, str) and n.startswith("@") and n[1:] in table else [n]
+    return list(dict.fromkeys(out))
+
+
 @functools.lru_cache(maxsize=None)
 def global_skills():
     """~/.claude/skills, read once per run rather than once per project (20 x ~140 stats)."""
@@ -99,8 +151,7 @@ def guard_command(name, script=GUARD_SCRIPT):
 
 
 # What a guard's entry is when it can stop a call. The one definition: _own_guard writes it and the
-# doctor's rows (cli.guard_problem, cli.worktree_guard_problem) compare against it. A row written per
-# project (forge.hooks.project_hooks) is the same shape with its own timeout.
+# doctor's rows (cli.guard_problem, cli.worktree_guard_problem) compare against it.
 def canonical_hook(command, timeout=GUARD_TIMEOUT):
     return dict({"type": "command"}, **lib.hook_fields(command), timeout=timeout)
 
@@ -341,14 +392,14 @@ def _prune_excludes(sl, c, slp_short):
 Settings = collections.namedtuple("Settings", "path doc before claims summary from_secrets")
 
 
-def settings_document(prof, secrets=None, errors=None, project_hooks=(), framework=None):
+def settings_document(prof, secrets=None, errors=None, plans=()):
     """What <project>/.claude/settings.local.json should hold, built in memory and written nowhere (write_settings_local
     writes it; the frozen drift row of `forge doctor` compares it): everything the project says goes there, merged
     into the file. For a claude project carrying `plugins_keep` and/or `skills_keep`, that is:
       * enabledPlugins -- full canonical map (kept=True, rest=False; whole-object,
         because CC ignores per-key partial overrides). Written ONLY while `plugins_keep` is non-empty, and
-        for a framework project with `plugins_keep` [], which is untrimmed: the user scope's map as it is, the
-        framework plugin on.
+        for a project with `plugins_keep` [] that lists a Claude Code plugin, which is untrimmed: the user scope's map as it is, the
+        plugin on.
       * skillOverrides -- every user-global standalone skill, and every project skill of an
         ancestor or nested project in the same git repository (neighbour_skills), set to
         "off", EXCEPT the project's own .claude/skills/ names AND any in `skills_keep` (an
@@ -368,16 +419,12 @@ def settings_document(prof, secrets=None, errors=None, project_hooks=(), framewo
         line is absent, except what the project's own `hooks` declares (_own_guard).
       * worktree guard -- `worktree_guard` (lib.worktree_guard_on) does the same for
         hooks/worktree_guard.py, its group behind the matcher of every writing tool (GUARDS).
-      * project_hooks -- the rows forge writes per project instead of at user scope
-        (forge.hooks.project_hooks: Hindsight's, for a project that uses it), each owned by its
-        exact command the same way and claimed by its own integration: a wanted row ends as one entry, one not wanted goes. The
-        callers pass them, so this module never reads config/forge.json.
-      * framework -- the Plan of forge/framework.py when it is on (its `.plugin`, `.name` and `.source`): the
-        plugin is switched on in enabledPlugins and its marketplace declared under extraKnownMarketplaces, each
-        an owned claim of its own, so turning the framework off takes out the marketplace key (an edited one
-        stays and is named) while the whole enabledPlugins map goes by declaration as ever. The same plan sets
-        worktree.baseRef to "head", also an owned claim: without it a worktree starts from origin's default branch,
-        not from the checkout's HEAD, and the framework's wave refuses to run.
+      * plans -- the Plans of forge/plugins.py (each plugin the project lists that Claude Code loads: `.plugin`, `.name`, `.source`
+        and `.worktrees`): the plugin is switched on in enabledPlugins and its marketplace declared under extraKnownMarketplaces, each
+        an owned claim of its own, so delisting the plugin takes out the marketplace key (an edited one stays and is named) while
+        the whole enabledPlugins map goes by declaration as ever. A plan with `worktrees` sets worktree.baseRef to "head", also
+        an owned claim: without it a worktree starts from origin's default branch, not from the checkout's HEAD, and the
+        plugin's wave refuses to run.
     Returns a Settings; the `NOT written` line when the file is a link elsewhere and secrets would go into it; or None if
     the project carries none of those keys and the
     file holds none of the three written only while declared (skillOverrides, enabledPlugins, env),
@@ -412,8 +459,7 @@ def settings_document(prof, secrets=None, errors=None, project_hooks=(), framewo
             return "   ! overrides -> %s NOT written: it resolves to %s" % (lib.short(slp), lib.short(where))
     declared = (trim or prof.get("permissions") or prof.get("env") or prof.get("hooks") or prof.get("command_guard")
                 or prof.get("worktree_guard") or prof.get("mcpjson_approved") is not None or prof.get("mcpjson_disabled") is not None
-                or prof.get("enableAllProjectMcpServers") is not None or prof.get("claude_md_excludes") is not None
-                or any(row[5] for row in project_hooks))
+                or prof.get("enableAllProjectMcpServers") is not None or prof.get("claude_md_excludes") is not None)
     # A project that declares none of it still owns the keys written only while declared: read
     # the file, and leave early only when it holds none of them. Returning first, as it once did,
     # kept a stale skillOverrides hiding skills in a project that had stopped trimming.
@@ -424,7 +470,7 @@ def settings_document(prof, secrets=None, errors=None, project_hooks=(), framewo
     if warn:
         print(warn)
     if not declared and not prev and not any(k in sl for k in ("skillOverrides", "enabledPlugins", "env")) \
-            and not _has_forge_guard(sl) and not _holds(sl, lambda cmd: any(cmd == row[1] for row in project_hooks)):
+            and not _has_forge_guard(sl):
         return None
     on_machine = global_skills() | neighbour_skills(ppath)
     proj_skills = set(skill_dirs(os.path.join(ppath, ".claude", "skills")))
@@ -435,38 +481,39 @@ def settings_document(prof, secrets=None, errors=None, project_hooks=(), framewo
     written = []  # what this run writes into the file besides the project's lists and hooks: _claims
     pl_summary = "plugins unchanged"
     removed = []
-    untrimmed_fw = bool(framework) and keep == []  # untrimmed, as [] is without the framework, plus the framework plugin
+    untrimmed_fw = bool(plans) and keep == []  # untrimmed, as [] is without a plugin, plus the plugins it lists
     if keep or untrimmed_fw:
-        if untrimmed_fw:  # turning the framework on never turns a plugin off (new.framework_plugins)
+        if untrimmed_fw:  # listing a plugin never turns another off
             enabled = {p: v is True for p, v in _user_plugins().items()}
         else:
             enabled = {p: (p in keep) for p in plugin_universe()}
         for p in keep:               # keep entries not in the current universe -> still enable
             enabled.setdefault(p, True)
-        if framework:
-            enabled[framework.plugin] = True
+        for pl in plans:
+            enabled[pl.plugin] = True
         sl["enabledPlugins"] = enabled
         written.append(("key", ["enabledPlugins"], enabled, None))
-        if framework:
-            written.append(("key", ["enabledPlugins", framework.plugin], True, None))
+        for pl in plans:
+            written.append(("key", ["enabledPlugins", pl.plugin], True, None))
         pl_summary = "plugins %d/%d on%s" % (sum(1 for v in enabled.values() if v), len(enabled),
-                                             " (the user scope's, untrimmed, and %s)" % framework.plugin if untrimmed_fw else "")
+                                             " (the user scope's, untrimmed, and %s)" % ", ".join(pl.plugin for pl in plans) if untrimmed_fw else "")
     elif sl.pop("enabledPlugins", None) is not None:
         # Written whole only while `plugins_keep` asks for it, like env: left behind, the map from
         # the last trimmed run keeps every plugin it switched off, off.
         removed.append("enabledPlugins")
         pl_summary = "plugins untrimmed"
     market_summary = ""
-    if framework:
+    for pl in plans:
         # The marketplace's declaration, in the form `claude plugin marketplace add --scope local` writes.
         have = sl.get("extraKnownMarketplaces")
         if have is None or isinstance(have, dict):
-            decl = {"source": copy.deepcopy(framework.source)}
-            sl.setdefault("extraKnownMarketplaces", {})[framework.name] = decl
-            written.append(("key", ["extraKnownMarketplaces", framework.name], decl, None))
-            market_summary = ", marketplace %s" % framework.name
+            decl = {"source": copy.deepcopy(pl.source)}
+            sl.setdefault("extraKnownMarketplaces", {})[pl.name] = decl
+            written.append(("key", ["extraKnownMarketplaces", pl.name], decl, None))
+            market_summary += ", marketplace %s" % pl.name
         elif errors is not None:
             errors.append("%s: extraKnownMarketplaces is not an object, left alone" % lib.short(slp))
+    if any(pl.worktrees for pl in plans):
         have = sl.get("worktree")
         if have is None or isinstance(have, dict):
             sl.setdefault("worktree", {})["baseRef"] = "head"
@@ -597,11 +644,6 @@ def settings_document(prof, secrets=None, errors=None, project_hooks=(), framewo
     # every entry that runs one of its guards, which the append-only merge above could never remove.
     for row in GUARDS:
         hooks_summary += _own_guard(sl, prof, row)
-    for event, cmd, timeout, marker, matcher, wanted, owner in project_hooks:
-        hooks_summary += _own_hook(sl, prof, lambda c, cmd=cmd: c == cmd, event, canonical_hook(cmd, timeout),
-                                   matcher, wanted, "%s %s" % (marker, event), marker)
-        if wanted and _holds(sl, lambda c, cmd=cmd: c == cmd):  # not merged into a hooks that is not an object: not claimed
-            written.append(("hook", ["hooks", event, cmd], canonical_hook(cmd, timeout), owner))
 
     # What the project declared last time and no longer does goes, if it is still what forge wrote: forge
     # cannot tell its leftovers from the user's in-session approvals in the same lists, so only an element
@@ -674,10 +716,10 @@ def settings_document(prof, secrets=None, errors=None, project_hooks=(), framewo
     return Settings(slp, sl, sl_before, now, summary, from_secrets)
 
 
-def write_settings_local(ctx, prof, secrets=None, errors=None, project_hooks=(), framework=None):
+def write_settings_local(ctx, prof, secrets=None, errors=None, plans=()):
     """Owns <project>/.claude/settings.local.json: writes settings_document's document there and records its claims
     (forge/owned.py). Returns a one-line summary string, or what settings_document returns instead of a document."""
-    built = settings_document(prof, secrets, errors, project_hooks, framework)
+    built = settings_document(prof, secrets, errors, plans)
     if not isinstance(built, Settings):
         return built
     slp, sl, sl_before, now, summary, from_secrets = built
@@ -731,8 +773,9 @@ def _agents_link(name):
 
 
 def _extra_link(name, forge_skills=None):
-    """The target of our link .agents/skills/<name> for a skill_keep extra: the skill in forge's skills/."""
-    return os.path.join(forge_skills or os.path.join(lib.ROOT, "skills"), name)
+    """The target of our link .agents/skills/<name> for a skill_keep extra: the skill in forge's skills/, wherever its group folder puts it."""
+    root = forge_skills or os.path.join(lib.STACK, "skills")
+    return leaves(root)[0].get(name) or os.path.join(root, name)
 
 
 def is_forge_agents_link(link, name=None, forge_skills=None):
@@ -749,7 +792,7 @@ def is_forge_agents_link(link, name=None, forge_skills=None):
         return False
     if raw == _agents_link(name) or os.path.normpath(raw) == os.path.normpath(_agents_link(name)):
         return True
-    root = forge_skills or os.path.join(lib.ROOT, "skills")
+    root = forge_skills or os.path.join(lib.STACK, "skills")
     try:
         target = raw if os.path.isabs(raw) else os.path.join(os.path.dirname(link), raw)
         return sysutil.is_inside(target, root) and not sysutil.same(target, root)
@@ -795,7 +838,7 @@ def forge_agents_links(ppath, forge_skills=None):
         return [], err
     if not os.path.isdir(dst):
         return [], None
-    root = forge_skills or os.path.join(lib.ROOT, "skills")
+    root = forge_skills or os.path.join(lib.STACK, "skills")
     return [x for x in sorted(os.listdir(dst)) if is_forge_agents_link(os.path.join(dst, x), x, root)], None
 
 
@@ -807,8 +850,8 @@ def project_extra_skills(prof, skill_keep=None, forge_skills=None):
     keep = prof.get("skills_keep")
     if not keep:
         return []
-    root = forge_skills or os.path.join(lib.ROOT, "skills")
-    available = set(skill_dirs(root))
+    root = forge_skills or os.path.join(lib.STACK, "skills")
+    available = set(leaves(root)[0])
     if not available:
         return []
     sk = (lib.settings().get("skill_keep") or {}) if skill_keep is None else (skill_keep or {})
@@ -841,7 +884,7 @@ def mirror_for_codex(ctx, prof):
     # them (README-VENDOR-POLICY.md, AUDIT-SYNTHESIS.md) and any
     # half-made directory that would show up in Codex's listing as a broken entry.
     own = sorted(skill_dirs(src)) if os.path.isdir(src) else []
-    forge_skills = os.path.join(lib.ROOT, "skills")
+    forge_skills = os.path.join(lib.STACK, "skills")
     extras = project_extra_skills(prof, forge_skills=forge_skills)
     # {name: (link target string, resolved source path for sysutil.same)}
     wanted = {name: (_agents_link(name), os.path.join(src, name)) for name in own}
@@ -963,24 +1006,24 @@ def mirror_for_codex(ctx, prof):
 # ---- the layers every project's lists start from (config/forge.json skill_keep) -------------------------------------
 # One pure resolver: scripts/sync/sync_skill_keep.py writes what it returns, profiles.resolve reads it. The tables are
 # data (skill_keep, see docs/portable-design.md (in the data history) section 4). Order is output: the unions append in list order, so nothing
-# here sorts. `~` in a common_env value is written as it is (read as this HOME's), and `@NAME` in an extras row is skill_keep.sets[NAME], in place.
+# here sorts. `~` in a common_env value is written as it is (read as this HOME's), and `@NAME` in an extras row is the group folder NAME of skills/ (its leaves), in place.
 
 def union(existing, additions):
     """Order-preserving union: keep what's there, append what's missing."""
     return list(dict.fromkeys(list(existing or []) + list(additions)))
 
 
-def expand_extras(rows, sets):
-    """{project file: names} with each `@NAME` replaced by sets[NAME]. A name no set answers to is a ValueError:
-    left as it is, `@NAME` would be written into a project as a skill."""
+def expand_extras(rows, table):
+    """{project file: names} with each `@group` replaced by the leaves `table` (groups(): {group: names}) lists for it. A group no folder
+    answers to is a ValueError: left as it is, `@group` would be written into a project as a skill."""
     out = {}
     for fn, row in rows.items():
         names = []
         for n in row:
             if n.startswith("@"):
-                if n[1:] not in sets:
-                    raise ValueError("config/forge.json skill_keep.extras[%s] names %s, which is not in skill_keep.sets" % (fn, n))
-                names += sets[n[1:]]
+                if n[1:] not in table:
+                    raise ValueError("config/forge.json skill_keep.extras[%s] names %s, which is no group folder of skills/" % (fn, n))
+                names += table[n[1:]]
             else:
                 names.append(n)
         out[fn] = names
@@ -1071,7 +1114,7 @@ def _apply_common(skill_keep, fn, d):
     return changes
 
 
-def resolve_lists(prof, skill_keep, fn, extras=True):
+def resolve_lists(prof, skill_keep, fn, extras=True, table=None):
     """(lists, notes): `prof` (a project file's dict, not changed) with the layers of `skill_keep` on it, and one
     human-readable note for each thing a layer changed. `fn` is the project file's name (NAME.claude.json), the key of
     the per-project rows. Pure: it reads nothing from disk and writes nothing.
@@ -1085,9 +1128,11 @@ def resolve_lists(prof, skill_keep, fn, extras=True):
     notes = []
     rows = skill_keep.get("extras") or {}
     if extras and fn in rows:
+        if table is None:  # the folders are read only when a row names one
+            table = groups(os.path.join(lib.STACK, "skills")) if any(n.startswith("@") for n in rows[fn]) else {}
         # common_skills folded in HERE too: this branch full-replaces skills_keep, so leaving them to the union below
         # would strip and re-add them every run (a rewrite on each invocation instead of a clean no-op).
-        want = sorted(expand_extras({fn: rows[fn]}, skill_keep.get("sets") or {})[fn])
+        want = sorted(expand_extras({fn: rows[fn]}, table)[fn])
         if fn not in (skill_keep.get("common_exclude") or []):
             want = union(want, _common_names(skill_keep, fn, "common_skills"))
         old = d.get("skills_keep", [])
@@ -1099,3 +1144,24 @@ def resolve_lists(prof, skill_keep, fn, extras=True):
     notes += _apply_common(skill_keep, fn, d)
     notes += _apply_common_plugins(skill_keep, fn, d)
     return d, notes
+
+
+def layered(prof, fn):
+    """`prof` (a project file's dict, as written) with the layers of config/forge.json's skill_keep on it, computed here at every load and
+    never written back. A project with a shared file is resolved with the fields that file sets and only its own keys keep the result:
+    a key the shared file sets is the team's, whole (the shared file's merge overrides it afterwards)."""
+    shared, why = lib.shared_fields(prof) if "shared" in prof else (None, None)
+    if why:  # a refused shared file: the loader names why, on the project as it is written
+        return prof
+    shared = shared or {}
+    shared = {k: v for k, v in shared.items() if k != "plugins"}  # the member's own plugins add to the team's (lib.with_shared)
+    d, _ = resolve_lists({**prof, **shared}, lib.settings().get("skill_keep"), fn)
+    return {k: v for k, v in d.items() if k not in shared}
+
+
+def expand_keep(prof):
+    """`prof` with each `@group` of its skills_keep replaced by the skills of that folder of skills/. Not changed when it names none."""
+    keep = prof.get("skills_keep") if isinstance(prof, dict) else None  # a project file that is no JSON object reaches here unread: project_error names it
+    if not isinstance(keep, list) or not any(isinstance(n, str) and n.startswith("@") for n in keep):
+        return prof
+    return {**prof, "skills_keep": expand_groups(keep, groups(os.path.join(lib.STACK, "skills")))}

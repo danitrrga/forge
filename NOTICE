@@ -48,3 +48,43 @@ fwx (plugins/fwx)
   - open-gsd/gsd-core, https://github.com/open-gsd/gsd-core, MIT licence.
   - humanlayer/humanlayer, https://github.com/humanlayer/humanlayer, Apache License 2.0, Copyright 2025-2026 QueryTale, Inc.
     d/b/a HumanLayer.
+
+trigger.dev
+  https://github.com/triggerdotdev/trigger.dev, Apache License 2.0, Copyright 2023 Trigger.dev. The licence text is the one of
+  this repository's LICENSE.
+
+  - repo-kit/files/common/.github/workflows/ci.yml and repo-kit/files/common/lefthook.yml take their shape from its
+    .github/workflows/pr_checks.yml, .github/workflows/workflow-checks.yml and lefthook.yml. They are reimplemented, not copied
+    (each carries a `referent:` header).
+
+Kaneo
+  https://github.com/usekaneo/kaneo, MIT licence.
+  Copyright (c) 2024 Andrej Acevski
+
+  - repo-kit/files/common/.github/zizmor.yml and the dependabot.yml of repo-kit/files/node-npm, node-pnpm and python-uv take
+    their shape from its .github/zizmor.yml and .github/dependabot.yml. They are reimplemented, not copied (each carries a
+    `referent:` header), and they are under the licence below as a courtesy of attribution.
+
+  The licence text of Kaneo follows.
+
+  MIT License
+
+  Copyright (c) 2024 Andrej Acevski
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.

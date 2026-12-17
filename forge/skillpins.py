@@ -9,6 +9,12 @@ manifest instead of git carrying it (in the data history: docs/toolchain-design.
   {"name": "grilling", "source": "http:some-skills", "path": "skills/productivity/grilling",
    "repo": "https://github.com/owner/some-skills", "license_file": "LICENSE", "why": "..."}
 
+An entry with a `group` is a suite: its `path` is the archive folder whose folders are the skills, they land in skills/<group>/<skill>, the
+folders its `with` list names (a suite's tools/) land beside them, and the NOTICE.md goes in skills/<group>/. Only what the pin put there is
+its own: a skill of the owner's in the same group folder is never compared, rewritten or removed.
+
+  {"name": "marketing-suite", "group": "marketing", "source": "http:some-suite", "path": "skills", "with": ["tools"], ...}
+
 The licence is the text of `license_file` out of the archive, or, with a `license` line instead, that line (for a skill
 whose directory already ships its LICENSE: the NOTICE says so rather than copying it a second time).
 
@@ -37,6 +43,11 @@ def _error(e, tools):
         return "has a name that is not a plain directory name"
     if not isinstance(e.get("path", ""), str) or os.path.isabs(e.get("path", "")) or ".." in e.get("path", "").split("/"):
         return "has a path that leaves the archive"
+    if "group" in e and (not isinstance(e["group"], str) or not e["group"] or not all(NAME.match(p) and p not in (".", "..") for p in e["group"].split("/"))):
+        return "has a group that is no folder path of skills/ (names joined by /)"
+    w = e.get("with", [])
+    if not isinstance(w, list) or not all(isinstance(x, str) and x and not os.path.isabs(x) and ".." not in x.split("/") for x in w) or (w and "group" not in e):
+        return "has a `with` that is no list of archive paths, or no group to put them in"
     if not e["repo"].startswith("https://"):
         return "has a repo that is no https URL"
     if os.path.isabs(e.get("license_file", "")) or ".." in e.get("license_file", "").split("/"):
@@ -111,6 +122,18 @@ def plan(e):
     if "NOTICE.md" in want:
         return None, None, "%s already has a NOTICE.md, which the generated one would replace" % e["path"]
     modes = {rel: stat.S_IMODE(os.stat(os.path.join(where, rel)).st_mode) for rel in want}
+    for w in e.get("with", []):
+        beside = os.path.join(install, w)
+        try:
+            tree = read_tree(beside)
+        except OSError as ex:
+            return None, None, "%s is not readable in %s: %s" % (w, install, ex)
+        if not tree:
+            return None, None, "%s holds no file in %s" % (w, install)
+        top = os.path.basename(w.rstrip("/"))
+        for rel, data in tree.items():
+            want[os.path.join(top, rel)] = data
+            modes[os.path.join(top, rel)] = stat.S_IMODE(os.stat(os.path.join(beside, rel)).st_mode)
     want["NOTICE.md"] = render_notice(e, e["tool"]["version"], licence)
     return want, modes, None
 
@@ -147,8 +170,11 @@ def main(argv):
             print("! %s: %s" % (e["name"], why))
             failed = 1
             continue
-        dest = os.path.join(lib.ROOT, "skills", e["name"])
+        dest = os.path.join(lib.STACK, "skills", *e.get("group", e["name"]).split("/"))
         have = read_tree(dest) if os.path.isdir(dest) else {}
+        if "group" in e:  # the pin's own folders only: the group's other skills are the owner's
+            tops = {rel.split(os.sep)[0] for rel in want}
+            have = {rel: data for rel, data in have.items() if rel.split(os.sep)[0] in tops}
         diff = [("would change" if not apply else "changed", sorted(r for r in want if r in have and have[r] != want[r])),
                 ("missing", sorted(want.keys() - have.keys())), ("extra", sorted(have.keys() - want.keys()))]
         if not have:

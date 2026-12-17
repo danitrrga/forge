@@ -1,0 +1,46 @@
+version: 2
+# referent: Kaneo .github/dependabot.yml (MIT), the shape, reimplemented in words of its own; NOTICE lists it. One npm entry at the root, because
+# npm has one root lockfile (package-lock.json).
+#
+# The cooldown matches dependabot-cooldown in .github/zizmor.yml (3 days): zizmor asks for it, and
+# a version younger than that is not proposed. The two change together.
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: "chore(deps)"
+    # Raise the manifest's requirement to the new version and keep its operator, so an exact
+    # pin stays exact, never a range. The default, auto, does the same only while Dependabot
+    # judges the repo an app: for a library auto means widen, which turns a pin into a range.
+    # Naming the strategy takes that guess out.
+    versioning-strategy: "increase"
+    groups:
+      # Every minor and patch bump in one PR, to keep lockfile churn down. Majors still open
+      # one by one so each is reviewed.
+      npm-minor:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: "ci(deps)"
+    groups:
+      # Same split as npm: minor and patch together, majors one by one.
+      actions-minor:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"

@@ -8,7 +8,6 @@ last case runs the list over it and over forge/publish.py).
 
 Red messages are quoted in the commit that added this file.
 """
-import difflib
 import os
 import shutil
 import subprocess
@@ -51,7 +50,6 @@ if not _has_data(FORGE):
     if _main and _has_data(_main):
         DATA_ROOT = _main
 DENY = os.path.join(DATA_ROOT, "config", "publish-deny.txt")
-ALLOWLIST = os.path.join(DATA_ROOT, "publish", "engine.gitignore")
 HAVE_DATA = _has_data(DATA_ROOT)
 
 
@@ -485,7 +483,9 @@ def private_cases():
             ("a private word in a task file", task, "secret-word on " + day, True),
             ("a date outside the tasks", "forge/x.py", "# decided " + day, True),
             ("a date in the benchmark's own docs", "benchmarks/skill-bench/SOURCES.md", "Researched " + day, True),
-            ("a date under a look-alike directory", "benchmarks/skill-bench/tasks-old/x.txt", day, True)):
+            ("a date under a look-alike directory", "benchmarks/skill-bench/tasks-old/x.txt", day, True),
+            ("an upload time in the kit's lockfile", "repo-kit/skeleton/python-uv/uv.lock", 'upload-time = "' + day + 'T02:36:22Z"', False),
+            ("a date in another kit file", "repo-kit/skeleton/python-uv/README.md", day, True)):
         write(root, rel, line + "\n")
         git_out(root, "add", rel)
         code, out = forge(root, "lint", "--all")
@@ -540,9 +540,8 @@ PHASE_PUBLIC = (".gitattributes", "AGENTS.md") + HARNESS_DOCS + tuple(
 PHASE_PRIVATE = ("scripts/dev/gate.py", "CLAUDE.md")
 
 
-# The engine's .gitignore keeps the private paths out of the public history, and publish/engine.gitignore (what tests/sandbox.py's
-# copy_engine filters by) is that file line for line. The first half reads the tracked .gitignore, so it runs everywhere; the
-# second needs the private data. Seen red with `!/config/ !/skills/ !/docs/ !/design/` appended to .gitignore:
+# The engine's .gitignore (a plain ignore file, no allowlist copy of it) keeps the private paths out of the
+# public history. Seen red with `!/config/ !/skills/ !/docs/ !/design/` appended to .gitignore:
 #   FAIL not ignored by .gitignore, of the private paths = ['skills/x/SKILL.md', 'design/taste/README.md'], want []
 PRIVATE_PATHS = ("config/mcp-registry.json", "config/forge.json", "config/projects/x.claude.json", "skills/x/SKILL.md",
                  "docs/portable-design.md", "design/taste/README.md", "credentials/secrets.json", "CLAUDE.local.md", ".fwx/x.md")
@@ -553,13 +552,6 @@ def allowlist_cases():
         r = subprocess.run(["git", "-C", FORGE, "check-ignore", "--no-index", "-q", rel], capture_output=True)
         return r.returncode == 0
     want("not ignored by .gitignore, of the private paths", [p for p in PRIVATE_PATHS if not ignored(p)], [])
-    if not (HAVE_DATA and os.path.exists(ALLOWLIST)):
-        notrun.append("publish/engine.gitignore against .gitignore (no data on this machine)")
-        return
-    with open(ALLOWLIST, encoding="utf-8") as a, open(os.path.join(FORGE, ".gitignore"), encoding="utf-8") as b:
-        drift = [l for l in difflib.unified_diff(a.read().splitlines(), b.read().splitlines(), lineterm="", n=0)
-                 if l[:1] in "+-" and l[:3] not in ("+++", "---")]
-    want("publish/engine.gitignore is the engine's .gitignore, line for line (- copy, + .gitignore)", drift, [])
 
 
 def phase_paths_cases():
@@ -1330,6 +1322,45 @@ def commit_long_cases():
 
 
 # --- 5c. forge commit and the layout of `.fwx/`
+def published_now_cases():
+    """published_now (a path the working .gitignore un-ignores that the committed one ignores) never puts the paths on a git
+    command line, and a failing git is an error, not "nothing is being published", which turns the hold on the private paths off.
+    `git ls-files` has no --pathspec-from-file, so the paths are not handed over at all: the list git gives is cut down here.
+    Red before the change: "published_now: no git command line holds a path = ['pub/file-...'], want []" and "published_now: a failing
+    git ls-files raises CheckError = 'returned set()', want 'CheckError'"."""
+    root = toy("pubnow")
+    write(root, ".gitignore", "/pub/\n")
+    git_out(root, "add", "-A", "--", ".gitignore")
+    git_out(root, "commit", "-q", "-m", "ignore pub")
+    write(root, ".gitignore", "")
+    names = ["pub/file-%04d-with-a-name-long-enough-to-show-on-a-line.txt" % i for i in range(20)]
+    for n in names:
+        write(root, n, "x\n")
+    real_run, real_root, seen = forge_publish.run, forge_publish.lib.ROOT, []
+    forge_publish.lib.ROOT = root
+
+    def spy(argv, stdin=None):
+        seen.append(argv)
+        return real_run(argv, stdin)
+
+    def failing(argv, stdin=None):
+        r = real_run(argv, stdin)
+        return subprocess.CompletedProcess(argv, 128, "", "fatal: boom") if "ls-files" in argv else r
+
+    try:
+        forge_publish.run = spy
+        want("published_now: the un-ignored paths", sorted(forge_publish.published_now(names + ["other.txt"])), sorted(names))
+        want("published_now: no git command line holds a path", [a for argv in seen for a in argv if a in names], [])
+        forge_publish.run = failing
+        try:
+            got = "returned %r" % (forge_publish.published_now(names),)
+        except forge_publish.CheckError as e:
+            got = "CheckError" if "ls-files" in str(e) else "CheckError without ls-files: %s" % e
+        want("published_now: a failing git ls-files raises CheckError", got, "CheckError")
+    finally:
+        forge_publish.run, forge_publish.lib.ROOT = real_run, real_root
+
+
 def layout_cases():
     # Red before the change, at 56a196a, each message from the unchecked code:
     #  "layout: a bad path = exit: got 0, want 2" (`forge commit -m m .fwx/Notes.md` commits it to the private history);
@@ -1409,6 +1440,22 @@ def layout_cases():
     lacks("layout, nothing under .fwx/", out, "NOT ARMED", "layout")
 
 
+def data_tracked_cases():
+    """The data history tracks a file the engine's .gitignore does not ignore (the engine's ignore file is a short denylist
+    while both histories share one work tree): forge commit routes it to the data history, never the public one."""
+    root = toy("tracked", overlay=True)
+    write(root, ".gitignore", "/config/\n/.forge-data.git\n__pycache__/\n")
+    write(root, "scripts/backup/run.py", "A = 1\n")
+    git_out(root, "add", "-f", "scripts/backup/run.py", data=True)
+    git_out(root, "commit", "-q", "-m", "seed", data=True)
+    write(root, "scripts/backup/run.py", "A = 2\n")
+    e0, d0 = head(root), head(root, data=True)
+    code, out = forge(root, "commit", "-m", "tracked private", "scripts/backup/run.py")
+    want("a data-tracked path the engine does not ignore = exit", code, 0)
+    want("a data-tracked path the engine does not ignore: the data history moved", head(root, data=True) != d0, True)
+    want("a data-tracked path the engine does not ignore: the engine did not move", head(root), e0)
+
+
 def main():
     public_cases()
     pinned_asset_cases()
@@ -1421,8 +1468,10 @@ def main():
     range_cases()
     root_cases()
     commit_cases()
+    data_tracked_cases()
     commit_edge_cases()
     commit_long_cases()
+    published_now_cases()
     layout_cases()
     hook_cases()
     push_scope_cases()

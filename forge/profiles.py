@@ -3,8 +3,9 @@ the two commands that read them, `forge list @` and `forge list @NAME`, and the 
 (session_record, which forge/launch.py writes). Nothing else here writes a file.
 
 Two layers (in the data history: docs/modes-design.md, "Where modes live"). A definition, shared by every project, is
-config/profile-defs/<name>.json (examples/profile-def.json has its shape): description, color, skills (names or `@SET` of
-config/forge.json skill_keep.sets), plugins, the kinds of MCP server it needs, permissions and env. A project file chooses
+config/profile-defs/<name>.json (examples/profile-def.json has its shape): description, color, skills (names or `@group` of
+the group folders of skills/), plugins, the kinds of MCP server it needs, permissions, env and the instructions its sessions
+get appended to their system prompt. A project file chooses
 among them in its `profiles` field:
 
     "profiles": {"default": "<label>",
@@ -23,6 +24,7 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 import time
 
@@ -32,7 +34,8 @@ NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 FIELDS = ("skills", "plugins", "servers")
 # The keys of a definition, and the type of each (lists of strings, objects of strings are checked by definition_error).
 DEFINITION = {"description": str, "color": str, "skills": list, "plugins": list, "server_kinds": list,
-              "permissions": dict, "env": dict}
+              "permissions": dict, "env": dict, "instructions": list}
+HOME_WORD = re.compile(r"(?<![\w~/.\\-])~(?=/)")  # a `~/` not inside a word or a path (`x~/y`, `a/~/b`): this machine's home
 ANSI = {"black": 30, "red": 31, "green": 32, "yellow": 33, "blue": 34, "magenta": 35, "cyan": 36, "white": 37}
 DEFAULT_TEXT = "the project file as it is"
 
@@ -128,17 +131,17 @@ def unknown_profile(command, project, profile, given, tail=""):
 
 
 def not_a_project(cwd):
-    """`CWD is not inside a project ...` with the command that registers a folder as one. `forge new` takes the folder's name for the
+    """`CWD is not inside a project ...` with the command that registers a folder as one. `forge project add` takes the folder's name for the
     project's, and refuses one that is not kebab-case (new.KEBAB, the rule it checks with): then the command carries `--name` with
     that name lowercased, its runs of other characters made one dash, and `project` when nothing is left."""
-    from forge import new  # at call time: forge/new.py imports forge.framework
+    from forge import new  # at call time: forge/new.py imports forge.plugins
     base = os.path.basename(cwd)
     name = ""
     if not new.KEBAB.match(base):
         name = re.sub(r"[^a-z0-9]+", "-", base.lower()).strip("-")
         name = " --name " + (name if new.KEBAB.match(name) else "project")
     return ("%s is not inside a project of forge's registry (a project file forge cannot read is left out of it); "
-            "`forge new %s%s` registers this folder, or cd into a registered project" % (cwd, shlex.quote(cwd), name))
+            "`forge project add %s%s --apply` sets this folder up as one, or cd into a registered project" % (cwd, shlex.quote(cwd), name))
 
 
 def doctor_hint(project):
@@ -157,12 +160,12 @@ def state_hint():
 
 
 def definition_path(name):
-    return os.path.join(lib.ROOT, "config", "profile-defs", name + ".json")
+    return os.path.join(lib.STACK, "config", "profile-defs", name + ".json")
 
 
 def definition(name):
     """config/profile-defs/<name>.json as a dict with every key present, or ProfileError saying why not."""
-    rel = os.path.relpath(definition_path(name), lib.ROOT)
+    rel = os.path.relpath(definition_path(name), lib.STACK)
     try:
         text = lib.read_text(definition_path(name))
     except lib.Unreadable as e:
@@ -181,7 +184,7 @@ def definition(name):
     for key, kind in DEFINITION.items():
         if key in doc and not isinstance(doc[key], kind):
             raise ProfileError("%s: %s is not a %s" % (rel, key, "string" if kind is str else "list" if kind is list else "JSON object"))
-    for key in ("skills", "plugins", "server_kinds"):
+    for key in ("skills", "plugins", "server_kinds", "instructions"):
         if not _strings(doc.get(key, [])):
             raise ProfileError("%s: %s is not a list of strings" % (rel, key))
     if not all(isinstance(v, str) for v in doc.get("env", {}).values()):
@@ -190,7 +193,7 @@ def definition(name):
         if key in doc.get("permissions", {}) and not _strings(doc["permissions"][key]):
             raise ProfileError("%s: permissions.%s is not a list of strings" % (rel, key))
     return {"description": "", "color": "", "skills": [], "plugins": [], "server_kinds": [], "permissions": {}, "env": {},
-            **{k: v for k, v in doc.items() if k in DEFINITION}}
+            "instructions": [], **{k: v for k, v in doc.items() if k in DEFINITION}}
 
 
 def _skill_keep():
@@ -214,14 +217,14 @@ def default_lists(prof):
     """The default profile: the project file as it is, in the shape resolve() returns."""
     return {"skills_keep": list(prof.get("skills_keep", [])), "plugins_keep": list(prof.get("plugins_keep", [])),
             "servers": list(prof.get("servers", [])), "permissions": dict(prof.get("permissions", {})),
-            "env": dict(prof.get("env", {}))}
+            "env": dict(prof.get("env", {})), "instructions": ""}
 
 
 def resolve(project, prof, profile):
     """The lists one session of `profile` runs with: {"description", "color", "skills_keep", "plugins_keep", "servers",
-    "permissions", "env"}. The base is the one skills.resolve_lists gives every project (the common skills, plugins,
+    "permissions", "env", "instructions"} (instructions: the text of instructions(), "" for none). The base is the one skills.resolve_lists gives every project (the common skills, plugins,
     permissions and env), then the definition, then the project's row, then what the forge plugins the project lists bring (their skills,
-    rules and directories); the `@SET` of a skill is expanded from skill_keep.sets. Nothing is read from the project's own lists (a profile does not inherit from
+    rules and directories); the `@group` of a skill is expanded from the group folders of skills/. Nothing is read from the project's own lists (a profile does not inherit from
     the default) and nothing is written. ProfileError, naming the project, the profile and the cause, when it cannot."""
     def fail(cause):
         return ProfileError("profile '%s' of project '%s': %s" % (profile, project, cause))
@@ -237,12 +240,12 @@ def resolve(project, prof, profile):
     except ProfileError as e:
         raise fail(e)
     sk = _skill_keep()
-    sets = sk.get("sets") or {}
+    table = skills.groups(os.path.join(lib.STACK, "skills"))
     names = d["skills"] + row.get("skills", [])
     for n in names:
-        if n.startswith("@") and n[1:] not in sets:
-            raise fail("unknown skill set '%s' (skill_keep.sets in config/forge.json has: %s)" % (n, ", ".join(sorted(sets)) or "none"))
-    skills_of = skills.expand_extras({profile: names}, sets)[profile]
+        if n.startswith("@") and n[1:] not in table:
+            raise fail("unknown skill group '%s' (the group folders of skills/ are: %s)" % (n, ", ".join(sorted(table)) or "none"))
+    skills_of = skills.expand_extras({profile: names}, table)[profile]
     installed = _installed()
     for n in skills_of:
         if n not in installed:
@@ -251,7 +254,7 @@ def resolve(project, prof, profile):
     if extra:
         raise fail("the row assigns a server to the kind '%s', which the definition does not list (server_kinds: %s)"
                    % (extra[0], ", ".join(d["server_kinds"]) or "none"))
-    doc = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"))
+    doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"))
     registry = doc.get("servers") if isinstance(doc, dict) and isinstance(doc.get("servers"), dict) else {}
     servers = []
     for kind in d["server_kinds"]:
@@ -271,7 +274,16 @@ def resolve(project, prof, profile):
     out["env"] = {**out.get("env", {}), **d["env"]}  # the definition's env last: it wins over the common layer's
     out = lib.resolved(out)  # `~` and `<ROOT>` (a common_env value, a plugin's rules) as this machine's paths, as a project's are
     return {"description": d["description"], "color": d["color"], "skills_keep": out["skills_keep"],
-            "plugins_keep": out["plugins_keep"], "servers": servers, "permissions": out["permissions"], "env": out["env"]}
+            "plugins_keep": out["plugins_keep"], "servers": servers, "permissions": out["permissions"], "env": out["env"],
+            "instructions": instructions(d)}
+
+
+def instructions(d):
+    """The text a session of definition `d` gets appended to its system prompt (launch writes it to a 0600 file, passed as
+    --append-system-prompt-file): its `instructions` lines joined, each `~/` that is not inside a word or a path (HOME_WORD) as this
+    machine's home, or "" when it has none (no flag and no file then). A definition `forge new @NAME`
+    holds in memory (pending_definitions) has only the keys it wrote, so a missing key is none."""
+    return "\n".join(HOME_WORD.sub(lambda m: lib.HOME, line) for line in d.get("instructions") or [])
 
 
 def _flat(lists):
@@ -283,7 +295,8 @@ def _flat(lists):
         else:
             perms.add("%s=%s" % (k, json.dumps(v, sort_keys=True)))
     return {"skills_keep": set(lists["skills_keep"]), "plugins_keep": set(lists["plugins_keep"]), "servers": set(lists["servers"]),
-            "permissions": perms, "env": {"%s=%s" % kv for kv in lists["env"].items()}}
+            "permissions": perms, "env": {"%s=%s" % kv for kv in lists["env"].items()},
+            "instructions": {x for x in lists.get("instructions", "").split("\n") if x}}
 
 
 def differences(lists, default):
@@ -392,6 +405,8 @@ def _card(a, name, prof, profile):
         _say("  %-13s %s" % (f, ", ".join(lists[f])))
     _say("  permissions   %s" % json.dumps(lists["permissions"], sort_keys=True))
     _say("  env           %s" % json.dumps(lists["env"], sort_keys=True))
+    if lists.get("instructions"):
+        _say("  instructions  %s" % lists["instructions"].replace("\n", "\n                "))
     if not is_default:
         _say("differs from the default (%s):" % DEFAULT_TEXT)
         for f, d in diff.items():
@@ -422,14 +437,14 @@ def cmd_list(a):
 
 def _contributes(prof, profile, lists):
     """Whether the profile adds anything of its own to the common layer every project starts from: a skill (a `@SET` expanded),
-    a plugin or a server. The common layer is in resolve()'s lists, so they cannot say it."""
-    d, row, sk = definition(profile), prof["profiles"]["offered"][profile], _skill_keep()
+    a plugin, a server or instructions. The common layer is in resolve()'s lists, so they cannot say it."""
+    d, row = definition(profile), prof["profiles"]["offered"][profile]
     names = d["skills"] + row.get("skills", [])
-    return bool(skills.expand_extras({profile: names}, sk.get("sets") or {})[profile]
-                or d["plugins"] or row.get("plugins") or lists["servers"])
+    return bool(skills.expand_extras({profile: names}, skills.groups(os.path.join(lib.STACK, "skills")))[profile]
+                or d["plugins"] or row.get("plugins") or lists["servers"] or lists.get("instructions"))
 
 
-NOTHING = "resolves to nothing: no skill, plugin or server of its own, only what every project has"
+NOTHING = "resolves to nothing: no skill, plugin, server or instructions of its own, only what every project has"
 
 
 @contextlib.contextmanager
@@ -485,12 +500,31 @@ def _problem(project, prof, profile):
     return None
 
 
+# The claude that has --system-prompt-snapshot off, which every resume of a profile session adds (a session may have run under a profile
+# with instructions) and which a profile's instructions need (DTC-327).
+INSTRUCTIONS_FLOOR = (2, 1, 283)
+
+
+def _claude_below_floor(claude):
+    """None when `claude --version` prints INSTRUCTIONS_FLOOR or newer, else one phrase saying what it printed."""
+    try:
+        r = subprocess.run([claude, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        return "claude --version did not run (%s)" % type(e).__name__
+    m = re.match(r"\s*(\d+)\.(\d+)\.(\d+)", r.stdout)
+    if not m:
+        return "claude --version printed no version number"
+    got = tuple(int(x) for x in m.groups())
+    return None if got >= INSTRUCTIONS_FLOOR else "this one is %s" % ".".join(m.groups())
+
+
 def doctor_row(only=None):
     """The `profiles` row of forge doctor (just project `only`, when given): for each project that declares `profiles` (a frozen
     one receives none and is left out), every offered profile resolves, is not empty and has session files that can be built, and
     `claude` is on PATH (forge start @NAME runs it). A FAIL names `project/profile` and the cause, never a secret's value. How many
     projects and profiles it looked at is in the detail; zero where a project declares profiles is a FAIL, and no project declaring
-    them is a SKIP, NOT RUN, NOT ARMED, in which `claude` is not looked for."""
+    them is a SKIP, NOT RUN, NOT ARMED, in which `claude` is not looked for. `claude --version` must be INSTRUCTIONS_FLOOR or
+    newer wherever a profile was looked at."""
     wanted = {n: p for n, p in sorted(lib.projects().items()) if isinstance(p.get("profiles"), dict) and (only is None or n == only)}
     frozen = [n for n, p in wanted.items() if p.get("frozen")]
     wanted = {n: p for n, p in wanted.items() if n not in frozen}
@@ -498,19 +532,27 @@ def doctor_row(only=None):
     if not wanted:
         who = "project %s declares no profiles" % only if only else "no project declares profiles"
         return lib.Result("SKIP", "profiles", lib.NOT_ARMED + "%s%s, so no profile was looked at" % (who, note))
-    looked, problems = 0, []
+    looked, problems, carries = 0, [], []
     for name, prof in wanted.items():
         for profile in prof["profiles"]["offered"]:  # the profiles looked at
             looked += 1
             why = _problem(name, prof, profile)
             if why:
                 problems.append("%s/%s: %s" % (name, profile, why))
+            elif definition(profile)["instructions"]:
+                carries.append("%s/%s" % (name, profile))
     head = "looked at %d project(s) (%s), %d profile(s)" % (len(wanted), ", ".join(wanted), looked)
     if not looked:
         problems.append("a check that saw no profile is not a pass (does profiles.offered of %s hold one?)" % ", ".join(wanted))
     claude = shutil.which("claude", path=os.environ.get("PATH", os.defpath))
     if not claude:
         problems.append("claude is not on PATH: forge start @NAME runs it; install Claude Code or put its folder on PATH")
+    if claude and looked:
+        old = _claude_below_floor(claude)
+        if old:
+            problems.append("every resume, continue and switch of a profile session needs claude %s or newer (--system-prompt-snapshot off)%s: "
+                            "%s; upgrade Claude Code" % (".".join(map(str, INSTRUCTIONS_FLOOR)),
+                                                        " and %s carry instructions" % ", ".join(carries) if carries else "", old))
     if problems:
         return lib.Result("FAIL", "profiles", "%s%s: %s" % (head, note, " | ".join(problems)))
     return lib.Result("PASS", "profiles", "%s%s: each resolves, adds something of its own and has session files that build; claude is at %s"

@@ -121,13 +121,13 @@ for act in step.get("do", []):
         peer = read_peer(spec["peer"]) if spec.get("peer") else None
         sid = peer["session"] if spec.get("for") == "peer" else env["FORGE_SESSION"]
         pid = {"ppid": os.getppid(), "peer": peer and peer["ppid"]}.get(spec["pid"], spec["pid"])
-        d = os.path.join(env["HOME"], ".local", "state", "forge", "profile-switch")
+        d = os.path.join(env["HOME"], ".forge", "state", "profile-switch")
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, sid + ".json"), "w") as fh:
             json.dump({"to": spec["to"], "launcher_pid": pid, "at": time.time() - spec.get("age", 0)}, fh)
         put({"request": {"sid": sid, "pid": pid, "to": spec["to"]}})  # what was written, and that it was
-    elif kind == "edit":  # a user edits a file of the engine copy while claude runs: {"a.b": value} sets that nested key, null removes it
-        p = os.path.join(os.path.dirname(os.path.dirname(env["FAKE_FORGE"])), act[1])
+    elif kind == "edit":  # a user edits a file of the stack (~/forge) while claude runs: {"a.b": value} sets that nested key, null removes it
+        p = os.path.join(env["HOME"], "forge", act[1])  # the stack ~/forge: the config/ paths
         doc = json.load(open(p)) if os.path.exists(p) else {}
         for dotted, value in act[2].items():
             if dotted == "=":  # the whole document
@@ -178,9 +178,9 @@ class Ctx:
     """One toy world, with the fake claude on its own PATH, and the way to start a launcher in it."""
 
     def __init__(self):
-        self.w = tp.World(["multi", "none", "frozen-p"], skills=tp.SKILLS + ("toy-other",))
+        self.w = tp.World(["multi", "none", "frozen-p", "insp"], skills=tp.SKILLS + ("toy-other",))
         w = self.w
-        tp.write_json(os.path.join(w.forge, "config", "mcp-registry.json"),
+        tp.write_json(os.path.join(w.stack, "config", "mcp-registry.json"),
                       {"servers": {"toy-echo": {"type": "stdio", "command": "toy-echo", "args": [], "env": {}}}})
         tp.write_json(os.path.join(w.home, ".claude", "settings.json"),
                       {"enabledPlugins": {"p-def@m": True, "p-only-default@m": True, "toy-plugin@x": True, "p-other@m": True}})
@@ -194,7 +194,7 @@ class Ctx:
         os.symlink(sys.executable, os.path.join(self.fakebin, "python3"))
         import shutil
         os.symlink(shutil.which("git"), os.path.join(self.fakebin, "git"))
-        self.state = os.path.join(w.home, ".local", "state", "forge")
+        self.state = os.path.join(w.machine, "state")
         self.scratch = sandbox.mkdtemp("forge-switch-")  # the fakes' logs and plans stay out of the world the tests compare
         self.n = 0
 
@@ -328,6 +328,20 @@ def scenario_b(c):
     code, so, se, log, _ = c.run([{"do": [["switch", ["@toy-b"]], ["sleep", 60]]}, {}], args=("@code",))
     rs = runs(log)
     want("b: from the default label to a profile: two runs, the profile's flags", (len(rs), rs[1:] and "--settings" in rs[1]["argv"]), (2, True))
+    # a switch to a profile with instructions: the relaunch writes its prompt file and names it (review of PR 419)
+    code, so, se, log, _ = c.run([{"do": [["switch", ["@ins-only"]], ["sleep", 60]]}, {}], args=("@code",), cwd=c.w.pp("insp"))
+    rs = runs(log)
+    pfile = rs[1:] and flag(rs[1]["argv"], "--append-system-prompt-file")
+    text = None
+    if pfile and os.path.exists(pfile):
+        with open(pfile) as fh:
+            text = fh.read()
+    want("b: a switch to a profile with instructions relaunches with its prompt file", (len(rs), text and text.startswith("- a rule\n")), (2, True))
+    # Review of PR 419: a resumed conversation reuses the system prompt of its first request (claude's snapshot), so without
+    # `--system-prompt-snapshot off` the new profile's instructions would not apply, nor the old one's go, until compaction. Every
+    # relaunch rebuilds the prompt from its own flags (A -> B -> C would otherwise bring A's back).
+    want("b: the relaunch rebuilds the system prompt from the new flags", rs[1:] and flag(rs[1]["argv"], "--system-prompt-snapshot"), "off")
+    want("b: the first run keeps claude's snapshot (a new conversation)", "--system-prompt-snapshot" in rs[0]["argv"], False)
     # a /clear gave the conversation a new id: that one is resumed; a value that is not an id is not passed to claude
     new = str(uuid.uuid4())
     code, so, se, log, _ = c.run([{"do": [["switch", ["@list"], {"CLAUDE_CODE_SESSION_ID": new}], ["sleep", 60]]}, {}])
@@ -504,6 +518,15 @@ def scenario_i(c):
     rs = runs(log)
     want("i: a second switch carries the options again", rs[2:] and flag(rs[2]["argv"], "--model"), "haiku")
     want("i: nothing to drop, nothing said", "not carried over" in so, False)
+    # The user's own system-prompt flags are carried (review of PR 419): the relaunch rebuilds the prompt from its flags
+    # (--system-prompt-snapshot off), so one left behind would be gone from what the model is told.
+    code, so, se, log, _ = c.run([{"do": [["switch", ["@list"]], ["sleep", 60]]}, {}],
+                                 args=("@toy-b", "--append-system-prompt", "read only", "--system-prompt-file=/p.md", "the prompt"))
+    rs = runs(log)
+    second = rs[1]["argv"] if len(rs) > 1 else []
+    want("i: the user's --append-system-prompt is carried", flag(second, "--append-system-prompt"), "read only")
+    want("i: the user's --system-prompt-file=VALUE is carried", "--system-prompt-file=/p.md" in second, True)
+    want("i: ... and neither is named as dropped", "not carried over" in so, False)
     return out
 
 
@@ -523,11 +546,11 @@ def scenario_j(c):
 
 
 class restored:
-    """With-block: the files `rels` (relative to the engine copy) are what they were when it ends, also when a case raised: a fake that
+    """With-block: the files `rels` (relative to the stack ~/forge) are what they were when it ends, also when a case raised: a fake that
     edits the shared toy world must not leave the next scenario another one."""
 
     def __init__(self, c, *rels):
-        self.paths = [os.path.join(c.w.forge, r) for r in rels]
+        self.paths = [os.path.join(c.w.stack, r) for r in rels]
 
     def __enter__(self):
         self.saved = {}
@@ -586,9 +609,9 @@ def scenario_o(c):
     """a named launcher (`forge start NAME`) started inside a switchable session does not inherit its id and launcher pid."""
     out = []
     with restored(c, "config/forge.json"):
-        doc = tp.read_json(os.path.join(c.w.forge, "config", "forge.json"))
+        doc = tp.read_json(os.path.join(c.w.stack, "config", "forge.json"))
         doc["launchers"] = {"plain": {"env": {"PLAIN": "1"}}}
-        tp.write_json(os.path.join(c.w.forge, "config", "forge.json"), doc)
+        tp.write_json(os.path.join(c.w.stack, "config", "forge.json"), doc)
         code, so, se, log, _ = c.run([{}], args=("plain",), extra={"FORGE_SESSION": "outer-session", "FORGE_LAUNCHER_PID": "4242"})
     rs = runs(log)
     want("o: a named launcher: claude started once, with neither the session id nor the launcher pid of the outer session",

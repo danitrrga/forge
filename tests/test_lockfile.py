@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import sandbox  # noqa: E402
 from forge import cli, lib, lockfile, toolchain  # noqa: E402
-# The cases switch consent or Hindsight on and test what forge does with them; off Linux forge does none of it
+# The cases switch consent on and test what forge does with them; off Linux forge does none of it
 # (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
 lib.LINUX_ONLY_INTEGRATIONS = ()
 
@@ -45,13 +45,19 @@ def put(path, text):
 
 
 top = sandbox.mkdtemp("lockfile-test-")
-root, home = os.path.join(top, "forge"), os.path.join(top, "home")
-lib.ROOT, lib.HOME, toolchain.MANIFEST = root, home, os.path.join(root, "config", "toolchain.json")
+# The two homes (14.2): the lock is the stack's file, `root` is the stack `~/forge`; the engine is `~/.forge/engine`.
+home = os.path.join(top, "home")
+root = os.path.join(home, "forge")
+lib.ROOT, lib.HOME = os.path.join(home, ".forge", "engine"), home
+lib.STACK, lib.MACHINE = root, os.path.join(home, ".forge")
+toolchain.MANIFEST = os.path.join(root, "config", "toolchain.json")
 lib.SETTINGS = os.path.join(root, "config", "forge.json")
 lib.settings.cache_clear()
 lib.may_write = lambda: (True, "")  # the toy checkout is not the installed one
 LOCK = os.path.join(root, "config", "forge.lock.json")
 SHA_A, SHA_B = "a" * 40, "b" * 40
+want("the lock's path is the stack's file, in no other home", (lockfile.path(), lockfile.path().startswith(lib.STACK + os.sep)),
+     (os.path.join(lib.STACK, "config", "forge.lock.json"), True))
 
 # plugins: three installs of one plugin, listed so that the newest by lastUpdated is neither the first, the last
 # nor the highest version; one plugin with no sha; the plugins listed out of order.
@@ -78,16 +84,18 @@ put(os.path.join(root, "config", "mcp-registry.json"), json.dumps({"servers": {
     "bare": {"command": "npx", "args": ["-y", "pkg-b", "mcp"]},
     "remote": {"command": "npx", "args": ["-y", "mcp-remote", "https://example.invalid/mcp"]},
     "script": {"command": "python", "args": ["x.py"]}, "url": {"url": "https://example.invalid"}}}))
-# the lock is published, so a plugin of the user's own is left out by name (config/forge.json lock_exclude)
-put(lib.SETTINGS, json.dumps({"lock_exclude": ["private@market"]}))
+# the lock is the stack's own file and never published: every installed plugin is in it, and `lock_exclude` is gone
+# Red before the move: "want ~/forge/config/forge.lock.json, got <engine>/config/forge.lock.json" (the first lock case)
+put(lib.SETTINGS, json.dumps({}))
 put(toolchain.MANIFEST, json.dumps({"tools": [{"name": "node", "version": "26.12.1", "why": "runtime"},
-                                              {"name": "pipx:optional", "version": "1.0", "why": "w", "when": {"integration": "hindsight"}}],
+                                              {"name": "pipx:optional", "version": "1.0", "why": "w", "when": {"integration": "agy"}}],
                                     "pip": [{"name": "PyYAML", "version": "6.0.3", "why": "yaml"}]}))
 
 doc, problems = lockfile.collect()
 want("problems with every NOTICE parseable", problems, [])
-want("plugins: the newest entry of each, less lock_exclude", doc.get("plugins"),
-     {"alpha@market": {"version": "1.5.0", "sha": SHA_B}, "beta@market": {"version": "0.1.0"}, "zeta@market": {"version": "9.0.0"}})
+want("plugins: the newest entry of each, none left out", doc.get("plugins"),
+     {"alpha@market": {"version": "1.5.0", "sha": SHA_B}, "beta@market": {"version": "0.1.0"}, "private@market": {"version": "3.0.0"},
+      "zeta@market": {"version": "9.0.0"}})
 want("skills: the three NOTICE forms, and not a skill with none", doc.get("skills"), {
     "one": {"repo": "https://github.com/o/r", "commit": SHA_A},
     "two": {"repo": "https://github.com/o/s", "commit": SHA_B},
@@ -96,7 +104,7 @@ want("no gsd key, whatever a gsd-core/VERSION holds", {k: v for k, v in doc.item
 want("mcp: by package, not by the server's name (a project's name must not reach the lock); a version as written, else floating",
      doc.get("mcp"), {"@scope/pkg-p": "1.3.0", "@scope/pkg-f": "floating", "pkg-b": "floating", "mcp-remote": "floating"})
 want("collect is deterministic: the same document twice, keys sorted", (lockfile.dumps(doc) == lockfile.dumps(lockfile.collect()[0]),
-     list(doc["skills"]) == sorted(doc["skills"])), (True, True))
+     list(doc.get("skills", {})) == sorted(doc.get("skills", {}))), (True, True))
 
 # a NOTICE that names neither a commit nor an npm package is a problem named by skill, not a silent gap
 put(os.path.join(root, "skills", "odd", "NOTICE.md"), "Taken from somewhere, trust me.\n")
@@ -132,11 +140,11 @@ os.remove(os.path.join(root, "skills", "odd", "NOTICE.md"))
 
 code, out = run(lockfile.cmd_lock, argparse.Namespace(apply=False))
 want("lock (a dry-run): exit 0, writes nothing, says how much it saw",
-     (code, os.path.exists(LOCK), "3 plugin(s), 3 skill(s), 4 mcp package(s)" in out and "gsd" not in out, "would write" in out), (0, False, True, True))
+     (code, os.path.exists(LOCK), "4 plugin(s), 3 skill(s), 4 mcp package(s)" in out and "gsd" not in out, "would write" in out), (0, False, True, True))
 code, out = run(lockfile.cmd_lock, argparse.Namespace(apply=True))
 written = json.load(open(LOCK)) if os.path.exists(LOCK) else {}
 want("lock --apply writes the document, plugins in sorted order on disk", (code, written, list(written.get("plugins", {}))),
-     (0, doc, ["alpha@market", "beta@market", "zeta@market"]))
+     (0, doc, ["alpha@market", "beta@market", "private@market", "zeta@market"]))
 code, out = run(lockfile.cmd_lock, argparse.Namespace(apply=False))
 want("lock again: up to date", (code, "up to date" in out), (0, True))
 # A lock written before GSD left carries a `gsd` key: the next lock names it and drops it, and is then up to date.
@@ -162,10 +170,10 @@ code, out = versions()
 want("versions: tools, pip and the lock together",
      (code, "node 26.12.1" in out, "PyYAML 6.0.3" in out, "alpha@market 1.5.0" in out, "one " in out, "gsd" in out, "pkg-p 1.3.0" in out), (0, True, True, True, True, False, True))
 want("versions: a tool whose `when` is off is not listed (it is not installed)", "pipx:optional" in out, False)
-put(lib.SETTINGS, json.dumps({"lock_exclude": ["private@market"], "integrations": {"hindsight": True}}))
+put(lib.SETTINGS, json.dumps({"integrations": {"agy": True}}))
 lib.settings.cache_clear()
 want("versions: ... and is listed once its integration is on", "pipx:optional 1.0" in versions()[1], True)
-put(lib.SETTINGS, json.dumps({"lock_exclude": ["private@market"]}))
+put(lib.SETTINGS, json.dumps({}))
 lib.settings.cache_clear()
 code, out = versions(True)
 want("versions --md: a markdown table", (code, "| node | 26.12.1 |" in out, "| alpha@market | 1.5.0 (bbbbbbb) |" in out), (0, True, True))

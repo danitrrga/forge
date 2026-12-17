@@ -51,14 +51,15 @@ def main():
     ui_app = os.path.join(dev, "Projects", "ui-app")
     # The doc is the fixture's, not config/AGENT-SYSTEM.md of this checkout: a copy_engine copy has none. Red there
     # before (M1): "FileNotFoundError" copying .../docs/AGENT-SYSTEM.md (its path before it moved to config/) from sandbox.mini_root.
+    stack = os.path.join(home, "forge")  # the canonical doc and the projects are the stack's (lib.STACK), not the checkout's
     sandbox.mini_root(root, SCRIPT, os.path.join("forge", "mcp.py"), os.path.join("forge", "owned.py"),
-                     MODULE, os.path.join("forge", "profiles.py"), os.path.join("forge", "suggest.py"))  # the script claims what it creates
-    os.makedirs(os.path.join(root, "config"), exist_ok=True)
+                      MODULE, os.path.join("forge", "profiles.py"), os.path.join("forge", "suggest.py"), stack=stack)  # the script claims what it creates
+    os.makedirs(os.path.join(stack, "config"), exist_ok=True)
     shutil.copy(os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "AGENT-SYSTEM.md"),
-                os.path.join(root, "config", "AGENT-SYSTEM.md"))
+                os.path.join(stack, "config", "AGENT-SYSTEM.md"))
     os.makedirs(os.path.join(root, "bin"))
     open(os.path.join(root, "bin", "forge"), "w").close()  # lib.installed_root() wants it a file
-    projects = os.path.join(root, "config", "projects")
+    projects = os.path.join(stack, "config", "projects")
     os.makedirs(projects)
     declared = ', "profiles": {"default": "toy-a", "offered": {"toy-b": {}}}'
     ui = ', "ui": true, "verdict_command": "toy-verdict"'
@@ -102,7 +103,7 @@ def main():
     # The canonical doc is the owner's own setup, so it lives in config/, not in docs/ (engine documents only).
     # Seen failing on 4c4b33c: "FAIL the canonical doc is config/AGENT-SYSTEM.md and the banner names it: got ('docs/AGENT-SYSTEM.md', False)".
     probe = ("import sys, os; sys.path.insert(0, %r); from forge import system_doc as m; "
-             "sys.stdout.write(repr((os.path.relpath(m.CANON, %r).replace(os.sep, '/'), '/config/AGENT-SYSTEM.md by ' in m.GEN_BANNER)))" % (root, root))
+             "sys.stdout.write(repr((os.path.relpath(m.CANON, %r).replace(os.sep, '/'), '/config/AGENT-SYSTEM.md by ' in m.GEN_BANNER)))" % (root, stack))
     r = subprocess.run([sys.executable, "-c", probe], cwd=tmp, env=env, capture_output=True, text=True, timeout=60)
     check("the canonical doc is config/AGENT-SYSTEM.md and the banner names it",
           r.stdout == repr(("config/AGENT-SYSTEM.md", True)), "got " + r.stdout + r.stderr)
@@ -117,7 +118,7 @@ def main():
           and not os.path.lexists(os.path.join(dev, "CLAUDE.md"))
           and got.startswith(plain[:-len(END)]) and got.endswith(END + "\n")
           and "frozen" in note and "frozen-app" in note
-          and os.path.join(projects, "frozen-app.claude.json").replace(os.sep, "/") in note, got)
+          and "`~/forge/config/projects/frozen-app.claude.json`" in note, got)  # the stack is under HOME, so the note says `~`
     got = read(os.path.join(app, "AGENTS.md"))
     check("app's AGENTS.md is the plain pointer, byte for byte", got == plain + "\n", got)
     got = read(os.path.join(prof_app, "AGENTS.md"))
@@ -149,7 +150,7 @@ def main():
                        cwd=tmp, env=env, capture_output=True, text=True, timeout=60)
     check("with both docs/ and config/AGENT-SYSTEM.md, the canonical doc is config/'s",
           r.stdout == repr(("config/AGENT-SYSTEM.md", True)), "got " + r.stdout + r.stderr)
-    os.replace(os.path.join(root, "config", "AGENT-SYSTEM.md"), os.path.join(root, "docs", "AGENT-SYSTEM.md"))
+    os.replace(os.path.join(stack, "config", "AGENT-SYSTEM.md"), os.path.join(root, "docs", "AGENT-SYSTEM.md"))
     probe = ("import sys, os; sys.path.insert(0, %r); from forge import system_doc as m; "
              "sys.stdout.write(repr((os.path.relpath(m.CANON, %r).replace(os.sep, '/'), '/docs/AGENT-SYSTEM.md by ' in m.GEN_BANNER)))" % (root, root))
     r = subprocess.run([sys.executable, "-c", probe], cwd=tmp, env=env, capture_output=True, text=True, timeout=60)

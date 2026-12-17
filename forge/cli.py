@@ -2,7 +2,7 @@
 
   forge init             first run for a new checkout: config/forge.json, a project file for the checkout itself,
                          an empty registry and secrets file, then sync --apply --all and doctor
-  forge new PATH         register a project: config/projects/NAME.claude.json, then sync --apply NAME
+  forge project add DIR|NAME  set up a project: config/projects/NAME.claude.json, sync, repo kit, review gate, Linear
   forge sync [NAME | --all] [--apply]  regenerate every project's config (or NAME's), in a fixed order, one run at a time
   forge skills [--apply] the online skills and the skill links (~/.claude/skills), which belong to the machine, not to a project
   forge doctor [NAME]    one line per check: what is broken, and the command that fixes it;
@@ -14,12 +14,13 @@
   forge start @NAME [--dry-run] [ARGS...]  claude started with this project's session profile NAME, by flags alone (forge/launch.py)
   forge list [NAME]      every project's short card, or one project's full card (--json, --names; forge/configure.py)
   forge list @ | @NAME   the profiles of this directory's project, or one of them (--json, --names, --session ID; forge/profiles.py)
-  forge config [NAME] [@PROFILE] --on|--off TYPE:NAME ...  change a project's skills, sets, servers and options, in the layer that owns each
+  forge config [NAME] [@PROFILE] --on|--off TYPE:NAME ...  change a project's skills, groups, servers and options, in the layer that owns each
   forge switch [@NAME]   inside a session started by `forge start @A`: restart claude with profile NAME and resume the conversation
   forge run @NAME "PROMPT"  one headless session with profile NAME; its final answer on stdout (forge/run.py)
   forge shim [--shell S] print a shell function `claude`, so that `claude @NAME` runs `forge start @NAME` (--check @NAME: the probe; forge/shim.py)
   forge lock [--apply]   config/forge.lock.json: the plugin, outside-skill and MCP package versions this machine runs
-  forge update [NAME... | --all] [--apply]  move the entries of config/toolchain.json that follow upstream, then install, relink and relock
+  forge update [NAME... | --all] [--apply]  move the entries of config/toolchain.json that follow upstream, then install, relink and relock;
+                                       a plugin's NAME (or `forge`, the engine) moves it by its pin or by git, and the stack ~/forge is pulled
   forge update --check [--md]  the lock and the mise pins of config/toolchain.json as they are now, for release notes (asks no one)
   forge metrics NAME     a project's harness metrics from its Claude Code transcripts (--baseline: one session)
   forge session-start    the SessionStart hook: this session's project only, then a note if the toolchain is off;
@@ -46,9 +47,10 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
+import traceback
 
-from forge import accounts, adapters, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
+from forge import adapters, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
+from forge import world as worlds
 from forge import new as new_cmd
 
 # The order is the contract: the system doc comes last. (name, script, its apply flag, extra arguments.)
@@ -67,6 +69,20 @@ SKILLS = [
 ]
 
 
+def skills_row():
+    """The `skills` row: the skills of skills/ with their group folders (skills.leaves). A leaf name that two folders hold is a FAIL naming both
+    paths, since only one of them can be linked by that name. None at all is a SKIP, NOT RUN, NOT ARMED: skills/ is the user's own data, so a
+    new checkout has none and `forge init` must not stop on it."""
+    base = os.path.join(lib.STACK, "skills")
+    found, clashes = skills.leaves(base)
+    if not found:
+        return lib.Result("SKIP", "skills", lib.NOT_ARMED + "no skill in %s, so no name was looked at" % lib.short(base))
+    if clashes:
+        return lib.Result("FAIL", "skills", "%d leaf name(s) held twice, only the first is linked: %s" % (
+            len(clashes), "; ".join("%s in %s and in %s" % (n, lib.short(a), lib.short(b)) for n, a, b in clashes)))
+    return lib.Result("PASS", "skills", "looked at %d skill(s) in %d group(s), every name once" % (len(found), len(skills.groups(base))))
+
+
 def skill_name_clashes(only=None):
     """A WARN when a project skill (<project_path>/.claude/skills/<name>) is named like a global
     skill, else a PASS saying how many project skills in how many projects it read. The global names
@@ -77,7 +93,7 @@ def skill_name_clashes(only=None):
     sorted order. A project with no project_path, or whose directory is gone, is not read: a WARN naming it, and a FAIL when no project at all was read
     (non-negotiable 7). A project with no .claude/skills is read, and clean. With `only`, that
     project's skills alone (forge doctor NAME)."""
-    shared = set(skills.skill_dirs(os.path.join(lib.ROOT, "skills"))) | skills.global_skills()
+    shared = set(skills.leaves(os.path.join(lib.STACK, "skills"))[0]) | skills.global_skills()
     profs = lib.projects()
     if only and profs.get(only, {}).get("frozen"):
         return lib.Result("SKIP", "skill names", "%s: frozen, forge does not read it (the frozen drift row reports it)" % only)
@@ -140,7 +156,7 @@ def nested_project_roots(only=None, profs=None):
 
 def one_line(text):
     """The generator's `!` lines as one row's reason: each line without its leading `!`, `-` and spaces, joined with `; `
-    (the memory invariant's header and its bullets, the framework's permission errors)."""
+    (the memory invariant's header and its bullets)."""
     return "; ".join(l.strip().lstrip("!- ") for l in text.splitlines() if l.strip())
 
 
@@ -158,7 +174,7 @@ def settings_forge_would_write(name, prof, registry, secrets=None):
     inputs = sync.settings_inputs(lib.Ctx(False, {name}, False), name, dict(prof), pf, sel, registry, secrets or {})
     if isinstance(inputs, str):
         raise lib.Unreadable(pf, one_line(inputs))
-    built = skills.settings_document(inputs.prof, secrets, None, inputs.hooks, inputs.framework)
+    built = skills.settings_document(inputs.prof, secrets, None, inputs.plans)
     if isinstance(built, str):
         raise lib.Unreadable(pf, one_line(built))
     if built is None or (lib.dumps(built.doc) == built.before and os.path.exists(built.path)):
@@ -193,7 +209,7 @@ def frozen_drift(only=None):
     frozen = {n: p for n, p in profs.items() if p.get("frozen") and only in (None, n)}
     if not frozen:
         return lib.Result("PASS", "frozen drift", "no project is frozen, nothing to compare")
-    doc = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"), quiet=True)
+    doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"), quiet=True)
     registry = doc.get("servers") if isinstance(doc, dict) else None
     if not isinstance(registry, dict):
         return lib.Result("FAIL", "frozen drift", "config/mcp-registry.json has no servers object, so nothing was compared")
@@ -512,7 +528,7 @@ def guard_config_error(name):
     """Why config/guard/<name>.json is not usable, or None. A missing file is fine (the core runs
     alone); one that does not parse, has a key the guard does not know, or an entry of the wrong
     shape is not, because the guard refuses every call with such a file."""
-    path = os.path.join(lib.ROOT, "config", "guard", name + ".json")
+    path = os.path.join(lib.STACK, "config", "guard", name + ".json")
     if not os.path.exists(path):
         return None
     where = "config/guard/%s.json" % name
@@ -795,8 +811,7 @@ def ponytail_row(only=None):
 
 
 # What each integration needs that forge itself does not ship: a check returning the problem or None,
-# and what a PASS says. Hindsight needs nothing from the machine here: its runtime
-# has its own doctor row (doctor_extra) and the generator's `!` lines.
+# and what a PASS says.
 NOT_ARMED = lib.NOT_ARMED
 
 
@@ -808,7 +823,6 @@ def _tool_missing(a):
 
 INTEGRATION_NEEDS = dict({a.NAME: (_tool_missing(a), "%s found on PATH" % a.TOOL if a.TOOL else "no dependency checked here")
                           for a in adapters.registry() if a.OPTIONAL},
-                         hindsight=(None, "no dependency checked here"),
                          consent=(None, "its own row, `consent`, looks at the adapter, the projects and the hook"))
 
 
@@ -862,19 +876,19 @@ def integrations_row():
     integrations = checked
     try:
         from forge import hooks  # not at import: it reads config/forge.json
-        scopes, needs = [], []
-        rows = hooks._config_rows(scopes, needs)
+        needs = []
+        rows = hooks._config_rows(needs)
     except (Exception, SystemExit) as e:
         out.append(lib.Result("FAIL", "integrations", "user_hooks not checked, forge.hooks could not read them: %s: %s"
                               % (type(e).__name__, e)))
-        rows, scopes, needs, unread = [], [], [], True
+        rows, needs, unread = [], [], True
     else:
         for marker, tool in hooks.ROW_NEEDS.items():
             if hooks.missing_tool(marker):
                 # a security row (the injection scanner) dropped, so a WARN naming the fix, never a SKIP
                 out.append(lib.Result("WARN", "integrations", "the %s hook row is not written, so it is not in force: %s is not on PATH"
                                       " -- install %s or put it on PATH, then run forge sync --apply --all" % (marker, tool, tool)))
-    for ((event, command, _, marker, _, _), on), scope, lacks in zip(rows, scopes, needs):
+    for ((event, command, _, marker, _, _), on), lacks in zip(rows, needs):
         scripts = hook_scripts(command)
         if not scripts:
             continue
@@ -884,11 +898,6 @@ def integrations_row():
             continue
         if not on:
             out.append(lib.Result("SKIP", "integrations", '%suser_hooks row %s is "on": false in config/forge.json' % (NOT_ARMED, marker)))
-            continue
-        if scope and not lib.on(scope):  # written per project only while its integration is on (forge.hooks)
-            out.append(lib.Result("SKIP", "integrations", "%suser_hooks row %s has scope %s, which is %s"
-                                  % (NOT_ARMED, marker, scope, "Linux-only for now, off on %s" % sys.platform
-                                     if lib.switched_on(scope) else "off in config/forge.json")))
             continue
         for script in scripts:
             checked += 1
@@ -966,7 +975,7 @@ def consent_row():
             "consent is off in config/forge.json"  # the OS is the reason when the config has it on (hooks.OFF_WHY's wording)
         return lib.Result("SKIP", "consent", NOT_ARMED + why + ", so the window was not looked at")
     fail = lambda why: lib.Result("FAIL", "consent", why)
-    gateway = os.path.join(lib.ROOT, "config", "gateway.json")
+    gateway = os.path.join(lib.STACK, "config", "gateway.json")
     try:
         guard = _consent_guard()
     except Exception as e:
@@ -1111,7 +1120,7 @@ def secret_store_row():
     files held different values), so the row says to compare it with the store, then delete it; PASS counting the store's keys (names only). An old config/secrets.json link is
     harmless and left alone."""
     from forge import mcp
-    store, old = mcp.secrets_file(), os.path.join(lib.ROOT, "config", "secrets.json")
+    store, old = mcp.secrets_file(), os.path.join(lib.STACK, "config", "secrets.json")
     try:
         doc = lib.read_owned(store, None)
     except lib.Unreadable as e:
@@ -1218,65 +1227,21 @@ def doctor_extra_row():
 
 
 def framework_ignore_row(only=None):
-    """The `framework ignore` row: in every project with `framework: true` (just `only`, when given) git answers as the
-    framework needs for the sample paths (.fwx/x/y.md and .fwx/audit.tsv not ignored, .claude/<plugin>.json and
-    .claude/worktrees/x and a file under ui-walk/ ignored), by `git check-ignore -v --no-index` asked of a scratch repository with the project's real
-    layout (forge/fwxignore.py: the same function the sync uses, so the two agree). A FAIL names the path and the rule
-    with file:line, and says when the rule is the machine's global ignore file. How many projects it looked at is in the detail; zero where a framework
-    project exists is a FAIL, and no framework project at all is a SKIP, NOT RUN, NOT ARMED. A project with
-    `framework_ignore_block: false` is switched off: not looked at, and a SKIP of the same wording when no other is."""
-    from forge import framework, fwxignore
-    wanted = {n: p for n, p in sorted(lib.projects().items()) if p.get("framework") is True and (only is None or n == only)}
-    off = [n for n, p in wanted.items() if p.get("framework_ignore_block") is False]
-    away = [n for n, p in wanted.items() if n not in off and lib.not_here(p)]  # no folder here: nothing to ask git about
-    wanted = {n: p for n, p in wanted.items() if n not in off and n not in away}
-    if not wanted:
-        why = "; ".join((["framework_ignore_block is false in %s (the project keeps its framework documents out of its git on purpose)"
-                          % ", ".join(off)] if off else []) + (["%s not on this machine" % ", ".join(away)] if away else [])) or (
-            "%s has framework off" % only if only else "no project has framework: true")
-        return lib.Result("SKIP", "framework ignore", NOT_ARMED + "%s, so no project's ignore rules were looked at" % why)
-    looked, bad, skipped = [], [], []
-    for name, prof in wanted.items():
-        pp = prof.get("project_path")
-        plan = framework.plan(prof, name)
-        if prof.get("frozen"):
-            skipped.append("%s (frozen: forge writes nothing there)" % name)
-        elif plan.error or not plan.on:
-            skipped.append("%s (%s)" % (name, plan.error or "framework is off"))
-        elif not pp or not lib.in_git_repo(pp):
-            skipped.append("%s (not a git repository)" % name)
-        else:
-            try:
-                wrong = fwxignore.check(pp, plan.name)
-            except lib.Unreadable as e:  # an ignore file of the project's layout
-                skipped.append("%s (%s unreadable: %s)" % (name, lib.short(e.path), e.reason))
-                continue
-            if wrong is None:
-                skipped.append("%s (git did not answer)" % name)
-                continue
-            looked.append(name)
-            if wrong:
-                bad.append("%s: %s -- %s" % (name, fwxignore._says(wrong), fwxignore.advice(wrong, lib.repo_owns_tracked_files(prof))))
-    skipped += ["%s (framework_ignore_block is false: switched off)" % n for n in off] + ["%s (not on this machine)" % n for n in away]
-    note = "; not looked at: %s" % ", ".join(skipped) if skipped else ""
-    if bad:
-        return lib.Result("FAIL", "framework ignore", "looked at %d project(s)%s: %s" % (len(looked), note, " | ".join(bad)))
-    if not looked:
-        return lib.Result("FAIL", "framework ignore", "looked at 0 of %d framework project(s)%s" % (len(wanted), note))
-    return lib.Result("PASS", "framework ignore", "looked at %d project(s) (%s): the sample paths are as the framework needs%s"
-                      % (len(looked), ", ".join(looked), note))
+    """The `framework ignore` row: forge/plugins.py ignore_row, for every plugin a project lists whose manifest has an ignore block."""
+    from forge import plugins
+    return plugins.ignore_row(only)
 
 
 def framework_fields_row(only=None):
-    """The `framework fields` row: forge/framework.py fields_row."""
-    from forge import framework
-    return framework.fields_row(only)
+    """The `framework fields` row: forge/plugins.py fields_row, for every plugin a project lists whose manifest has a settings file."""
+    from forge import plugins
+    return plugins.fields_row(only)
 
 
 def framework_tags_row(only=None):
-    """The `framework tags` row: forge/framework.py tags_row."""
-    from forge import framework
-    return framework.tags_row(only)
+    """The `framework tags` row: forge/plugins.py tags_row, for every plugin a project lists whose manifest has a catalogue."""
+    from forge import plugins
+    return plugins.tags_row(only)
 
 
 def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None):
@@ -1286,7 +1251,7 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
     repository with the flag, or no gh, login or network, is a SKIP, NOT RUN, NOT ARMED; checkouts that are not here are named, not counted."""
     from forge import guard
     projects = lib.projects() if projects is None else projects
-    plugins_root = plugins_root or os.path.join(lib.ROOT, "plugins")
+    plugins_root = plugins_root or os.path.join(lib.MACHINE, "plugins")
     eng = eng or guard.Engine(lib.ROOT)
     dead = []
 
@@ -1360,13 +1325,16 @@ def _guard_pr_problems(guard, r, ask, eng):
 def local_plugins_row():
     """The `local plugins` row: every folder of config/forge.json `local_plugins` is registered in the machine's marketplace
     registry at its path (forge/marketplace.py); a SKIP, NOT RUN, NOT ARMED, with the key empty or missing."""
-    from forge import marketplace
-    return marketplace.row()
+    from forge import plugins
+    if not plugins.local_refusal():
+        return lib.Result("SKIP", "local plugins", NOT_ARMED + "local_plugins in config/forge.json is empty or missing, so no local plugin was looked at")
+    return lib.Result("FAIL", "local plugins", "local_plugins in config/forge.json is not read any more -- `forge plugin add NAME --edit PATH` links a "
+                      "plugin folder of your own; then empty local_plugins")
 
 
 # (name, command, fix). A command exits 0 when healthy. A callable returns a lib.Result instead,
 # which is how a check can be a WARN: a command's exit code is only ever PASS or FAIL
-# (hindsight_doctor exits with its failure count, argparse with 2). The fix is appended to the
+# (argparse exits with 2). The fix is appended to the
 # detail of any result that is not a PASS.
 def devmode_row():
     """The `developer mode` row: on Windows, FAIL when this process may not make a symbolic link (Developer Mode off and not an
@@ -1460,7 +1428,7 @@ def server_programs_row():
     saying how many it looked at, and how many it leaves out with their integration off here. SKIP when no project here
     lists a server."""
     from forge import mcp
-    doc = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"), quiet=True)
+    doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"), quiet=True)
     registry = doc.get("servers") if isinstance(doc, dict) else None
     if not isinstance(registry, dict):
         return lib.Result("FAIL", "server programs", "config/mcp-registry.json has no servers object, so no server was looked at")
@@ -1515,17 +1483,24 @@ def plugins_row():
     whose forge-plugin.json the reader takes. PASS names each with how many projects list it; FAIL names a missing one with where to
     clone it, or the reason a file is refused; SKIP (NOT RUN, NOT ARMED) when no project lists a plugin."""
     from forge import plugins
-    listed = {}
-    for prof in lib.projects(raw=True).values():
+    listed, overlaps = {}, []
+    for pname, prof in lib.projects().items():  # not raw: a plugin a shared file lists counts
         for n in prof.get("plugins") or []:
             listed[n] = listed.get(n, 0) + 1
+            why = plugins.production_error(n, prof)
+            if why:
+                overlaps.append("%s for project %s: %s -- the project syncs without the plugin" % (n, pname, why))
     if not listed:
         return lib.Result("SKIP", "plugins", NOT_ARMED + "no project lists a plugin, so no plugin was looked at")
     bad = []
     for n in sorted(listed):
         spec, why = plugins.load(n)
         if spec is None:
-            bad.append("%s: %s" % (n, "clone its repository into %s" % plugins.folder(n) if why.startswith("no folder") else why))
+            pin = plugins.pins().get(n)
+            fix = (plugins.pin_problem(n, pin) if pin else "no plugin of that name here: `forge plugin add OWNER/REPO` installs it, "
+                   "`forge plugin add %s --edit PATH` links a folder of your own" % n)
+            bad.append("%s: %s" % (n, fix if why.startswith("no folder") else why))
+    bad += overlaps
     if bad:
         return lib.Result("FAIL", "plugins", "; ".join(bad))
     return lib.Result("PASS", "plugins", "; ".join("%s listed by %d project(s)" % (n, listed[n]) for n in sorted(listed)))
@@ -1574,7 +1549,7 @@ def _temp_prefixes():
     (lib.may_write refuses one holding the account's home or the checkout it runs). Another user's Temp, or a Temp at another depth, is not one."""
     dirs = {os.path.realpath(tempfile.gettempdir())}
     real_home = sysutil.real_home()
-    world = os.path.dirname(os.path.realpath(lib.ROOT))
+    world = lib.world_dir()
     if (real_home and sysutil.canonical(os.path.realpath(lib.HOME)) != sysutil.canonical(os.path.realpath(real_home))
             and sysutil.is_inside(os.path.realpath(lib.HOME), world) and lib.may_write()[0]):
         dirs.add(world)
@@ -1624,8 +1599,8 @@ def portable_config_row():
     naming `file:key`, the value and its portable form. The detail says how many files it read; zero is a FAIL."""
     hits, read, bad = [], 0, []
     for pattern in PORTABLE_FILES:
-        for path in sorted(glob.glob(os.path.join(lib.ROOT, *pattern.split("/")))):
-            rel = os.path.relpath(path, lib.ROOT).replace("\\", "/")
+        for path in sorted(glob.glob(os.path.join(lib.STACK, *pattern.split("/")))):
+            rel = os.path.relpath(path, lib.STACK).replace("\\", "/")
             try:
                 with open(path, encoding="utf-8") as fh:
                     doc = json.load(fh)
@@ -1634,11 +1609,12 @@ def portable_config_row():
                 continue
             read += 1
             _absolute_homes(rel + ":", doc, hits)
-    for path in sorted(glob.glob(os.path.join(lib.ROOT, "skills", "*", "SKILL.md"))):
+    leaves = skills.leaves(os.path.join(lib.STACK, "skills"))[0]
+    for path in sorted(os.path.join(p, "SKILL.md") for p in leaves.values()):
         read += 1
         tools = _allowed_tools(path)
         if tools is not None:
-            _absolute_homes(os.path.relpath(path, lib.ROOT).replace("\\", "/") + ":allowed-tools", tools, hits)
+            _absolute_homes(os.path.relpath(path, lib.STACK).replace("\\", "/") + ":allowed-tools", tools, hits)
     if bad:
         return lib.Result("FAIL", "portable config", "could not read %s, so it was not looked at; read %d file(s) -- fix the file"
                           % (", ".join(bad), read))
@@ -1646,10 +1622,28 @@ def portable_config_row():
         return lib.Result("FAIL", "portable config", "read 0 files (no config/forge.json, project file or skill), so this row proved nothing")
     if hits:
         shown = "; ".join("%s %s -> %s" % (w, json.dumps(v, ensure_ascii=False), json.dumps(p, ensure_ascii=False)) for w, v, p in hits[:10])
-        return lib.Result("FAIL", "portable config", "%d value(s) with an absolute home path in %d file(s) read, which one config for every "
+        return lib.Result("FAIL", "portable config", "%d value(s) with an absolute home path in %d file(s) read (%d of them skills, groups included), which one config for every "
                           "machine cannot hold: %s%s -- write each in its portable form (~/... or <ROOT>/...)"
-                          % (len(hits), read, shown, "; +%d more" % (len(hits) - 10) if len(hits) > 10 else ""))
-    return lib.Result("PASS", "portable config", "read %d file(s), no absolute home path in a value" % read)
+                          % (len(hits), read, len(leaves), shown, "; +%d more" % (len(hits) - 10) if len(hits) > 10 else ""))
+    return lib.Result("PASS", "portable config", "read %d file(s) (%d of them skills, groups included), no absolute home path in a value" % (read, len(leaves)))
+
+
+STALE_ROOT = re.compile(r"<ROOT>/(?:config|skills)/[^\s\"')]*")
+
+
+def stale_root_row():
+    """The `stale <ROOT> path` row: config/ and skills/ are the person's own stack (`<STACK>`, ~/forge), no longer folders of the
+    checkout (`<ROOT>`), so a `<ROOT>/config/...` or `<ROOT>/skills/...` in forge.json or a project file points at a folder that
+    is gone. FAILs naming each reference and its `<STACK>` form; the detail says how many files it read."""
+    docs = [("config/forge.json", lib.settings())] + [("config/projects/%s.claude.json" % n, d) for n, d in sorted(lib.projects(raw=True).items())]
+    hits = []
+    for rel, doc in docs:
+        for ref in sorted(set(STALE_ROOT.findall(json.dumps(doc, ensure_ascii=False).replace("\\\\", "/")))):
+            hits.append("%s: %s -> %s" % (rel, ref, ref.replace("<ROOT>", "<STACK>", 1)))
+    if hits:
+        return lib.Result("FAIL", "stale <ROOT> path", "%d reference(s) to a folder that moved to the stack in %d file(s) read: %s -- write <STACK> there"
+                          % (len(hits), len(docs), "; ".join(hits[:10])))
+    return lib.Result("PASS", "stale <ROOT> path", "read %d file(s), no <ROOT>/config/ or <ROOT>/skills/ reference" % len(docs))
 
 
 def prune_module():
@@ -1727,6 +1721,7 @@ def orca_leftovers_row():
 
 CHECKS = [
     ("skill refs", ["scripts/sync/verify_skill_refs.py"], "fix the project's skills_keep"),
+    ("skills", skills_row, "rename or delete one of the two folders: a skill's name is its folder's, wherever the group puts it"),
     ("skill keep", ["scripts/sync/sync_skill_keep.py", "--check"], "python3 scripts/sync/sync_skill_keep.py --apply"),
     ("skill names", skill_name_clashes, "rename the project skill, or delete it if it was meant to be the global one"),
     ("project roots", nested_project_roots, "git init in the nested project's directory and ignore it from the outer repository: an outer project's skill overrides switch the inner project's skills off, and an inner 'on' does not win (skills/new-project makes every project its own repository)"),
@@ -1766,6 +1761,8 @@ CHECKS = [
     ("developer mode", devmode_row, ""),
     # Its failures name each file:key and the portable form, so the row's fix is empty.
     ("portable config", portable_config_row, ""),
+    # Its failure names each file, reference and its <STACK> form, so the row's fix is empty.
+    ("stale <ROOT> path", stale_root_row, ""),
     # Its warning names each server, its projects and the fix, so the row's fix is empty.
     ("server programs", server_programs_row, ""),
     # A SKIP naming the projects whose folder is not on this machine; nothing to fix when that is meant.
@@ -1788,8 +1785,8 @@ WOULD = re.compile(r"""
                                   # update)", "(would chmod 600 config.toml)", "~/.claude.json -> would
                                   # write", "would chmod 600 ~/.claude.json (it carries ...)", ".bak would be
                                   # removed"; forge/lib.py ensure_ignored "+gitignore(would add .codex/)";
-                                  # forge/framework.py _drop_stale and forge/fwxignore.py drop "(would remove)";
-                                  # forge/marketplace.py register "framework -> would run `claude plugin ...`"
+                                  # forge/plugins.py _drop_stale and forge/fwxignore.py drop "(would remove)";
+                                  # forge/marketplace.py register "plugin <name> -> would run `claude plugin ...`"
     | \[dry-run\]$                # forge/skills.py mirror_for_codex "codex sees project skills -> <dst>
                                   #                (2 skill(s), +2)  [dry-run]"
 """, re.X)
@@ -1868,68 +1865,6 @@ def project_checks(name, prof, why):
 FOLDER_ROWS = {"skill names", "project roots", "frozen drift", "instruction files", "agents md", "powershell deny", "memory"}
 
 
-# A session start in the project config/forge.json's `session_wait` names waits for the local Hindsight
-# (memory design, S3): the memory hook of a session that opens before the server answers
-# is silently memory-less. Only with the hindsight integration on. The wait has to fit the SessionStart
-# hook's 60 s timeout, so it is what is left of it after a 10 s margin and whatever the sync steps
-# already took, never more than MEMORY_WAIT. Counting the elapsed time at run time replaces a p95
-# estimate: the sync can wait up to 20 s on the lock.
-MEMORY_HEALTH = None  # a test points it at a stand-in server; None reads session_wait["health"]
-MEMORY_WAIT = 30
-MEMORY_POLL = 2
-HOOK_TIMEOUT, HOOK_MARGIN = lib.SESSION_START_TIMEOUT, 10
-
-
-def session_wait():
-    """config/forge.json's `session_wait` ({project, health, unit}), or None: the key absent, an
-    integration off, or no project and health URL to wait for. Read when asked, never at import."""
-    wait = lib.settings().get("session_wait")
-    if not lib.on("hindsight") or not isinstance(wait, dict) or not wait.get("project") or not wait.get("health"):
-        return None
-    return wait
-
-
-def memory_budget(elapsed):
-    """Seconds this session start may still spend waiting for Hindsight, `elapsed` s into the hook."""
-    return max(0, min(MEMORY_WAIT, HOOK_TIMEOUT - HOOK_MARGIN - elapsed))
-
-
-def memory_up():
-    import urllib.request  # only the waiting project health-checks; every session start would pay for it
-    try:
-        with urllib.request.urlopen(MEMORY_HEALTH or session_wait()["health"], timeout=2) as r:
-            return r.status == 200
-    except Exception:
-        return False
-
-
-def memory_unit():
-    return (session_wait() or {}).get("unit") or "the memory unit"
-
-
-def unit_state():
-    """`systemctl --user is-active` of the Hindsight unit, or why it could not be asked."""
-    try:
-        r = subprocess.run(["systemctl", "--user", "is-active", memory_unit()], text=True,
-                           capture_output=True, timeout=3)
-        return r.stdout.strip() or r.stderr.strip() or "unknown"
-    except Exception as e:
-        return "unknown (%s)" % type(e).__name__
-
-
-def memory_note(started):
-    """"" when Hindsight answers (waiting up to memory_budget for it), else the one plain line."""
-    t = time.monotonic()
-    limit = memory_budget(t - started)
-    while not memory_up():
-        if time.monotonic() - t >= limit:
-            return ("memory is starting (%s: %s, waited %d s); this session has no automatic memory: "
-                    "hindsight_recall works once the server is up, or open a new session"
-                    % (memory_unit(), unit_state(), round(time.monotonic() - t)))
-        time.sleep(MEMORY_POLL)
-    return ""
-
-
 def note_writes(log):
     """What the step just wrote, from its write log (lib.record): handed on to the log this process
     itself was given, if any. Returns the (what, path) pairs."""
@@ -1940,10 +1875,47 @@ def note_writes(log):
     return lines
 
 
+# The generators that read the configuration: run_steps loads each in this process and hands it the run's one World, where the
+# others (online skills) stay their own process. Each has `main(argv, world)` returning the exit code.
+IN_PROCESS = ("scripts/sync/sync_agent_config.py", "scripts/sync/sync_system_doc.py", "scripts/sync/relink_skills.py")
+
+
+def run_script(script, argv, env, world):
+    """The exit code of `script argv`: in this process with `world` for an IN_PROCESS one (from ROOT, with `env`'s FORGE_WRITE_LOG, as
+    its own process was; its failures end it as they ended that one), else its own process."""
+    if script not in IN_PROCESS:
+        return lib.run([script] + argv, env=env).returncode
+    log = (env or {}).get("FORGE_WRITE_LOG")
+    before = os.environ.get("FORGE_WRITE_LOG")
+    if log:
+        os.environ["FORGE_WRITE_LOG"] = log
+    try:
+        with contextlib.chdir(lib.ROOT):
+            mod = lib.load_module(os.path.splitext(os.path.basename(script))[0], os.path.join(lib.ROOT, script))
+            code = mod.main(argv, world)
+    except SystemExit as e:  # sys.exit("! ...") says its line on stderr and exits 1, as in its own process
+        code = e.code
+        if isinstance(code, str):
+            print(code, file=sys.stderr)
+            code = 1
+    except Exception:
+        traceback.print_exc()
+        code = 1
+    finally:
+        sys.stdout.flush()
+        if log:
+            if before is None:
+                os.environ.pop("FORGE_WRITE_LOG", None)
+            else:
+                os.environ["FORGE_WRITE_LOG"] = before
+    return code or 0
+
+
 def run_steps(command, steps, apply, scope):
     """`forge <command>`: each of `steps` as its script, in order, one run at a time. Returns 1 when a step failed."""
     failed = []
     log = None
+    world = worlds.World()
     if apply:  # an apply notes each change it makes in a write log; a dry-run makes none
         fd, log = tempfile.mkstemp(prefix="forge-writes-")
         os.close(fd)
@@ -1956,7 +1928,7 @@ def run_steps(command, steps, apply, scope):
                 if log:
                     open(log, "w").close()
                     env = dict(os.environ, FORGE_WRITE_LOG=log)
-                if lib.run([script] + ([flag] if flag else []) + extra + scope, env=env).returncode:
+                if run_script(script, ([flag] if flag else []) + extra + scope, env, world):
                     failed.append(name)
                 if log:
                     note_writes(log)
@@ -1985,6 +1957,7 @@ def cmd_sync(a):
         if a.project not in known and a.project not in lib.unreadable_projects(skipped):
             print("! forge sync: unknown project: %s (known: %s)" % (a.project, ", ".join(sorted(known))))
             return 1
+    lib.settings()  # a config/forge.json that is missing or refused stops here with its one line, not once in each generator
     steps = [("system doc migration", "scripts/sync/sync_system_doc.py", "--apply", ["--migrate"])] if getattr(a, "migrate", False) else SYNC
     return run_steps("sync", steps, a.apply, (["--project", a.project] if a.project else []) + (["--all"] if a.all else []))
 
@@ -2055,9 +2028,7 @@ def cmd_session_start(a):
     exits 0: a broken sync must never block a session. What a step wrote comes from the write log
     it is handed (FORGE_WRITE_LOG, lib.record), and goes on into this process's own log when it
     has one, so a caller of session start sees every path too."""
-    started = time.monotonic()
     notes, seen, log = [], set(), None
-    session = None
     try:
         session = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
         skipped = []
@@ -2091,22 +2062,13 @@ def cmd_session_start(a):
         if log:
             with contextlib.suppress(OSError):
                 os.remove(log)
-    try:
-        wait = session_wait()
-        if wait and session and lib.resolve_project(session) == wait["project"]:
-            note = memory_note(started)
-            if note:
-                notes.append(note)
-    except (Exception, SystemExit) as e:
-        notes.append("session-start: memory wait: %s: %s" % (type(e).__name__, e))
     if notes:
         print(json.dumps({"systemMessage": "forge -- " + " | ".join(notes)}))
     return 0
 
 
 # Doctor rows of features that run on Linux only for now: elsewhere each is a SKIP saying so, and its check never runs.
-LINUX_ONLY = {"memory": "Hindsight memory", "toolchain": "the toolchain (mise) and forge update", "consent": "the consent window",
-              "profiles": "profiles"}
+LINUX_ONLY = {"memory": "the memory checks", "consent": "the consent window", "profiles": "profiles"}
 
 
 def linux_only(name):
@@ -2123,7 +2085,7 @@ def cmd_guard(a):
         print("! forge guard: --apply needs a NAME or --all (it writes to every guarded repository)")
         return 2
     from forge import guard
-    return guard.run(lib.projects(), os.path.join(lib.ROOT, "plugins"), guard.gh_api, guard.Engine(lib.ROOT), a.project, a.apply, print)
+    return guard.run(lib.projects(), os.path.join(lib.MACHINE, "plugins"), guard.gh_api, guard.Engine(lib.ROOT), a.project, a.apply, print)
 
 
 def cmd_doctor(a):
@@ -2511,11 +2473,8 @@ def cmd_metrics(a):
 # --- forge init and forge new (in the data history: docs/portable-design.md section 6): what a new checkout and a new project
 # need before the generators have anything to read. Both only create: a file that is already there is kept.
 EXAMPLES = os.path.join(lib.ROOT, "examples")
-KEBAB = new_cmd.KEBAB
 # What init asks about, and what it asks. The others are switched on by hand with --with.
 QUESTIONS = {a.NAME: "%s found: manage its config too? [Y/n]" % a.TITLE for a in adapters.registry() if a.OPTIONAL}
-# Local, never shared: the data history must not take a secret or a file the generators rewrite.
-DATA_EXCLUDE = ("credentials/", "config/secrets.json", "config/secrets.*.json", ".claude/settings.local.json", ".claude/AGENT-SYSTEM.md", ".codex/", ".mcp.json", "*.bak")
 
 
 def names_list(text):
@@ -2582,12 +2541,24 @@ def example_text(name):
         return fh.read()
 
 
-def init_write(integrations, track):
-    """Writes the checkout's own data, each path printed. config/forge.json is the one that is always
-    written (it is what says this checkout is initialised); every other file is kept when it exists, so
-    a checkout that already holds data never has any of it replaced."""
+def stack_ignore_gaps(example):
+    """The lines of examples/stack.gitignore that the stack's own .gitignore lacks (init keeps one it finds, such as a cloned stack's); all of
+    them, after a `!` line, when it cannot be read."""
+    try:
+        with open(lib.stack_dir(".gitignore"), encoding="utf-8", errors="replace") as fh:
+            have = {l.strip() for l in fh.read().splitlines()}
+    except OSError as e:  # a dangling link or a folder named .gitignore in a cloned stack: every line is then lacking
+        print("!      the stack's .gitignore cannot be read (%s) -- init does not know what it ignores" % type(e).__name__)
+        have = set()
+    return [l for l in example.splitlines() if l.strip() and not l.startswith("#") and l.strip() not in have]
+
+
+def init_write(integrations):
+    """Writes the two homes from the starter stack of examples/, each path printed relative to HOME: the stack's config/ and skills/
+    (and its .gitignore), then the machine folder's folders and its empty secrets file, then core.hooksPath of the engine.
+    Every file is kept when it exists, so a stack cloned with `--from` or one that already holds data never has any of it replaced."""
     def rel(p):
-        return os.path.relpath(p, lib.ROOT)
+        return os.path.relpath(p, lib.HOME)
 
     def put(path, text, mode=None):
         if os.path.lexists(path):
@@ -2601,25 +2572,28 @@ def init_write(integrations, track):
     merged.update(integrations or {})
     forge_json["integrations"].update(merged)
     forge_json["codex_harness"] = bool(forge_json["integrations"].get("codex"))
-    bundled_fwx = os.path.join(lib.ROOT, "plugins", "fwx")
-    if os.path.isdir(bundled_fwx):  # `<ROOT>/plugins/fwx` (lib.portable): config/ is shared by every machine
-        forge_json.setdefault("framework", {})["plugin_source"] = {"source": "directory", "path": lib.portable(bundled_fwx)}
-    lib.write_text(lib.SETTINGS, lib.dumps(forge_json) + "\n")
-    print("wrote  %s" % rel(lib.SETTINGS))
+    put(lib.SETTINGS, lib.dumps(forge_json) + "\n")
     project = json.loads(example_text("project.claude.json"))
     project.update(project="forge", project_path=lib.portable(lib.ROOT), writes_tracked_files=False)
     put(os.path.join(lib.PROJECTS, "forge.claude.json"), lib.dumps(project) + "\n")
-    put(os.path.join(lib.ROOT, "config", "mcp-registry.json"), example_text("mcp-registry.json"))
-    put(os.path.join(lib.ROOT, "config", "gateway.json"), example_text("gateway.json"))
-    secrets = os.path.join(lib.ROOT, "credentials", "secrets.json")
-    os.makedirs(os.path.dirname(secrets), mode=0o700, exist_ok=True)
-    put(secrets, "{}\n", mode=0o600)  # every reader opens it directly (mcp.secrets_file): no config/secrets.json link
+    put(lib.stack_dir("config", "mcp-registry.json"), example_text("mcp-registry.json"))
+    put(lib.stack_dir("config", "gateway.json"), example_text("gateway.json"))
     from forge import system_doc
     put(system_doc.CANON, example_text("AGENT-SYSTEM.md"))  # docs/AGENT-SYSTEM.md of a checkout from before the move is kept
-    skills_dir = os.path.join(lib.ROOT, "skills")
+    put(lib.stack_dir(".gitignore"), example_text("stack.gitignore"))
+    lacking = stack_ignore_gaps(example_text("stack.gitignore"))
+    if lacking:
+        print("!      the stack's .gitignore does not ignore %s -- the stack is pushed: add them before the first commit" % ", ".join(lacking))
+    skills_dir = lib.stack_dir("skills")
     if not os.path.isdir(skills_dir):
         lib.makedirs(skills_dir)
         print("made   %s/" % rel(skills_dir))
+    for name in ("credentials", "data", "logs", "state", "plugins"):
+        folder = lib.machine_dir(name)
+        if not os.path.isdir(folder):
+            os.makedirs(folder, mode=0o700 if name == "credentials" else 0o777, exist_ok=True)
+            print("made   %s/" % rel(folder))
+    put(lib.machine_dir("credentials", "secrets.json"), "{}\n", mode=0o600)  # every reader opens it directly (mcp.secrets_file)
     if lib.in_git_repo(lib.ROOT):
         # The personal-data guard of githooks/ then protects a fork of this checkout as well.
         r = subprocess.run(["git", "-C", lib.ROOT, "config", "core.hooksPath", "githooks"], capture_output=True, text=True,
@@ -2627,15 +2601,19 @@ def init_write(integrations, track):
         print("set    git config core.hooksPath githooks" if r.returncode == 0 else "!      git config core.hooksPath failed: %s" % r.stderr.strip())
     else:
         print("note   %s is not a git repository, so core.hooksPath is not set" % lib.ROOT)
-    if track:
-        data = os.path.join(lib.ROOT, ".forge-data.git")
-        if os.path.exists(data):
-            print("kept   .forge-data.git")
-        else:
-            subprocess.run(["git", "init", "-q", "--bare", data], check=True)
-            subprocess.run(["git", "--git-dir", data, "config", "core.bare", "false"], check=True)
-            lib.write_text(os.path.join(data, "info", "exclude"), "\n".join(DATA_EXCLUDE) + "\n")
-            print("made   .forge-data.git (your data's own history, no remote; forge commit puts each path in the history that owns it)")
+
+
+def clone_stack(repo):
+    """`git clone REPO ~/forge`; returns why it did not, or None. ~/forge must not exist or be empty: a stack that holds files, a
+    repository above all, is somebody's and nothing is written over it."""
+    stack = lib.stack_dir()
+    if os.path.isdir(stack) and os.listdir(stack):
+        return "%s holds %s -- nothing written" % (stack, "another repository" if os.path.exists(os.path.join(stack, ".git")) else "files already")
+    r = subprocess.run(["git", "clone", "-q", "--", repo, stack], capture_output=True, text=True, env=lib.git_env())
+    if r.returncode:
+        return "git clone %s failed: %s" % (repo, r.stderr.strip() or "exit %d" % r.returncode)
+    print("cloned %s into %s" % (repo, stack))
+    return None
 
 
 def init_step(label, argv):
@@ -2647,6 +2625,9 @@ def init_step(label, argv):
 
 
 def cmd_init(a):
+    if a.track:
+        print("! forge init: --track is gone: your stack ~/forge is its own git repository (git init there, or forge init --from REPO)")
+        return 2
     have, broken = init_preflight()
     if broken:
         print("! forge init: a required tool or setting is missing (its FAIL line says how) -- nothing written")
@@ -2662,7 +2643,12 @@ def cmd_init(a):
     if integrations is None:
         print("! forge init: %s" % why)
         return 1
-    init_write(integrations, a.track)
+    if a.from_repo:
+        why = clone_stack(a.from_repo)
+        if why:
+            print("! forge init --from: %s" % why)
+            return 1
+    init_write(integrations)
     # A step that ran and broke exits non-zero and lands here with its code. What could not run (a tool that
     # is not there, an integration that is off) never gets this far: init_choices leaves Codex off without codex,
     # and the generators and the doctor print NOT RUN, NOT ARMED / SKIP and exit 0.
@@ -2678,49 +2664,23 @@ def cmd_init(a):
         failed.append(("doctor", code))
     if failed:
         print("! forge init: failed -- %s" % ", ".join("%s (exit %d)" % f for f in failed))
-    print("put your own skills in %s/skills/<name>/SKILL.md (git ignores them; forge init --track versions them), "
-          "then run forge skills --apply" % lib.ROOT)
-    print("next: forge new <path>")
+    print("put your own skills in %s/<name>/SKILL.md (your stack's own git versions them), then run forge skills --apply" % lib.stack_dir("skills"))
+    print("next: forge project add <path>")
     return 1 if failed else 0
 
 
 def cmd_new(a):
+    """`forge new @NAME` makes a session profile; everything else it once did is `forge project add`."""
     if not os.path.exists(lib.SETTINGS):
         print("! forge new: config/forge.json missing -- run bin/forge init")
         return 1
-    code = new_cmd.route(a)  # a name is made there; a directory comes back as None, to be registered below
-    if code is not None:
-        return code
-    path = os.path.realpath(os.path.expanduser(a.path))
-    if not os.path.isdir(path):
-        print("! forge new: %s is not a directory" % a.path)
-        return 1
-    name = a.name or os.path.basename(path)
-    if not KEBAB.match(name):
-        print("! forge new: %r is not a kebab-case name (lowercase letters and digits, single dashes between them) "
-              "-- pass --name" % name)
-        return 1
-    target = os.path.join(lib.PROJECTS, name + ".claude.json")
-    if os.path.lexists(target):
-        print("! forge new: %s is already registered (config/projects/%s.claude.json)" % (name, name))
-        return 1
-    ok, why = lib.may_write()
-    if not ok:
-        print(why)
-        return 1
-    project = json.loads(example_text("project.claude.json"))
-    project.update(project=name, project_path=lib.portable(path), writes_tracked_files=bool(a.writes_tracked_files))
-    shared = new_cmd.shared_in(path)
-    if shared:
-        project, why = new_cmd.with_shared(project, name, lib.settings())
-        if why:
-            print("! forge new: nothing written, %s: %s" % (new_cmd.SHARED_FILE, why))
-            return 2
-    lib.write_text(target, lib.dumps(project) + "\n")
-    print("wrote  %s" % os.path.relpath(target, lib.ROOT), flush=True)
-    if shared:
-        print("shared %s: the project's setup is read from it at every sync" % new_cmd.SHARED_FILE, flush=True)
-    return lib.run(["bin/forge", "sync", "--apply", name]).returncode
+    if a.stack is not None or not a.path.startswith("@"):
+        return new_cmd.moved(a)
+    return new_cmd.create_profile(a)
+
+
+def cmd_project(a):
+    return new_cmd.add(a)
 
 
 def _publish():
@@ -2728,6 +2688,12 @@ def _publish():
     doctor or session-start."""
     from forge import publish
     return publish
+
+
+def _stack_io():
+    """forge.stack_io, imported only when import or export runs, like _publish."""
+    from forge import stack_io
+    return stack_io
 
 
 def _uninstall():
@@ -2759,6 +2725,13 @@ RAW = argparse.RawDescriptionHelpFormatter  # the examples section keeps its lin
 def examples(*lines):
     """The epilog of a command's --help: one real command per line, which tests/test_discover.py runs through the parser."""
     return "examples:\n" + "\n".join("  " + line for line in lines)
+
+
+def plugins_cmd(a, parser):
+    from forge import plugins
+    if a.verb != "list" and not a.target:
+        parser.error("%s needs %s" % (a.verb, "a repository or a name" if a.verb == "add" else "a plugin name"))
+    return plugins.cmd(a)
 
 
 def build_parser():
@@ -2812,6 +2785,14 @@ def build_parser():
                    "together they are every file, once); a slice with no file is a failure")
     t.add_argument("--mutants", action="store_true", help="run only the on-demand suites (the guard's mutant check)")
     t.set_defaults(fn=cmd_test)
+    t = sub.add_parser("plugin", help="add, list, update or remove a forge plugin: a pin of a GitHub repository, or a link to a folder of your own")
+    t.add_argument("verb", choices=("add", "list", "remove", "update"))
+    t.add_argument("target", nargs="?", metavar="REPO|NAME", help="add: OWNER/REPO[@COMMIT] (a pin in config/toolchain.json, installed by mise), or NAME with --edit; remove: NAME")
+    t.add_argument("--edit", metavar="PATH", help="add NAME as a link to this folder of your own, changes in it are the plugin's")
+    t.add_argument("--name", help="the plugin's name when it is not the repository's")
+    t.add_argument("--key-var", metavar="VAR", help="the secret of credentials/secrets.json that reads a private repository (default GITHUB_TOKEN)")
+    t.add_argument("--apply", action="store_true", help="update: move the pin and install it (a dry-run without it, as `forge update NAME`)")
+    t.set_defaults(fn=lambda a: plugins_cmd(a, t))
     t = sub.add_parser("toolchain", help="the third-party tools config/toolchain.json pins, installed by mise")
     t.add_argument("--fix", action="store_true", help="install the missing ones at their pinned version; never upgrades what is present")
     t.set_defaults(fn=toolchain.cmd)
@@ -2834,13 +2815,12 @@ def build_parser():
     t.add_argument("--session", metavar="ID", help="with @: mark the profile that session ID runs (its record's; the project's default one "
                    "when it has none) as `current`; inside a session started by forge start, FORGE_SESSION is the default")
     t.set_defaults(fn=configure.cmd_list)
-    t = sub.add_parser("config", help="change a project's skills, sets, servers and options, each in the layer that owns it: by --on/--off flags, or, with none and a terminal, on a selector screen",
+    t = sub.add_parser("config", help="change a project's skills, groups, servers and options, each in the layer that owns it: by --on/--off flags, or, with none and a terminal, on a selector screen",
                        formatter_class=RAW, epilog=examples("forge config myapp --off skill:grilling --on server:neon", "forge config --off option:ui",
-                                                            "forge config myapp --on option:framework --apply",
                                                             "forge config myapp @marketing --off skill:grilling --apply", "forge config --names"))
     t.add_argument("targets", nargs="*", metavar="[NAME] [@PROFILE]", help="the project (default: this directory's) and, after it, one of its profiles, "
                    "whose row is then the one changed; both come before the flags")
-    t.add_argument("--on", action="append", metavar="TYPE:NAME", help="switch on skill:, set:, server: or option: (ui, command_guard, enableAllProjectMcpServers, framework); repeatable")
+    t.add_argument("--on", action="append", metavar="TYPE:NAME", help="switch on skill:, set:, server: or option: (ui, command_guard, enableAllProjectMcpServers); repeatable")
     t.add_argument("--off", action="append", metavar="TYPE:NAME", help="switch it off; repeatable; one write, all or nothing")
     t.add_argument("--apply", action="store_true", help="write without asking (without a terminal the default is a dry-run)")
     t.add_argument("--yes", action="store_true", help="the same as --apply")
@@ -2902,50 +2882,78 @@ def build_parser():
     c.add_argument("paths", nargs="*", help="only these paths")
     c.add_argument("--all", action="store_true", help="every change the two statuses show, when no path is named (a new data file goes in only when named)")
     c.set_defaults(fn=lambda a: _publish().cmd_commit(a))
-    i = sub.add_parser("init", help="first run for a new checkout: its data, sync --apply --all, doctor")
+    i = sub.add_parser("init", help="first run: the two homes (~/forge stack, ~/.forge machine folder), sync --apply --all, doctor")
     i.add_argument("--yes", action="store_true", help="take what init found (Codex) without asking")
     i.add_argument("--with", dest="with_names", type=names_list, default=[], metavar="a,b", help="switch these integrations on")
     i.add_argument("--without", dest="without_names", type=names_list, default=[], metavar="a,b", help="leave these integrations off")
-    i.add_argument("--track", action="store_true", help="also make .forge-data.git, a local history of your data")
+    i.add_argument("--from", dest="from_repo", metavar="REPO", help="clone this repository into ~/forge as your stack (refused when ~/forge holds anything)")
+    i.add_argument("--track", action="store_true", help=argparse.SUPPRESS)
     i.set_defaults(fn=cmd_init)
-    i = sub.add_parser("new", help="a project: register a directory, or make one from a name; then sync --apply NAME", formatter_class=RAW,
-                       description="forge new PATH registers the directory PATH (its file, then sync --apply NAME). "
-                                   "forge new NAME, a bare word that is no directory here, makes the project: its folder, git init, "
-                                   ".gitignore, README.md, its file and its skill row, then sync --apply NAME; a dry-run unless --apply. "
-                                   "A path form (a /, or a leading . or ~) is always registered; a bare word that is a directory here is registered too. "
-                                   "forge new @NAME, run in a project's folder, makes the session profile NAME for it. In a terminal, what no flag "
-                                   "answers is asked, in this order: profiles, skills (sets, then the final list), servers, memory, what the stack asks.",
-                       epilog=examples("forge new ~/dev/myapp", "forge new . --name my-app", "forge new ~/dev/site --writes-tracked-files"))
-    i.add_argument("path", metavar="PATH|NAME|@NAME", help="an existing directory to register, or the name of a project to make (kebab-case)")
-    i.add_argument("--name", help="registering: the project's name (kebab-case; default: the directory's name)")
-    i.add_argument("--writes-tracked-files", action="store_true", help="registering: let forge write files that are tracked in the project")
-    i.add_argument("--path", dest="parent_dir", metavar="DIR", help="making: the folder to make the project in (default: projects_dir of config/forge.json)")
-    i.add_argument("--stack", metavar="STACK", help="making: the project's stack, which decides its .gitignore (generic)")
-    i.add_argument("--framework", action="store_true", help="making: turn the agent framework on: framework true, factory off, the stack's checks, and its plugins as plugins_keep; then print a handover for the agent to settle protected_paths and checks_quick")
-    i.add_argument("--yes", action="store_true", help="making: ask nothing, even in a terminal. With none of the question flags that is the old command; with one, every other question needs its flag (none is an answer) and the error names all that are missing")
-    i.add_argument("--apply", action="store_true", help="making: write; without it, only print the plan")
-    i.add_argument("--account-server", action="append", default=[], metavar="SERVICE[=PIN]",
-                   help="making: an account-scoped OAuth server that gets its own <service>-NAME entry in config/mcp-registry.json and is listed in the project's servers, "
-                        "e.g. posthog=<project id>; repeat for each. Services: " + ", ".join(sorted(accounts.SERVICES)))
-    i.add_argument("--no-baseline", action="store_true", help="making: leave out the project's skill_keep.extras row in config/forge.json (a client site that stays bare)")
-    i.add_argument("--no-git", action="store_true", help="making: no git init in the new folder")
-    i.add_argument("--profiles", metavar="A,B", help="question 1: the profiles the project offers (none: no profile); each is then asked like the project")
-    i.add_argument("--sets", action="append", metavar="[@PROFILE:]SET,SET", help="question 2: the skill sets (skill_keep.sets); repeat for several profiles. A scoped value replaces the unscoped one for that profile; it does not add to it")
-    i.add_argument("--skills", action="append", metavar="[@PROFILE:]a,b", help="question 2: the final list of skills, replacing what the sets give (a scoped value replaces the unscoped one for that profile)")
-    i.add_argument("--server", action="append", metavar="[@PROFILE:]NAME", help="question 3: an MCP server of the registry; repeat for each (an account server is <service>-<project>; a scoped value replaces the unscoped one for that profile)")
-    i.add_argument("--memory", metavar="NAME|none", help="question 4: the project's memory: lite (the claude-mem-lite plugin, added to plugins_keep), hindsight (when that integration is on), or none")
-    i.add_argument("--check", action="append", metavar="CMD", help="question 5: one of the stack's checks, written as the project's checks")
-    i.add_argument("--plugin", action="append", metavar="NAME", help="question 5: one of the stack's plugins; the project then keeps only these (besides the common ones)")
-    i.add_argument("--ui", action="store_true", help="question 5: the project has a user interface (ui: true)")
-    i.add_argument("--command-guard", dest="command_guard", action="store_true", help="question 5: command_guard: true")
-    i.add_argument("--worktree-guard", dest="worktree_guard", action="store_true", help="question 5: worktree_guard: true")
+    i = sub.add_parser("new", help="a session profile of this project (forge new @NAME); a project is forge project add", formatter_class=RAW,
+                       description="forge new @NAME, run in a project's folder, makes the session profile NAME for it. In a terminal, what no flag "
+                                   "answers is asked, in this order: profiles, skills (groups, then the final list), servers, memory. "
+                                   "Setting up a project, new or already there, is `forge project add`; forge new NAME and --stack exit 2 naming it.",
+                       epilog=examples("forge new @review --apply"))
+    i.add_argument("path", metavar="@NAME", help="the profile to make for the project of this folder")
+    i.add_argument("--stack", metavar="STACK", help=argparse.SUPPRESS)
+    i.add_argument("--yes", action="store_true", help="ask nothing, even in a terminal. With one of the question flags, every other question needs its flag (none is an answer) and the error names all that are missing")
+    i.add_argument("--apply", action="store_true", help="write; without it, only print the plan")
+    i.add_argument("--profiles", metavar="A,B", help=argparse.SUPPRESS)
+    i.add_argument("--groups", "--sets", dest="sets", action="append", metavar="[@PROFILE:]GROUP,GROUP", help="question 2: the skill groups (the group folders of skills/; --sets is the old name)")
+    i.add_argument("--skills", action="append", metavar="[@PROFILE:]a,b", help="question 2: the final list of skills, replacing what the groups give")
+    i.add_argument("--server", action="append", metavar="[@PROFILE:]NAME", help="question 3: an MCP server of the registry; repeat for each")
+    i.add_argument("--memory", metavar="NAME|none", help=argparse.SUPPRESS)
+    i.add_argument("--check", action="append", metavar="CMD", help=argparse.SUPPRESS)
+    i.add_argument("--plugin", action="append", metavar="NAME", help=argparse.SUPPRESS)
+    i.add_argument("--ui", action="store_true", help=argparse.SUPPRESS)
+    i.add_argument("--command-guard", dest="command_guard", action="store_true", help=argparse.SUPPRESS)
+    i.add_argument("--worktree-guard", dest="worktree_guard", action="store_true", help=argparse.SUPPRESS)
     i.set_defaults(fn=cmd_new)
+    pr = sub.add_parser("project", help="set up a project, new or already there, to the whole system", formatter_class=RAW)
+    psub = pr.add_subparsers(dest="verb", required=True)
+    pa = psub.add_parser("add", help="a project: its file, instructions, plugins, hooks and guards, repo kit, review gate and Linear project; a dry-run unless --apply",
+                         formatter_class=RAW,
+                         description="forge project add DIR adopts the folder DIR; forge project add NAME --template T makes the project NAME in projects_dir (or --path), "
+                                     "from the template T of examples/templates/. It prints sections: project file, instructions, plugins, .fwx/, hooks and guards, "
+                                     "repository (repo kit, ruleset, review gate), Linear, missing and doctor. Without --apply it writes nothing. A step another program "
+                                     "refuses (GitHub, a plugin's setup command) is listed under missing with its words and the rest goes on.",
+                         epilog=examples("forge project add ~/dev/myapp", "forge project add myapp --template python --apply",
+                                         "forge project add ~/dev/myapp --team --plugin fwx --no-guard --apply"))
+    pa.add_argument("target", metavar="DIR|NAME", help="a folder that exists, to adopt, or the name of a project to make (kebab-case)")
+    pa.add_argument("--template", metavar="TEMPLATE", help="making: the project's template, which decides its .gitignore and checks (one folder of examples/templates/)")
+    pa.add_argument("--path", dest="parent_dir", metavar="DIR", help="making: the folder to make the project in (default: projects_dir of config/forge.json)")
+    pa.add_argument("--name", help="adopting: the project's name (kebab-case; default: the folder's name)")
+    pa.add_argument("--writes-tracked-files", action="store_true", help="adopting: let forge write files that are tracked in the project")
+    pa.add_argument("--team", action="store_true", help="team mode: team true, and the team's fields in the checkout's .claude/forge-project.json, which the project's file points at")
+    pa.add_argument("--plugin", action="append", metavar="NAME", help="list a forge plugin of plugins/ in the project (repeat); each one's setup commands run with --apply")
+    pa.add_argument("--no-guard", action="store_true", help="leave the guard out: no default_branch_protected, no review gate caller; the gate is listed under missing")
+    pa.add_argument("--no-guard-reason", metavar="WHY", help="with --no-guard: what `missing` says about the review gate")
+    pa.add_argument("--no-git", action="store_true", help="making: no git init in the new folder")
+    pa.add_argument("--apply", action="store_true", help="write; without it, only print the plan")
+    pa.set_defaults(fn=cmd_project)
     c = sub.add_parser("completion", help="print the completion script of a shell: commands, flags, projects, profiles and --on/--off values, asked of forge at every tab",
                        formatter_class=RAW, epilog=examples("forge completion fish > ~/.config/fish/conf.d/forge-completion.fish",
                                                             "forge completion zsh > ~/.zsh/forge-completion.zsh    # then, after compinit: source ~/.zsh/forge-completion.zsh",
                                                             "forge completion bash > ~/.bash_forge-completion    # then: source ~/.bash_forge-completion"))
     c.add_argument("shell", choices=completion.SHELLS, help="the shell to print it for; nothing is installed")
     c.set_defaults(fn=lambda a: completion.cmd(a, p))
+    im = sub.add_parser("import", help="take skill groups and MCP servers from another stack (a folder or a git URL) into yours", formatter_class=RAW,
+                        description="Copies skills/GROUP and the registry entries of the source into your stack and records the source, its commit and a sha256 per "
+                                    "file in config/imports.json. Profiles, projects, hooks, forge.json and credentials are never taken (named as left out). "
+                                    "--update takes upstream's changes and keeps, naming it, each file you edited. A server with a literal secret is refused.",
+                        epilog=examples("forge import ~/other-stack --group web --server exa --apply", "forge import ~/other-stack --group web --update --apply"))
+    im.add_argument("source", metavar="SRC", help="a folder or a git URL of the stack's shape (skills/, config/mcp-registry.json)")
+    im.add_argument("--group", action="append", metavar="NAME", help="a skill group, a folder of skills/ (repeat)")
+    im.add_argument("--server", action="append", metavar="NAME", help="a server of config/mcp-registry.json (repeat)")
+    im.add_argument("--update", action="store_true", help="take upstream's changes to what was imported before, keeping files you edited")
+    im.add_argument("--apply", action="store_true", help="write; without it, only show what would be taken")
+    im.set_defaults(fn=lambda a: _stack_io().cmd_import(a))
+    ex = sub.add_parser("export", help="write skill groups and MCP servers of your stack as a folder another forge imports", formatter_class=RAW,
+                        epilog=examples("forge export --group web --server exa ~/out"))
+    ex.add_argument("out", metavar="OUT", help="the folder to write (absent or empty)")
+    ex.add_argument("--group", action="append", metavar="NAME", help="a skill group (repeat)")
+    ex.add_argument("--server", action="append", metavar="NAME", help="a registry server (repeat)")
+    ex.set_defaults(fn=lambda a: _stack_io().cmd_export(a))
     u = sub.add_parser("uninstall", help="take out what forge wrote; a dry-run unless --apply")
     u.add_argument("--apply", action="store_true", help="remove; without it, only show what would go")
     scope = u.add_mutually_exclusive_group()

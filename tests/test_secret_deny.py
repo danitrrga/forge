@@ -37,7 +37,7 @@ for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_H
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, sandbox.FORGE)
-from forge import lib  # noqa: E402
+from forge import lib, sysutil  # noqa: E402
 
 lib.SETTINGS = os.path.join(TOY, "forge.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
@@ -46,6 +46,7 @@ from forge import hooks  # noqa: E402
 from forge import cli  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 hooks.USER_SETTINGS = SETTINGS
 failures, n_checks = [], [0]
@@ -65,11 +66,10 @@ def build(root, windows):
         return "raised %s: %s" % (type(e).__name__, e)
 
 
-# The 24 rules, spelled out: the 23 there were, plus the OAuth store after ~/.claude.json*.
+# The 20 rules, spelled out: the 24 there were, less the four of ~/.hindsight/ when Hindsight left.
 HOME_RULES = [
     "Read(~/.claude.json*)", "Read(~/.claude/.credentials.json)",
-    "Read(~/.hindsight/*.json*)", "Read(~/.hindsight/*.token)", "Read(~/.hindsight/*.env)",
-    "Read(~/.hindsight/profiles/*.env*)", "Read(//**/.mcp.json)", "Read(//**/.codex/config.toml)",
+    "Read(//**/.mcp.json)", "Read(//**/.codex/config.toml)",
     "Read(~/.npmrc)", "Read(~/.config/gh/hosts.yml)", "Read(~/.git-credentials)",
     "Read(~/.local/share/com.vercel.cli/**)", "Read(~/.vercel/auth.json)", "Read(~/.supabase/access-token)",
     "Read(~/.aws/credentials)", "Read(~/.aws/config)", "Read(~/.kube/config)", "Read(~/.docker/config.json)",
@@ -83,8 +83,15 @@ def spelled(cred, secrets):
 # 1. Linux and macOS: a POSIX root is `/` + root, as `"/%s/credentials/**" % ROOT` gave: byte for byte.
 posix = build("/srv/a/forge", False)
 check("posix form", posix == spelled("Read(//srv/a/forge/credentials/**)", "Read(//srv/a/forge/config/secrets*)"), posix)
-check("the module's SECRET_DENY is the builder's output for this machine",
-      hooks.SECRET_DENY == build(hooks.ROOT, os.name == "nt"), hooks.SECRET_DENY[:3])
+def this_machine():
+    try:
+        return hooks.secret_deny(hooks.ROOT, os.name == "nt", stack=lib.home_paths(lib.STACK), machine=lib.home_paths(lib.MACHINE))
+    except Exception as e:
+        return "raised %s: %s" % (type(e).__name__, e)
+
+
+check("the module's SECRET_DENY is the builder's output for this machine", hooks.SECRET_DENY == this_machine(),
+      (hooks.SECRET_DENY[:5], this_machine() if isinstance(this_machine(), str) else ""))
 
 # 2. Windows: //<drive lower-case>/<rest with forward slashes>.
 want_win = spelled("Read(//c/work/a/forge/credentials/**)", "Read(//c/work/a/forge/config/secrets*)") + hooks.WINDOWS_STORES
@@ -107,7 +114,7 @@ check("control: the old formula on a Windows root is the form Claude Code does n
 # (tests/test_deny_paths.py holds that they are Windows-only).
 if isinstance(posix, list) and isinstance(got, list):
     check("the platform changes the two root rules only, then Windows adds its stores",
-          posix[2:] + hooks.WINDOWS_STORES == got[2:] and len(posix) == 24, (len(posix), len(got)))
+          posix[2:] + hooks.WINDOWS_STORES == got[2:] and len(posix) == 20, (len(posix), len(got)))
 # A root the form cannot name is an error, never a guess: `/C:\...` would be a rule that refuses nothing.
 for label, root in (("a POSIX root", "/srv/a/forge"), ("a UNC path", "\\\\server\\share\\forge"), ("a relative path", "forge")):
     got = build(root, True)
@@ -120,7 +127,7 @@ check("an injected platform, not os.name", build("C:\\a\\b", True) != build("C:\
 check("the OAuth store is denied to Read -- missing Read(~/.claude/.credentials.json)",
       "Read(~/.claude/.credentials.json)" in hooks.SECRET_DENY, hooks.SECRET_DENY)
 check("SECRET_DENY has no duplicate", len(set(hooks.SECRET_DENY)) == len(hooks.SECRET_DENY)
-      == 24 + (len(hooks.WINDOWS_STORES) if os.name == "nt" else 0), len(hooks.SECRET_DENY))
+      == 23 + (len(hooks.WINDOWS_STORES) if os.name == "nt" else 0), len(hooks.SECRET_DENY))
 
 
 # 4. The doctor row.
@@ -191,6 +198,78 @@ drop()
 r = row()
 check("doctor row: no settings.json is a FAIL naming the fix", r.level == "FAIL" and "forge sync --apply --all" in r.detail,
       (r.level, r.detail))
+
+# 5. The two homes (14.2): the secrets are in `~/.forge/credentials` and `~/forge/config/secrets*`, whatever the engine's path is.
+# Seen failing before the change (this section against the previous hooks.py, codex.py and agy.py):
+#   FAIL two homes, posix: no rule for ~/.forge/credentials/** -- raised TypeError: secret_deny() got an unexpected keyword argument 'stack'
+#   FAIL codex rules: no pattern for ~/.forge/credentials -- (the paths name <engine>/credentials only)
+#   FAIL agy rules: no read_file for ~/.forge/credentials -- (the paths name <engine>/credentials only)
+def homes(root, stack, machine, windows):
+    try:
+        return hooks.secret_deny(root, windows=windows, stack=[stack], machine=[machine])
+    except Exception as e:
+        return "raised %s: %s" % (type(e).__name__, e)
+
+
+got = homes("/srv/a/engine", "/srv/h/forge", "/srv/h/.forge", False)
+want = ["Read(//srv/h/.forge/credentials/**)", "Read(//srv/h/forge/config/secrets*)"]
+check("two homes, posix: no rule for ~/.forge/credentials/** and ~/forge/config/secrets* -- %s" % (got if isinstance(got, str) else ""),
+      isinstance(got, list) and all(r in got for r in want), got)
+check("two homes, posix: the engine's own two rules stay while the move is not done (old checkouts keep their secrets there)",
+      isinstance(got, list) and "Read(//srv/a/engine/credentials/**)" in got and "Read(//srv/a/engine/config/secrets*)" in got, got)
+got_w = homes("C:\\src\\a\\engine", "C:\\Users\\user\\forge", "C:\\Users\\user\\.forge", True)
+want_w = ["Read(//c/Users/user/.forge/credentials/**)", "Read(//c/Users/user/forge/config/secrets*)"]
+check("two homes, windows: //c/ forms -- %s" % (got_w if isinstance(got_w, str) else ""),
+      isinstance(got_w, list) and all(r in got_w for r in want_w), got_w)
+check("two homes, windows: no backslash and no upper-case drive in any rule",
+      isinstance(got_w, list) and not [r for r in got_w if "\\" in r or "C:" in r], got_w)
+try:
+    both = hooks.secret_deny("/srv/a/engine", windows=False, stack=["/srv/h/forge", "/srv/real/stack"], machine=["/srv/h/.forge"])
+except Exception as e:
+    both = "raised %s: %s" % (type(e).__name__, e)
+check("two homes, a symlinked stack: the link's path and its real path both get the secrets rule -- %s" % (both if isinstance(both, str) else ""),
+      isinstance(both, list) and "Read(//srv/h/forge/config/secrets*)" in both and "Read(//srv/real/stack/config/secrets*)" in both, both)
+check("control: with no home given, no rule names a home (the list a bare call gave is unchanged)",
+      build("/srv/a/engine", False) == spelled("Read(//srv/a/engine/credentials/**)", "Read(//srv/a/engine/config/secrets*)"), "")
+try:
+    mod_ok = ("Read(%s/credentials/**)" % sysutil.rule_path(lib.MACHINE) in hooks.SECRET_DENY
+              and "Read(%s/config/secrets*)" % sysutil.rule_path(lib.STACK) in hooks.SECRET_DENY)
+except AttributeError as e:
+    mod_ok = "raised %s" % e
+check("the module's SECRET_DENY names this machine's two homes (no rule for ~/.forge/credentials/**)", mod_ok is True, (mod_ok, hooks.SECRET_DENY[:6]))
+# 6. The profile sessions' servers files (launch.py: ~/.forge/state/profile-settings/<project>/<profile>.mcp.json) hold the MCP servers' resolved
+# secrets and are named neither `.mcp.json` nor under credentials/: a Read of one was not denied.
+# Seen failing: FAIL profile-settings: no rule for ~/.forge/state/profile-settings/** -- ['Read(//srv/h/.forge/credentials/**)', ...]
+check("profile-settings: the machine folder's state/profile-settings/** is denied to Read (posix and windows)",
+      isinstance(got, list) and "Read(//srv/h/.forge/state/profile-settings/**)" in got
+      and isinstance(got_w, list) and "Read(//c/Users/user/.forge/state/profile-settings/**)" in got_w, (got, got_w))
+check("profile-settings: the module's SECRET_DENY names this machine's",
+      "Read(%s/state/profile-settings/**)" % sysutil.rule_path(lib.MACHINE) in hooks.SECRET_DENY, hooks.SECRET_DENY[:8])
+check("profile-settings: control, no rule for the rest of state/ (the lock and the logs stay readable)",
+      isinstance(got, list) and not [r for r in got if "/state/" in r and "profile-settings" not in r], got)
+check("lib.home_paths: a plain folder gives one path",
+      getattr(lib, "home_paths", lambda p: None)(os.path.realpath(TOY)) == [os.path.realpath(TOY)], "")
+
+from forge.adapters import agy, codex  # noqa: E402
+
+for label, windows, root, stack, machine, home in (
+        ("posix", False, "/srv/a/engine", "/srv/h/forge", "/srv/h/.forge", "/srv/h"),
+        ("windows", True, "C:\\src\\a\\engine", "C:\\Users\\user\\forge", "C:\\Users\\user\\.forge", "C:\\Users\\user")):
+    fwd = lambda x: x.replace("\\", "/")  # noqa: E731
+    try:
+        cpaths = codex._secret_rule_paths(root=root, windows=windows, stack=[stack], machine=[machine])
+        arules = agy.secret_deny_rules(root=root, home=home, windows=windows, stack=[stack], machine=[machine])
+    except TypeError as e:
+        cpaths, arules = "raised TypeError: %s" % e, "raised TypeError: %s" % e
+    for want_c in (fwd(machine) + "/credentials", fwd(machine) + "/credentials/secrets.json", fwd(stack) + "/config/secrets.json"):
+        check("codex rules, %s: no pattern for %s -- %s" % (label, want_c, cpaths if isinstance(cpaths, str) else ""),
+              isinstance(cpaths, list) and want_c in cpaths, cpaths)
+    for want_a in ("read_file(%s)" % (fwd(machine) + "/credentials"), "read_file(%s)" % (fwd(stack) + "/config/secrets.json")):
+        check("agy rules, %s: no %s -- %s" % (label, want_a, arules if isinstance(arules, str) else ""),
+              isinstance(arules, list) and want_a in arules, arules)
+check("agy and codex: this machine's rules (no arguments) name the two homes",
+      any(r.endswith("/.forge/credentials)") for r in agy.secret_deny_rules()) and any(p.endswith("/.forge/credentials") for p in codex._secret_rule_paths()),
+      (agy.secret_deny_rules()[:3], codex._secret_rule_paths()[:3]))
 if failures:
     print("%d of %d checks failed" % (len(failures), n_checks[0]))
     sys.exit(1)

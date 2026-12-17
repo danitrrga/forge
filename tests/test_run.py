@@ -96,8 +96,8 @@ def cases():
         if got != expected:
             failures.append("FAIL %s: %s, want %s" % (label, got, expected))
 
-    w = tp.World(["multi", "none", "frozen-p"], skills=tp.SKILLS + ("toy-other",))
-    tp.write_json(os.path.join(w.forge, "config", "mcp-registry.json"),
+    w = tp.World(["multi", "none", "frozen-p", "insp"], skills=tp.SKILLS + ("toy-other",))
+    tp.write_json(os.path.join(w.stack, "config", "mcp-registry.json"),
                   {"servers": {"toy-echo": {"type": "stdio", "command": "toy-echo", "args": [], "env": {}}}})
     home, multi = w.home, w.pp("multi")
     tp.write_json(os.path.join(home, ".claude", "settings.json"), {"enabledPlugins": {"p-def@m": True, "toy-plugin@x": True}})
@@ -112,7 +112,7 @@ def cases():
     os.symlink(sys.executable, os.path.join(fakebin, "python3"))
     os.symlink(shutil.which("git"), os.path.join(fakebin, "git"))
     dumps = sandbox.mkdtemp("forge-dumps-")
-    state = os.path.join(home, ".local", "state", "forge")
+    state = os.path.join(w.machine, "state")
     n = [0]
 
     def fenv(extra=None, fake=True):
@@ -165,6 +165,10 @@ def cases():
     want("1: --model haiku: the child gets haiku, once", argv and ([a for a in argv if a == "--model"], flag(argv, "--model")), (["--model"], "haiku"))
     code, so, se, d = run(["--model", "opus", "@toy-b", "do the thing"])
     want("1: --model before the name works too", d and flag(d["argv"], "--model"), "opus")
+    # a profile with instructions: the run writes its prompt file and names it, as forge start does (review of PR 419)
+    code, so, se, d = run(["@ins-only", "do the thing"], cwd=w.pp("insp"))
+    pfile = d and flag(d["argv"], "--append-system-prompt-file")
+    want("1: a profile's instructions reach the run as a prompt file", (code, bool(pfile), (read(pfile) or "").startswith("- a rule\n")), (0, True, True))
     want("1: the child is headless and asks for JSON", d and ("-p" in d["argv"], flag(d["argv"], "--output-format")), (True, "json"))
 
     # 2 stdout is the answer only; --json the whole document; stderr one line.

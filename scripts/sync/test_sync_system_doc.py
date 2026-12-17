@@ -61,7 +61,7 @@ NOTE = "IMPORTANT USER NOTE: never commit the staging database.\n"
 STRAY = {"stray-prose": "# app\n\nforge puts its block between %s markers.\n\n" % BEGIN + NOTE,
          "stray-orphan": "# app\n\n%s\n\n" % BEGIN + NOTE}
 VERDICT_CMD = "pnpm verdict <dir>"
-PLUGIN_TEXT = "Use <PLUGIN>/run.py to make the toy."
+PLUGIN_TEXT = "Use <PLUGIN>/run.py to make the toy, then <PLUGIN:alt>/x.py."
 VERDICT_BAD = {"verdict-bad-int": 5, "verdict-bad-empty": "", "verdict-bad-blank": "  ", "verdict-bad-null": None}
 BAD = {"broken.claude.json": "{broken", "null.claude.json": "null", "list.claude.json": "[1]"}
 
@@ -92,19 +92,20 @@ def world(case):
     t = sandbox.mkdtemp("sysdoc-test-")
     WORLDS[t] = case
     root, home, projects = (os.path.join(t, d) for d in ("forge", "home", "projects"))
-    sandbox.mini_root(root, SCRIPT, os.path.join("forge", "owned.py"), os.path.join("forge", "system_doc.py"), os.path.join("forge", "plugins.py"))  # the script claims what it creates
+    stack = os.path.join(home, "forge")  # config/ is the stack's (lib.STACK), under the toy HOME
+    sandbox.mini_root(root, SCRIPT, os.path.join("forge", "owned.py"), os.path.join("forge", "system_doc.py"), os.path.join("forge", "plugins.py"), stack=stack)  # the script claims what it creates
     # The canonical doc is the fixture's, never this checkout's config/AGENT-SYSTEM.md, which a copy_engine copy lacks:
     # red before, on a copy_engine copy in a toy HOME (M1), "FileNotFoundError: [Errno 2] No such
     # file or directory: '.../docs/AGENT-SYSTEM.md'" (its path before it moved to config/) from mini_root's copy. The cases compare copies of it with
     # the doc they wrote, never with its text.
-    os.makedirs(os.path.join(root, "config"), exist_ok=True)
-    shutil.copy(os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "AGENT-SYSTEM.md"), os.path.join(root, "config", "AGENT-SYSTEM.md"))
-    os.makedirs(home)
+    os.makedirs(os.path.join(stack, "config"), exist_ok=True)
+    shutil.copy(os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "AGENT-SYSTEM.md"), os.path.join(stack, "config", "AGENT-SYSTEM.md"))
+    os.makedirs(home, exist_ok=True)
     for name, extra in (("toy", {}), ("portal", {"frozen": True, "writes_tracked_files": False})):
         pp = os.path.join(projects, name)
         os.makedirs(pp)
         sandbox.git(pp, "init", "-q")
-        write(os.path.join(root, "config", "projects", name + ".claude.json"),
+        write(os.path.join(stack, "config", "projects", name + ".claude.json"),
               json.dumps(dict({"project": name, "project_path": pp}, **extra)))
     if case in ("ui", "ui-no-design", "no-ui-with-design") or case.startswith(("verdict", "no-ui-verdict")):
         prof = {"project": "toy", "project_path": os.path.join(projects, "toy")}
@@ -112,7 +113,7 @@ def world(case):
             prof["ui"] = True
         if case.startswith(("verdict", "no-ui-verdict")):
             prof["verdict_command"] = VERDICT_BAD.get(case, VERDICT_CMD)
-        write(os.path.join(root, "config", "projects", "toy.claude.json"), json.dumps(prof))
+        write(os.path.join(stack, "config", "projects", "toy.claude.json"), json.dumps(prof))
         if case not in ("ui-no-design", "verdict-no-design"):   # the tool the generic paragraph names exists in this checkout; a stranger's has none
             write(os.path.join(root, "scripts", "design", "design.py"), "")
     if case in ("plugin", "plugin-unlisted", "plugin-ui"):
@@ -121,8 +122,8 @@ def world(case):
             prof["plugins"] = ["toy"]
         if case == "plugin-ui":
             prof["ui"] = True
-        write(os.path.join(root, "config", "projects", "toy.claude.json"), json.dumps(prof))
-        write(os.path.join(root, "plugins", "toy", "forge-plugin.json"), json.dumps({"instructions": PLUGIN_TEXT}))
+        write(os.path.join(stack, "config", "projects", "toy.claude.json"), json.dumps(prof))
+        write(os.path.join(home, ".forge", "plugins", "toy", "forge-plugin.json"), json.dumps({"instructions": PLUGIN_TEXT}))
         write(os.path.join(root, "scripts", "design", "design.py"), "")
     write(os.path.join(projects, "portal", "AGENTS.md"), "# portal, owned by its repo\n")
     # Its own .gitignore covers the doc, so unfrozen it WOULD get a copy: the freeze check can fail.
@@ -147,7 +148,7 @@ def world(case):
         os.symlink(os.path.join(t, "shared-gitignore"), os.path.join(projects, "toy", ".gitignore"))
     elif case == "malformed":
         for name, text in BAD.items():
-            write(os.path.join(root, "config", "projects", name), text)
+            write(os.path.join(stack, "config", "projects", name), text)
     elif case == "agents-symlink":
         write(os.path.join(projects, "toy", "CLAUDE.md"), "# my rules\n")
         os.symlink("CLAUDE.md", os.path.join(projects, "toy", "AGENTS.md"))
@@ -160,10 +161,10 @@ def world(case):
         write(os.path.join(t, "other", "bin", "forge"), "")
         sandbox.installed_settings(home, os.path.join(t, "other"))
     elif case == "shared-path":
-        write(os.path.join(root, "config", "projects", "toy2.claude.json"),
+        write(os.path.join(stack, "config", "projects", "toy2.claude.json"),
               json.dumps({"project": "toy2", "project_path": os.path.join(projects, "toy")}))
     elif case == "renamed":
-        write(os.path.join(root, "config", "projects", "toy.claude.json"),
+        write(os.path.join(stack, "config", "projects", "toy.claude.json"),
               json.dumps({"project": "other", "project_path": os.path.join(projects, "toy")}))
     return t
 
@@ -418,13 +419,14 @@ def main():
         if rc or "verdict page" in got or got.replace(t.replace("\\", "/"), "<T>") != plain_block:
             failures.append("a ui project without a plugin gets no paragraph (%s): exit %d, got %r" % (case, rc, got[-400:]))
 
-    # A listed plugin's `instructions` go in the pointer block, `<PLUGIN>` written as the checkout's home form plus /plugins/<name>;
+    # A listed plugin's `instructions` go in the pointer block, `<PLUGIN>` written as the plugin folder in its home form (~/.forge/plugins/<name>);
     # a project that does not list it gets none. Red before the code: "plugin paragraph in the pointer: got ''".
+    # `<PLUGIN:alt>` is the machine folder of the other plugin: red (seen) the paragraph said <ROOT>/plugins/alt/x.py.
     for case, want in (("plugin", True), ("plugin-unlisted", False), ("plugin-ui", True)):
         t = world(case)
         rc, out = run(t, "--apply")
         got = text(os.path.join(projects(t), "toy", "AGENTS.md")) or ""
-        para = "\n" + PLUGIN_TEXT.replace("<PLUGIN>", t.replace("\\", "/") + "/forge/plugins/toy") + "\n"
+        para = "\n" + PLUGIN_TEXT.replace("<PLUGIN>", "~/.forge/plugins/toy").replace("<PLUGIN:alt>", "~/.forge/plugins/alt") + "\n"
         has = (para + END_LINE) in got
         if rc or has != want or "<PLUGIN>" in got or "design.py" in got:
             failures.append("%s: plugin paragraph in the pointer present %s (want %s), exit %d: %r" % (case, has, want, rc, got[-400:]))
@@ -461,7 +463,7 @@ def main():
     toy_md = os.path.join(projects(t), "toy", "AGENTS.md")
     write(toy_md, "# mine\n\n" + (text(toy_md) or "") + "\n" + NOTE)
     bare_block = text(toy_md)
-    write(os.path.join(t, "forge", "config", "projects", "toy.claude.json"), json.dumps(
+    write(os.path.join(t, "home", "forge", "config", "projects", "toy.claude.json"), json.dumps(
         {"project": "toy", "project_path": os.path.join(projects(t), "toy"), "ui": True, "verdict_command": VERDICT_CMD}))
     rc, out = run(t, "--apply")
     got = text(toy_md) or ""

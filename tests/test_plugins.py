@@ -29,9 +29,10 @@ sandbox.set_home(HOME)
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
-from forge import lib, profiles, skills  # noqa: E402
+from forge import lib, plugins, profiles, skills, system_doc  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 
 def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -40,11 +41,11 @@ def write(path, text):
 
 
 CHECKOUT = os.path.join(TOY, "checkout")
-os.makedirs(os.path.join(CHECKOUT, "config", "projects"))
-os.makedirs(os.path.join(CHECKOUT, "config", "profile-defs"))
+os.makedirs(os.path.join(lib.STACK, "config", "projects"))
+os.makedirs(os.path.join(lib.STACK, "config", "profile-defs"))
 lib.ROOT = CHECKOUT
-lib.PROJECTS = os.path.join(CHECKOUT, "config", "projects")
-lib.SETTINGS = os.path.join(CHECKOUT, "config", "forge.json")
+lib.PROJECTS = os.path.join(lib.STACK, "config", "projects")
+lib.SETTINGS = os.path.join(lib.STACK, "config", "forge.json")
 write(lib.SETTINGS, json.dumps({"integrations": {}}))
 lib.settings.cache_clear()
 profiles.SKILLS_DIR = os.path.join(HOME, ".claude", "skills")
@@ -61,7 +62,7 @@ def check(label, ok, detail=""):
 
 
 def plugin_file(name, doc):
-    write(os.path.join(CHECKOUT, "plugins", name, "forge-plugin.json"), doc if isinstance(doc, str) else json.dumps(doc))
+    write(os.path.join(lib.MACHINE, "plugins", name, "forge-plugin.json"), doc if isinstance(doc, str) else json.dumps(doc))
 
 
 def projects_of(**files):
@@ -82,19 +83,24 @@ def document(prof):
     return s.doc if s else {}  # None: the project declares nothing, so no file
 
 
+def pfolder(plugin):
+    """A plugin's folder as the settings writer names it: `<PLUGIN>` is ~/.forge/plugins/<plugin> in the home form (the machine folder is under HOME)."""
+    return system_doc.home_form(plugins.folder(plugin))
+
+
 def rule(plugin, tail):
-    """The rule as the settings writer puts it: `<PLUGIN>` is <ROOT>/plugins/<plugin>, expanded."""
-    return lib.expand("Bash(python3 <ROOT>/plugins/%s/%s:*)" % (plugin, tail))
+    """The rule as the settings writer puts it, `<PLUGIN>` expanded."""
+    return "Bash(python3 %s/%s:*)" % (pfolder(plugin), tail)
 
 
 def rules(plugin, tail):
-    return [lib.expand("Bash(%s <ROOT>/plugins/%s/%s:*)" % (py, plugin, tail)) for py in ("python3", "python")]
+    return ["Bash(%s %s/%s:*)" % (py, pfolder(plugin), tail) for py in ("python3", "python")]
 
 
 GOOD = {"skills": ["toy-skill"], "scripts": ["run.py"], "instructions": "Use the toy."}
 plugin_file("toy", GOOD)
-write(os.path.join(CHECKOUT, "plugins", "toy", "run.py"), "print('toy')\n")
-DIR = lib.expand("<ROOT>/plugins/toy")
+write(os.path.join(lib.MACHINE, "plugins", "toy", "run.py"), "print('toy')\n")
+DIR = plugins.folder("toy")  # additionalDirectories hold the absolute folder, the rules the home form
 
 # 1. a trimmed project that lists the plugin
 out, skipped = projects_of(listing={"skills_keep": ["mine"], "plugins": ["toy"]}, other={"skills_keep": ["mine"]},
@@ -104,7 +110,7 @@ d = document(out["listing"])
 check("listing toy keeps toy-skill", d.get("skillOverrides", {}).get("toy-skill") != "off", d.get("skillOverrides"))
 check("listing toy still trims the others", d.get("skillOverrides", {}).get("other-skill") == "off", d.get("skillOverrides"))
 check("listing toy allows run.py", rule("toy", "run.py") in d.get("permissions", {}).get("allow", []), d.get("permissions"))
-check("the rule names this checkout", lib.ROOT.replace(os.sep, "/") in rule("toy", "run.py"), rule("toy", "run.py"))
+check("the rule names the plugin's folder in the machine folder, in the home form", "~/.forge/plugins/toy/run.py" in rule("toy", "run.py"), rule("toy", "run.py"))
 check("listing toy adds its directory", DIR in d.get("permissions", {}).get("additionalDirectories", []), d.get("permissions"))
 check("listing toy keeps the project's own skill", "mine" in out["listing"]["skills_keep"], out["listing"]["skills_keep"])
 
@@ -126,7 +132,7 @@ check("raw read: the plugin's lines are not in the file's lists", "permissions" 
       raw["listing"])
 
 # 5. a profile session of the project gets the plugin's lines, a project that does not list it gets none
-write(os.path.join(CHECKOUT, "config", "profile-defs", "alt.json"), json.dumps({"description": "alt"}))
+write(os.path.join(lib.STACK, "config", "profile-defs", "alt.json"), json.dumps({"description": "alt"}))
 PROFILES = {"default": "code", "offered": {"alt": {}}}
 out, _ = projects_of(listing={"skills_keep": ["mine"], "plugins": ["toy"], "profiles": PROFILES},
                      other={"skills_keep": ["mine"], "profiles": PROFILES})
@@ -146,12 +152,12 @@ for bad in ("../x", "x/y", "X", "", ".", "..", "a b"):
     why = lib.project_error({"plugins": [bad]})
     check("plugins [%r] refused as not one lowercase name" % bad, why is not None and "one lowercase name" in why and "plugins_keep" not in why, why)
 
-check("plugins is no field of the shared file (D28)", "plugins" not in lib.SHARED_FIELDS, lib.SHARED_FIELDS)
+check("plugins is a field of the shared file (14.1/T5)", "plugins" in lib.SHARED_FIELDS, lib.SHARED_FIELDS)
 
 # 7. a plugin file that lists a script it does not ship, or grants anything else, adds nothing and the project still syncs
 write(os.path.join(CHECKOUT, "outside.py"), "")
-write(os.path.join(CHECKOUT, "plugins", "evil", "real.py"), "")
-os.makedirs(os.path.join(CHECKOUT, "plugins", "evil", "sub"), exist_ok=True)
+write(os.path.join(lib.MACHINE, "plugins", "evil", "real.py"), "")
+os.makedirs(os.path.join(lib.MACHINE, "plugins", "evil", "sub"), exist_ok=True)
 BAD = {
     "listing a script outside the plugin": {"scripts": ["../../outside.py"]},
     "listing a script with *": {"scripts": ["*.py"]},
@@ -184,7 +190,7 @@ check("a permissions key is refused naming scripts", why is not None and "script
 
 # a symlink inside the plugin that points outside it is not a script of the plugin
 try:
-    os.symlink(os.path.join(CHECKOUT, "outside.py"), os.path.join(CHECKOUT, "plugins", "evil", "link.py"))
+    os.symlink(os.path.join(CHECKOUT, "outside.py"), os.path.join(lib.MACHINE, "plugins", "evil", "link.py"))
     plugin_file("evil", {"scripts": ["link.py"]})
     out, _ = projects_of(p={"skills_keep": ["mine"], "plugins": ["evil"]})
     check("a plugin listing a symlink to outside adds nothing", not out["p"].get("permissions"), out["p"])
@@ -198,36 +204,26 @@ check("one bad script: the good ones are not taken either", out["p"].get("skills
 
 # the design-shaped plugin: three scripts, exactly six rules and the folder
 for rel in ("scripts/design.py", "taste/capture.py", "taste/app/server.py"):
-    write(os.path.join(CHECKOUT, "plugins", "shaped", rel), "")
+    write(os.path.join(lib.MACHINE, "plugins", "shaped", rel), "")
 plugin_file("shaped", {"scripts": ["scripts/design.py", "taste/capture.py", "taste/app/server.py"]})
 out, _ = projects_of(p={"plugins": ["shaped"]})
 want = [r for rel in ("scripts/design.py", "taste/capture.py", "taste/app/server.py") for r in rules("shaped", rel)]
 perms = out["p"].get("permissions", {})
 check("a three-script plugin gives exactly the six rules", sorted(perms.get("allow", [])) == sorted(want) and len(want) == 6, perms)
-check("a three-script plugin gives its folder and nothing else", perms.get("additionalDirectories") == [lib.expand("<ROOT>/plugins/shaped")], perms)
+check("a three-script plugin gives its folder and nothing else", perms.get("additionalDirectories") == [plugins.folder("shaped")], perms)
 
-# 7b. a checkout under HOME: the pointer paragraph shows the script in the home form (sync_system_doc.py writes `<PLUGIN>` as
-# home_form of the checkout + /plugins/<name>), and Claude Code matches a Bash rule by the prefix of the typed command, so the
-# rules carry that form as well as the absolute one (AGENT-SYSTEM.md's row prints that one).
-# Seen failing before the fix (only the absolute form written):
-#   FAIL a checkout under HOME: the rules hold the home form the pointer shows -- (['Bash(python3 ~/checkout/plugins/toy/run.py:*)',
-#        'Bash(python ~/checkout/plugins/toy/run.py:*)'], ['Bash(python3 <toy>/checkout/plugins/toy/run.py:*)', ...])
-#   FAIL a checkout under HOME: four rules for one script
-# Writing only the home form fails `the rules still hold the absolute form` instead (the negative control).
-from forge import system_doc  # noqa: E402
-real_home = lib.HOME
-lib.HOME = TOY  # the toy checkout is TOY/checkout, so under this HOME
-try:
-    out, _ = projects_of(p={"plugins": ["toy"]})
-    allow = document(out["p"]).get("permissions", {}).get("allow", [])
-    shown = system_doc.home_form(lib.ROOT.replace("\\", "/")) + "/plugins/toy/run.py"
-    home_rules = ["Bash(%s %s:*)" % (py, shown) for py in ("python3", "python")]
-    check("a checkout under HOME: the pointer's form starts with ~/", shown.startswith("~/"), shown)
-    check("a checkout under HOME: the rules hold the home form the pointer shows", all(r in allow for r in home_rules), (home_rules, allow))
-    check("a checkout under HOME: the rules still hold the absolute form", all(r in allow for r in rules("toy", "run.py")), allow)
-    check("a checkout under HOME: four rules for one script", len(allow) == 4, allow)
-finally:
-    lib.HOME = real_home
+# 7b. the plugins' folder is under HOME (the machine folder `~/.forge`): the pointer paragraph shows the script in the home form
+# (sync_system_doc.py writes `<PLUGIN>` as home_form of the plugin's folder), and Claude Code matches a Bash rule by the prefix of the
+# typed command, so the rules carry that form, one rule per interpreter (the absolute form of a checkout's plugins/ is gone with it).
+# Negative control: a rule written with the absolute folder would fail `no rule holds the absolute folder`.
+out, _ = projects_of(p={"plugins": ["toy"]})
+allow = document(out["p"]).get("permissions", {}).get("allow", [])
+shown = system_doc.home_form(plugins.folder("toy").replace("\\", "/")) + "/run.py"
+home_rules = ["Bash(%s %s:*)" % (py, shown) for py in ("python3", "python")]
+check("the pointer's form of a plugin's script starts with ~/", shown.startswith("~/"), shown)
+check("the rules hold the home form the pointer shows", all(r in allow for r in home_rules), (home_rules, allow))
+check("no rule holds the absolute folder", not any(plugins.folder("toy").replace("\\", "/") in r.replace("\\", "/") for r in allow), allow)
+check("two rules for one script", len(allow) == 2, allow)
 
 # 8. a listed plugin with no folder adds nothing and raises nothing
 out, skipped = projects_of(p={"skills_keep": ["mine"], "plugins": ["absent"]})
@@ -261,8 +257,8 @@ check("the doctor has a plugins row", row is not None, sorted(ROWS))
 if row is not None:
     check("plugins row: PASS naming the plugin and its projects", row.level == "PASS" and "toy" in row.detail and "2 project" in row.detail, row)
     row = plugins_row(a={"plugins": ["absent"]})
-    check("plugins row: FAIL naming a missing folder and where to clone it", row.level == "FAIL" and "absent" in row.detail
-          and "clone its repository into" in row.detail and "plugins/absent" in row.detail.replace(os.sep, "/"), row)
+    check("plugins row: FAIL naming a missing folder and `forge plugin add`", row.level == "FAIL" and "absent" in row.detail
+          and "forge plugin add" in row.detail, row)
     plugin_file("evil", "{not json")
     row = plugins_row(a={"plugins": ["toy", "evil"]})
     check("plugins row: FAIL naming the reason a plugin file is refused", row.level == "FAIL" and "evil" in row.detail and "not valid JSON" in row.detail, row)
@@ -274,11 +270,11 @@ if row is not None:
 import contextlib  # noqa: E402
 import io  # noqa: E402
 from forge import sync  # noqa: E402
-os.makedirs(os.path.join(CHECKOUT, "credentials"), exist_ok=True)
-write(os.path.join(CHECKOUT, "credentials", "secrets.json"), "{}")
-write(os.path.join(CHECKOUT, "config", "mcp-registry.json"), '{"servers": {}}')
-write(os.path.join(CHECKOUT, "config", "project-relocations.json"), '{"relocations": []}')
-sync.CFG = os.path.join(CHECKOUT, "config")
+os.makedirs(os.path.join(lib.MACHINE, "credentials"), exist_ok=True)
+write(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "{}")
+write(os.path.join(lib.STACK, "config", "mcp-registry.json"), '{"servers": {}}')
+write(os.path.join(lib.STACK, "config", "project-relocations.json"), '{"relocations": []}')
+sync.CFG = os.path.join(lib.STACK, "config")
 sandbox.git(CHECKOUT, "init", "-q")
 lib.may_write = lambda: (True, "")
 projects_of(listing={"skills_keep": ["mine"], "plugins": ["toy"], "servers": []})
@@ -306,13 +302,14 @@ RW = os.path.join(TOY, "rw")
 RW_ROOT, RW_HOME, RW_TMP = (os.path.join(RW, d) for d in ("forge", "home", "tmp"))
 for d in (RW_HOME, RW_TMP):
     os.makedirs(d)
-sandbox.mini_root(RW_ROOT, RELINK)
-write(os.path.join(RW_ROOT, "config", "forge.json"), json.dumps({"integrations": {}}))
+RW_STACK, RW_MACHINE = os.path.join(RW_HOME, "forge"), os.path.join(RW_HOME, ".forge")  # the toy HOME's stack and machine folder
+sandbox.mini_root(RW_ROOT, RELINK, stack=RW_STACK)
+write(os.path.join(RW_STACK, "config", "forge.json"), json.dumps({"integrations": {}}))
 for n in ("mine", "clash"):
-    sandbox.make_skill(os.path.join(RW_ROOT, "skills"), n)
+    sandbox.make_skill(os.path.join(RW_STACK, "skills"), n)
 for n in ("toy-skill", "clash"):
-    sandbox.make_skill(os.path.join(RW_ROOT, "plugins", "toy", "skills"), n)
-write(os.path.join(RW_ROOT, "plugins", "toy", "forge-plugin.json"), json.dumps({"skills": ["toy-skill", "clash"]}))
+    sandbox.make_skill(os.path.join(RW_MACHINE, "plugins", "toy", "skills"), n)
+write(os.path.join(RW_MACHINE, "plugins", "toy", "forge-plugin.json"), json.dumps({"skills": ["toy-skill", "clash"]}))
 MIRROR = os.path.join(RW_HOME, ".claude", "skills")
 
 
@@ -322,24 +319,273 @@ def relink(*args):
     return r.returncode, r.stdout + r.stderr
 
 
-def points_to(name, *parts):
+def points_to(name, base, *parts):
     link = os.path.join(MIRROR, name)
-    return os.path.islink(link) and os.path.realpath(link) == os.path.realpath(os.path.join(RW_ROOT, *parts))
+    return os.path.islink(link) and os.path.realpath(link) == os.path.realpath(os.path.join(base, *parts))
 
 
 rc, out = relink()
 check("relink dry-run: exit 0 and nothing linked", rc == 0 and not os.path.lexists(os.path.join(MIRROR, "toy-skill")), (rc, out))
 rc, out = relink("--apply")
-check("toy-skill linked", points_to("toy-skill", "plugins", "toy", "skills", "toy-skill"), (rc, out, os.path.lexists(os.path.join(MIRROR, "toy-skill"))))
-check("a skill of skills/ keeps its link over a plugin's of the same name", points_to("clash", "skills", "clash"), out)
+check("toy-skill linked", points_to("toy-skill", RW_MACHINE, "plugins", "toy", "skills", "toy-skill"), (rc, out, os.path.lexists(os.path.join(MIRROR, "toy-skill"))))
+check("a skill of skills/ keeps its link over a plugin's of the same name", points_to("clash", RW_STACK, "skills", "clash"), out)
 check("one line names both holders of a clashing name", sum("clash" in l and "toy" in l and "skills/" in l for l in out.splitlines()) == 1, out)
 before = sorted((n, os.readlink(os.path.join(MIRROR, n))) for n in os.listdir(MIRROR))
 rc, out = relink("--apply")
 check("a second run changes nothing", rc == 0 and not re.search(r"\d+ linked", out) and before == sorted((n, os.readlink(os.path.join(MIRROR, n))) for n in os.listdir(MIRROR)), (rc, out))
-shutil.rmtree(os.path.join(RW_ROOT, "plugins", "toy"))
+shutil.rmtree(os.path.join(RW_MACHINE, "plugins", "toy"))
 rc, out = relink("--apply")
 check("after the plugin folder is gone no dangling link is left", rc == 0 and not os.path.lexists(os.path.join(MIRROR, "toy-skill")), (rc, out))
-check("after the plugin folder is gone skills/ keeps its links", points_to("clash", "skills", "clash") and points_to("mine", "skills", "mine"), out)
+check("after the plugin folder is gone skills/ keeps its links", points_to("clash", RW_STACK, "skills", "clash") and points_to("mine", RW_STACK, "skills", "mine"), out)
+
+# 12. 14.1/T5: the manifest keys `harness`, `permissions_file`, `ignore`, `settings`, `setup`, `guide`, followed for any plugin name.
+# Seen failing before the keys existed (today's plugins.load refuses nothing it does not know and writes nothing of them):
+#   FAIL a plugin with harness, a permissions file, settings, setup and guide loads -- (None, 'unknown manifest key harness')
+write(os.path.join(lib.MACHINE, "plugins", "rich", "perms.json"), json.dumps(
+    {"schema": 1, "allow": [{"rule": "Bash(rich-tool run:*)", "roles": ["executor"]},
+                            {"rule": "Bash(python3 <PLUGIN:design>/tool.py:*)", "roles": ["executor"]}]}))
+RICH = {"harness": ["claude"], "permissions_file": "perms.json", "ignore": True, "settings": True, "setup": ["rich-tool init <PROJECT>", "python3 <PLUGIN:design>/setup.py <PROJECT>"],
+        "guide": "GUIDE.md", "instructions": "Rich at <PLUGIN>, design at <PLUGIN:design>/x."}
+plugin_file("rich", RICH)
+spec, why = plugins.load("rich")
+check("a plugin with harness, a permissions file, settings, setup and guide loads", spec is not None, why)
+if spec:
+    check("the permissions file's rule is allowed", "Bash(rich-tool run:*)" in spec["allow"], spec["allow"])
+    check("harness, ignore, settings, setup and guide are read", (spec["harness"], spec["ignore"], spec["settings"], spec["setup"], spec["guide"])
+          == (["claude"], True, True, ["rich-tool init <PROJECT>", "python3 %s/setup.py <PROJECT>" % lib.portable(plugins.folder("design"))], "GUIDE.md"), spec)
+# 12b. <PLUGIN:other> is the machine folder of the other plugin (~/.forge/plugins/<other>), in the setup, the permission rules and the paragraph.
+# Red (seen, before the fix): the setup command was `python3 <ROOT>/plugins/design/setup.py demo` and the rule `Bash(python3 <ROOT>/plugins/design/tool.py:*)`,
+# a folder of the engine checkout that no plugin lives in any more.
+design = system_doc.home_form(plugins.folder("design"))
+if spec:
+    check("<PLUGIN:design> in a setup command is design's machine folder",
+          plugins.setup_commands("rich", "demo")[1] == "python3 %s/setup.py demo" % lib.portable(plugins.folder("design")), plugins.setup_commands("rich", "demo"))
+    check("<PLUGIN:design> in a permission rule is design's machine folder",
+          "Bash(python3 %s/tool.py:*)" % lib.portable(plugins.folder("design")) in spec["allow"], spec["allow"])
+    check("<PLUGIN:design> in the instructions paragraph is design's machine folder",
+          "%s/x" % design in plugins.cross(spec["instructions"], lambda n: system_doc.home_form(plugins.folder(n))), spec["instructions"])
+check("no <ROOT>/plugins path is left for another plugin", spec is not None and not any("<ROOT>/plugins/design" in x for x in spec["allow"] + spec["setup"]), spec)
+for label, doc in {"an unknown key": {"harnes": []}, "a harness that is not a list": {"harness": "claude"}, "an unknown harness": {"harness": ["vim"]},
+                   "a permissions file that is too broad": {"permissions_file": "broad.json"}, "a permissions file that is missing": {"permissions_file": "nope.json"},
+                   "setup that is not a list": {"setup": "x"}}.items():
+    write(os.path.join(lib.MACHINE, "plugins", "rich", "broad.json"), json.dumps({"schema": 1, "allow": [{"rule": "Bash(python3:*)", "roles": ["x"]}]}))
+    plugin_file("rich", doc)
+    check("%s refuses the file" % label, plugins.load("rich")[0] is None, plugins.load("rich"))
+plugin_file("rich", RICH)
+
+# a shared file's `plugins` switches on only installed plugins; a listed missing one is a doctor FAIL naming `forge plugin add`
+write(os.path.join(TOY, "proj-shr", "team.json"), json.dumps({"plugins": ["toy", "gone"]}))
+out, skipped = projects_of(shr={"shared": "team.json", "skills_keep": ["mine"]})
+check("a shared file listing plugins: the project is read", "shr" in out and skipped == [], skipped)
+check("a shared `plugins` switches on the installed plugin", rule("toy", "run.py") in out.get("shr", {}).get("permissions", {}).get("allow", []), out.get("shr"))
+check("a shared `plugins` naming a missing plugin adds nothing and installs nothing", not os.path.exists(os.path.join(lib.MACHINE, "plugins", "gone")), None)
+row = plugins_row(shr={"shared": "team.json"})
+check("plugins row: FAIL for a shared plugin that is missing, naming `forge plugin add`", row.level == "FAIL" and "gone" in row.detail and "forge plugin add" in row.detail, row)
+
+# a member's own `plugins` stay when the shared file sets `plugins` too (the one field that adds up).
+# Seen failing: "FAIL a member's own plugin survives a shared file that lists plugins" (the rule of `rich` was missing: skills.layered
+# dropped the member's `plugins`; the project came out with plugins ['toy'] only).
+write(os.path.join(TOY, "proj-both", "team.json"), json.dumps({"plugins": ["toy"]}))
+out, skipped = projects_of(both={"shared": "team.json", "plugins": ["rich"]})
+check("a member's own plugin survives a shared file that lists plugins",
+      out.get("both", {}).get("plugins") == ["rich", "toy"] and "Bash(rich-tool run:*)" in out.get("both", {}).get("permissions", {}).get("allow", []), (out.get("both"), skipped))
+
+# a shared file whose `plugins` holds a non-string is skipped with a reason, never a crash.
+# Seen failing: "TypeError: unhashable type: 'dict'" out of lib.projects() (lib.with_shared put the items in dict.fromkeys unchecked).
+write(os.path.join(TOY, "proj-bad", "team.json"), json.dumps({"plugins": [{"bad": 1}]}))
+try:
+    out, skipped = projects_of(bad={"shared": "team.json", "plugins": ["rich"]})
+    crashed = None
+except TypeError as e:
+    out, skipped, crashed = {}, [], e
+check("a shared file with a non-string in `plugins` is skipped with a reason, not a crash",
+      crashed is None and "bad" not in out and len(skipped) == 1 and "plugins" in skipped[0][1], (crashed, skipped))
+
+# the settings file, the permissions and the ignore block of a plugin that asks for them, through forge sync
+write(os.path.join(lib.STACK, "config", "forge.json"), json.dumps({"integrations": {}, "plugin_settings": {"rich": {"rounds": 7, "models": {"planner": {"small": "opus"}}}}}))
+lib.settings.cache_clear()
+projects_of(rp={"skills_keep": ["mine"], "plugins": ["rich"], "plugins_keep": [], "servers": [], "checks": ["make test"]})
+sandbox.git(os.path.join(TOY, "proj-rp"), "init", "-q", "-b", "trunk")
+lib.context = lambda argv: lib.Ctx(True, {"rp"}, False)
+try:
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = sync.agent_config(["--apply"])
+finally:
+    lib.context = real_context
+doc = lib.read_json(os.path.join(TOY, "proj-rp", ".claude", "rich.json")) or {}
+check("forge sync writes the plugin's settings file from the fixed context", doc.get("project", {}).get("name") == "rp" and doc.get("project", {}).get("checks") == ["make test"]
+      and doc.get("project", {}).get("default_branch") == "trunk" and doc.get("rounds") == 7
+      and doc.get("models") == {"planner": {"small": "opus"}}, (code, doc, buf.getvalue()[-500:]))
+written = lib.read_json(os.path.join(TOY, "proj-rp", ".claude", "settings.local.json")) or {}
+check("forge sync writes the permissions file's rule", "Bash(rich-tool run:*)" in written.get("permissions", {}).get("allow", []), written.get("permissions"))
+check("forge sync writes the ignore block naming the settings file", ".claude/rich.json" in (lib.read_text(os.path.join(TOY, "proj-rp", ".gitignore")) or ""), buf.getvalue()[-500:])
+check("setup commands carry the project's name", plugins.setup_commands("rich", "rp")[0] == "rich-tool init rp", plugins.setup_commands("rich", "rp"))
+
+# 12b. 14.1/T6: `worktrees`, `env` and `catalogue` of a manifest, the Plans, and an untrimmed project (`plugins_keep` []) staying untrimmed.
+# Seen failing before T6's code (the keys unknown): "FAIL a manifest with worktrees, env and catalogue loads -- plugins/wt/forge-plugin.json:
+# unknown manifest key worktrees, env, catalogue ..."; and merge turned `plugins_keep: []` into ["wt@wt"], which trims every other plugin.
+write(os.path.join(lib.MACHINE, "plugins", "wt", ".claude-plugin", "marketplace.json"),
+      json.dumps({"name": "wt", "owner": {"name": "toy"}, "plugins": [{"name": "wt", "source": "./"}]}))
+write(os.path.join(lib.MACHINE, "plugins", "wt", "bin", "wt"), "print('wt')\n")
+plugin_file("wt", {"harness": ["claude"], "worktrees": True, "env": {"WT_KEY": "wt_key"}, "catalogue": ["bin/wt", "tags", "list"]})
+spec, why = plugins.load("wt")
+check("a manifest with worktrees, env and catalogue loads", spec is not None and spec["worktrees"] is True and spec["env"] == {"WT_KEY": "wt_key"}
+      and spec["catalogue"] == ["bin/wt", "tags", "list"], why)
+for label, doc in (("env is not a table of names", {"env": ["WT_KEY"]}), ("env names a variable in lower case", {"env": {"wt_key": "x"}}),
+                   ("catalogue starts with an absolute path", {"catalogue": ["/bin/sh"]}),
+                   ("catalogue starts with a path out of the plugin", {"catalogue": ["../x"]}), ("worktrees is not a boolean", {"worktrees": "yes"})):
+    plugin_file("bad", doc)
+    check("manifest refused: " + label, plugins.load("bad")[0] is None, plugins.load("bad"))
+out, _ = projects_of(untrimmed={"plugins": ["wt"], "plugins_keep": []}, trimmed={"plugins": ["wt"], "plugins_keep": ["keep@toy"]},
+                     nokeep={"plugins": ["wt"]})
+check("an untrimmed project (plugins_keep []) stays untrimmed: merge adds no entry", out["untrimmed"]["plugins_keep"] == [], out["untrimmed"]["plugins_keep"])
+check("a trimmed project gets the plugin in plugins_keep", out["trimmed"]["plugins_keep"] == ["keep@toy", "wt@wt"], out["trimmed"]["plugins_keep"])
+check("worktrees adds the project's main checkout to additionalDirectories",
+      os.path.realpath(out["untrimmed"]["project_path"]) in out["untrimmed"]["permissions"]["additionalDirectories"], out["untrimmed"].get("permissions"))
+plan = plugins.plans(out["untrimmed"])
+check("plans: one Plan with the plugin, its marketplace name, a directory source and worktrees", [(x.plugin, x.name, x.source["source"], x.worktrees) for x in plan]
+      == [("wt@wt", "wt", "directory", True)], plan)
+check("plans: none without plugins_keep (enabledPlugins is written whole, and only with it)", plugins.plans(out["nokeep"]) == [], plugins.plans(out["nokeep"]))
+check("with_env: the secret named by the project's field, else the variable's own name",
+      plugins.with_env(dict(out["untrimmed"], wt_key="OTHER"), {"OTHER": "v"})["env"] == {"WT_KEY": "${OTHER}"}
+      and plugins.with_env(out["untrimmed"], {"WT_KEY": "v"})["env"] == {"WT_KEY": "${WT_KEY}"}
+      and plugins.with_env(out["untrimmed"], {}) is out["untrimmed"], plugins.with_env(out["untrimmed"], {"WT_KEY": "v"}).get("env"))
+built = skills.settings_document(out["untrimmed"], {}, [], plan)
+d = built.doc if built else {}
+check("settings.local.json of an untrimmed project: the plugin on, its marketplace declared, worktree.baseRef head",
+      d.get("enabledPlugins", {}).get("wt@wt") is True and d.get("extraKnownMarketplaces", {}).get("wt", {}).get("source", {}).get("source") == "directory"
+      and d.get("worktree") == {"baseRef": "head"}, d)
+
+# 13. `forge plugin add|list|remove`, against a fake git and a fake mise (the real mise: tests/test_plugin_pin_mise.py)
+import subprocess  # noqa: E402,F811
+import fakebin  # noqa: E402
+from forge import toolchain  # noqa: E402
+KEY = "ghp" + "_PLANTEDKEY0123456789abcdefghijklmnopqr"  # built at run time: a literal ghp_ value is a gitleaks hit
+SHA = "c0ffee" * 6 + "c0ff"
+BIN, LOG = os.path.join(TOY, "bin"), os.path.join(TOY, "calls.jsonl")
+os.makedirs(BIN)
+RECORD = ('import json, os, sys\nrec = {"tool": %r, "argv": sys.argv[1:], "key": os.environ.get("GITHUB_TOKEN") == %r}\n'
+          'open(%r, "a").write(json.dumps(rec) + "\\n")\n') % ("%s", KEY, LOG)
+fakebin.script(BIN, "git", RECORD % "git" + 'if sys.argv[1:2] == ["ls-remote"]:\n    print(%r + "\\tHEAD")\n' % SHA)
+INSTALLS = os.path.join(TOY, "installs")
+fakebin.script(BIN, "mise", RECORD % "mise" + (
+    'a = sys.argv[1:]\nroot = %r\n'
+    'if a[:1] == ["install"]:\n    n, sha = a[1].split("@")\n    n = n.split(":")[1]\n'
+    '    if os.path.exists(os.path.join(root, "private")) and os.environ.get("GITHUB_TOKEN") != %r:\n'
+    '        sys.stderr.write("mise ERROR HTTP status client error (404 Not Found) for url (https://github.com/owner/%%s/archive/%%s.tar.gz)\\n" %% (n, sha))\n'
+    '        sys.exit(1)\n'
+    '    d = os.path.join(root, "installs", n, sha)\n    os.makedirs(d, exist_ok=True)\n'
+    '    open(os.path.join(d, "forge-plugin.json"), "w").write(\'{"instructions": "pinned"}\')\n'
+    'if a[:1] == ["where"]:\n    if os.path.exists(os.path.join(root, "where-fails")):\n        sys.stderr.write("mise ERROR where blew up\\n")\n        sys.exit(1)\n    n, sha = a[1].split("@")\n    print(os.path.join(root, "installs", n.split(":")[1], sha))\n'
+    'if a[:2] == ["ls", "--json"]:\n    print("{}")\n') % (TOY, KEY))
+OLD_PATH = os.environ["PATH"]
+os.environ["PATH"] = fakebin.path_with(BIN)
+os.environ["MISE_CONFIG_DIR"] = os.path.join(TOY, "mise")
+toolchain.MANIFEST = os.path.join(lib.STACK, "config", "toolchain.json")
+write(os.path.join(lib.MACHINE, "credentials", "secrets.json"), json.dumps({"GITHUB_TOKEN": KEY}))
+
+
+def calls():
+    return [json.loads(l) for l in open(LOG)] if os.path.exists(LOG) else []
+
+
+def run_cli(*argv):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        args = cli.build_parser().parse_args(list(argv))
+        code = args.fn(args)
+    return code, out.getvalue()
+
+
+try:
+    shutil.rmtree(os.path.join(lib.MACHINE, "plugins", "pinned"), ignore_errors=True)
+    before = os.environ.get("GITHUB_TOKEN")
+    code, out = run_cli("plugin", "add", "owner/pinned")
+    check("plugin add: exit 0", code == 0, (code, out))
+    tc = lib.read_json(toolchain.MANIFEST) or {}
+    pin = next((e for e in tc.get("tools", []) if e.get("name") == "http:pinned"), {})
+    check("plugin add: an http:<name> pin at the newest commit", pin.get("version") == SHA and "owner/pinned" in pin.get("options", {}).get("url", ""), tc)
+    check("plugin add: the header names the key with a default and holds no value",
+          pin.get("options", {}).get("headers", {}).get("Authorization") == "Bearer {{ env.GITHUB_TOKEN | default(value='') }}", pin)
+    link = os.path.join(lib.MACHINE, "plugins", "pinned")
+    check("plugin add: the plugin folder is a link to the install", os.path.islink(link) and os.path.realpath(link) == os.path.realpath(os.path.join(INSTALLS, "pinned", SHA)), (out, os.path.lexists(link)))
+    done = calls()
+    inst = [c for c in done if c["tool"] == "mise" and c["argv"][:1] == ["install"]]
+    check("plugin add: one mise install of the pin, with the key", len(inst) == 1 and inst[0]["argv"] == ["install", "http:pinned@" + SHA] and inst[0]["key"], done)
+    check("plugin add: no other call holds the key", [c for c in done if c["key"] and c not in inst] == [], done)
+    check("plugin add: forge's own environment never held the key", os.environ.get("GITHUB_TOKEN") == before, os.environ.get("GITHUB_TOKEN"))
+    for tool, argv in (("git", ["status"]), ("mise", ["where", "http:pinned@" + SHA])):
+        subprocess.run([shutil.which(tool)] + argv, capture_output=True, env=os.environ.copy())
+    check("a git and a mise where run after the install do not hold the key", [c for c in calls()[len(done):] if c["key"]] == [], calls()[len(done):])
+    leaks = []
+    for base, _, names in os.walk(TOY):
+        for n in names:
+            p = os.path.join(base, n)
+            if os.path.islink(p) or p.endswith(("secrets.json", "calls.jsonl", "mise.py", "git.py", "mise.cmd", "git.cmd", "mise", "git")) or os.sep + "installs" + os.sep in p:
+                continue
+            try:
+                if KEY in open(p, encoding="utf-8", errors="ignore").read():
+                    leaks.append(p)
+            except OSError:
+                pass
+    check("the planted key is in no file forge wrote and in no output", leaks == [] and KEY not in out, (leaks, out))
+    code, out = run_cli("plugin", "list")
+    check("plugin list: shows the plugin with its pin", code == 0 and "pinned" in out and SHA[:7] in out, out)
+    code, out = run_cli("plugin", "add", "owner/pinned@" + "d" * 40)
+    check("plugin add REPO@sha pins that commit", ("d" * 40) in json.dumps(lib.read_json(toolchain.MANIFEST)), out)
+
+    # --edit: a link to a folder of the person's own; remove never deletes the target
+    mine = os.path.join(TOY, "mine")
+    write(os.path.join(mine, "forge-plugin.json"), "{}")
+    write(os.path.join(mine, "keep.txt"), "x")
+    code, out = run_cli("plugin", "add", "editable", "--edit", mine)
+    elink = os.path.join(lib.MACHINE, "plugins", "editable")
+    check("plugin add --edit: the folder is a link to PATH", code == 0 and os.path.realpath(elink) == os.path.realpath(mine), (code, out))
+    code, out = run_cli("plugin", "list")
+    check("plugin list: shows the link's target", "editable" in out and "mine" in out, out)
+    projects_of(user={"plugins": ["editable"]})
+    code, out = run_cli("plugin", "remove", "editable")
+    check("plugin remove refuses while a project lists the plugin", code == 1 and "user" in out and os.path.islink(elink), (code, out))
+    projects_of(user={})
+    code, out = run_cli("plugin", "remove", "editable")
+    check("plugin remove: the link goes, the target stays", code == 0 and not os.path.lexists(elink) and os.path.isfile(os.path.join(mine, "keep.txt")), (code, out))
+    code, out = run_cli("plugin", "remove", "pinned")
+    check("plugin remove: a pin goes from toolchain.json with its link", code == 0 and not os.path.lexists(link)
+          and "http:pinned" not in json.dumps(lib.read_json(toolchain.MANIFEST)), (code, out))
+
+    # a plugin pinned, then switched to the person's own clone with --edit: an update leaves the clone's link alone.
+    # Seen failing: "FAIL a pinned plugin switched to --edit keeps its clone link on update" -- the link was moved to the mise install
+    # ('plugin pinned2: ddddddd -> c0ffee6 ...; plugins/pinned2 -> .../installs/pinned2/c0ffee...').
+    run_cli("plugin", "add", "owner/pinned2@" + "d" * 40)
+    run_cli("plugin", "add", "pinned2", "--edit", mine)
+    link2 = os.path.join(lib.MACHINE, "plugins", "pinned2")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = plugins.move_pin("pinned2", True)
+    check("a pinned plugin switched to --edit keeps its clone link on update",
+          code == 0 and os.path.realpath(link2) == os.path.realpath(mine) and "left alone" in out.getvalue(), (code, out.getvalue(), os.path.realpath(link2)))
+    # `mise where` failing is no foreign link: the update could not look, and says so with mise's words instead of 'left alone'.
+    # Seen failing: "FAIL a failing mise where is told apart from a foreign link" -- the line was 'plugin pinned2: linked to ... (forge plugin add --edit), left alone', exit 0.
+    open(os.path.join(TOY, "where-fails"), "w").close()
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = plugins.move_pin("pinned2", True)
+    check("a failing mise where is told apart from a foreign link",
+          code == 1 and "mise ERROR where blew up" in out.getvalue() and "left alone" not in out.getvalue(), (code, out.getvalue()))
+    os.remove(os.path.join(TOY, "where-fails"))
+    run_cli("plugin", "remove", "pinned2")
+
+    # a private pin that GitHub answers 404: the plugins row names the repository and the two key classes
+    open(os.path.join(TOY, "private"), "w").close()
+    write(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "{}")
+    code, out = run_cli("plugin", "add", "owner/secretplug")
+    check("a private pin answered 404: plugin add exits 1", code == 1 and "owner/secretplug" in out, (code, out))
+    row = plugins_row(a={"plugins": ["secretplug"]})
+    check("plugins row: FAIL naming the repository and the two key classes", row.level == "FAIL" and "owner/secretplug" in row.detail
+          and "gh" in row.detail and "classic" in row.detail and "repo" in row.detail, row)
+finally:
+    os.environ["PATH"] = OLD_PATH
 
 sandbox.cleanup(bool(failures))
 if failures:

@@ -182,18 +182,24 @@ def want(label, got, expected):
         failures.append("%s = %r, want %r" % (label, got, expected))
 
 
+def stack_of(root):
+    """The toy ~/forge of a world whose engine copy is `root`: its toy home is beside it."""
+    return os.path.join(os.path.dirname(root), "home", "forge")
+
+
 @contextlib.contextmanager
 def toy(root, home=None):
     """lib pointed at the toy `root` (and HOME at `home`, when given), restored on the way out: a
     toy ROOT left behind would leak into every later case."""
-    real = lib.ROOT, lib.PROJECTS, lib.HOME
+    real = lib.ROOT, lib.PROJECTS, lib.HOME, lib.STACK, lib.MACHINE
     lib.ROOT, lib.PROJECTS = root, os.path.join(root, "config", "projects")
+    lib.STACK = lib.MACHINE = root  # the toy root also holds the stack's config/ and skills/ and the machine folder's credentials/ and data/
     if home is not None:
         lib.HOME = home
     try:
         yield
     finally:
-        lib.ROOT, lib.PROJECTS, lib.HOME = real
+        lib.ROOT, lib.PROJECTS, lib.HOME, lib.STACK, lib.MACHINE = real
 
 
 def put_project(root, name, prof):
@@ -206,16 +212,17 @@ def keep_world(tmp):
     holding TOY_SKILLS, and a settings.json naming the toy checkout so --apply may write."""
     base = os.path.join(tmp, "keep")
     root, home = os.path.join(base, "forge"), os.path.join(base, "home")
-    sandbox.mini_root(root, SCRIPT)
-    os.makedirs(os.path.join(root, "config", "projects"))
+    stack = os.path.join(home, "forge")  # the toy ~/forge
+    sandbox.mini_root(root, SCRIPT, stack=stack)
+    os.makedirs(os.path.join(stack, "config", "projects"))
     # The skill tables live in config/forge.json (T3 of docs/portable-design.md (in the data history)): a toy root without it exits 1.
-    shutil.copy(os.path.join(FIXTURES, "forge.json"), os.path.join(root, "config", "forge.json"))
+    shutil.copy(os.path.join(FIXTURES, "forge.json"), os.path.join(stack, "config", "forge.json"))
     for f in glob.glob(os.path.join(FIXTURES, "projects", "*.claude.json")):
         with open(f, encoding="utf-8") as fh:
             prof = json.load(fh)
         prof["project_path"] = os.path.join(base, "projects", os.path.basename(f)[:-len(".claude.json")])
         os.makedirs(prof["project_path"])
-        with open(os.path.join(root, "config", "projects", os.path.basename(f)), "w", encoding="utf-8") as fh:
+        with open(os.path.join(stack, "config", "projects", os.path.basename(f)), "w", encoding="utf-8") as fh:
             json.dump(prof, fh)
     for name in TOY_SKILLS:
         sandbox.make_skill(os.path.join(home, ".claude", "skills"), name)
@@ -230,7 +237,7 @@ def keep(root, env, *flags):
 
 def keep_cases(tmp):
     root, env = keep_world(tmp)
-    projects = os.path.join(root, "config", "projects")
+    projects = os.path.join(stack_of(root), "config", "projects")
     drifted = os.path.join(projects, "app.claude.json")
     # A world that was never synced is drift too: every project lacks COMMON_ENV.
     want("--check on a never-synced world", keep(root, env, "--check")[0], 1)
@@ -243,15 +250,15 @@ def keep_cases(tmp):
     prof["skills_keep"].remove("toy-common")
     with open(drifted, "w", encoding="utf-8") as fh:
         json.dump(prof, fh)
-    before = sandbox.manifest(root, tops=("config",))
+    before = sandbox.manifest(stack_of(root), tops=("config",))
     want("--check on a drifted world", keep(root, env, "--check"), (1, "1 project(s) would change."))
-    want("--check wrote nothing", sandbox.manifest(root, tops=("config",)) == before, True)
+    want("--check wrote nothing", sandbox.manifest(stack_of(root), tops=("config",)) == before, True)
     # What the flag must not change: the plain dry-run still reports and exits 0.
     want("a dry-run on a drifted world", keep(root, env)[0], 0)
     code, last = keep(root, env, "--check", "--apply")
     # forge's exit rule is a line starting with "! ", as every other sys.exit message in the script does.
     want("--check with --apply", (code, "--check" in last and "--apply" in last, last.startswith("! ")), (1, True, True))
-    want("--check with --apply wrote nothing", sandbox.manifest(root, tops=("config",)) == before, True)
+    want("--check with --apply wrote nothing", sandbox.manifest(stack_of(root), tops=("config",)) == before, True)
     want("--apply repairs the drift", keep(root, env, "--apply")[0], 0)
     want("--check after the repair", keep(root, env, "--check")[0], 0)
 
@@ -465,14 +472,21 @@ def drift_world(tmp, name, projects, registry=DRIFT_REGISTRY, forge_deny=True):
     os.makedirs(os.path.join(root, "config", "projects"))
     with open(os.path.join(root, "config", "mcp-registry.json"), "w") as fh:
         json.dump(registry, fh)
+    with open(os.path.join(root, "config", "forge.json"), "w") as fh:  # no skill_keep: the common layers computed at load add nothing to a project here
+        json.dump({"integrations": {}}, fh)
     sandbox.git(root, "init", "-q")
     sandbox.git(root, "add", "-A")
+    for proj in projects:
+        os.makedirs(os.path.join(root, "projects", proj, ".claude"))
+    # Every project folder is there before any rule is computed: a project lies inside the toy home, so its siblings are
+    # denied by name (sync._denied_paths) and a sibling made later would be a rule the file lacks. Seen failing on 710e58c9:
+    # "an unfrozen project is not compared = ('WARN', 'frozen drift', 'fz: enabledMcpjsonServers (1 on disk, 0 from forge),
+    # permissions (1 on disk, 1 from forge); compared 1 frozen project(s)')".
     for proj, (extra, settings) in projects.items():
         path = os.path.join(root, "projects", proj)
-        os.makedirs(os.path.join(path, ".claude"))
         if settings is not None and forge_deny:
             with toy(root):
-                rules, _ = sync.forge_deny(proj, {"project_path": path})
+                rules, _, _ = sync.forge_deny(proj, {"project_path": path})
             perms = dict(settings.get("permissions") or {})
             perms["deny"] = (perms.get("deny") or []) + rules + sync.tool_deny()
             settings = dict(settings, permissions=perms)
@@ -487,12 +501,16 @@ def drift(root, only=None):
     """cli.frozen_drift in the toy `root` (a toy HOME beside it) as a tuple of (level, name, detail)."""
     skills.global_skills.cache_clear()
     skills.plugin_universe.cache_clear()
+    real_settings, lib.SETTINGS = lib.SETTINGS, os.path.join(root, "config", "forge.json")
+    lib._settings.cache_clear()
     try:
         with toy(root, os.path.join(root, "home")):
             return tuple(cli.frozen_drift(only))
     except Exception as e:
         return ("raised", type(e).__name__, str(e))
     finally:
+        lib.SETTINGS = real_settings
+        lib._settings.cache_clear()
         skills.global_skills.cache_clear()
         skills.plugin_universe.cache_clear()
 
@@ -1028,13 +1046,14 @@ def project_world(tmp):
     """(forge copy, its env, {project: path}). Nothing is synced yet."""
     base = os.path.join(tmp, "project-world")
     root, home = os.path.join(base, "forge"), os.path.join(base, "home")
+    stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")  # the toy ~/forge and ~/.forge
     sandbox.copy_engine(root)
-    sandbox.seed(root)
+    sandbox.seed(root, stack=stack)
     # 3.6 U2c: the generator lists the entries git tracks in the checkout (forge/sync.py forge_deny), and a copy has no history
     # of its own: without this index every toy project would get the `!` line "tracks no entry to protect" and nothing written.
     sandbox.git(root, "init", "-q")
     sandbox.git(root, "add", "-A")
-    projects = os.path.join(root, "config", "projects")
+    projects = os.path.join(stack, "config", "projects")
     for f in os.listdir(projects):
         os.remove(os.path.join(projects, f))
     paths = {}
@@ -1045,23 +1064,15 @@ def project_world(tmp):
         with open(os.path.join(projects, name + ".claude.json"), "w") as fh:
             json.dump(dict(extra, project=name, project_path=paths[name]), fh)
     sandbox.make_skill(os.path.join(paths["clash"], ".claude", "skills"), "gsd-fast")
-    sandbox.make_skill(os.path.join(root, "skills"), "gsd-fast")  # the global skill it clashes with: a copy_engine copy has no skills/
+    sandbox.make_skill(os.path.join(stack, "skills"), "gsd-fast")  # the global skill it clashes with: the stack of a copy_engine world has none
     # The frozen project's stale file: a dry-run of an unfrozen one would want to rewrite it.
     with open(os.path.join(paths["frozen"], ".claude", "settings.local.json"), "w") as fh:
         json.dump({"env": {"STALE": "1"}}, fh)
     # The secret store every reader opens (mcp.secrets_file); without it the generator prints a '!' line.
-    os.makedirs(os.path.join(root, "credentials"))
-    with open(os.path.join(root, "credentials", "secrets.json"), "w") as fh:
+    os.makedirs(os.path.join(machine, "credentials"))
+    with open(os.path.join(machine, "credentials", "secrets.json"), "w") as fh:
         json.dump({}, fh)
-    os.chmod(os.path.join(root, "credentials", "secrets.json"), 0o600)
-    # A bank for the healthy project: the per-project hindsight row (gone since T6) showed it, so a doctor
-    # that still printed that row would fail "a healthy project has no hindsight row".
-    canon = os.path.join(root, "config", "hindsight-coding-agents.json")
-    with open(canon, encoding="utf-8") as fh:
-        doc = json.load(fh)
-    doc["mapPathToBank"][paths["healthy"]] = "toybank"
-    with open(canon, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh)
+    os.chmod(os.path.join(machine, "credentials", "secrets.json"), 0o600)
     sandbox.installed_settings(home, root)
     return root, sandbox.bare_env(home, base), paths
 
@@ -1275,7 +1286,7 @@ def project_cases(tmp):
     want("doctor of an empty project name", (code, first.startswith("! "), "unknown project: " in first, len(lines)),
          (1, True, True, 1))
 
-    bad = os.path.join(root, "config", "projects", "bad.claude.json")
+    bad = os.path.join(stack_of(root), "config", "projects", "bad.claude.json")
     with open(bad, "w") as fh:
         json.dump({"project": "bad", "project_path": os.path.join(root, "..", "projects", "bad"), "frozen": "yes"}, fh)
     code, lines = forge(root, env, "doctor", "bad")
@@ -1323,7 +1334,7 @@ def project_cases(tmp):
     want("the guarded project's guard row", (code, row(rows_of(lines), "guard guarded")[0]), (1, "FAIL"))
 
     # Nothing to write, but the dry-run exits 1: a server the registry does not have is a '!' line.
-    hp = os.path.join(root, "config", "projects", "healthy.claude.json")
+    hp = os.path.join(stack_of(root), "config", "projects", "healthy.claude.json")
     with open(hp, encoding="utf-8") as fh:
         clean = fh.read()
     with open(hp, "w", encoding="utf-8") as fh:
@@ -1385,7 +1396,7 @@ def project_cases(tmp):
     # config), so this runs cmd_doctor in-process over one WARN row, the toy projects and a CHECKS
     # whose only row FAILs (what the default doctor would run instead).
     real = lib.PROJECTS, cli.CHECKS, getattr(cli, "project_checks", None)
-    lib.PROJECTS = os.path.join(root, "config", "projects")
+    lib.PROJECTS = os.path.join(stack_of(root), "config", "projects")
     cli.CHECKS = [("f", lambda: lib.Result("FAIL", "f", "the default doctor ran"), "")]
     cli.project_checks = lambda name, prof, why: [("w", lambda: lib.Result("WARN", "w", "only a warning"), "")]
     try:
@@ -1420,7 +1431,7 @@ def toy_settings(path):
         lib.settings.cache_clear()
 
 
-OFF = {"codex": False, "hindsight": False}
+OFF = {"codex": False}
 
 
 def lines_of(results):
@@ -1558,7 +1569,6 @@ def integrations_cases(tmp):
     want("control: the same row naming a script that exists PASSes", got,
          [("SKIP", "NOT RUN, NOT ARMED: codex is off in config/forge.json"),
           ("SKIP", "NOT RUN, NOT ARMED: agy is off in config/forge.json"),
-          ("SKIP", "NOT RUN, NOT ARMED: hindsight is off in config/forge.json"),
           ("SKIP", "NOT RUN, NOT ARMED: consent is off in config/forge.json"),
           ("PASS", "user_hooks row here.py (UserPromptSubmit): %s is there" % present),
           ("PASS", "checked 1: 0 integration(s) on, 1 user_hooks script(s)")])
@@ -1631,14 +1641,6 @@ def integrations_cases(tmp):
         want("a leftover gsd key, npm and pnpm on PATH, is ignored", [l for l in got if "gsd" in l[1]], [])
     finally:
         os.environ["PATH"] = real_path
-    got = run("quiet", dict(OFF, hindsight=True), [])
-    if sys.platform.startswith("linux"):
-        want("hindsight on needs nothing here", [l for l in got if l[0] != "SKIP"], [
-            ("PASS", "hindsight is on, no dependency checked here"),
-            ("PASS", "checked 1: 1 integration(s) on, 0 user_hooks script(s)")])
-    else:  # Hindsight is Linux-only by decision: tests/test_doctor_platform.py holds the rule
-        want("hindsight on, off Linux: a SKIP that says it is Linux-only, nothing else",
-             ([l[0] for l in got], any("hindsight is Linux-only" in l[1] for l in got)), (["SKIP", "SKIP", "SKIP", "SKIP", "SKIP"], True))
     # A hook row that is not an object: the generator exits on it, the doctor says so as a FAIL.
     with toy_settings(settings_world(tmp, "hook-garbage", dict(integrations=OFF, user_hooks=["nope"]))):
         got = call("integrations_row")
@@ -1744,7 +1746,7 @@ def codex_hooks_cases(tmp):
 
 
 def skip_cases(tmp):
-    """instruction_files_skip, session_wait and the gsd step, each read from the toy file."""
+    """instruction_files_skip, read from the toy file."""
     base = inst_world(tmp, "skipcfg", {"skipme": {"CLAUDE.md": "x\n<!-- BEGIN:other-tool -->\n"}})
     with toy_settings(settings_world(tmp, "skip-listed", dict(integrations=OFF, instruction_files_skip=["skipme"]))):
         got = inst(base, "skipme")
@@ -1753,63 +1755,6 @@ def skip_cases(tmp):
         want("a project the config does not skip", inst(base, "skipme")[0][0], "WARN")
     with toy_settings(settings_world(tmp, "skip-absent", dict(integrations=OFF))):
         want("no instruction_files_skip key skips nothing", inst(base, "skipme")[0][0], "WARN")
-
-    wait = {"project": "toyproj", "health": "http://127.0.0.1:1/health", "unit": "toy-unit"}
-    # The session wait belongs to Hindsight, which off Linux is off (lib.LINUX_ONLY_INTEGRATIONS): these cases run as on Linux.
-    saved_only, lib.LINUX_ONLY_INTEGRATIONS = lib.LINUX_ONLY_INTEGRATIONS, ()
-    with toy_settings(settings_world(tmp, "wait-absent", dict(integrations=dict(OFF, hindsight=True)))):
-        want("session_wait with the key absent", getattr(cli, "session_wait", lambda: "no cli.session_wait")(), None)
-    with toy_settings(settings_world(tmp, "wait-off", dict(integrations=OFF, session_wait=wait))):
-        want("session_wait with hindsight off", getattr(cli, "session_wait", lambda: "no cli.session_wait")(), None)
-    with toy_settings(settings_world(tmp, "wait-on", dict(integrations=dict(OFF, hindsight=True), session_wait=wait))):
-        want("session_wait with hindsight on", getattr(cli, "session_wait", lambda: "no cli.session_wait")(), wait)
-        want("the unit comes from the config", getattr(cli, "memory_unit", lambda: "no cli.memory_unit")(), "toy-unit")
-
-        # Forced to FAIL, whatever the machine says: a session that still reaches toolchain.row (through
-        # cli.check_and_tell) prints "toolchain: 1 failing: ..." and "another project is not special" fails. With
-        # check_and_tell stubbed below nothing reaches it, so the want() stays '' on a green and a red machine alike.
-        toolchain_row = lambda: lib.Result("FAIL", "toolchain", "1 failing: file:mise (forced by the test)")
-
-        def session(project):
-            """What a session start in `project` prints, with the sync steps, lock, resolver and machine check stubbed out."""
-            # cli.check_and_tell reads machine state: the real config/toolchain.json against the
-            # real ~/.config/mise/conf.d/forge.toml ("toolchain: 1 failing: file:mise" when they differ). It is
-            # stubbed whole, like the sync steps; the row itself is test_toolchain.py's. toolchain.row is also forced
-            # to FAIL as a tripwire: if the stub stops covering it, "another project is not special" goes red.
-            saved = (cli.SYNC, cli.MEMORY_WAIT, cli.MEMORY_POLL, cli.unit_state, lib.resolve_project, lib.projects, lib.lock,
-                     cli.toolchain.row, cli.check_and_tell)
-            cli.SYNC, cli.MEMORY_WAIT, cli.MEMORY_POLL, cli.unit_state = [], 0.3, 0.1, lambda: "activating"
-            cli.toolchain.row, cli.check_and_tell = toolchain_row, lambda: []
-            lib.resolve_project, lib.projects = (lambda path: project), (lambda skipped=None: {project: {}})
-            lib.lock = lambda timeout=20: contextlib.nullcontext()
-            out = io.StringIO()
-            try:
-                with contextlib.redirect_stdout(out):
-                    cli.cmd_session_start(None)
-            finally:
-                (cli.SYNC, cli.MEMORY_WAIT, cli.MEMORY_POLL, cli.unit_state, lib.resolve_project, lib.projects, lib.lock,
-                 cli.toolchain.row, cli.check_and_tell) = saved
-            return json.loads(out.getvalue())["systemMessage"] if out.getvalue().strip() else ""
-        msg = session("toyproj")
-        want("a session in the configured project waits", ("memory is starting (toy-unit: activating" in msg), True)
-        want("another project is not special", session("otherproj"), "")
-    with toy_settings(settings_world(tmp, "wait-missing", dict(integrations=dict(OFF, hindsight=True)))):
-        os.remove(lib.SETTINGS)
-        lib.settings.cache_clear()
-        # A session start exits 0 whatever happens: lib.settings() exits on a missing file.
-        saved = (cli.SYNC, lib.resolve_project, lib.projects, lib.lock)
-        cli.SYNC, lib.resolve_project, lib.projects = [], (lambda path: "p"), (lambda skipped=None: {"p": {}})
-        lib.lock = lambda timeout=20: contextlib.nullcontext()
-        out = io.StringIO()
-        try:
-            with contextlib.redirect_stdout(out):
-                code = cli.cmd_session_start(None)
-        except BaseException as e:
-            code = "raised %s" % type(e).__name__
-        finally:
-            cli.SYNC, lib.resolve_project, lib.projects, lib.lock = saved
-        want("a session start with no config/forge.json still exits 0, and says why", (code, "config/forge.json missing" in out.getvalue()), (0, True))
-    lib.LINUX_ONLY_INTEGRATIONS = saved_only
 
 
 def main():

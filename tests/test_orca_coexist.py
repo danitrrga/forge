@@ -42,6 +42,7 @@ with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
 from forge import cli, hooks  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 CODEX = os.path.join(HOME, ".codex", "hooks.json")
@@ -83,7 +84,7 @@ def world():
     """Codex on with its harness, so both files are forge's to write; hooks reloaded over that forge.json."""
     lib.SETTINGS = os.path.join(TOY, "forge-1.json")
     with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
-        json.dump({"integrations": {"codex": True, "gsd": False, "hindsight": False}, "user_settings": {}, "codex_harness": True},
+        json.dump({"integrations": {"codex": True, "gsd": False}, "user_settings": {}, "codex_harness": True},
                   fh)
     lib.settings.cache_clear()
     importlib.reload(hooks)

@@ -38,7 +38,7 @@ that differs ignored "pin installed, another version active = (exit, level, inst
 5. The `toolchain` row of forge doctor: the check without --fix, how many it looked at, the fix named.
 
 The suite never reads a checkout's config/forge.json: `toy_settings` points lib.SETTINGS at the fixture's file
-(with `hindsight` as the case says, which a tool's `when` reads). No config/toolchain.json is a SKIP
+(with `agy` as the case says, which a tool's `when` reads). No config/toolchain.json is a SKIP
 `NOT RUN, NOT ARMED` (`no_file_cases`), and a `when` that is not an `integration` is a manifest error
 (`removed_when_cases`; the condition on a GSD default is gone): the red of both is in their docstrings.
 """
@@ -46,6 +46,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -56,23 +57,72 @@ import sandbox  # noqa: E402
 
 
 def windows_case():
-    """On Windows the toolchain row is a SKIP `NOT RUN, NOT ARMED`: mise there holds only some tools and the rest
-    come from their own installers (winget, Claude Code's), so every session start said "36 failing" for a
-    toolchain nobody set up there. Runs on every platform, sysutil.WINDOWS set. Red before the fix: "windows row =
-    (level, not armed) = ('FAIL', False), want ('SKIP', True)"."""
-    saved = lib.sysutil.WINDOWS, toolchain.MANIFEST
-    lib.sysutil.WINDOWS = True
-    toolchain.MANIFEST = os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "toolchain.json")  # a list to check
+    """On faked win32 the toolchain row runs and `forge toolchain --fix` writes mise's config with only the pins whose `os` includes
+    windows; a pin whose `os` excludes it is a SKIP `NOT RUN, NOT ARMED` naming the pin. mise and pip are stubbed in-process, so it
+    runs on every platform. Red before (the row was a SKIP 'set up on Linux and macOS only' on Windows, and `os` was no key of a
+    pin): "windows row = (level, not armed) = ('SKIP', True), want ('PASS', False)"; a negative control that ignores `os` fails
+    "windows mise file = '...\"linux-only-tool\" = ...', want only the windows pins"."""
+    tmp = sandbox.mkdtemp("toolchain-windows-")
+    manifest = os.path.join(tmp, "toolchain.json")
+    doc = {"tools": [{"name": "node", "version": "1.0.0", "why": "everywhere"},
+                     {"name": "linux-only-tool", "version": "2.0.0", "why": "no windows build", "os": ["linux", "macos"]},
+                     {"name": "windows-tool", "version": "3.0.0", "why": "windows only", "os": ["windows"]}],
+           "pip": [{"name": "PyYAML", "version": "6.0.3", "why": "yaml"}]}
+    with open(manifest, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
+    mise_path = os.path.join(tmp, "mise", "conf.d", "forge.toml")
+    saved = (lib.sysutil.WINDOWS, lib.sysutil.LINUX, toolchain.MANIFEST, toolchain.mise_state, toolchain.pip_state, toolchain.mise_file,
+             toolchain.pip_file, toolchain.install, toolchain.lib.may_write)
+    lib.sysutil.WINDOWS, lib.sysutil.LINUX = True, False
+    toolchain.MANIFEST = manifest
+    toolchain.mise_state = lambda: ({"node": [("1.0.0", True)], "windows-tool": [("3.0.0", True)]}, None)
+    toolchain.pip_state = lambda: ({"pyyaml": "6.0.3"}, None)
+    toolchain.mise_file = lambda: mise_path
+    toolchain.pip_file = lambda: os.path.join(tmp, "default-python-packages")
+    toolchain.install = lambda todo: {}
+    toolchain.lib.may_write = lambda: (True, "")
     try:
         r = toolchain.row()
+        got = (r.level, r.detail.startswith(lib.NOT_ARMED))
+        want_win = ("FAIL", False)  # the two generated files are missing: looked at, and failing
+        if got != want_win:
+            print("FAIL windows row = (level, not armed) = %r, want %r: %s" % (got, want_win, r.detail[:200]))
+            sys.exit(1)
+        results, _, _ = toolchain.check()
+        skip = [r for r in results if r.name == "linux-only-tool"]
+        if [(r.level, r.detail.startswith(lib.NOT_ARMED)) for r in skip] != [("SKIP", True)] or "windows" not in skip[0].detail:
+            print("FAIL windows: the pin whose os excludes windows is a SKIP naming it = %r" % skip)
+            sys.exit(1)
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = toolchain.cmd(type("A", (), {"fix": True})())
+        with open(mise_path, encoding="utf-8") as fh:
+            text = fh.read()
+        if code != 0 or text != toolchain.render_mise([doc["tools"][0], doc["tools"][2]]) or "linux-only-tool" in text:
+            print("FAIL windows mise file = (exit, text) = %r, want only the windows pins" % ((code, text),))
+            sys.exit(1)
     finally:
-        lib.sysutil.WINDOWS, toolchain.MANIFEST = saved
-    got = (r.level, r.detail.startswith(lib.NOT_ARMED))
-    if got != ("SKIP", True):
-        print("FAIL windows row = (level, not armed) = %r, want ('SKIP', True): %s" % (got, r.detail[:200]))
+        (lib.sysutil.WINDOWS, lib.sysutil.LINUX, toolchain.MANIFEST, toolchain.mise_state, toolchain.pip_state, toolchain.mise_file,
+         toolchain.pip_file, toolchain.install, toolchain.lib.may_write) = saved
+
+
+def windows_interpreter_case():
+    """On Windows pip is asked of the interpreter forge runs in: `python3` there is the Microsoft Store stub (exit 9009). The calls
+    are recorded, nothing runs. Red before: "windows pip argv[0] = ['python3', 'python3'], want sys.executable" (pip_state and install)."""
+    seen = []
+    saved = (toolchain.tool_run, lib.sysutil.WINDOWS)
+    lib.sysutil.WINDOWS = True
+    toolchain.tool_run = lambda argv, timeout, cwd=None, env=None: (seen.append(argv[0]) or (0, "[]", ""))
+    try:
+        toolchain.pip_state()
+        toolchain.install({"tools": [], "pip": [("PyYAML", "6.0.3")]})
+    finally:
+        toolchain.tool_run, lib.sysutil.WINDOWS = saved
+    if seen != [sys.executable, sys.executable]:
+        print("FAIL windows pip argv[0] = %r, want sys.executable" % (seen,))
         sys.exit(1)
 
 
+windows_interpreter_case()
 windows_case()
 if sys.platform != "linux":
     sandbox.not_run("toolchain and update stay Linux-only: the suite drives a fake mise and a fake python3 as shell scripts on PATH")
@@ -324,9 +374,9 @@ def removed_when_cases(tmp):
     for on, level in ((True, "PASS"), (False, "SKIP")):
         base = os.path.join(tmp, "kept%d" % on)
         os.makedirs(base)
-        restore = toy_settings(base, hindsight=on)
+        restore = toy_settings(base, agy=on)
         try:
-            w = World(os.path.join(base, "world"), dict(DOC, tools=DOC["tools"] + [dict(GRAPH, when={"integration": "hindsight"})]),
+            w = World(os.path.join(base, "world"), dict(DOC, tools=DOC["tools"] + [dict(GRAPH, when={"integration": "agy"})]),
                       dict(ALL_TOOLS, **{"pipx:graphifyy": "0.9.93"}), ALL_PIP)
             code, lines = w.run("toolchain")
         finally:
@@ -334,12 +384,12 @@ def removed_when_cases(tmp):
         want("an integration `when`, integration on=%s = (exit, level)" % on, (code, levels(lines).get("pipx:graphifyy") or line_of(lines, "pipx:graphifyy")[:4]), (0, level))
 
 
-AB ={"name": "aqua:toy-org/toy-browser", "version": "0.1.0", "why": "w", "when": {"integration": "hindsight"}}
+AB ={"name": "aqua:toy-org/toy-browser", "version": "0.1.0", "why": "w", "when": {"integration": "agy"}}
 DOC_AB = {"tools": DOC["tools"] + [AB], "pip": DOC["pip"]}
 
 
 def integration_when_cases(tmp):
-    """2.2 U5a: a tool with `when: {"integration": "hindsight"}` is asked for, written to mise's file and installed
+    """2.2 U5a: a tool with `when: {"integration": "agy"}` is asked for, written to mise's file and installed
     only while that integration is on in config/forge.json; off, it is a SKIP `NOT RUN, NOT ARMED`, never in the file,
     never installed. Seen failing against the base (`_entry_error` knew only gsd_default, so the manifest was refused and
     every case read a FAIL `toolchain`), 10 of the suite's cases red: "integration when, off: exit 0, a SKIP that says
@@ -353,7 +403,7 @@ def integration_when_cases(tmp):
         n[0] += 1
         base = os.path.join(tmp, "iw%d" % n[0])
         os.makedirs(base)
-        restore = toy_settings(base, hindsight=integrations_on)
+        restore = toy_settings(base, agy=integrations_on)
         try:
             w = World(os.path.join(base, "world"), doc, dict(ALL_TOOLS, **(tool_have or {})), ALL_PIP, **k)
             code, lines = w.run(*argv, only_row=only_row)
@@ -365,7 +415,7 @@ def integration_when_cases(tmp):
     w, code, lines = run(DOC_AB, False, "toolchain")
     got = line_of(lines, name)
     want("integration when, off: exit 0, a SKIP that says NOT RUN, NOT ARMED and names the integration",
-         (code, got.startswith("SKIP"), "NOT RUN, NOT ARMED" in got, "hindsight" in got), (0, True, True, True))
+         (code, got.startswith("SKIP"), "NOT RUN, NOT ARMED" in got, "agy" in got), (0, True, True, True))
     want("integration when, off: the rest passes and mise's file lacks the tool",
          (levels(lines), "toy-browser" in (w.read(w.mise_file) or "")), (ALL, False))
     w, code, lines = run(DOC_AB, False, "toolchain", "--fix")
@@ -388,7 +438,7 @@ def integration_when_cases(tmp):
 
     # a `when` that names no integration, or both kinds at once, is a manifest error, named
     for bad in ({"integration": "nosuch"}, {"integration": ""}, {"integration": 5},
-                {"integration": "hindsight", "gsd_default": "a"}):
+                {"integration": "agy", "gsd_default": "a"}):
         w, code, lines = run(dict(DOC_AB, tools=DOC["tools"] + [dict(AB, when=bad)]), True, "toolchain")
         want("integration when: a bad when %r = (exit, a FAIL naming `when`)" % (bad,),
              (code, any(l.startswith("FAIL") and "when" in l for l in lines)), (1, True))
@@ -560,12 +610,14 @@ def check_cases(tmp):
     # fixture, and a fake machine that holds exactly what it pins.
     root = os.path.join(tmp, "engine")
     sandbox.copy_engine(root)
-    sandbox.seed(root)
-    with open(os.path.join(root, "config", "toolchain.json"), encoding="utf-8") as fh:
+    seeded = os.path.join(tmp, "stack")  # the fixture config, which the run below finds as the toy HOME's ~/forge
+    sandbox.seed(root, stack=seeded)
+    with open(os.path.join(seeded, "config", "toolchain.json"), encoding="utf-8") as fh:
         real = json.load(fh)
     w = world(real, {e["name"]: e["version"] for e in real["tools"]}, {e["name"]: e["version"] for e in real["pip"]})
     home = os.path.join(w.base, "home")
     os.makedirs(home)  # mise is asked from HOME
+    shutil.copytree(seeded, os.path.join(home, "forge"))
     r = subprocess.run([sys.executable, os.path.join(root, "bin", "forge"), "toolchain"], capture_output=True, text=True,
                        env={**w.env(), "HOME": home, "PYTHONDONTWRITEBYTECODE": "1"})
     count = len(real["tools"]) + len(real["pip"]) + 2
@@ -622,13 +674,13 @@ def row_cases(tmp):
     want("row, mise ls fails = (exit, level)", (code, lines[0][:4]), (1, "FAIL"))
 
 
-def toy_settings(tmp, hindsight=False):
+def toy_settings(tmp, agy=False):
     """Points lib.SETTINGS at a toy forge.json under `tmp`, whatever the checkout holds, and returns what
     restores the real path and the settings cache. The toy file is the fixture's with the integration
-    `hindsight` switched by `hindsight`: a tool whose `when` names it is then asked for or a SKIP."""
+    `agy` switched by `agy`: a tool whose `when` names it is then asked for or a SKIP."""
     with open(os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "forge.json"), encoding="utf-8") as fh:
         doc = json.load(fh)
-    doc["integrations"]["hindsight"] = hindsight
+    doc["integrations"]["agy"] = agy
     real = lib.SETTINGS
     lib.SETTINGS = os.path.join(tmp, "forge.json")
     with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
@@ -647,7 +699,7 @@ def no_file_cases(tmp):
     every integration of the fixture on): "row, no file = (exit, one line) = (1, 1), want (0, 1)"."""
     base = os.path.join(tmp, "no-file")
     os.makedirs(base, exist_ok=True)
-    restore = toy_settings(base, hindsight=True)
+    restore = toy_settings(base, agy=True)
     try:
         w = World(os.path.join(tmp, "no-file-world"), None, ALL_TOOLS, ALL_PIP)
         code, out = w.run("doctor", only_row="toolchain")

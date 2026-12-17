@@ -70,6 +70,8 @@ ISSUE_FIELDS = ("identifier title description updatedAt state { name type } labe
                 "project { name } assignee { name email } url")
 Q_PROJECT = ("query($name: String!) { projects(filter: { name: { eq: $name } }) "
              "{ nodes { id name teams { nodes { id key } } } } }")
+Q_TEAM = "query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id key } } }"
+M_PROJECT = ("mutation($input: ProjectCreateInput!) { projectCreate(input: $input) { success project { id name } } }")
 Q_REF = "query($id: String!) { issue(id: $id) { id identifier project { name } labels { nodes { name } } } }"
 Q_LIST = ("query($project: String!, $labels: [String!]) { issues(first: %d, filter: { "
           "project: { name: { eq: $project } }, labels: { some: { name: { in: $labels } } } }) { "
@@ -276,6 +278,28 @@ class Client:
             self._project = {"id": nodes[0]["id"], "name": nodes[0]["name"],
                              "team": {"id": teams[0]["id"], "key": teams[0]["key"]}}
         return self._project
+
+    def ensure_project(self, team_key):
+        """({name, created}) of this client's project: made in the team `team_key` when Linear has none by that name, left alone when
+        it has (a replay converges: the id is derived from the team and the name, so a project made between the look and the create is
+        `conflict`, which is "already there"). `not_found` when the team does not exist."""
+        try:
+            self.project()
+            return {"name": self.project_name, "created": False}
+        except LinearError as e:
+            if e.code != "not_found" or "no project named" not in str(e):
+                raise
+        teams = _dig(self._gql(Q_TEAM, {"key": team_key}), "teams", "nodes")
+        if not teams:
+            raise LinearError("Linear has no team with the key %r" % team_key, "not_found")
+        try:
+            self._gql(M_PROJECT, {"input": {"id": comment_id("project", teams[0]["id"], self.project_name), "name": self.project_name,
+                                            "teamIds": [teams[0]["id"]]}})
+        except LinearError as e:
+            if e.code != "conflict":
+                raise
+            return {"name": self.project_name, "created": False}
+        return {"name": self.project_name, "created": True}
 
     def _mine(self, node):
         name = (node.get("project") or {}).get("name")

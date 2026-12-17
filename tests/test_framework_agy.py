@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Antigravity `/fwx:` commands & agent roles (plugins/fwx/.antigravity-plugin/plugin.json, forge/framework.py):
+"""Antigravity `/fwx:` commands & agent roles (plugins/fwx/.antigravity-plugin/plugin.json, forge/agyad.py):
 
   manifest     plugins/fwx/.antigravity-plugin/plugin.json exists, has name "fwx", reuses plugins/fwx/skills/
                with zero second copy of skills, and passes `agy plugin validate --json` (when agy is on PATH)
-  register     with agy on and >= 1 non-frozen project having `framework: true`, registers plugins/fwx in
+  register     with agy on and >= 1 non-frozen project listing `plugins: ["fwx"]`, registers plugins/fwx in
                ~/.gemini/config/plugins.json preserving foreign entries
   agents       translates plugins/fwx/agents/*.md into ~/.gemini/config/agents/<name>.md with valid agy YAML
                `tools` list (Read->read_file, Write->write_file, Edit->edit_file, Bash->run_command,
                WebSearch->search_web), no Claude tool names, managed marker, preserving foreign agent files
-  off-control  when agy is off OR no project has `framework: true`, writes nothing to plugins.json or agents/
-  cleanup      turning agy off OR turning framework off on all projects removes forge's plugins.json entry and
+  off-control  when agy is off OR no project lists the plugin, writes nothing to plugins.json or agents/
+  cleanup      turning agy off OR delisting the plugin in all projects removes forge's plugins.json entry and
                forge-generated agent files without touching foreign entries or foreign agent files; uninstall too
-  doctor       `agy fwx` doctor row: SKIP when agy off or no framework project; PASS when registered + agents
+  doctor       `agy fwx` doctor row: SKIP when agy off or no project lists the plugin; PASS when registered + agents
                valid (naming the Grep/Glob/WebFetch/Skill tool-restriction gap); FAIL when missing or broken
 
 Everything runs in-process against a toy HOME and toy projects; nothing real is read or written.
@@ -42,9 +42,11 @@ lib.SETTINGS = os.path.join(TOY, "forge-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
 
-from forge import adapters, framework, uninstall  # noqa: E402
+from forge import adapters, uninstall  # noqa: E402
+from forge.adapters import agy as agyad  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 lib.STATE = os.path.join(HOME, ".local", "state", "forge")
 lib.LOCK = os.path.join(lib.STATE, "sync.lock")
@@ -54,7 +56,8 @@ os.makedirs(lib.PROJECTS, exist_ok=True)
 failures, looked = [], [0]
 _cfg_n = [0]
 
-FWX_ROOT = os.path.join(sandbox.FORGE, "plugins", "fwx")
+FWX_ROOT = os.path.join(lib.MACHINE, "plugins", "fwx")  # the plugin as installed: a folder of the toy ~/.forge/plugins, a copy of this checkout's
+shutil.copytree(os.path.join(sandbox.FORGE, "plugins", "fwx"), FWX_ROOT, ignore=shutil.ignore_patterns("tests", "__pycache__", ".git"))
 
 
 def check(label, ok, detail=""):
@@ -74,17 +77,13 @@ def seed(path, text):
         fh.write(text)
 
 
-def set_forge_json(agy_on=True, plugin_path=FWX_ROOT):
+def set_forge_json(agy_on=True):
     _cfg_n[0] += 1
     ints = {k: False for k in lib.INTEGRATIONS}
     ints["agy"] = agy_on
     doc = {
         "integrations": ints,
-        "framework": {
-            "plugin_source": {"source": "directory", "path": plugin_path},
-            "models": {},
-            "limits": {},
-        },
+        "framework": {"models": {}, "limits": {}},
         "skill_keep": {"common_skills": [], "common_opt_out": {}, "common_exclude": []},
         "user_settings": {},
         "user_hooks": [],
@@ -107,26 +106,26 @@ def set_projects(projects):
 def test_off_state_controls():
     plugins_json = os.path.join(HOME, ".gemini", "config", "plugins.json")
     agents_dir = os.path.join(HOME, ".gemini", "config", "agents")
-    check("framework: sync_agy, drop_agy, agy_row exist",
-          all(hasattr(framework, n) for n in ("sync_agy", "drop_agy", "agy_row")),
-          [n for n in ("sync_agy", "drop_agy", "agy_row") if hasattr(framework, n)])
-    if not all(hasattr(framework, n) for n in ("sync_agy", "drop_agy", "agy_row")):
+    check("agy adapter: sync_agy, drop_agy, agy_row exist",
+          all(hasattr(agyad, n) for n in ("sync_agy", "drop_agy", "agy_row")),
+          [n for n in ("sync_agy", "drop_agy", "agy_row") if hasattr(agyad, n)])
+    if not all(hasattr(agyad, n) for n in ("sync_agy", "drop_agy", "agy_row")):
         return False
 
     proj = os.path.join(TOY, "p-off")
     os.makedirs(proj, exist_ok=True)
     # Case A: agy off, framework true -> nothing written
     set_forge_json(agy_on=False)
-    set_projects({"p-off": {"project": "p-off", "project_path": proj, "framework": True, "plugins_keep": []}})
-    lines_a = framework.drop_agy(lib.Ctx(True, None, True))
+    set_projects({"p-off": {"project": "p-off", "project_path": proj, "plugins": ["fwx"], "plugins_keep": []}})
+    lines_a = agyad.drop_agy(lib.Ctx(True, None, True))
     check("off-control (agy off): writes nothing to plugins.json or agents/",
           lines_a == [] and not os.path.exists(plugins_json) and not os.path.exists(agents_dir), lines_a)
 
     # Case B: agy on, NO project has framework: true -> nothing written
     set_forge_json(agy_on=True)
-    set_projects({"p-off": {"project": "p-off", "project_path": proj, "framework": False, "plugins_keep": []}})
-    lines_b = framework.sync_agy(lib.Ctx(True, None, True))
-    check("off-control (no framework project): writes nothing to plugins.json or agents/",
+    set_projects({"p-off": {"project": "p-off", "project_path": proj, "plugins": [], "plugins_keep": []}})
+    lines_b = agyad.sync_agy(lib.Ctx(True, None, True))
+    check("off-control (no project lists the plugin): writes nothing to plugins.json or agents/",
           not os.path.exists(plugins_json) and not os.path.exists(agents_dir), lines_b)
     return True
 
@@ -143,9 +142,9 @@ def test_register_and_agents():
     proj = os.path.join(TOY, "p-fwx")
     os.makedirs(proj, exist_ok=True)
     set_forge_json(agy_on=True)
-    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "framework": True, "plugins_keep": []}})
+    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "plugins": ["fwx"], "plugins_keep": []}})
 
-    lines = framework.sync_agy(lib.Ctx(True, None, True))
+    lines = agyad.sync_agy(lib.Ctx(True, None, True))
     pdoc = json.loads(read(plugins_json))
     entries = pdoc.get("entries", [])
     want_parent = os.path.realpath(os.path.dirname(FWX_ROOT)).replace("\\", "/")
@@ -190,7 +189,7 @@ def test_register_and_agents():
     # Idempotence
     before_p = open(plugins_json, "rb").read()
     before_r = open(res_path, "rb").read() if os.path.isfile(res_path) else b""
-    framework.sync_agy(lib.Ctx(True, None, True))
+    agyad.sync_agy(lib.Ctx(True, None, True))
     check("idempotence: second sync_agy keeps plugins.json and agent bytes identical",
           open(plugins_json, "rb").read() == before_p
           and (not os.path.isfile(res_path) or open(res_path, "rb").read() == before_r), "")
@@ -206,37 +205,37 @@ def test_doctor_row():
     proj = os.path.join(TOY, "p-fwx")
     # PASS when agy on, framework true, registered + agents valid
     set_forge_json(agy_on=True)
-    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "framework": True, "plugins_keep": []}})
-    framework.sync_agy(lib.Ctx(True, None, True))
-    r_ok = framework.agy_row()
+    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "plugins": ["fwx"], "plugins_keep": []}})
+    agyad.sync_agy(lib.Ctx(True, None, True))
+    r_ok = agyad.agy_row()
     check("doctor (agy fwx): PASS when registered + agents valid, naming tool-restriction gap",
           r_ok.level == "PASS" and all(tok in r_ok.detail for tok in ("Grep", "Glob", "WebFetch", "Skill")), r_ok)
 
     # FAIL when a translated agent is missing
     res_path = os.path.join(HOME, ".gemini", "config", "agents", "researcher.md")
     os.remove(res_path)
-    r_miss_agent = framework.agy_row()
+    r_miss_agent = agyad.agy_row()
     check("doctor (agy fwx): FAIL when a translated agent is missing",
           r_miss_agent.level == "FAIL" and "researcher" in r_miss_agent.detail, r_miss_agent)
-    framework.sync_agy(lib.Ctx(True, None, True))
+    agyad.sync_agy(lib.Ctx(True, None, True))
 
     # FAIL when plugins.json missing fwx registration
     plugins_json = os.path.join(HOME, ".gemini", "config", "plugins.json")
     seed(plugins_json, json.dumps({"entries": []}, indent=2) + "\n")
-    r_miss_plug = framework.agy_row()
+    r_miss_plug = agyad.agy_row()
     check("doctor (agy fwx): FAIL when plugins.json lacks fwx registration",
           r_miss_plug.level == "FAIL", r_miss_plug)
 
-    # SKIP when no project has framework: true
-    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "framework": False, "plugins_keep": []}})
-    r_no_fw = framework.agy_row()
-    check("doctor (agy fwx): SKIP when no project has framework: true",
+    # SKIP when no project lists a plugin that agy loads
+    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "plugins": [], "plugins_keep": []}})
+    r_no_fw = agyad.agy_row()
+    check("doctor (agy fwx): SKIP when no project lists a plugin that agy loads",
           r_no_fw.level == "SKIP" and "NOT RUN, NOT ARMED" in r_no_fw.detail, r_no_fw)
 
     # SKIP when agy is off
     set_forge_json(agy_on=False)
-    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "framework": True, "plugins_keep": []}})
-    r_agy_off = framework.agy_row()
+    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "plugins": ["fwx"], "plugins_keep": []}})
+    r_agy_off = agyad.agy_row()
     check("doctor (agy fwx): SKIP when agy is off",
           r_agy_off.level == "SKIP" and "NOT RUN, NOT ARMED" in r_agy_off.detail, r_agy_off)
 
@@ -252,13 +251,13 @@ def test_cleanup():
 
     proj = os.path.join(TOY, "p-fwx")
     set_forge_json(agy_on=True)
-    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "framework": True, "plugins_keep": []}})
-    framework.sync_agy(lib.Ctx(True, None, True))
+    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "plugins": ["fwx"], "plugins_keep": []}})
+    agyad.sync_agy(lib.Ctx(True, None, True))
     check("cleanup setup: researcher.md created", os.path.isfile(os.path.join(agents_dir, "researcher.md")), "")
 
     # Turn framework off on all projects -> removes fwx entry & forge agents, keeps foreign ones
-    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "framework": False, "plugins_keep": []}})
-    framework.sync_agy(lib.Ctx(True, None, True))
+    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "plugins": [], "plugins_keep": []}})
+    agyad.sync_agy(lib.Ctx(True, None, True))
     check("cleanup (framework off): plugins.json keeps only foreign entry",
           json.loads(read(plugins_json)).get("entries") == [foreign_plugin], read(plugins_json))
     check("cleanup (framework off): forge agents removed, foreign agent kept",
@@ -266,8 +265,8 @@ def test_cleanup():
           os.listdir(agents_dir))
 
     # Re-create, then uninstall via agy.uninstall -> removes fwx entry & forge agents, keeps foreign ones
-    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "framework": True, "plugins_keep": []}})
-    framework.sync_agy(lib.Ctx(True, None, True))
+    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "plugins": ["fwx"], "plugins_keep": []}})
+    agyad.sync_agy(lib.Ctx(True, None, True))
     set_forge_json(agy_on=False)
     agy = adapters.get("agy")
     fake_scope = type("Scope", (), {
@@ -330,6 +329,47 @@ def fresh_gemini():
                 shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
 
 
+def test_pinned_plugin_link():
+    """A plugin the toolchain pins is `~/.forge/plugins/fwx -> .../installs/http-fwx/<sha>`. Antigravity looks for `include_only` as a
+    child of the entry's path, so the entry is the link's own folder (`~/.forge/plugins`), never the pin's parent.
+    Red (seen): the entry path was `.../installs/http-fwx`, whose only child is `<sha>` -- `fwx` is no child of it -- and `agy fwx` still
+    said PASS."""
+    pinned = os.path.join(HOME, ".local", "share", "mise", "installs", "http-fwx", "a" * 40)
+    stash = FWX_ROOT + ".real"
+    os.rename(FWX_ROOT, stash)
+    try:
+        os.makedirs(os.path.dirname(pinned), exist_ok=True)
+        os.rename(stash, pinned)
+        if not link_dir(FWX_ROOT, pinned):
+            check("pinned plugin: NOT RUN, NOT ARMED: this system cannot make a directory link", True)
+            return
+        try:
+            fresh_gemini()
+            proj = os.path.join(TOY, "p-pin")
+            os.makedirs(proj, exist_ok=True)
+            set_forge_json(agy_on=True)
+            set_projects({"p-pin": {"project": "p-pin", "project_path": proj, "plugins": ["fwx"], "plugins_keep": []}})
+            agyad.sync_agy(lib.Ctx(True, None, True))
+            entries = json.loads(read(os.path.join(HOME, ".gemini", "config", "plugins.json"))).get("entries", [])
+            mine = [e for e in entries if e.get("include_only") == ["fwx"]]
+            check("pinned plugin: the entry's path holds a child named fwx",
+                  len(mine) == 1 and os.path.isdir(os.path.join(mine[0]["path"], "fwx")), entries)
+            row = agyad.agy_row()
+            check("pinned plugin: agy fwx is PASS", row.level == "PASS", row)
+            os.makedirs(os.path.join(os.path.dirname(pinned), "b" * 40))
+            doc = json.loads(read(os.path.join(HOME, ".gemini", "config", "plugins.json")))
+            doc["entries"] = [dict(e, path=os.path.dirname(pinned).replace("\\", "/")) for e in doc["entries"]]
+            seed(os.path.join(HOME, ".gemini", "config", "plugins.json"), json.dumps(doc))
+            check("negative control: an entry whose path has no child fwx is FAIL", agyad.agy_row().level == "FAIL", agyad.agy_row())
+        finally:
+            unlink_dir(FWX_ROOT)
+    finally:
+        if os.path.isdir(pinned):
+            os.rename(pinned, stash)
+        if not os.path.lexists(FWX_ROOT):
+            os.rename(stash, FWX_ROOT)
+
+
 def test_agents_dir_links():
     """B1 of the Part 7 security council: `~/.gemini/config/agents` (or `~/.gemini/config`) a symlink or a Windows junction made
     sync_agy write ten files, and drop_agy and uninstall_agy delete every forge-marked file, in the folder it points at.
@@ -339,7 +379,7 @@ def test_agents_dir_links():
       "agents link (agents is a link): uninstall_agy queued nothing through the link and failed the run"."""
     proj = os.path.join(TOY, "p-fwx")
     os.makedirs(proj, exist_ok=True)
-    marker_text = "---\nname: stale\ndescription: x\n---\n" + framework.AGY_AGENT_MARKER + " source=x -->\nbody\n"
+    marker_text = "---\nname: stale\ndescription: x\n---\n" + agyad.AGY_AGENT_MARKER + " source=x -->\nbody\n"
     for label, where in (("agents is a link", "agents"), ("config is a link", "config")):
         fresh_gemini()
         outside = os.path.join(TOY, "outside-" + where)
@@ -362,17 +402,17 @@ def test_agents_dir_links():
             continue
         try:
             set_forge_json(agy_on=True)
-            set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "framework": True, "plugins_keep": []}})
-            lines = framework.sync_agy(lib.Ctx(True, None, True))
+            set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "plugins": ["fwx"], "plugins_keep": []}})
+            lines = agyad.sync_agy(lib.Ctx(True, None, True))
             check("agents link (%s): sync_agy wrote nothing through the link -- %s" % (label, listing()),
                   listing() == ["stale.md"] and any(l.lstrip().startswith("!") and "agents" in l for l in lines), lines)
             set_forge_json(agy_on=False)
-            lines = framework.drop_agy(lib.Ctx(True, None, True))
+            lines = agyad.drop_agy(lib.Ctx(True, None, True))
             check("agents link (%s): drop_agy deleted nothing through the link -- stale.md %s" % (label, "kept" if os.path.exists(stale) else "gone"),
                   os.path.exists(stale), lines)
             run = uninstall.Run(apply=True)
             fake_scope = type("Scope", (), {"has": lambda self, *what: "agy" in what or "whole" in what, "ppaths": [proj]})()
-            framework.uninstall_agy(run, fake_scope)
+            agyad.uninstall_agy(run, fake_scope)
             check("agents link (%s): uninstall_agy queued nothing through the link and failed the run" % label,
                   not any(os.path.basename(f) == "stale.md" for f in run.files) and run.failed, list(run.files))
             run.commit()
@@ -382,17 +422,17 @@ def test_agents_dir_links():
     # Control: a real folder is written as before.
     fresh_gemini()
     set_forge_json(agy_on=True)
-    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "framework": True, "plugins_keep": []}})
-    framework.sync_agy(lib.Ctx(True, None, True))
+    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "plugins": ["fwx"], "plugins_keep": []}})
+    agyad.sync_agy(lib.Ctx(True, None, True))
     check("agents link control: a real agents folder is written",
           os.path.isfile(os.path.join(HOME, ".gemini", "config", "agents", "researcher.md")), "")
     # A marker quoted in a user's own file body is not forge's (the scan used to be a substring test over the first 4 KB; it read the
     # marker anywhere: "agents link: a marker quoted in a user file's body is not forge-managed -- True").
     quoted = os.path.join(HOME, ".gemini", "config", "agents", "quotes.md")
-    seed(quoted, "---\nname: quotes\ndescription: x\n---\nI quote " + framework.AGY_AGENT_MARKER + " here.\n")
-    check("agents link: a marker quoted in a user file's body is not forge-managed", not framework._is_managed_agy_agent(quoted), "")
+    seed(quoted, "---\nname: quotes\ndescription: x\n---\nI quote " + agyad.AGY_AGENT_MARKER + " here.\n")
+    check("agents link: a marker quoted in a user file's body is not forge-managed", not agyad._is_managed_agy_agent(quoted), "")
     check("agents link control: the translated file is forge-managed",
-          framework._is_managed_agy_agent(os.path.join(HOME, ".gemini", "config", "agents", "researcher.md")), "")
+          agyad._is_managed_agy_agent(os.path.join(HOME, ".gemini", "config", "agents", "researcher.md")), "")
 
 
 def test_uninstall_keeps_edits():
@@ -403,15 +443,15 @@ def test_uninstall_keeps_edits():
     fresh_gemini()
     proj = os.path.join(TOY, "p-fwx")
     set_forge_json(agy_on=True)
-    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "framework": True, "plugins_keep": []}})
-    framework.sync_agy(lib.Ctx(True, None, True))
+    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "plugins": ["fwx"], "plugins_keep": []}})
+    agyad.sync_agy(lib.Ctx(True, None, True))
     agents_dir = os.path.join(HOME, ".gemini", "config", "agents")
     mine = os.path.join(agents_dir, "researcher.md")
     with open(mine, "a", encoding="utf-8", newline="\n") as fh:
         fh.write("# User custom instruction\n")
     # A forge-marked file no claim names (a record lost): by construction it still goes, and is counted.
     unclaimed = os.path.join(agents_dir, "zz-unclaimed.md")
-    seed(unclaimed, "---\nname: z\ndescription: x\n---\n" + framework.AGY_AGENT_MARKER + " source=x -->\nbody\n")
+    seed(unclaimed, "---\nname: z\ndescription: x\n---\n" + agyad.AGY_AGENT_MARKER + " source=x -->\nbody\n")
     set_forge_json(agy_on=False)
     rc, out = full_uninstall("agy")
     check("uninstall: an edited researcher.md survives --integration agy -- %s" % ("kept" if os.path.exists(mine) else "gone"),
@@ -429,6 +469,7 @@ def main():
         test_register_and_agents()
         test_doctor_row()
         test_cleanup()
+        test_pinned_plugin_link()
         test_agents_dir_links()
         test_uninstall_keeps_edits()
     sandbox.cleanup(failed=bool(failures))

@@ -63,12 +63,13 @@ try:
     for d in [home, tmp] + list(projects.values()):
         os.makedirs(d)
     sandbox.copy_engine(root)
-    sandbox.seed(root)
+    stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")  # lib.STACK and lib.MACHINE of the toy HOME
+    sandbox.seed(root, stack=stack)
     sandbox.git(root, "init", "-q")
     sandbox.git(root, "add", "-A")
     sandbox.git(root, "commit", "-q", "-m", "engine")
 
-    cfg = os.path.join(root, "config")
+    cfg = os.path.join(stack, "config")
     fj = json.load(open(os.path.join(cfg, "forge.json")))
     fj["integrations"] = {n: False for n in fj["integrations"]}
     fj["codex_harness"] = False
@@ -79,7 +80,7 @@ try:
         write_json(os.path.join(cfg, "projects", name + ".claude.json"),
                    {"project": name, "project_path": projects[name], "enableAllProjectMcpServers": True, "servers": [],
                     "env": {"PLAIN": "1"}, "plugins_keep": [], "skills_keep": ["*"], "permissions": {}})
-    write_json(os.path.join(root, "credentials", "secrets.json"), {})
+    write_json(os.path.join(machine, "credentials", "secrets.json"), {})
 
     ENV = sandbox.bare_env(home, tmp)
 

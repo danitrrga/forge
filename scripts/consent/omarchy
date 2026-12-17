@@ -6,7 +6,7 @@
     omarchy --show REQUEST RESULT   the viewer, run inside the window by the launcher (UI, not for callers)
 
 The hook (hooks/guard_tool_use.py --consent) writes REQUEST (mode 600, in a private directory) and denies on any
-exit but 0. The wait is bounded here by timeout_s of <forge>/config/gateway.json, below the hook's own cap, so a
+exit but 0. The wait is bounded here by timeout_s of ~/forge/config/gateway.json, below the hook's own cap, so a
 forgotten window denies the call instead of hanging the session. The pattern is ~/.local/bin/consent-run: a private
 copy of what is shown, default No. Python standard library only."""
 import json
@@ -20,7 +20,7 @@ import tempfile
 import time
 
 LAUNCHER = "omarchy-launch-floating-terminal-with-presentation"
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+STACK = os.path.join(os.path.expanduser("~"), "forge")  # the person's setup: config/gateway.json is theirs, not the engine's
 DRAIN_S = 1.5   # input discarded before the question: a "y" typed into the previous window must not approve
 GUM_MARGIN_S = 5  # gum gives up this long before the adapter does; the adapter stops waiting 2 s before timeout_s
 WAIT_MARGIN_S = 2
@@ -32,7 +32,7 @@ def fail(code, msg):
 
 
 def timeout_s():
-    path = os.path.join(ROOT, "config", "gateway.json")
+    path = os.path.join(STACK, "config", "gateway.json")
     try:
         with open(path) as f:
             value = json.load(f)["consent"]["timeout_s"]

@@ -20,18 +20,15 @@ at a count of 0):
   and its untracked files are exactly the set pinned below; init twice, and add of a missing directory, a
   registered name and a name that is not kebab-case are each refused and write nothing.
 Controls, run every time in the same world and put back afterwards:
-  (a) integrations.hindsight true and the demo project granted hindsight-coding-agents: the hook-path assertion,
-      over ~/.claude/settings.json and demo's settings.local.json (where those rows are written per project),
-      fails and names the world's ~/.hindsight/coding-agents/dist/claude-hook.js, then passes again once both
-      are put back (the put-back sync takes the rows out of demo's file);
+  (a) a user_hooks row whose script is not there: the hook-path assertion, over ~/.claude/settings.json and demo's
+      settings.local.json, fails and names the missing script, then passes again once the row is taken out;
   (b) the real HOME in a project env: the no-real-HOME assertion fails and names the file, then passes again;
   (c) on a machine that has the private data (config/projects/ beside publish/engine.gitignore or
       config/publish-deny.txt): a world built with sandbox.copy_checkout(untracked=True), which carries every
       project, fails the `only the forge and demo projects` assertion; elsewhere NOT RUN;
   (d) a user_hooks row that names no script: the integrations row is a FAIL (something is configured and
       nothing could be checked), where the same world without the row is a SKIP.
-Also: the choice logic (--yes, --with, --without, the one question) as a pure function; `--track` in a
-second world; and the doctor rows that FAIL on a legitimate zero (no project asks for the worktree guard, no
+Also: the choice logic (--yes, --with, --without, the one question) as a pure function; `--track` refused and `--from`; and the doctor rows that FAIL on a legitimate zero (no project asks for the worktree guard, no
 config/toolchain.json) as SKIP, with the zero where something is configured still a FAIL.
 
 Seen failing before `init` existed (this file as it is): the first command died with
@@ -60,8 +57,8 @@ failures, notrun, n_checks = [], [], [0]
 # XDG_CONFIG_HOME an empty directory: git reads $XDG_CONFIG_HOME/git/ignore whatever GIT_CONFIG_GLOBAL says, and a developer's own global
 # ignore of `.claude/settings.local.json` hid a file from `git status` here while CI listed it (3.6 U2c: ci-local passed, CI failed).
 GIT_ENV = dict(os.environ, XDG_CONFIG_HOME=sandbox.mkdtemp("fresh-install-xdg-"), **sandbox.GIT_ENV)
-HINDSIGHT_HOOK = os.path.join(".hindsight", "coding-agents", "dist", "claude-hook.js")
-INTEGRATIONS = ("codex", "agy", "hindsight", "consent")
+MISSING_HOOK = os.path.join("nope", "missing-hook.py")
+INTEGRATIONS = ("codex", "agy", "consent")
 # What `forge new` leaves untracked in a project whose own files it must not touch: nothing. An untrimmed
 # project with no servers needs no .claude/settings.local.json, there is no pointer in CLAUDE.md, no ignore
 # line and no .codex/ with Codex off, and sync_system_doc.py writes the copy of AGENT-SYSTEM.md into a
@@ -73,6 +70,11 @@ DEMO_UNTRACKED = {".claude/settings.local.json"}
 REAL_HOME = sysutil.real_home()
 ASK_CODEX = "Codex found: manage its config too? [Y/n]"
 ASK_GSD = "pnpm found: install GSD (planning skills, unpatched from its package with pnpm dlx @opengsd/gsd-core)? [Y/n]"
+
+
+# What the stack's .gitignore must hold: the stack is pushed, so it carries the engine's credential block.
+CREDENTIAL_LINES = ("config/secrets*", "credentials/", ".env", ".secrets", ".secrets/", "client_secret_*.json",
+                    "*googleusercontent.com.json", "*.bak")
 
 
 def check(label, ok, detail=""):
@@ -159,6 +161,14 @@ class World:
 
     def path(self, *parts):
         return os.path.join(self.root, *parts)
+
+    def stack(self, *parts):
+        """A path in the stack ~/forge (config/, skills/) of the world's HOME."""
+        return os.path.join(self.home, "forge", *parts)
+
+    def machine(self, *parts):
+        """A path in the machine folder ~/.forge (credentials/, data/, logs/, state/, plugins/) of the world's HOME."""
+        return os.path.join(self.home, ".forge", *parts)
 
     def stub_calls(self):
         out = {}
@@ -292,7 +302,7 @@ def choice_cases():
     # D5: `gsd` is no longer an integration, so init neither asks about GSD nor returns a `gsd` key, whatever is on PATH.
     # Red on 987388c (as the checks printed there):
     #   "FAIL init_choices --yes with pnpm on PATH asks nothing and returns no gsd key -- ({'codex': False, 'gsd': True,
-    #    'hindsight': False, ...}, None, []), want ({'codex': False, 'hindsight': False, ...}, None, [])"
+    #    'consent': False, ...}, None, []), want ({'codex': False, 'consent': False, ...}, None, [])"
     #   "FAIL init_choices asks the one question, and takes `no` -- ({... 'gsd': False ...}, [ASK_CODEX, ASK_GSD]), want (..., [ASK_CODEX])",
     #   "... asks only about what --without left open" and "... asks only about the tools it found" (each still asked ASK_GSD), and
     #   "FAIL init_choices --with gsd is refused as an unknown integration is refused, naming gsd -- got {... 'gsd': True ...}, None".
@@ -308,8 +318,8 @@ def choice_cases():
     want("init_choices asks only about what --without left open", (got, q), (off, []))
     got, why, q = run(False, [], [], {"codex": False, "agy": False, "pnpm": True})
     want("init_choices asks only about the tools it found", (got, q), (off, []))
-    want("init_choices --with switches on what is not detected", run(True, ["hindsight"], [], neither),
-         (dict(off, hindsight=True), None, []))
+    want("init_choices --with switches on what is not detected", run(True, ["consent"], [], neither),
+         (dict(off, consent=True), None, []))
     for label, with_names, have, names, in (("--with codex without codex on PATH", ["codex"], neither, "codex"),
                                            ("--with gsd is refused as an unknown integration", ["gsd"], both, "gsd"),
                                            ("--with an unknown name", ["nope"], both, "nope")):
@@ -320,9 +330,9 @@ def choice_cases():
     for flag, with_names, without_names in (("--with", ["caveman"], []), ("--without", [], ["caveman"])):
         got, why, q = run(True, with_names, without_names, both)
         want("init_choices %s caveman is refused as an unknown integration" % flag, (got, why),
-             (None, "unknown integration 'caveman' (one of codex, agy, hindsight, consent)"))
-    got, why, q = run(True, ["hindsight"], ["hindsight"], both)
-    check("init_choices a name in both lists is refused", got is None and "hindsight" in (why or ""), "got %r, %r" % (got, why))
+             (None, "unknown integration 'caveman' (one of codex, agy, consent)"))
+    got, why, q = run(True, ["agy"], ["agy"], both)
+    check("init_choices a name in both lists is refused", got is None and "agy" in (why or ""), "got %r, %r" % (got, why))
 
 
 # ---------------------------------------------------------------- the rows that FAIL on a legitimate zero
@@ -340,6 +350,9 @@ def doctor_row_cases():
     try:
         lib.PROJECTS = os.path.join(top, "projects")
         os.makedirs(lib.PROJECTS)
+        lib.SETTINGS = os.path.join(top, "forge.json")  # lib.projects() reads the skill_keep table: an empty one until the cases below write their own
+        write_json(lib.SETTINGS, {})
+        lib.settings.cache_clear()
 
         def project(name, **extra):
             write_json(os.path.join(lib.PROJECTS, name + ".claude.json"), dict({"project": name, "project_path": os.path.join(top, name)}, **extra))
@@ -395,14 +408,14 @@ def doctor_row_cases():
 
 def main_world():
     w = World("main")
-    want("the world has no config/projects yet", os.path.exists(w.path("config", "projects")), False)
+    want("the world has no config/projects yet", os.path.exists(w.stack("config", "projects")), False)
     before = w.snapshot()
     # caveman was an integration until its removal: init refuses it as it refuses any unknown name, and writes
     # nothing. Red with "caveman" put back in lib.INTEGRATIONS: "init --with caveman is refused as an unknown integration, exit 1, nothing written -- exit 1: ! forge init: failed -- doctor (exit 1) | ..." (init ran and wrote config/forge.json).
     code, out = w.forge("init", "--yes", "--with", "caveman")
     check("init --with caveman is refused as an unknown integration, exit 1, nothing written",
-          code == 1 and "! forge init: unknown integration 'caveman' (one of codex, agy, hindsight, consent)" in out
-          and not os.path.exists(w.path("config", "forge.json")), "exit %d: %s" % (code, tail(out, 3)))
+          code == 1 and "! forge init: unknown integration 'caveman' (one of codex, agy, consent)" in out
+          and not os.path.exists(w.stack("config", "forge.json")), "exit %d: %s" % (code, tail(out, 3)))
     code, out = w.forge("init", "--yes", "--without", "codex")
     check("init --yes --without codex exits 0", code == 0, "exit %d: %s" % (code, tail(out)))
     # Control of the init exit rules below: every step passed or was not run (the SKIP and NOT RUN rows
@@ -417,38 +430,44 @@ def main_world():
     outside = [p for p in logged if not os.path.realpath(p).startswith(w.top + os.sep)]
     check("every path forge logged lies under the world (%d logged)" % len(logged), len(logged) > 0 and not outside,
           "logged %d, outside: %s" % (len(logged), outside[:3]))
-    named = tuple(os.path.normpath(s) for s in ("config/forge.json", "config/projects/forge.claude.json", "config/mcp-registry.json",
-                                               "credentials/secrets.json", "config/AGENT-SYSTEM.md"))  # printed with the system's separator
+    named = tuple(os.path.normpath(s) for s in ("forge/config/forge.json", "forge/config/projects/forge.claude.json", "forge/config/mcp-registry.json",
+                                               ".forge/credentials/secrets.json", "forge/config/AGENT-SYSTEM.md"))  # printed with the system's separator, from HOME
     check("the init output names what it wrote", all(s in out for s in named), "missing %s in: %s" % ([s for s in named if s not in out], tail(out, 30)))
     check("init has no gsd step", "== forge init: gsd ==" not in out, tail(out, 12))
 
-    fj = read_json(w.path("config", "forge.json")) or {}
+    fj = read_json(w.stack("config", "forge.json")) or {}
     want("forge.json: every integration off", fj.get("integrations"), {k: False for k in INTEGRATIONS})
     want("forge.json has no retired gsd keys", ("gsd_patches" in fj, "gsd_isolation_guard" in fj), (False, False))
-    # Red on 7b560c1: "FAIL forge.json: framework.plugin_source points at the bundled plugins/fwx directory -- {'source': 'git', 'url': 'https://example.org/fwx.git'}, want {'source': 'directory', 'path': '.../forge/plugins/fwx'}"
     want("the toy checkout carries the bundled plugins/fwx", os.path.isdir(w.path("plugins", "fwx")), True)
-    # In the portable form (lib.portable, heal 04): config/ is shared by every machine, and lib.expand reads `<ROOT>` as this checkout.
-    # Red on 2bce86c: "... plugins/fwx directory -- {'source': 'directory', 'path': '.../forge/plugins/fwx'}, want {..., 'path': '<ROOT>/plugins/fwx'}"
-    want("forge.json: framework.plugin_source points at the bundled plugins/fwx directory",
-         (fj.get("framework") or {}).get("plugin_source"),
-         {"source": "directory", "path": "<ROOT>/plugins/fwx"})
-    prof = read_json(w.path("config", "projects", "forge.claude.json")) or {}
+    prof = read_json(w.stack("config", "projects", "forge.claude.json")) or {}
     want("the checkout's own project", {k: prof.get(k) for k in ("project", "project_path", "servers", "writes_tracked_files")},
-         {"project": "forge", "project_path": "<ROOT>", "servers": [], "writes_tracked_files": False})  # portable, as plugin_source
-    want("the registry is empty", (read_json(w.path("config", "mcp-registry.json")) or {}).get("servers"), {})
-    sec = w.path("credentials", "secrets.json")
+         {"project": "forge", "project_path": "<ROOT>", "servers": [], "writes_tracked_files": False})  # portable: `<ROOT>`
+    want("the registry is empty", (read_json(w.stack("config", "mcp-registry.json")) or {}).get("servers"), {})
+    sec = w.machine("credentials", "secrets.json")
     want("credentials/secrets.json is `{}`, the user's alone (0600; a user-only ACL on Windows)",
          (read_json(sec), os.path.exists(sec) and sysutil.is_private(sec)), ({}, True))
     # Every reader opens credentials/secrets.json (mcp.secrets_file), so init makes no config/secrets.json: a file symlink needs
     # Developer Mode on Windows. Red on master: "FAIL init makes no config/secrets.json -- True, want False" (it linked one).
-    want("init makes no config/secrets.json", os.path.lexists(w.path("config", "secrets.json")), False)
-    doc = w.path("config", "AGENT-SYSTEM.md")
+    want("init makes no config/secrets.json", os.path.lexists(w.stack("config", "secrets.json")), False)
+    doc = w.stack("config", "AGENT-SYSTEM.md")
     check("config/AGENT-SYSTEM.md is the example", os.path.exists(doc) and open(doc).read() == open(w.path("examples", "AGENT-SYSTEM.md")).read())
     # Red against init_write without the gateway put (1.1 U4): "config/gateway.json is the example".
-    gw = w.path("config", "gateway.json")
+    gw = w.stack("config", "gateway.json")
     check("config/gateway.json is the example", os.path.exists(gw) and open(gw).read() == open(w.path("examples", "gateway.json")).read())
-    want("no config/toolchain.json while gsd is off", os.path.exists(w.path("config", "toolchain.json")), False)
-    want("an empty skills/ exists", os.listdir(w.path("skills")) if os.path.isdir(w.path("skills")) else None, [])
+    want("no config/toolchain.json while gsd is off", os.path.exists(w.stack("config", "toolchain.json")), False)
+    # Red on master: "FAIL init wrote <engine>/config/forge.json, not ~/forge/config/forge.json" (the first check below found no ~/forge/config).
+    want("~/forge holds config and skills only (a dotfile does not count)", sorted(n for n in os.listdir(w.stack()) if not n.startswith(".")), ["config", "skills"])
+    ignore = w.stack(".gitignore")
+    check("the stack's .gitignore ignores config/secrets*", os.path.exists(ignore) and "config/secrets*" in open(ignore).read().split(),
+          "no such line in %s" % ignore)
+    # Red on 23b4453b: "FAIL the stack's .gitignore carries the credential block (8 lines) -- missing ['credentials/', '.env', ...]".
+    lines = open(ignore).read().split() if os.path.exists(ignore) else []
+    gone = [l for l in CREDENTIAL_LINES if l not in lines]
+    check("the stack's .gitignore carries the credential block (%d lines)" % len(CREDENTIAL_LINES), not gone, "missing %s" % gone)
+    want("~/.forge holds the machine folders", [n for n in ("credentials", "data", "logs", "plugins", "state") if os.path.isdir(w.machine(n))],
+         ["credentials", "data", "logs", "plugins", "state"])
+    want("the engine got no data folder of its own", [n for n in ("config", "skills", "credentials", "data", "logs") if os.path.exists(w.path(n))], [])
+    want("an empty skills/ exists", os.listdir(w.stack("skills")) if os.path.isdir(w.stack("skills")) else None, [])
     want("git config core.hooksPath", git_out("-C", w.root, "config", "core.hooksPath").strip(), "githooks")
 
     checked, missing = hook_check(w.home)
@@ -459,8 +478,20 @@ def main_world():
     check("~/.claude/settings.json has the SessionStart row that runs this checkout",
           any(session in lib.hook_text(lib.hook_fields(c)) for c in hook_commands(w.home)),
           "no command holds %s" % session)
+    # A stranger's engine no longer carries its plugins into the machine folder by itself (14.2): the one plugin of the toy engine is linked
+    # with forge plugin add --edit, then forge skills links its skills.
+    code, out = w.forge("plugin", "add", "fwx", "--edit", w.path("plugins", "fwx"))
+    check("forge plugin add fwx --edit links the toy engine's plugin", code == 0, "exit %d: %s" % (code, tail(out)))
+    code, out = w.forge("skills", "--apply")
+    check("forge skills --apply links its skills", code == 0, "exit %d: %s" % (code, tail(out)))
     skills_dir = os.path.join(w.home, ".claude", "skills")
-    want("zero skills are linked", os.listdir(skills_dir) if os.path.isdir(skills_dir) else [], [])
+    # The bundled fwx is itself a Claude Code plugin (.claude-plugin/plugin.json): its skills reach Claude Code as fwx:<skill>, so forge skills
+    # links none of them flat (relink_skills.plugin_skills). The user's skills/ is empty here, so nothing is linked at all.
+    # Red on 81c2eb9a: "FAIL only the bundled plugin's skills are linked -- [], want ['catch-up', ...]" (the old expectation, after the plugin skip).
+    bundled = sorted(os.listdir(w.path("plugins", "fwx", "skills")))
+    check("the bundled plugin is a Claude Code plugin with skills (%d)" % len(bundled),
+          bundled and os.path.isfile(w.path("plugins", "fwx", ".claude-plugin", "plugin.json")), "no skills or no .claude-plugin/plugin.json")
+    want("no skill of the bundled Claude Code plugin is linked flat", sorted(os.listdir(skills_dir)) if os.path.isdir(skills_dir) else [], [])
     if REAL_HOME is None:
         notrun.append("no file holds the real HOME: this account has no home on record")
     else:
@@ -491,17 +522,17 @@ def main_world():
     code, out = w.forge("skills")
     check("forge skills exits 0", code == 0, "exit %d: %s" % (code, tail(out, 12)))
     # docs/portable-design.md (in the data history) section 10 says the relink line reads NOT RUN, NOT ARMED; the code (T5) prints a SKIP line.
-    check("the relink step says SKIP, with nothing to link", "relink_skills: SKIP -- skills/ holds no skill, so there is nothing to link" in out, tail(out, 12))
+    check("the relink step runs and says there is nothing to link (the bundled plugin's skills are not linked flat)", "so there is nothing to link" in out and "skill links" in out, tail(out, 12))
     # Control: a ("gsd runtime", ...) step put back into cli.SKILLS gives "111 check(s), 2 failure(s)": "FAIL forge skills
     # has no gsd runtime step" and "FAIL forge skills with gsd on has no gsd runtime step and no '!' line".
     check("forge skills has no gsd runtime step", "gsd runtime" not in out, tail(out, 12))
     want("forge skills called no stub (npm, pnpm, codex, systemctl)", w.stub_calls(), {"npm": [], "pnpm": [], "codex": [], "systemctl": []})
 
-    code, out = w.forge("new", w.demo)
-    check("forge new exits 0", code == 0, "exit %d: %s" % (code, tail(out)))
-    ok, names = only_forge_and_demo(w.path("config", "projects"))
+    code, out = w.forge("project", "add", w.demo, "--no-guard", "--no-guard-reason", "a toy world with no GitHub", "--apply")
+    check("forge project add exits 0", code == 0, "exit %d: %s" % (code, tail(out)))
+    ok, names = only_forge_and_demo(w.stack("config", "projects"))
     check("only the forge and demo projects", ok, "found %s" % names)
-    dp = read_json(w.path("config", "projects", "demo.claude.json")) or {}
+    dp = read_json(w.stack("config", "projects", "demo.claude.json")) or {}
     want("the demo project", {k: dp.get(k) for k in ("project", "project_path", "writes_tracked_files")},
          {"project": "demo", "project_path": w.demo, "writes_tracked_files": False})
     want("the demo project is untrimmed (no skills_keep, no plugins_keep)", [k for k in ("skills_keep", "plugins_keep") if k in dp], [])
@@ -512,22 +543,21 @@ def main_world():
     deny = (sl.get("permissions") or {}).get("deny") or []
     tool_deny = ["PowerShell"] if sysutil.WINDOWS else []
     edit_rules = [r for r in deny if r not in tool_deny]
-    want("the demo's settings.local.json holds only permissions.deny, of Edit rules under the toy forge",
+    want("the demo's settings.local.json holds only permissions.deny, of Edit rules on the toy engine, stack and machine folder",
          (sorted(sl), sorted(sl.get("permissions") or {}),
-          set(tool_deny) <= set(deny) and bool(edit_rules) and all(r.startswith("Edit(//") and sysutil.rule_path(w.root) in r for r in edit_rules)),
+          set(tool_deny) <= set(deny) and bool(edit_rules) and all(r.startswith("Edit(//") and any(sysutil.rule_path(d) + "/**)" in r for d in (w.root, os.path.join(w.home, "forge"), os.path.join(w.home, ".forge"))) for r in edit_rules)),
          (["permissions"], ["deny"], True))
     keys = (read_json(os.path.join(w.home, ".claude.json")) or {}).get("projects", {})
     check("forge new put the project's key in the world's ~/.claude.json", w.demo.replace("\\", "/") in keys, "keys: %s" % sorted(keys))
     check("the add output names the project it wrote", os.path.normpath("config/projects/demo.claude.json") in out, tail(out))
 
-    # Turning framework on for a project in a fresh install works out of the box without editing plugin_source.
-    # Red on 7b560c1: "FAIL forge sync demo with framework: true succeeds against the bundled plugins/fwx -- exit 1: ... forge sync: failed -- agent config"
-    # (agent config printed: "! framework -> framework.plugin_source is a `git` source; only `directory` is supported until the repository is published").
-    dp_path = w.path("config", "projects", "demo.claude.json")
+    # Listing fwx in a project of a fresh install works out of the box: the bundled plugins/fwx is the plugin, nothing to configure.
+    # Red on 7b560c1 (with `framework: true`): "FAIL forge sync demo succeeds against the bundled plugins/fwx -- exit 1: ... forge sync: failed -- agent config".
+    dp_path = w.stack("config", "projects", "demo.claude.json")
     orig_dp = open(dp_path, encoding="utf-8").read()
     try:
         fw_dp = json.loads(orig_dp)
-        fw_dp["framework"] = True
+        fw_dp["plugins"] = ["fwx"]
         fw_dp["plugins_keep"] = ["fwx@fwx"]
         write_json(dp_path, fw_dp)
         code, out = w.forge("sync", "demo")
@@ -535,19 +565,19 @@ def main_world():
         with open(dp_path, "w", encoding="utf-8") as fh:
             fh.write(orig_dp)
     bangs = [l.strip() for l in out.splitlines() if l.lstrip().startswith("!")]
-    check("forge sync demo with framework: true succeeds against the bundled plugins/fwx",
-          code == 0 and "only `directory` is supported" not in out and "! framework" not in out and "framework ->" in out,
+    check("forge sync demo with plugins: [fwx] succeeds against the bundled plugins/fwx",
+          code == 0 and not bangs and "plugin fwx ->" in out,
           "exit %d: %s" % (code, " | ".join(bangs) if bangs else tail(out, 12)))
 
-    refusals = (("a second init", ["init", "--yes", "--without", "codex"], "already initialised -- run forge doctor"),
-                ("new of a directory that is not there", ["new", os.path.join(w.top, "projects", "nope")], "is not a directory"),
-                ("new of a registered project", ["new", w.demo], "already registered"),
-                ("new under a name that is not kebab-case", ["new", w.home, "--name", "My_Project"], "kebab-case"))
-    for label, argv, needle in refusals:
+    refusals = (("a second init", ["init", "--yes", "--without", "codex"], "already initialised -- run forge doctor", 1),
+                ("project add of a directory that is not there", ["project", "add", os.path.join(w.top, "projects", "nope")], "is not a directory", 1),
+                ("project add of a registered project", ["project", "add", w.demo], "already registered", 1),
+                ("project add under a name that is not kebab-case", ["project", "add", w.home, "--name", "My_Project"], "is not a project name", 2))
+    for label, argv, needle, want_code in refusals:
         snap = w.snapshot()
         code, out = w.forge(*argv)
-        check("%s is refused with exit 1, saying why, and writes nothing" % label,
-              code == 1 and needle in out and changed_since(snap, w.snapshot()) == [], "exit %d: %s" % (code, tail(out)))
+        check("%s is refused with exit %d, saying why, and writes nothing" % (label, want_code),
+              code == want_code and needle in out and changed_since(snap, w.snapshot()) == [], "exit %d: %s" % (code, tail(out)))
 
     controls(w, before)
 
@@ -555,45 +585,39 @@ def main_world():
 def controls(w, before):
     """Each control makes the world wrong in one way, shows the assertion going red with its message, puts
     the world back, and shows the assertion green again."""
-    fj_path = w.path("config", "forge.json")
+    fj_path = w.stack("config", "forge.json")
     good_fj = open(fj_path).read()
 
-    # (a) hindsight on and demo using it: its hook rows, written into demo's settings.local.json (a project
-    # uses Hindsight when its servers list hindsight-coding-agents), name files under the world's HOME that
-    # do not exist. The world's registry lacks the server: sync says so and still writes the file.
+    # (a) a user_hooks row whose script is not there: sync writes the row into ~/.claude/settings.json, and the hook-path
+    # assertion must name the script.
     fj = json.loads(good_fj)
-    fj["integrations"]["hindsight"] = True
+    fj["user_hooks"] = [{"event": "UserPromptSubmit", "command": "python3 <ROOT>/" + MISSING_HOOK.replace("\\", "/"), "timeout": 5,
+                         "marker": "missing-hook.py", "matcher": None, "agents": ["claude"]}]
     write_json(fj_path, fj)
-    dp_path = w.path("config", "projects", "demo.claude.json")
-    good_dp = open(dp_path).read()
-    dp = json.loads(good_dp)
-    dp["servers"] = dp.get("servers", []) + ["hindsight-coding-agents"]
-    write_json(dp_path, dp)
     demo_sl = (os.path.join(w.demo, ".claude", "settings.local.json"),)
     code, out = w.forge("sync", "--apply", "--all")
     checked, missing = hook_check(w.home, demo_sl)
-    target = os.path.join(w.home, HINDSIGHT_HOOK)
-    print("control (a), hindsight on: %d hook command(s) checked, missing %s" % (checked, sorted({p for _, p in missing})))
-    if sysutil.LINUX:
-        check("control (a): with hindsight on the hook-path assertion fails and names %s" % target, any(os.path.normpath(p) == target for _, p in missing),
-              "sync exit %d; %d checked; missing %s; %s" % (code, checked, sorted({p for _, p in missing}), tail(out)))
-    else:  # Hindsight is Linux-only (lib.LINUX_ONLY_INTEGRATIONS): forge writes none of its rows here, so the assertion has nothing to fail on
-        print("NOT RUN, NOT ARMED: control (a), Hindsight is Linux-only and forge writes none of its rows on %s" % sys.platform)
-        check("control (a), off Linux: no Hindsight row is written", not any(os.path.normpath(p) == target for _, p in missing), missing)
+    named = sorted({p for _, p in missing})
+    print("control (a), a hook row naming a missing script: %d hook command(s) checked, missing %s" % (checked, named))
+    check("control (a): with a missing hook script the hook-path assertion fails and names it",
+          any(os.path.normpath(p).endswith(MISSING_HOOK) for p in named),
+          "sync exit %d; %d checked; missing %s; %s" % (code, checked, named, tail(out)))
+    fj = json.loads(good_fj)
+    fj["user_hooks"] = [dict(r, on=False) for r in json.loads(open(fj_path).read())["user_hooks"]]
+    write_json(fj_path, fj)
+    code, out = w.forge("sync", "--apply", "--all")  # the row is off: sync takes its entry out by its exact command
     with open(fj_path, "w") as fh:
         fh.write(good_fj)
-    with open(dp_path, "w") as fh:
-        fh.write(good_dp)
-    code, out = w.forge("sync", "--apply", "--all")
+    code2, out2 = w.forge("sync", "--apply", "--all")
     checked, missing = hook_check(w.home, demo_sl)
     check("control (a) put back: the hook-path assertion passes again (%d checked)" % checked, checked > 0 and not missing,
-          "sync exit %d, missing %s" % (code, missing[:2]))
+          "sync exit %d/%d, missing %s" % (code, code2, missing[:2]))
 
     # (b) the real HOME in a project's env: the no-real-HOME assertion must see it.
     if REAL_HOME is None:
         notrun.append("control (b): this account has no home on record")
     else:
-        pp = w.path("config", "projects", "forge.claude.json")
+        pp = w.stack("config", "projects", "forge.claude.json")
         good, pre_b = open(pp).read(), w.snapshot()
         prof = json.loads(good)
         prof["env"] = {"FORGE_TEST_HOME": REAL_HOME}
@@ -643,29 +667,87 @@ def controls(w, before):
           "exit %d: %s" % (code, tail(out, 8)))
 
 
-# ---------------------------------------------------------------- --track
+# ---------------------------------------------------------------- --track and --from
 
 def track_world():
+    """`--track` is gone: refused with exit 2, naming the stack's own git, and nothing is written.
+    Red on the code before 14.2/T4: "FAIL init --track is refused with exit 2, naming the stack's own git, and writes nothing -- exit 0: PASS  hook
+    programs ..." (it made .forge-data.git). The same run: "FAIL the stack's .gitignore ignores config/secrets* -- no such line", "FAIL ~/.forge holds the
+    machine folders -- ['credentials', 'state'], want [...]", "FAIL init --from a local bare repository exits 0 -- exit 2: usage: forge [-h] ...".
+    Control of the refusal below: clone_stack's emptiness check turned off gives "FAIL init --from with ~/forge holding another repository is refused, exit 1 ..."."""
     w = World("track")
+    before = w.snapshot()
     code, out = w.forge("init", "--yes", "--without", "codex", "--track")
-    check("init --track exits 0", code == 0, "exit %d: %s" % (code, tail(out)))
-    want("--track leaves every integration off", (read_json(w.path("config", "forge.json")) or {}).get("integrations"),
-         {k: False for k in INTEGRATIONS})
-    checked, missing = hook_check(w.home)
-    check("with --track, every hook command still names a script that exists (%d checked)" % checked, checked > 0 and not missing, "missing %s" % missing[:2])
-    data = w.path(".forge-data.git")
-    want("init --track makes .forge-data.git, a history over the checkout (a git directory, not bare)",
-         (os.path.isdir(data), git_out("--git-dir", data, "rev-parse", "--is-bare-repository").strip()), (True, "false"))
-    want("the data history has no remote", git_out("--git-dir", data, "remote").strip(), "")
-    code, out = w.forge("commit", "-m", "my data", ".")  # named: --all takes no untracked data file (DTC-175)
-    check("forge commit puts the data in the data history", code == 0 and "private" in out, "exit %d: %s" % (code, tail(out)))
-    tracked = git_out("--git-dir", data, "--work-tree", w.root, "ls-files").split()
-    check("the data history holds config/forge.json and the project", {"config/forge.json", "config/projects/forge.claude.json"} <= set(tracked),
-          "tracked: %s" % tracked[:10])
-    want("the data history never holds the secrets or a generated settings file",
-         [t for t in tracked if t.startswith("credentials") or t == "config/secrets.json" or t.endswith("settings.local.json")], [])
-    eng = git_out("-C", w.root, "ls-files").split()
-    want("the engine history took no data file", [t for t in eng if t.startswith(("config/forge.json", "config/projects", "credentials"))], [])
+    check("init --track is refused with exit 2, naming the stack's own git, and writes nothing",
+          code == 2 and "git" in out and "~/forge" in out and changed_since(before, w.snapshot()) == [], "exit %d: %s" % (code, tail(out)))
+
+
+def make_stack_repo(top, name="stack-src", ignore=None, ignore_is_folder=False):
+    """A bare repository holding a stack (config/forge.json with a marker, skills/) as its owner's one commit; `ignore_is_folder`: its
+    `.gitignore` is a folder (one that open() cannot read as a file)."""
+    work = os.path.join(top, name)
+    os.makedirs(os.path.join(work, "config"))
+    os.makedirs(os.path.join(work, "skills", "mine"))
+    write_json(os.path.join(work, "config", "forge.json"), {"integrations": {k: False for k in INTEGRATIONS}, "from_marker": "mine"})
+    with open(os.path.join(work, "skills", "mine", "SKILL.md"), "w") as fh:
+        fh.write("---\nname: mine\ndescription: a skill of the cloned stack\n---\nbody\n")
+    if ignore is not None:
+        with open(os.path.join(work, ".gitignore"), "w") as fh:
+            fh.write(ignore)
+    if ignore_is_folder:
+        os.makedirs(os.path.join(work, ".gitignore"))
+        with open(os.path.join(work, ".gitignore", "keep"), "w") as fh:
+            fh.write("x\n")
+    sandbox.git(work, "init", "-q")
+    sandbox.git(work, "add", "-A")
+    sandbox.git(work, "commit", "-q", "-m", "stack")
+    bare = os.path.join(top, name + ".git")
+    sandbox.git(top, "clone", "-q", "--bare", work, bare)
+    return bare
+
+
+def from_world():
+    """`init --from REPO` clones the stack into ~/forge and keeps what it holds; with ~/forge holding another repository it refuses and writes nothing."""
+    w = World("from")
+    bare = make_stack_repo(w.top)
+    code, out = w.forge("init", "--yes", "--without", "codex", "--from", bare)
+    check("init --from a local bare repository exits 0", code == 0, "exit %d: %s" % (code, tail(out)))
+    want("~/forge is a clone of it (origin)", git_out("-C", w.stack(), "remote", "get-url", "origin").strip().replace("\\", "/"), bare.replace("\\", "/"))
+    want("the cloned forge.json is kept", (read_json(w.stack("config", "forge.json")) or {}).get("from_marker"), "mine")
+    check("the cloned skill is there", os.path.isfile(w.stack("skills", "mine", "SKILL.md")), "no ~/forge/skills/mine/SKILL.md")
+    check("init still made the machine folder's secrets", os.path.exists(w.machine("credentials", "secrets.json")), "no ~/.forge/credentials/secrets.json")
+
+    # A stack that brings its own .gitignore keeps it, so one without the credential lines is named, not trusted.
+    # Red on 23b4453b: "FAIL init --from a stack whose .gitignore lacks the credential lines names them -- exit 0: ... kept   forge/.gitignore".
+    weak = World("from-weak")
+    code, out = weak.forge("init", "--yes", "--without", "codex", "--from", make_stack_repo(weak.top, ignore="node_modules/\n"))
+    check("init --from a stack whose .gitignore lacks the credential lines names them",
+          code == 0 and "does not ignore" in out and "credentials/" in out and "config/secrets*" in out, "exit %d: %s" % (code, tail(out, 30)))
+    # A .gitignore that cannot be read (here a folder) is named, with the credential lines it may lack; init does not stop on a traceback.
+    # Red on 6d6b2a2d: "FAIL init --from a stack whose .gitignore cannot be read: one `!` line, exit 0, the credential lines named -- exit 1: Traceback ... PermissionError".
+    odd = World("from-unreadable")
+    code, out = odd.forge("init", "--yes", "--without", "codex", "--from", make_stack_repo(odd.top, ignore_is_folder=True))
+    check("init --from a stack whose .gitignore cannot be read: one `!` line, exit 0, the credential lines named",
+          code == 0 and "Traceback" not in out and len([l for l in out.splitlines() if l.startswith("!") and "cannot be read" in l]) == 1
+          and "does not ignore" in out and "credentials/" in out, "exit %d: %s" % (code, tail(out, 30)))
+    whole = World("from-whole")
+    code, out = whole.forge("init", "--yes", "--without", "codex", "--from",
+                            make_stack_repo(whole.top, ignore="\n".join(CREDENTIAL_LINES) + "\n"))
+    check("init --from a stack whose .gitignore holds them says nothing (control)", code == 0 and "does not ignore" not in out,
+          "exit %d: %s" % (code, tail(out, 30)))
+
+    other = World("from-other")
+    bare = make_stack_repo(other.top)
+    os.makedirs(other.stack())
+    sandbox.git(other.stack(), "init", "-q")
+    with open(other.stack("README.md"), "w") as fh:
+        fh.write("another repository\n")
+    before = other.snapshot()
+    code, out = other.forge("init", "--yes", "--without", "codex", "--from", bare)
+    check("init --from with ~/forge holding another repository is refused, exit 1, saying so, and writes nothing",
+          code == 1 and "another repository" in out and changed_since(before, other.snapshot()) == [], "exit %d: %s" % (code, tail(out)))
+    check("and the stack's own repository is untouched", os.listdir(other.stack()) == [".git", "README.md"] or sorted(os.listdir(other.stack())) == [".git", "README.md"],
+          "now %s" % sorted(os.listdir(other.stack())))
 
 
 def gitdir_world():
@@ -678,7 +760,7 @@ def gitdir_world():
     sandbox.git(decoy, "init", "-q")
     r = subprocess.run([sys.executable, os.path.join(w.root, "bin", "forge"), "init", "--yes", "--without", "codex"], cwd=w.root,
                        env=dict(w.env, GIT_DIR=os.path.join(decoy, ".git")), capture_output=True, text=True, timeout=600)
-    check("init under a decoy's GIT_DIR ran init_write (control: it wrote config/forge.json)", os.path.exists(w.path("config", "forge.json")),
+    check("init under a decoy's GIT_DIR ran init_write (control: it wrote config/forge.json)", os.path.exists(w.stack("config", "forge.json")),
           "exit %d: %s" % (r.returncode, tail(r.stdout + r.stderr)))
     hooks_path = [subprocess.run(["git", "--git-dir", g, "config", "core.hooksPath"], capture_output=True, text=True).stdout.strip()
                   for g in (os.path.join(w.root, ".git"), os.path.join(decoy, ".git"))]
@@ -686,22 +768,25 @@ def gitdir_world():
 
 
 def kept_world():
-    """A checkout that holds data but no forge.json: init replaces none of it."""
+    """A world whose stack and machine folder hold data but no forge.json: init replaces none of it."""
     w = World("kept")
-    os.makedirs(w.path("config"), exist_ok=True)
-    os.makedirs(w.path("credentials"))
+    os.makedirs(w.stack("config"))
+    os.makedirs(w.machine("credentials"))
     os.makedirs(w.path("docs"), exist_ok=True)
     # docs/AGENT-SYSTEM.md is where the canonical doc lived before it moved to config/: init writes no example beside it.
-    mine = {"config/mcp-registry.json": '{"servers": {}, "_doc": "mine"}\n', "credentials/secrets.json": '{"TOKEN": "mine"}\n',
-            "docs/AGENT-SYSTEM.md": "# my system doc\n"}
-    for rel, text in mine.items():
-        with open(w.path(rel), "w") as fh:
+    mine = {w.stack("config", "mcp-registry.json"): '{"servers": {}, "_doc": "mine"}\n',
+            w.machine("credentials", "secrets.json"): '{"TOKEN": "mine"}\n',
+            w.path("docs", "AGENT-SYSTEM.md"): "# my system doc\n"}
+    for path, text in mine.items():
+        with open(path, "w") as fh:
             fh.write(text)
     code, out = w.forge("init", "--yes", "--without", "codex")
     check("init over existing data exits 0", code == 0, "exit %d: %s" % (code, tail(out)))
-    for rel, text in mine.items():
-        check("init keeps %s" % rel, open(w.path(rel)).read() == text and "kept   %s" % os.path.normpath(rel) in out, "now %r; %s" % (open(w.path(rel)).read(), tail(out, 20)))
-    want("init writes no config/AGENT-SYSTEM.md over a docs/AGENT-SYSTEM.md", os.path.exists(w.path("config", "AGENT-SYSTEM.md")), False)
+    for path, text in mine.items():
+        now = open(path).read()
+        shown = os.path.normpath(os.path.relpath(path, w.home)) if path.startswith(w.home) else None
+        check("init keeps %s" % os.path.basename(path), now == text and (shown is None or "kept   %s" % shown in out), "now %r; %s" % (now, tail(out, 20)))
+    want("init writes no config/AGENT-SYSTEM.md over a docs/AGENT-SYSTEM.md", os.path.exists(w.stack("config", "AGENT-SYSTEM.md")), False)
 
 
 def other_checkout_world():
@@ -740,7 +825,7 @@ def preflight_cases():
 
 
 def main():
-    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, gitdir_world, kept_world, other_checkout_world):
+    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, from_world, gitdir_world, kept_world, other_checkout_world):
         try:
             part()
         except Exception as e:  # a part that cannot run is a failure of its own, and the others still run

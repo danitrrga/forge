@@ -44,12 +44,13 @@ sys.path.insert(0, sandbox.FORGE)
 from forge import lib, sysutil  # noqa: E402
 lib.SETTINGS = os.path.join(TOY, "forge.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
-    json.dump({"integrations": dict({k: False for k in lib.INTEGRATIONS}, hindsight=True, consent=True)}, fh)
+    json.dump({"integrations": dict({k: False for k in lib.INTEGRATIONS}, consent=True)}, fh)
 from forge import hooks, sync  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 failures, looked = [], [0]
-PY_MARKERS = ("forge session-start", "memory_doctor.py", "guard_tool_use.py --consent")
+PY_MARKERS = ("forge session-start", "guard_tool_use.py --consent")
 MISSING = "TOY_MISSING_SECRET"
 
 
@@ -65,7 +66,7 @@ def windows_rows():
     try:
         sysutil.WINDOWS = True
         importlib.reload(hooks)
-        # The rows written, and every integration's code row written or not (off Linux the consent and Hindsight rows are not:
+        # The rows written, and every integration's code row written or not (off Linux the consent row is not:
         # lib.LINUX_ONLY_INTEGRATIONS): the form is what is checked.
         return {row[3]: row for row in [r for r in hooks._CODE_ROWS if hooks._integrations(r[3])] + list(hooks.USER_HOOKS)}
     finally:
@@ -113,31 +114,32 @@ def rendering():
     # 'C:\...\x)y' holds ')', which ends a permission rule early" . It now imports, drops the two rules it cannot name and
     # says so (hooks.SECRET_DENY_ERROR, shown by `forge sync` and the doctor's `secret deny` row).
     odd = os.path.join(TOY, "odd", "x)y")
-    os.makedirs(os.path.join(odd, "config"))
+    odd_home = os.path.join(TOY, "odd-home")  # the stack is the toy HOME's ~/forge, where lib reads config/forge.json
+    os.makedirs(os.path.join(odd_home, "forge", "config"))
     shutil.copytree(os.path.join(sandbox.FORGE, "forge"), os.path.join(odd, "forge"), ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copy(os.path.join(sandbox.FORGE, "examples", "forge.json"), os.path.join(odd, "config", "forge.json"))
+    shutil.copy(os.path.join(sandbox.FORGE, "examples", "forge.json"), os.path.join(odd_home, "forge", "config", "forge.json"))
     probe = ("from forge import hooks; "
              "print(len(hooks.SECRET_DENY), sum('/credentials/' in r or '/config/secrets' in r for r in hooks.SECRET_DENY), bool(hooks.SECRET_DENY_ERROR), "
              "hooks.SECRET_DENY_ERROR)")
-    r = subprocess.run([sys.executable, "-c", probe], cwd=odd, capture_output=True, text=True, env=dict(os.environ, PYTHONPATH=odd))
+    r = subprocess.run([sys.executable, "-c", probe], cwd=odd, capture_output=True, text=True, env=sandbox.bare_env(odd_home, TOY, PYTHONPATH=odd))
     check("a checkout path with ')': import forge.hooks does not crash", r.returncode == 0, (r.returncode, r.stderr[-300:]))
     want = r.stdout.split(None, 3)
     check("...the two rules naming the checkout are skipped, the rest kept, and the error names the path",
-          r.returncode == 0 and want[:3] == [str(len(hooks.SECRET_DENY) - 2), "0", "True"] and "x)y" in want[3], r.stdout)
-    # forge_deny, per entry: red before, "ValueError: ... holds ')'" out of sync.forge_deny.
+          r.returncode == 0 and want[:3] == [str(len(hooks.SECRET_DENY) - 2), "2", "True"] and "x)y" in want[3], r.stdout)
+    # forge_deny: red before, "ValueError: ... holds ')'" out of sync.forge_deny.
     proj = os.path.join(TOY, "odd-project")
     os.makedirs(proj)
-    saved = (lib.ROOT, sync._tracked_entries)
-    lib.ROOT, sync._tracked_entries = odd, lambda root: ({"a.py": False}, None)
+    saved = lib.ROOT
+    lib.ROOT = odd
     try:
         try:
-            rules, err = sync.forge_deny("p", {"project_path": proj})
+            rules, err, _ = sync.forge_deny("p", {"project_path": proj})
         except ValueError as e:
             rules, err = None, "raised %s" % e
     finally:
-        lib.ROOT, sync._tracked_entries = saved
+        lib.ROOT = saved
     check("forge_deny for a checkout path with ')': no crash, no rule, a `!` line naming the path and the fix",
-          rules == [] and err and err.lstrip().startswith("!") and "x)y" in err and "move the checkout" in err, (rules, err))
+          rules == [] and err and err.lstrip().startswith("!") and "x)y" in err and "move it" in err, (rules, err))
     # The doctor's `secret deny` row: WARN, never a PASS, while the error stands (a toy settings.json holding every rule).
     cli = importlib.import_module("forge.cli")
     toy_settings = os.path.join(TOY, "toy-settings.json")
@@ -153,31 +155,20 @@ def rendering():
         hooks.USER_SETTINGS, hooks.SECRET_DENY_ERROR = saved
     check("doctor secret deny row: PASS with no error (control), WARN naming the fix with one",
           (ok_row.level, warn_row.level, "move the checkout" in warn_row.detail), (ok_row.level, warn_row.level, warn_row.detail))
-    check("control: a path with no ')' keeps the two rules and no error",
-          sum('/credentials/' in x or '/config/secrets' in x for x in hooks.SECRET_DENY) == 2 and not hooks.SECRET_DENY_ERROR, hooks.SECRET_DENY_ERROR)
-
-
-def hindsight_off(engine):
-    """The fixture config with Hindsight off: its runtime is not in a toy HOME, and its check would fail the run."""
-    cfg = os.path.join(engine, "config", "forge.json")
-    with open(cfg, encoding="utf-8") as fh:
-        doc = json.load(fh)
-    doc["integrations"]["hindsight"] = False
-    with open(cfg, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, indent=2)
+    check("control: a path with no ')' keeps the four rules (the checkout's two and the homes' two) and no error",
+          sum('/credentials/' in x or '/config/secrets' in x for x in hooks.SECRET_DENY) == 4 and not hooks.SECRET_DENY_ERROR, hooks.SECRET_DENY_ERROR)
 
 
 def add_secret_server(engine):
     """A registry server whose env names a secret credentials/secrets.json lacks, asked for by the `app` project."""
-    hindsight_off(engine)
-    reg = os.path.join(engine, "config", "mcp-registry.json")
+    reg = os.path.join(test_adapters.stack_of(engine), "config", "mcp-registry.json")
     with open(reg, encoding="utf-8") as fh:
         doc = json.load(fh)
     # The command is this Python, which the machine has: a program no PATH folder holds is left out (mcp.runnable), before its secrets are read.
     doc["servers"]["toy-secret"] = {"type": "stdio", "command": sys.executable, "args": [], "env": {"TOKEN": "${%s}" % MISSING}}
     with open(reg, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=2)
-    app = os.path.join(engine, "config", "projects", "app.claude.json")
+    app = os.path.join(test_adapters.stack_of(engine), "config", "projects", "app.claude.json")
     with open(app, encoding="utf-8") as fh:
         doc = json.load(fh)
     doc["servers"] = ["toy-secret"]
@@ -212,8 +203,7 @@ def council_cases(engine, env, app):
     ghost = os.path.join(TOY, "w-ghost", "projects", "ghost")  # inside the toy world, or nothing is written at all
 
     def add_ghost(e):
-        hindsight_off(e)
-        with open(os.path.join(e, "config", "projects", "ghost.claude.json"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(test_adapters.stack_of(e), "config", "projects", "ghost.claude.json"), "w", encoding="utf-8") as fh:
             json.dump({"project": "ghost", "project_path": ghost}, fh)
     eng, env3, _ = test_adapters.world(os.path.join(TOY, "w-ghost"), None, edit=add_ghost)
     test_adapters.forge(eng, env3, "sync", "--apply", "--all")
@@ -227,7 +217,7 @@ def read(path):
 
 def world():
     top = os.path.join(TOY, "w")
-    engine, env, paths = test_adapters.world(top, None, edit=hindsight_off)
+    engine, env, paths = test_adapters.world(top, None, edit=None)
     home = env["HOME"]
     code, out = test_adapters.forge(engine, env, "sync", "--apply", "--all")
     check("the world's sync --apply exits 0", code == 0, [l for l in out.splitlines() if l.strip().startswith("!")])
@@ -268,40 +258,24 @@ def world():
 
 
 def linux_only_and_absent(engine):
-    """The fixture config with consent and Hindsight switched on, the `app` project on Hindsight's server (its program this
-    Python, so the server can start anywhere), and the `other` project's folder gone from this machine."""
-    cfg = os.path.join(engine, "config", "forge.json")
+    """The fixture config with consent switched on and the `other` project's folder gone from this machine."""
+    cfg = os.path.join(test_adapters.stack_of(engine), "config", "forge.json")
     with open(cfg, encoding="utf-8") as fh:
         doc = json.load(fh)
-    doc["integrations"].update(consent=True, hindsight=True)
+    doc["integrations"].update(consent=True)
     with open(cfg, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=2)
-    reg = os.path.join(engine, "config", "mcp-registry.json")
-    with open(reg, encoding="utf-8") as fh:
+    p = os.path.join(test_adapters.stack_of(engine), "config", "projects", "other.claude.json")
+    with open(p, encoding="utf-8") as fh:
         doc = json.load(fh)
-    doc["servers"]["hindsight-coding-agents"] = {"type": "stdio", "command": sys.executable, "args": [], "env": {}}
-    with open(reg, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, indent=2)
-    for name, change in (("app", lambda d: d.update(servers=["hindsight-coding-agents"])), ("other", None)):
-        p = os.path.join(engine, "config", "projects", name + ".claude.json")
-        with open(p, encoding="utf-8") as fh:
-            doc = json.load(fh)
-        if change:
-            change(doc)
-            with open(p, "w", encoding="utf-8") as fh:
-                json.dump(doc, fh, indent=2)
-        else:
-            shutil.rmtree(doc["project_path"])
+    shutil.rmtree(doc["project_path"])
 
 
 def machine_cases():
-    """What this machine runs (heal 04, E3 and E6), in a world whose shared config switches on consent and Hindsight and names a
-    project whose folder is not here. Off Linux, `forge sync --apply --all` writes neither Linux-only integration (no consent
-    row, no Hindsight row, server or config), exits 0, and writes nothing for the absent project; on Linux the two
-    integrations are written (the control). The absent project is one plain line and nothing written on every system.
-    Red at 2bce86c on Windows: "off Linux: no consent or Hindsight row, server or config, exit 0 -- exit 1, consent row True,
-    memory_doctor row True, coding-agents rows True, server True, config True", "off Linux: the hindsight step says it is
-    Linux-only" and "the absent project: one plain line, no folder, no ~/.claude.json key -- line False, folder True, key
+    """What this machine runs (heal 04, E3 and E6), in a world whose shared config switches on consent and names a
+    project whose folder is not here. Off Linux, `forge sync --apply --all` writes no consent row, exits 0, and writes nothing
+    for the absent project; on Linux the consent row is written (the control). The absent project is one plain line and nothing written on every system.
+    Red at 2bce86c on Windows: "off Linux: no consent row, exit 0 -- exit 1, consent row True" and "the absent project: one plain line, no folder, no ~/.claude.json key -- line False, folder True, key
     True" (the sync made the absent project's folder)."""
     top = os.path.join(TOY, "w-machine")
     engine, env, paths = test_adapters.world(top, None, edit=linux_only_and_absent)
@@ -312,20 +286,13 @@ def machine_cases():
     keys = cj.get("projects") or {}
     app = next(p for p in paths if os.path.basename(p) == "app")
     other = os.path.join(os.path.dirname(app), "other")
-    slp = os.path.join(app, ".claude", "settings.local.json")
-    local = read(slp) if os.path.exists(slp) else ""
-    server = "hindsight-coding-agents" in ((keys.get(os.path.normpath(app).replace("\\", "/")) or {}).get("mcpServers") or {})
-    got = {"consent row": "guard_tool_use.py" in user and "--consent" in user, "memory_doctor row": "memory_doctor.py" in user,
-           "coding-agents rows": "claude-hook.js" in local, "server": server,
-           "config": os.path.exists(os.path.join(home, ".hindsight", "coding-agent.json"))}
+    got = {"consent row": "guard_tool_use.py" in user and "--consent" in user}
     if sysutil.LINUX:
-        check("on Linux (control): the consent row, the Hindsight rows and its server are written",
-              all(got[k] for k in ("consent row", "memory_doctor row", "coding-agents rows", "server")), (got, out[-1500:]))
+        check("on Linux (control): the consent row is written", all(got.values()), (got, out[-1500:]))
     else:
-        check("off Linux: no consent or Hindsight row, server or config, exit 0", code == 0 and not any(got.values()),
+        check("off Linux: no consent row, exit 0", code == 0 and not any(got.values()),
               "exit %r, %s\n%s" % (code, ", ".join("%s %r" % kv for kv in got.items()),
                                     "\n".join(l for l in out.splitlines() if l.lstrip().startswith("!")) or out[-2500:]))
-        check("off Linux: the hindsight step says it is Linux-only", "hindsight is Linux-only for now" in out, out[-1500:])
     said = any(l.strip() == "%s: not on this machine -- nothing written" % other for l in out.splitlines())
     keyed = any(os.path.normcase(os.path.normpath(k)) == os.path.normcase(os.path.normpath(other)) for k in keys)
     check("the absent project: one plain line, no folder, no ~/.claude.json key", said and not os.path.exists(other) and not keyed,

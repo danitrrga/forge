@@ -10,9 +10,9 @@ writes into the checkout, whose config/ is left out) and print the same lines: t
 Then, in the portable world, the writers of config/ keep the tokens:
   * sync_skill_keep.py --apply leaves `~` (a common_env value, a project_path) and `<ROOT>` (a rule, forge's project_path) as
     written, in LF; a declared skill this machine lacks is a WARN line, exit 0, and stays; an undeclared one is still pruned;
-  * `forge new PATH` (a folder under HOME) and `forge new NAME` (projects_dir `~/dev/Projects`) write `~/dev/Projects/<name>`;
-  * `forge init` writes `<ROOT>` as the forge project's project_path and `<ROOT>/plugins/fwx` as the framework's plugin_source;
-  * framework.plugin_source, framework.paths and local_plugins read `<ROOT>` (E4);
+  * `forge project add PATH` (a folder under HOME) and `forge project add NAME --template T` (projects_dir `~/dev/Projects`) write `~/dev/Projects/<name>`;
+  * `forge init` writes `<ROOT>` as the forge project's project_path and no plugin_source (fwx is the folder plugins/fwx, 14.1/T6);
+  * the framework table's paths read `<ROOT>` (E4);
   * the pointer block names a checkout under HOME `~/...`, and `<ROOT>` in AGENT-SYSTEM.md is the checkout in the copy (E10).
 
 Red on 2bce86c, this file as it is: 14 of 25 checks on Linux, 15 on Windows (the LF check), first lines:
@@ -104,6 +104,16 @@ def py(engine, env, code):
     return run(engine, env, "-c", "import sys; sys.path.insert(0, %r)\n%s" % (engine, code))
 
 
+def stack_of(engine):
+    """The toy `~/forge` of the world whose checkout is `engine` (lib.STACK: config/ and skills/)."""
+    return os.path.join(os.path.dirname(engine), "home", "forge")
+
+
+def machine_of(engine):
+    """The toy `~/.forge` of that world (lib.MACHINE: credentials/, data/, state/)."""
+    return os.path.join(os.path.dirname(engine), "home", ".forge")
+
+
 def world(top, portable):
     """The desktop-shaped world at `top`, emptied first: returns (engine, home, env). `portable` writes the tokens, else what
     they name here."""
@@ -115,10 +125,10 @@ def world(top, portable):
     sandbox.copy_checkout(engine, skip=sandbox.ASSETS | {"benchmarks", "docs", "plugins", "tests"})
     os.makedirs(tmp)
     os.makedirs(projects)
-    sandbox.seed(engine)
+    sandbox.seed(engine, stack=stack_of(engine))
     home_t = "~" if portable else home.replace("\\", "/")
     root_t = "<ROOT>" if portable else engine.replace("\\", "/")
-    pdir = os.path.join(engine, "config", "projects")
+    pdir = os.path.join(stack_of(engine), "config", "projects")
     for name in sorted(os.listdir(pdir)):
         p = os.path.join(pdir, name)
         doc = read_json(p)
@@ -146,12 +156,12 @@ def world(top, portable):
                                        "args": [h["command"].split(" ", 1)[1]], "timeout": h["timeout"]} for h in g["hooks"]]
         write_json(p, doc)
     # a relocation in the portable form, and the old key it moves in ~/.claude.json (L1)
-    write_json(os.path.join(engine, "config", "project-relocations.json"),
+    write_json(os.path.join(stack_of(engine), "config", "project-relocations.json"),
                {"relocations": [{"from": home_t + "/dev/Projects/old-app", "to": home_t + "/dev/Projects/app"}]})
     os.makedirs(home, exist_ok=True)
     write_json(os.path.join(home, ".claude.json"),
                {"projects": {os.path.join(projects, "old-app").replace("\\", "/"): {"mcpServers": {"old": {"command": "old"}}}}})
-    reg_p = os.path.join(engine, "config", "mcp-registry.json")
+    reg_p = os.path.join(stack_of(engine), "config", "mcp-registry.json")
     reg = read_json(reg_p)
     reg["servers"]["toy-local"] = {"type": "stdio", "command": root_t + "/scripts/tools/toy-mcp",
                                    "args": [home_t + "/.toy/server.js", "--flag"], "env": {}}
@@ -159,17 +169,17 @@ def world(top, portable):
         s = reg["servers"]["toy-local"]
         s["command"], s["args"][0] = os.path.normpath(s["command"]), os.path.normpath(s["args"][0])
     write_json(reg_p, reg)
-    doc_p = os.path.join(engine, "config", "AGENT-SYSTEM.md")
+    doc_p = os.path.join(stack_of(engine), "config", "AGENT-SYSTEM.md")
     with open(doc_p, "a", encoding="utf-8", newline="\n") as fh:
         fh.write(EXTRA_DOC.replace("<ROOT>", root_t))
-    skill = os.path.join(engine, "skills", "toy-common")
+    skill = os.path.join(stack_of(engine), "skills", "toy-common")
     os.makedirs(skill)
     with open(os.path.join(skill, "SKILL.md"), "w", encoding="utf-8") as fh:
         fh.write("---\nname: toy-common\ndescription: stub\n---\n")
-    os.makedirs(os.path.join(engine, "credentials"))
-    with open(os.path.join(engine, "credentials", "secrets.json"), "w", encoding="utf-8") as fh:
+    os.makedirs(os.path.join(machine_of(engine), "credentials"))
+    with open(os.path.join(machine_of(engine), "credentials", "secrets.json"), "w", encoding="utf-8") as fh:
         fh.write("{}\n")
-    os.chmod(os.path.join(engine, "credentials", "secrets.json"), 0o600)
+    os.chmod(os.path.join(machine_of(engine), "credentials", "secrets.json"), 0o600)
     sandbox.installed_settings(home, engine)
     sandbox.git(engine, "init", "-q")
     sandbox.git(engine, "add", "-A")
@@ -179,10 +189,10 @@ def world(top, portable):
 
 def tree(home, engine):
     """{path: bytes} of every file under HOME and of what sync writes into the checkout (the forge project's own files), less
-    the checkout's config/, credentials/ and .git (their own forms differ on purpose)."""
+    the stack's config/, the machine folder's credentials/ and .git (their own forms differ on purpose)."""
     out = {}
     top = os.path.dirname(engine)
-    skip = {os.path.join(engine, n) for n in ("config", ".git", "credentials")}
+    skip = {os.path.join(engine, ".git"), os.path.join(home, "forge", "config"), os.path.join(home, ".forge", "credentials")}
     for base in (home, engine):
         for d, dirs, files in os.walk(base):
             dirs[:] = [x for x in dirs if os.path.join(d, x) not in skip and x != ".git"]
@@ -194,7 +204,7 @@ def tree(home, engine):
 
 
 def project_files(engine):
-    pdir = os.path.join(engine, "config", "projects")
+    pdir = os.path.join(stack_of(engine), "config", "projects")
     out = {}
     for n in sorted(os.listdir(pdir)):
         with open(os.path.join(pdir, n), "rb") as fh:
@@ -235,22 +245,18 @@ def same_output(top):
 
 def skill_keep_cases(engine, home, env):
     script = os.path.join(engine, "scripts", "sync", "sync_skill_keep.py")
-    app_p = os.path.join(engine, "config", "projects", "app.claude.json")
-    cfg_p = os.path.join(engine, "config", "forge.json")
+    app_p = os.path.join(stack_of(engine), "config", "projects", "app.claude.json")
+    cfg_p = os.path.join(stack_of(engine), "config", "forge.json")
     sandbox.make_skill(os.path.join(home, ".claude", "skills"), "toy-common")
     # toy-gone: declared nowhere, installed nowhere here (on another machine only, or deleted: this one cannot tell), in tool, a
     # project with no extras row (an extras row replaces the list whole, which is no prune)
-    tool_p = os.path.join(engine, "config", "projects", "tool.claude.json")
+    tool_p = os.path.join(stack_of(engine), "config", "projects", "tool.claude.json")
     tool = read_json(tool_p)
     tool["skills_keep"] = ["toy-common", "toy-gone"]
     write_json(tool_p, tool)
-    cfg = read_json(cfg_p)
-    cfg["skill_keep"]["sets"] = {"toyset": ["toy-setgone"]}  # a set no extras row uses, naming a skill not installed here
-    write_json(cfg_p, cfg)
     code, out = run(engine, env, script, "--apply")
     check("skill keep --apply: runs", code == 0, "exit %d: %s" % (code, out))
     check("skill keep: a project's own skill not installed here is a WARN naming it", "WARN" in out and "toy-gone" in out, out)
-    check("skill keep: a set's skill not installed here is a WARN naming it", "toy-setgone" in out, out)
     with open(app_p, "rb") as fh:
         raw = fh.read()
     app = json.loads(raw)
@@ -263,7 +269,7 @@ def skill_keep_cases(engine, home, env):
     tool = read_json(tool_p)
     check("skill keep --apply: a project's own skill not installed here is never pruned", "toy-gone" in tool["skills_keep"],
           tool["skills_keep"])
-    fj = read_json(os.path.join(engine, "config", "projects", "forge.claude.json"))
+    fj = read_json(os.path.join(stack_of(engine), "config", "projects", "forge.claude.json"))
     check("skill keep --apply: forge's project_path `<ROOT>` kept", fj.get("project_path") == "<ROOT>", fj.get("project_path"))
     cfg = read_json(cfg_p)
     cfg["skill_keep"]["common_skills"] = ["toy-common", "toy-elsewhere"]  # declared, installed on another machine only
@@ -287,43 +293,38 @@ def skill_keep_cases(engine, home, env):
 def new_cases(engine, home, env):
     folder = os.path.join(home, PROJECTS_REL, "newp")
     os.makedirs(folder)
-    code, out = forge(engine, env, "new", folder)
-    p = os.path.join(engine, "config", "projects", "newp.claude.json")
+    code, out = forge(engine, env, "project", "add", folder, "--no-guard", "--no-guard-reason", "a toy world", "--apply")
+    p = os.path.join(stack_of(engine), "config", "projects", "newp.claude.json")
     got = read_json(p).get("project_path") if os.path.exists(p) else None
-    check("forge new PATH writes ~/dev/Projects/newp", got == "~/dev/Projects/newp", "%r (exit %d: %s)" % (got, code, out[-600:]))
-    cfg_p = os.path.join(engine, "config", "forge.json")
+    check("forge project add PATH writes ~/dev/Projects/newp", got == "~/dev/Projects/newp", "%r (exit %d: %s)" % (got, code, out[-600:]))
+    cfg_p = os.path.join(stack_of(engine), "config", "forge.json")
     cfg = read_json(cfg_p)
     cfg["projects_dir"] = "~/dev/Projects"
     write_json(cfg_p, cfg)
     cwd = os.path.join(os.path.dirname(home), "cwd")
     os.makedirs(cwd, exist_ok=True)
     genv = dict(env, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
-    code, out = forge(engine, genv, "new", "demo", "--stack", "generic", "--apply", cwd=cwd)
-    p = os.path.join(engine, "config", "projects", "demo.claude.json")
+    code, out = forge(engine, genv, "project", "add", "demo", "--template", "generic", "--no-guard", "--no-guard-reason", "a toy world", "--apply", cwd=cwd)
+    p = os.path.join(stack_of(engine), "config", "projects", "demo.claude.json")
     got = read_json(p).get("project_path") if os.path.exists(p) else None
-    check("forge new NAME writes ~/dev/Projects/demo", got == "~/dev/Projects/demo", "%r (exit %d: %s)" % (got, code, out[-600:]))
+    check("forge project add NAME writes ~/dev/Projects/demo", got == "~/dev/Projects/demo", "%r (exit %d: %s)" % (got, code, out[-600:]))
 
 
 def framework_cases(engine, env):
-    plug = os.path.join(engine, "plugins", "toyfw")
+    plug = os.path.join(machine_of(engine), "plugins", "toyfw")
     os.makedirs(os.path.join(plug, ".claude-plugin"))
     write_json(os.path.join(plug, ".claude-plugin", "marketplace.json"), {"name": "toyfw", "plugins": [{"name": "toyfw"}]})
-    cfg_p = os.path.join(engine, "config", "forge.json")
+    cfg_p = os.path.join(stack_of(engine), "config", "forge.json")
     cfg = read_json(cfg_p)
-    cfg.setdefault("framework", {})["plugin_source"] = {"source": "directory", "path": "<ROOT>/plugins/toyfw"}
-    cfg["framework"]["paths"] = {"verdict": "<ROOT>/scripts/design/design.py"}
-    cfg["local_plugins"] = ["<ROOT>/plugins/toyfw"]
+    cfg.setdefault("framework", {})["paths"] = {"verdict": "<ROOT>/scripts/design/design.py"}
     write_json(cfg_p, cfg)
-    code, out = py(engine, env, "import json\nfrom forge import framework, marketplace\nsrc, why = framework._source()\n"
-                   "doc = framework._document({}, 'toy', %r)\nprint(json.dumps([src and src['path'], why, doc['paths'], "
-                   "marketplace.local_entries()]))" % engine)
+    code, out = py(engine, env, "import json\nfrom forge import plugins\n"
+                   "doc = plugins.document({'project_path': %r}, 'toyfw', 'toy')\nprint(json.dumps(doc['paths']))" % engine)
     try:
-        src, why, paths, local = json.loads(out.strip().splitlines()[-1])
+        paths = json.loads(out.strip().splitlines()[-1])
     except (ValueError, IndexError):
-        src = why = paths = local = None
-    check("E4: framework.plugin_source <ROOT>", src == plug and why is None, [src, why, out[-600:]])
-    check("E4: framework.paths <ROOT>", paths == {"verdict": os.path.join(engine, "scripts", "design", "design.py")}, paths)
-    check("E4: local_plugins <ROOT>", local == [[["toyfw", plug]], []], local)
+        paths = None
+    check("E4: framework.paths <ROOT>", paths == {"verdict": os.path.join(engine, "scripts", "design", "design.py")}, [paths, out[-600:]])
 
 
 def doc_cases(engine, home, env):
@@ -347,20 +348,20 @@ def doc_cases(engine, home, env):
 
 
 def init_case(top):
-    """`forge init`'s writer alone (cli.init_write), in an engine copy that holds a plugins/fwx folder."""
+    """`forge init`'s writer alone (cli.init_write), in a toy HOME whose machine folder holds a plugins/fwx folder."""
     engine = os.path.join(top, "forge")
     sandbox.copy_engine(engine)
     home, tmp = os.path.join(top, "home"), os.path.join(top, "tmp")
-    for d in (home, tmp, os.path.join(engine, "plugins", "fwx")):
+    for d in (home, tmp, os.path.join(home, ".forge", "plugins", "fwx")):
         os.makedirs(d, exist_ok=True)
     env = sandbox.bare_env(home, tmp)
-    code, out = py(engine, env, "from forge import cli\ncli.init_write({}, False)")
-    cfg_p = os.path.join(engine, "config", "forge.json")
-    fj_p = os.path.join(engine, "config", "projects", "forge.claude.json")
-    src = read_json(cfg_p).get("framework", {}).get("plugin_source", {}).get("path") if os.path.exists(cfg_p) else None
+    code, out = py(engine, env, "from forge import cli\ncli.init_write({})")
+    cfg_p = os.path.join(stack_of(engine), "config", "forge.json")
+    fj_p = os.path.join(stack_of(engine), "config", "projects", "forge.claude.json")
+    src = read_json(cfg_p).get("framework", {}).get("plugin_source") if os.path.exists(cfg_p) else "no file"
     pp = read_json(fj_p).get("project_path") if os.path.exists(fj_p) else None
     check("forge init: forge's project_path is <ROOT>", pp == "<ROOT>", "%r (exit %d: %s)" % (pp, code, out[-600:]))
-    check("forge init: plugin_source is <ROOT>/plugins/fwx", src == "<ROOT>/plugins/fwx", src)
+    check("forge init: no plugin_source is written (fwx is the folder plugins/fwx)", src is None or src == {"source": "git", "url": "https://example.org/fwx.git"}, src)
 
 
 def unit_cases(engine, env):
@@ -463,17 +464,23 @@ finally:
 r = row() if row else None
 out["l6_none"] = r.level if r else None
 # #370's `framework tags` row never asks a framework project whose folder is not on this machine (no plan, no git, no fwx there)
-from forge import framework
+from forge import plugins
+fwx_dir = plugins.folder("fwx")  # ~/.forge/plugins/fwx of the world (the engine copy has none): a plugin with a catalogue command, nothing more
+os.makedirs(os.path.join(fwx_dir, "bin"), exist_ok=True)
+with open(os.path.join(fwx_dir, "bin", "fwx"), "w") as fh:
+    fh.write("")
+with open(os.path.join(fwx_dir, "forge-plugin.json"), "w") as fh:
+    json.dump({"harness": ["claude"], "catalogue": ["bin/fwx", "tags", "list", "--json"]}, fh)
 ghostfw = os.path.join(lib.PROJECTS, "ghostfw.claude.json")
 with open(ghostfw, "w") as fh:
-    json.dump({"project": "ghostfw", "project_path": "~/dev/Projects/ghostfw", "framework": True, "plugins_keep": []}, fh)
-asked, real_plan = [], framework.plan
-framework.plan = lambda prof, name: asked.append(name) or real_plan(prof, name)
+    json.dump({"project": "ghostfw", "project_path": "~/dev/Projects/ghostfw", "plugins": ["fwx"], "plugins_keep": []}, fh)
+asked, real_catalogue = [], plugins._catalogue
+plugins._catalogue = lambda plugin, path: asked.append(path) or real_catalogue(plugin, path)
 try:
-    r = framework.tags_row("ghostfw")
+    r = plugins.tags_row("ghostfw")
     out["tags"] = [asked, r.level, r.detail]
 finally:
-    framework.plan = real_plan
+    plugins._catalogue = real_catalogue
     os.remove(ghostfw)
 print(json.dumps(out))
 """
@@ -597,6 +604,70 @@ ABSENT_ROWS = ("skill names", "project roots", "instruction files", "agents md",
                "framework ignore", "memory")
 
 
+STACK_PROBE = r"""
+import json, os
+from forge import lib, cli, sysutil
+out = {"stack": lib.STACK, "root": lib.ROOT}
+out["expand"] = [lib.expand("<STACK>/config/hooks/x.py"), lib.expand("<STACK>"), lib.expand("Bash(python3 <STACK>/x.py:*)"),
+                 lib.expand("<STACK>-evil/x"), lib.expand("<STACK>x"), lib.expand("<STACK>;x")]
+out["command"] = ["x" if sysutil.WINDOWS else lib.expand_command("python3 <STACK>/config/hooks/x.py <ROOT>/y"),
+                  lib.expand_command("python3 <STACK>-evil/x.py")]
+prof = {"permissions": {"allow": ["Bash(python3 <STACK>/x.py:*)", "Read(<STACK>/skills/**)"], "deny": ["Read(<STACK>/y)"]},
+        "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "python3 <STACK>/config/hooks/x.py", "timeout": 5}]}]}}
+r = lib.resolved(prof)
+out["resolved_allow"] = r["permissions"]["allow"]
+out["resolved_hook"] = json.dumps(r["hooks"])
+out["deny_error"] = lib.project_error(dict(prof, project="s"))
+# the stale-reference row: <ROOT>/config/ and <ROOT>/skills/ moved to <STACK>
+lib.settings = lambda: {"user_hooks": [{"event": "Stop", "command": "python3 <ROOT>/config/hooks/x.py", "timeout": 5, "marker": "x",
+                                        "matcher": None, "agents": ["claude"]}], "doctor_extra": []}
+lib.projects = lambda skipped=None, raw=False: {"p": {"permissions": {"allow": ["Bash(python3 <ROOT>/skills/a/run.py:*)"]}}}
+row = cli.stale_root_row()
+out["stale"] = [row.level, row.detail]
+lib.settings = lambda: {"user_hooks": [{"command": "python3 <ROOT>/hooks/x.py <STACK>/config/y.py"}]}
+lib.projects = lambda skipped=None, raw=False: {"p": {}}
+row = cli.stale_root_row()
+out["stale_ok"] = [row.level, row.detail]
+print(json.dumps(out))
+"""
+
+
+def stack_cases(engine, env):
+    """`<STACK>` (the person's ~/forge) beside `<ROOT>` (the checkout): expanded wherever `<ROOT>` is, with its sibling-word guard,
+    and a doctor row that names a `<ROOT>/config/` or `<ROOT>/skills/` reference as stale. Red before: "stack: ran -- AttributeError:
+    module 'forge.cli' has no attribute 'stale_root_row'" and, with the row stubbed, "stack: <STACK> expands to the stack in a value
+    -- ['<STACK>/config/hooks/x.py', '<STACK>', 'Bash(python3 <STACK>/x.py:*)', ...]"."""
+    code, out = py(engine, env, STACK_PROBE)
+    try:
+        got = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        check("stack: ran", False, out[-800:])
+        return
+    stack, root = got["stack"], got["root"]
+    fs = stack.replace("\\", "/")
+    e = got["expand"]
+    check("stack: <STACK> expands to the stack in a value, bare, mid-string",
+          e[:3] == [os.path.normpath(stack + "/config/hooks/x.py"), os.path.normpath(stack), "Bash(python3 %s/x.py:*)" % fs], e)
+    check("stack: <STACK>-evil, <STACK>x and <STACK>;x are left as written", e[3:] == ["<STACK>-evil/x", "<STACK>x", "<STACK>;x"], e)
+    c = got["command"]
+    check("stack: a hook command expands both tokens", "<STACK>" not in c[0] and "<ROOT>" not in c[0] and
+          fs in c[0].replace("\\", "/") and root.replace("\\", "/") + "/y" in c[0].replace("\\", "/") or sysutil_windows(c[0]), c)
+    check("stack: <STACK>-evil is left as written in a hook command", c[1] == "python3 <STACK>-evil/x.py", c)
+    check("stack: a Bash allow rule and a project hook expand <STACK>, a path rule is left for the refusal",
+          got["resolved_allow"] == ["Bash(python3 %s/x.py:*)" % fs, "Read(<STACK>/skills/**)"] and "<STACK>" not in got["resolved_hook"],
+          (got["resolved_allow"], got["resolved_hook"]))
+    check("stack: <STACK> in a deny rule is refused, naming the absolute form",
+          isinstance(got["deny_error"], str) and "<STACK>" in got["deny_error"], got["deny_error"])
+    lvl, detail = got["stale"]
+    check("stale: a <ROOT>/config/ or <ROOT>/skills/ reference is a FAIL naming <STACK>",
+          lvl == "FAIL" and "<ROOT>/config/hooks/x.py" in detail and "<ROOT>/skills/a/run.py" in detail and "<STACK>" in detail, got["stale"])
+    check("stale: <ROOT>/hooks and <STACK> are no stale reference (control)", got["stale_ok"][0] == "PASS", got["stale_ok"])
+
+
+def sysutil_windows(command):
+    return os.name == "nt" and "<STACK>" not in command and "<ROOT>" not in command
+
+
 def doctor_lines(out):
     """{row name: [(level, detail)]} of a `forge doctor` output (lib.report's `LEVEL  name  detail` lines)."""
     rows = {}
@@ -618,9 +689,12 @@ def absent_cases(engine, home, env):
            'worktree guard ghost', 'framework ignore', 'memory']
       FAIL L4: forge doctor: guard ghost is a SKIP saying it is not on this machine -- [('FAIL', '...ghost/.claude/settings.local.json
            cannot be read (FileNotFoundError) -- forge sync --apply NAME; ...')]"""
-    pdir = os.path.join(engine, "config", "projects")
+    pdir = os.path.join(stack_of(engine), "config", "projects")
     ghost, bare = os.path.join(pdir, "ghost.claude.json"), os.path.join(pdir, "bare.claude.json")
-    common = {"command_guard": True, "worktree_guard": True, "framework": True, "plugins_keep": ["claude-mem-lite@sdsrss"]}
+    common = {"command_guard": True, "worktree_guard": True, "plugins": ["toyfw"], "plugins_keep": ["claude-mem-lite@sdsrss"]}
+    # a plugin with an ignore block (this world carries none in ~/.forge/plugins): the rows that read inside a project's folder are those the project's plugins ask for
+    os.makedirs(os.path.join(machine_of(engine), "plugins", "toyfw"))
+    write_json(os.path.join(machine_of(engine), "plugins", "toyfw", "forge-plugin.json"), {"harness": ["claude"], "ignore": True})
     write_json(ghost, dict(common, project="ghost", project_path="~/dev/Projects/ghost"))
     write_json(bare, {"project": "bare", "project_path": "~/dev/Projects/bare", "command_guard": True})
     bare_dir = os.path.join(home, PROJECTS_REL, "bare")
@@ -647,7 +721,7 @@ def absent_cases(engine, home, env):
             check("L4: forge doctor: %s is a SKIP saying it is not on this machine" % name,
                   bool(got) and all(l == "SKIP" and "not on this machine" in d for l, d in got), got)
         code, out = run(engine, env, os.path.join(engine, "scripts", "sync", "memory_doctor.py"), "--project", "ghost", "--verbose")
-        # The toy world's machine checks (no Hindsight server) fail on their own; only ghost's lines are this case's.
+        # The toy world's machine checks fail on their own; only ghost's lines are this case's.
         ghost_fails = [l for l in out.splitlines() if l.lstrip().startswith("FAIL") and "ghost/" in l]
         check("L4: memory_doctor.py (the full doctor's memory row) has no FAIL of ghost, and says it is not on this machine",
               not ghost_fails and "ghost is not on this machine" in out, "exit %d: %s" % (code, ghost_fails or out[-800:]))
@@ -671,6 +745,7 @@ def main():
         engine, home, env = same_output(os.path.join(top, "w"))
         unit_cases(engine, env)
         fix_cases(engine, env)
+        stack_cases(engine, env)
         final_cases(engine, env, home)
         absent_cases(engine, home, env)
         doc_cases(engine, home, env)

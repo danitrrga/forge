@@ -1,11 +1,9 @@
-# The engine allowlist: what the public history tracks. Everything else is private data.
+# The engine's ignore file. The person's own setup is not in this folder: `~/forge` holds their config/ and skills/, `~/.forge`
+# their credentials, data, logs and state.
 #
-# `/*` ignores every top-level entry; each `!/dir/` below lets one back in, and a `/dir/*` pair
-# narrows a directory that is only partly public. Last match wins, so order matters. A new file
-# in an allowlisted directory is public; a new file anywhere else is private until a line here
-# names it (`forge commit` says which line). At the split this file becomes the engine's own
-# .gitignore, and until then `git ls-files -c -i --exclude-from=publish/engine.gitignore` lists
-# what it would leave out.
+# An allowlist, until the private data history (.forge-data.git, which shares this work tree) ends: `/*` ignores every
+# top-level entry, each `!/dir/` lets one back in and a `/dir/*` pair narrows a directory that is only partly the engine's.
+# Last match wins. A path this file ignores is private; a new file in an allowlisted directory is the engine's.
 /*
 
 # Root files the engine owns.
@@ -25,6 +23,7 @@
 !/examples/
 !/.github/
 !/.claude-plugin/
+!/repo-kit/
 !/tests/
 /tests/test_gate.py
 
@@ -46,7 +45,7 @@
 !/hooks/test_read_injection_scanner.py
 !/hooks/test_read_injection_scanner.mjs
 
-# scripts/: the metrics, the maintenance scripts, the dev tools (the review clone among them), and the sync generators with their tests.
+# scripts/: the metrics, the maintenance scripts, the dev tools and the sync generators with their tests.
 !/scripts/
 /scripts/*
 !/scripts/metrics/
@@ -56,7 +55,6 @@
 !/scripts/maintenance/
 !/scripts/dev/
 /scripts/sync/*
-# scripts/dev/: the public tools one by one; gate.py, the merge gate, is the checkout owner's.
 /scripts/dev/*
 !/scripts/dev/review_clone.py
 !/scripts/dev/newcomer.py
@@ -84,15 +82,13 @@
 !/docs/harness-facts.md
 !/docs/harness-support.md
 
-# config/: the lock only.
-!/config/
-/config/*
-# The lock records the versions a release ships (forge lock); the engine publishes it.
-!/config/forge.lock.json
+# benchmarks/: skill-bench is public (tasks, concepts, spec); its run artifacts are not.
+!/benchmarks/
+/benchmarks/*
+!/benchmarks/skill-bench/
+/benchmarks/skill-bench/runs/
 
-# plugins/: fwx, the agentic-workflow framework, is part of the engine; every other plugin
-# (a separate repo of its own, e.g. cache-tax) stays private. fwx's local-only paths are
-# ignored: its project state (.fwx/); its own .gitignore already ignores .claude/ and __pycache__/.
+# plugins/: fwx is part of the engine; every other plugin is a repository of its own.
 !/plugins/
 /plugins/*
 !/plugins/fwx/
@@ -101,7 +97,6 @@
 # The private history lives here, in the same folder.
 /.forge-data.git
 
-# ---- today's .gitignore, verbatim ----
 # The credential store — app secrets, OAuth files. Never commit.
 credentials/
 config/secrets.json
@@ -147,9 +142,3 @@ data/memory-lite/
 
 # Playwright MCP scratch output (screenshots, page snapshots) — never part of the repo.
 .playwright-mcp/
-
-# skill-bench: the benchmark is public (tasks, concepts, spec); its run artifacts are not.
-!/benchmarks/
-/benchmarks/*
-!/benchmarks/skill-bench/
-/benchmarks/skill-bench/runs/

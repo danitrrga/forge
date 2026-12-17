@@ -35,6 +35,7 @@ with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
 from forge import cli  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 WHERE = "Settings > System > For developers > Developer Mode"
 failures, looked = [], [0]
 

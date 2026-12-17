@@ -43,7 +43,7 @@ os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, sandbox.FORGE)
 from forge import lib, sysutil  # noqa: E402
-# The cases switch consent or Hindsight on and test what forge does with them; off Linux forge does none of it
+# The cases switch consent on and test what forge does with them; off Linux forge does none of it
 # (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
 lib.LINUX_ONLY_INTEGRATIONS = ()
 
@@ -54,6 +54,7 @@ with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as fh:
 from forge import adapters, cli, hooks, mcp, owned, skills, uninstall  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 lib.CODEX_HOME = CODEX_HOME
 lib.STATE = os.path.join(HOME, ".local", "state", "forge")
@@ -73,7 +74,7 @@ def check(label, ok, detail=""):
 
 def set_forge_json(codex=True, harness=True, **extra):
     _cfg_n[0] += 1
-    doc = {"integrations": {"codex": codex, "hindsight": False, "consent": False},
+    doc = {"integrations": {"codex": codex, "consent": False},
            "codex_harness": harness, "user_settings": {}, "user_hooks": []}
     doc.update(extra)
     path = os.path.join(TOY, "forge-%d.json" % _cfg_n[0])
@@ -127,7 +128,7 @@ def test_hooks():
             lib.ROOT = spaced_root
             sysutil.WINDOWS = win_flag
             h = set_forge_json(codex=True, harness=True, user_hooks=[toy_row],
-                               integrations={"codex": True, "hindsight": True, "consent": False})
+                               integrations={"codex": True, "consent": False})
             doc = {"hooks": {
                 "UserPromptSubmit": [{"hooks": [copy.deepcopy(orca_row)]}],
                 "Stop": [{"hooks": [copy.deepcopy(orca_row)]}],
@@ -137,7 +138,7 @@ def test_hooks():
                            for g in groups for entry in g.get("hooks", [])]
             forge_entries = [(ev, e) for ev, e in all_entries if e != orca_row]
 
-            check("hooks (%s): forge wrote Codex hook entries" % mode_label, len(forge_entries) >= 2, forge_entries)
+            check("hooks (%s): forge wrote Codex hook entries" % mode_label, len(forge_entries) >= 1, forge_entries)
             check("hooks (%s): every forge entry has string `command` and PowerShell `&` `commandWindows` and no `args`" % mode_label,
                   bool(forge_entries) and all(
                       isinstance(e.get("command"), str) and e["command"].strip()
@@ -171,7 +172,7 @@ def test_hooks():
             lib.ROOT = spaced_root
             sysutil.WINDOWS = True
             h = set_forge_json(codex=True, harness=True, user_hooks=[toy_row],
-                               integrations={"codex": True, "hindsight": False, "consent": False})
+                               integrations={"codex": True, "consent": False})
             ps_cmd = h.codex_hook_fields(h._expand(toy_row["command"]))["commandWindows"]
             # CI run 47716783923 (windows-latest): "subprocess.TimeoutExpired: Command '[...powershell.EXE', '-NoProfile', '-Command', ..." at timeout=20:
             # a cold runner starts PowerShell slowly and an inherited stdin can keep it waiting. stdin is closed and the cap is 120 s; a
@@ -192,7 +193,7 @@ def test_hooks():
         lib.ROOT = spaced_root
         sysutil.WINDOWS = saved_win
         h = set_forge_json(codex=True, harness=True, user_hooks=[toy_row],
-                           integrations={"codex": True, "hindsight": True, "consent": False})
+                           integrations={"codex": True, "consent": False})
         seed(h.CODEX_HOOKS, json.dumps({"hooks": {
             "UserPromptSubmit": [{"hooks": [copy.deepcopy(orca_row)]}],
             "Stop": [{"hooks": [copy.deepcopy(orca_row)]}],
@@ -467,12 +468,10 @@ def test_deny_rules():
           and '"credentials\\\\secrets.json"' in win_rules,
           win_rules[:900])
 
-    # Council of Part 7 (Seat 2 SF3 + Seat 1 SF4): the agy MCP config files and Hindsight's concrete secret files are forbidden
+    # Council of Part 7 (Seat 2 SF3 + Seat 1 SF4): the agy MCP config files are forbidden
     # by name. Red before the fix: "deny rules (council SF3/SF4): concrete secret files named: missing ['.agents/mcp_config.json',
-    # '~/.gemini/config/mcp_config.json', '~/.hindsight/coding-agent.json', '~/.hindsight/control.token',
-    # '~/.hindsight/profiles/coding-agent.env']" (only the glob-stripped parent `~/.hindsight` was named, which `cat <file>` does not match).
-    CONCRETE = [".agents/mcp_config.json", "~/.gemini/config/mcp_config.json", "~/.hindsight/coding-agent.json",
-                "~/.hindsight/control.token", "~/.hindsight/profiles/coding-agent.env"]
+    # '~/.gemini/config/mcp_config.json']".
+    CONCRETE = [".agents/mcp_config.json", "~/.gemini/config/mcp_config.json"]
     got_paths = codex._secret_rule_paths(root="/srv/toy/forge", windows=False)
     check("deny rules (council SF3/SF4): concrete secret files named: missing %s" % [x for x in CONCRETE if x not in got_paths],
           all(x in got_paths for x in CONCRETE), got_paths)

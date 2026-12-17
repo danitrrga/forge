@@ -81,16 +81,17 @@ os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, sandbox.FORGE)
 from forge import lib  # noqa: E402
-# The cases switch consent or Hindsight on and test what forge does with them; off Linux forge does none of it
+# The cases switch consent on and test what forge does with them; off Linux forge does none of it
 # (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
 lib.LINUX_ONLY_INTEGRATIONS = ()
 lib.SETTINGS = os.path.join(TOY, "forge-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import hooks, mcp, memory, sync  # noqa: E402
+from forge import hooks, mcp, sync  # noqa: E402
 import privmode  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 hooks.CODEX_HOOKS = os.path.join(HOME, ".codex", "hooks.json")
 hooks.USER_SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 
@@ -103,10 +104,6 @@ def check(label, ok, detail=""):
         failures.append("%s -- %s" % (label, str(detail)[:700]))
 
 
-# The two Hindsight writers reach a runtime that is not here; nothing else of sync's project loop does.
-memory.write_hindsight_config = lambda *a: "   hindsight config (stub)"
-memory.check_hindsight_runtime = lambda *a: None
-
 _n = [0]
 TOY_ROW = {"event": "UserPromptSubmit", "command": "python3 <ROOT>/toy/codex_row.py", "timeout": 10,
            "marker": "codex_row.py", "matcher": None, "agents": ["claude", "codex"]}
@@ -116,10 +113,10 @@ CLAUDE_ROW = {"event": "UserPromptSubmit", "command": "python3 <ROOT>/toy/claude
 
 def world(codex=True, harness="absent", **top):
     """Point lib at a toy forge.json and reload hooks over it (its rows are computed at import).
-    Hindsight is on so the code's Codex rows exist; `harness` is the value of codex_harness,
+    `harness` is the value of codex_harness,
     or the string "absent" to leave the key out."""
     _n[0] += 1
-    doc = {"integrations": {"codex": codex, "gsd": False, "hindsight": True},
+    doc = {"integrations": {"codex": codex, "gsd": False},
            "user_settings": {}, "user_hooks": [TOY_ROW, CLAUDE_ROW]}
     if harness != "absent":
         doc["codex_harness"] = harness
@@ -182,8 +179,8 @@ def load_hooks():
 h = world(harness=True)
 want_cmds = sorted({h.codex_hook_fields(r[1])["command"] for r in h.USER_HOOKS if "codex" in r[5]})
 claude_only = {r[1] for r in h.USER_HOOKS if "codex" not in r[5]}
-check("control: the table holds Codex rows (the read scanner, the two Hindsight ones, the user_hooks row) and Claude-only ones",
-      len(want_cmds) >= 4 and any("codex-hook.js" in c for c in want_cmds) and any("codex_row.py" in c for c in want_cmds)
+check("control: the table holds Codex rows (the user_hooks row) and Claude-only ones",
+      len(want_cmds) >= 1 and any("codex_row.py" in c for c in want_cmds)
       and any("claude_row.py" in c for c in claude_only), "codex %r, claude only %r" % (want_cmds, sorted(claude_only)))
 reset_hooks_file()
 line = run_hooks(h)
@@ -204,7 +201,7 @@ check("codex_harness true, dry-run: says it would write, writes nothing",
 # foreign entry stays, and a stale copy of a row is repaired.
 reset_hooks_file()
 ward = 'node "/pkg/dist/codex-sessionstart-hook.js"'
-stale = [c for c in want_cmds if "codex-hook.js" in c][0]
+stale = [c for c in want_cmds if "codex_row.py" in c][0]
 seed(h.CODEX_HOOKS, json.dumps({"theme": "toy", "hooks": {
     "SessionStart": [group(ward, 5), group("node /opt/herdr/notify.js", 5)],
     "UserPromptSubmit": [group(stale, 99, "Odd")]}}))
@@ -298,7 +295,7 @@ def generate(name, apply=True, prepare=None, servers=("toy-a", "toy-b"), env=Non
     project = os.path.join(base, "projects", "p")
     os.makedirs(pdir, exist_ok=True)
     seed(os.path.join(cfg, "mcp-registry.json"), json.dumps(REGISTRY))
-    seed(os.path.join(base, "credentials", "secrets.json"), json.dumps(secrets or {}))
+    seed(os.path.join(lib.MACHINE, "credentials", "secrets.json"), json.dumps(secrets or {}))  # the toy HOME's ~/.forge, one store for every run
     seed(os.path.join(cfg, "project-relocations.json"), '{"relocations": []}')
     os.makedirs(project, exist_ok=True)
     if prepare:

@@ -36,6 +36,7 @@ with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
 from forge import cli, skills  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 
 CMD = "python3 /opt/toy/hooks/audit.py"
