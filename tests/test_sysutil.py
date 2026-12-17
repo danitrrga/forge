@@ -20,7 +20,6 @@ Seen red on Windows 11 (54 checks, 28 FAIL), with a naive module whose every fun
     FAIL make_private then is_private: the file is the user's alone
 """
 import errno
-import ast
 import ntpath
 import os
 import posixpath
@@ -526,34 +525,8 @@ def t_rule_path(tmp):
     check(here.startswith("//"), "rule_path on the host gives the // form: got %r" % here)
 
 
-def functions(source):
-    """name -> the syntax tree dump of each top-level function of `source`."""
-    return {n.name: ast.dump(n) for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)}
-
-
-# The functions forge/sysutil.py and plugins/fwx/lib/fwx/sysutil.py hold as one copy: a fix to one (PR 383 gave _zombie a
-# find_program and a UTF-8 decode) must reach the other. A function that differs on purpose is not in this list.
-SHARED = ("_zombie", "pid_alive", "_win_pid_alive", "_held_elsewhere", "spawn_group", "kill_group", "_close_job", "_kernel32",
-          "is_private", "_sddl_private", "_sddl_aces")
-
-
-def t_parity(tmp):
-    # Seen red before the port: FAIL sysutil parity: _zombie differs between forge/sysutil.py and plugins/fwx/lib/fwx/sysutil.py
-    with open(os.path.join(ROOT, "forge", "sysutil.py"), encoding="utf-8") as f:
-        mine = f.read()
-    with open(os.path.join(ROOT, "plugins", "fwx", "lib", "fwx", "sysutil.py"), encoding="utf-8") as f:
-        theirs = f.read()
-    a, b = functions(mine), functions(theirs)
-    for name in SHARED:
-        check(name in a and name in b, "sysutil parity: %s is defined in both copies" % name)
-        check(a.get(name) == b.get(name), "sysutil parity: %s differs between forge/sysutil.py and plugins/fwx/lib/fwx/sysutil.py" % name)
-    # negative control: a changed body is seen
-    changed = functions(mine.replace("def _zombie(pid):", "def _zombie(pid):\n    pid = pid", 1))
-    check(changed["_zombie"] != b["_zombie"], "sysutil parity control: an edited _zombie is not equal to the other copy")
-
-
 def main():
-    for t in (t_lock, t_pid_alive, t_group, t_real_home, t_inside, t_streams, t_spellings, t_private_sddl, t_private, t_symlink, t_interpreter, t_rule_path, t_parity):
+    for t in (t_lock, t_pid_alive, t_group, t_real_home, t_inside, t_streams, t_spellings, t_private_sddl, t_private, t_symlink, t_interpreter, t_rule_path):
         tmp = sandbox.mkdtemp("sysutil-")
         try:
             t(tmp)

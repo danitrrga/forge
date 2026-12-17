@@ -30,7 +30,7 @@ git worktrees and reviews it. It is the part of forge this README leads with:
   per check, exit 1 on a FAIL.
 - **Optional integrations that switch off cleanly.** Codex, agy and the consent window are each one switch.
   Turning one off removes only the entries forge wrote.
-- **An agentic workflow that forge installs and configures.** `plugins/fwx` is a Claude Code plugin that takes work
+- **An agentic workflow that forge installs and configures.** fwx (a repository of its own that `forge plugin add` installs) is a Claude Code plugin that takes work
   from discuss to plan, parallel worktree execution and review. One project field, `framework`, turns it on
   (see [The agentic workflow](#the-agentic-workflow)).
 - **A personal-data guard.** `forge lint` and the git hooks refuse a commit that carries a home path,
@@ -38,13 +38,12 @@ git worktrees and reviews it. It is the part of forge this README leads with:
 
 ## The agentic workflow
 
-fwx lives in `plugins/fwx/`: a Claude Code plugin with a command line, `plugins/fwx/bin/fwx`. It is how forge runs
+fwx lives in its own repository: a Claude Code plugin with a command line, `fwx`. It is how forge runs
 work, not only how it sets it up. forge installs and configures it per project: `"framework": true` in its project file, then
 `forge sync --apply NAME` enables the plugin there and writes the one file it reads, `.claude/fwx.json` (models per role,
 round cap, limits, Linear labels, checks). Set the field back to `false` and forge takes it all out again. fwx
 replaces the GSD integration, and its changes are reviewed in the same pull requests as the engine's.
 
-<picture><img src="plugins/fwx/docs/workflow-tree.svg" alt="The full workflow tree: every step of a supervised session, the factory and the weekly improvement, and every exit of each step." width="100%"></picture>
 
 That is the full workflow, every step and every exit. An interactive version is coming.
 
@@ -78,7 +77,7 @@ behind every "built".
    nothing fails when an agent skips it. A skill is added only when the mistake has happened twice and no layer above
    covers it. This is the inverted pyramid that Lauren Tan, who wrote pstack, describes. A rule without exceptions
    names what enforces it; without an enforcer it is written as a guideline. Built as the rules in
-   `plugins/fwx/playbooks/principles.md`; each proposal's `layer` field of the weekly improvement is planned.
+   fwx's `playbooks/principles.md`; each proposal's `layer` field of the weekly improvement is planned.
 2. **Every deciding step is a command, not the model's judgement.** Whether the work
    is good is `fwx verify`, which runs the project's checks on a clean tree at the exact commit. How many fix rounds a
    job may spend is `fwx rounds`. How many agents of a role run at once is the cap in the configuration, a fixed number that
@@ -133,7 +132,7 @@ source in a `referent:` line.
 - **Built, on the default branch:** the discuss skill, the premortem and execute commands, and the agents of the pre-mortem, plan and post-mortem; `fwx wave run`
   (a part's waves of executors in worktrees, each agent an Orca worker, up to three fix rounds per job, the gate, reviewers, the verifier, the
   security reviewer; the gate is GitHub CI when it can answer and the project's `checks` here when not, and a check CI cannot run goes in `checks_quick`); the project's state under `.fwx/`; the stage table; the Linear
-  client and the `factory-issue` skill that offers work to the factory; the `premortem` and `execute` commands that carry a work item from the close of the discuss to the close of the phase (`plugins/fwx/skills/premortem/`, `plugins/fwx/skills/execute/`); and forge's
+  client and the `factory-issue` skill that offers work to the factory; the `premortem` and `execute` commands that carry a work item from the close of the discuss to the close of the phase (fwx's `skills/premortem/` and `skills/execute/`); and forge's
   framework step that installs all of it. No real session has closed yet.
 - **Retired:** MemPalace, a memory store that was tried and removed. Every project keeps claude-mem-lite; Hindsight, tried as a second memory,
   was removed.
@@ -141,11 +140,11 @@ source in a `referent:` line.
   tree.
 
 ```sh
-python3 plugins/fwx/bin/fwx --help              # every command, one line each
+fwx --help                                      # every command, one line each
 python3 bin/forge test fwx                      # fwx's own suite, a group of forge test (forge test with no group leaves it out; CI runs it as the fwx job)
 ```
 
-`plugins/fwx/README.md` has the command list, the configuration file and the install steps.
+fwx's own README has the command list, the configuration file and the install steps.
 
 ## Quickstart
 
@@ -410,7 +409,7 @@ forge skills [--apply]                                      online skills from t
 forge doctor [NAME]                                         one line per check; exit 1 on a FAIL
 forge prune [--apply]                                       the worktrees whose pull request merged and Orca's hidden throwaway rows: what would go, or remove them (see Cleaning up)
 forge guard [NAME | --all] [--apply]                        set up the PR guard (auto-merge, the ruleset, the gate's caller PR) in each repository whose settings say `default_branch_protected`: a dry-run unless `--apply`; `forge doctor` has the `pr guard` row (a FAIL names `forge guard NAME --apply`; a private repository out of Actions minutes holds every PR)
-forge test [fwx] [--mutants]                                every tracked test_*.py but plugins/fwx's, up to 4 at once at nice 19 (--jobs N; 1 is serial); `fwx`: that suite alone (--jobs N, --expect-not-run P,..)
+forge test [--mutants]                                      every tracked test_*.py, up to 4 at once at nice 19 (--jobs N; 1 is serial; --expect-not-run P,..); a group argument is refused: fwx's suite runs in its own repository
 forge toolchain [--fix]                                     the third-party tools config/toolchain.json pins, installed by mise
 forge start NAME [ARGS...]                                  claude started with the environment a launcher of config/forge.json declares
 forge start @NAME [--dry-run] [ARGS...]                     claude started with a profile of this project, by flags alone: no file of the project is written
@@ -497,8 +496,7 @@ forge is a per-machine registry. If you want configuration that travels with eac
 `CLAUDE.md` (also `AGENTS.md`) is the guide for working on the engine. Before you open a pull request:
 
 ```sh
-python3 bin/forge test                    # every test but plugins/fwx's, in sandboxes that never touch your HOME
-python3 bin/forge test fwx                # only when you touched plugins/fwx: its suite is a group of its own
+python3 bin/forge test                    # every test, in sandboxes that never touch your HOME (fwx's suite runs in fwx's own repository)
 python3 bin/forge lint --all      # no personal data in the engine
 git config core.hooksPath githooks        # run the personal-data guard on every commit and push
 ```
@@ -509,4 +507,4 @@ only the suite its changed paths can affect (`.github/scripts/select_suites.py` 
 
 ## License
 
-Apache License 2.0, see [`LICENSE`](LICENSE), for the whole repository including `plugins/fwx`. Third-party notices are in [`NOTICE`](NOTICE).
+Apache License 2.0, see [`LICENSE`](LICENSE), for the whole repository. Third-party notices are in [`NOTICE`](NOTICE).

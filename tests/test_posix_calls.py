@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""scripts/dev/posix_calls.py: a raw POSIX call outside forge/sysutil.py and plugins/fwx/lib/fwx/sysutil.py is refused unless the
+"""scripts/dev/posix_calls.py: a raw POSIX call outside forge/sysutil.py is refused unless the
 baseline (scripts/dev/posix_baseline.txt, today's sites, which may only shrink) lists it.
 
-Toy repos check each kind is found and its portable twin is not, that the two modules and the test files are exempt, that a site
+Toy repos check each kind is found and its portable twin is not, that the module and the test files are exempt, that a site
 beyond the baseline fails naming its file and line, that a baseline larger than the tree fails (it only shrinks), and that a tree
-with nothing to look at fails. The real tree must pass with its baseline (and fail without it, naming forge/lib.py and fwx's sites).
+with nothing to look at fails. The real tree must pass with its baseline (and fail without it, naming forge/lib.py).
 
 Seen red before the script existed: every case `FileNotFoundError` / exit 2 (`can't open file ... posix_calls.py`). With the
 script and an empty baseline, the real tree:
   FAIL the real tree passes with its baseline: exit 1
   forge/lib.py:6: fcntl: import fcntl
-  plugins/fwx/lib/fwx/core/verify.py:34: fcntl: import fcntl
   ...
 """
 import os
@@ -123,11 +122,10 @@ def t_kinds():
 
 def t_exempt():
     bad = "import fcntl\nimport pwd\nos.symlink(a, b)\nopen(p, 'w')\n"
-    d, bl = toy({"forge/sysutil.py": bad, "plugins/fwx/lib/fwx/sysutil.py": bad, "tests/test_x.py": bad,
-                 "plugins/fwx/tests/test_y.py": bad, "hooks/test_z.py": bad, "forge/ok.py": "x = 1\n"})
+    d, bl = toy({"forge/sysutil.py": bad, "tests/test_x.py": bad, "tests/sub/test_y.py": bad, "hooks/test_z.py": bad, "forge/ok.py": "x = 1\n"})
     try:
         code, out = run(d, bl)
-        check(code == 0, "the two sysutil modules and the test files are exempt", out)
+        check(code == 0, "the sysutil module and the test files are exempt", out)
     finally:
         sandbox.rmtree(d)
 
@@ -188,8 +186,7 @@ def t_real_tree():
         bl = os.path.join(empty, "none.txt")
         open(bl, "w").close()
         code, out = run(ROOT, bl)
-        check(code == 1 and "forge/lib.py:" in out and "plugins/fwx/lib/fwx/" in out,
-              "the real tree without a baseline fails naming forge/lib.py and fwx's sites", out[:2000])
+        check(code == 1 and "forge/lib.py:" in out, "the real tree without a baseline fails naming forge/lib.py", out[:2000])
     finally:
         sandbox.rmtree(empty)
 

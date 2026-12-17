@@ -39,7 +39,7 @@ def toy_engine():
     os.makedirs(env["HOME"])
     os.makedirs(env["TMPDIR"])
     subprocess.run(["git", "init", "-q", root], check=True, env=env)
-    subprocess.run(["git", "-C", root, "add", "tests", "plugins"], check=True, env=env)  # only these: hooks/ tests would run too
+    subprocess.run(["git", "-C", root, "add", "-f", "tests", "plugins"], check=True, env=env)  # only these (hooks/ tests would run too); -f: the engine ignores plugins/
     return root, env
 
 

@@ -16,8 +16,8 @@ scripts/bench/       skill-bench, its tasks in benchmarks/skill-bench/ (the one 
 scripts/maintenance/ prune_worktrees.py (`forge prune`): removes the worktrees whose PR merged and Orca's hidden throwaway rows; a user systemd timer runs it hourly with --apply; exit 77 when orca or gh is missing or Orca's list failed
 hooks/               the shared hooks that user-scope settings point at, with their tests
 examples/            what `forge init` copies for a new user (forge.json, AGENT-SYSTEM.md, ...)
-plugins/fwx/         the agentic-workflow framework (a Claude Code plugin and the `fwx` CLI), with its own README; its suite is the
-                     `fwx` group of the test runner (`python3 bin/forge test fwx`); `forge test` with no group skips it, CI runs the group as the `fwx` job
+                     (no plugin lives here: fwx, the agentic-workflow framework, is a repository of its own that a machine installs with
+                     `forge plugin add`; its suite and CI are there, and the engine holds no code of it)
 githooks/            the personal-data guard, enabled with `core.hooksPath githooks`
 tests/               the suites; tests/sandbox.py builds a toy world
 ```
@@ -28,10 +28,10 @@ tests/               the suites; tests/sandbox.py builds a toy world
 python3 bin/forge sync          # dry-run of every generator; --apply writes; NAME or --all set the scope
 python3 bin/forge skills        # dry-run of the user-scope steps (online skills, skill links); --apply writes
 python3 bin/forge doctor        # one PASS/FAIL/SKIP line per check, exit 1 on a FAIL; `doctor NAME` scopes it to a project
-python3 bin/forge test          # every tracked test_*.py but plugins/fwx's, min(4, CPUs) files at once at nice 19 (`--jobs 1`: one after the other); `--mutants` runs only the on-demand guard mutants
-python3 bin/forge test fwx      # plugins/fwx's suite, in parallel (about 4 minutes); `--jobs N`, `--expect-not-run PATH[,PATH]` (paths relative to plugins/fwx);
-                                # exit 0 all passed, 77 a test could not run, 1 a failure, 2 an unknown group
-                                # both commands start their test files through one runner (`forge/testgroup.py`, `execute`): each file is its own
+python3 bin/forge test          # every tracked test_*.py, min(4, CPUs) files at once at nice 19 (`--jobs 1`: one after the other); `--mutants` runs only the on-demand guard mutants
+                                # `--expect-not-run PATH[,PATH]`: exit 0 all passed, 77 a test could not run, 1 a failure, 2 a usage error (a GROUP argument too:
+                                # fwx's suite runs in fwx's own repository)
+                                # the files start through one runner (`forge/testgroup.py`, `execute`): each file is its own
                                 # process group at nice 19 without GIT_*, and SIGINT or SIGTERM ends them all (exit 128 + the signal)
 python3 tests/test_<name>.py    # one suite: each is a plain script (no pytest) that prints its FAILs and exits 1 on any
 python3 bin/forge lint --all   # personal data in the engine files
@@ -68,8 +68,8 @@ only rollback: a `.bak` file is written once, ever.
 7. **Never read, print or copy a value from `credentials/`.** Every reader opens `credentials/secrets.json` directly and the
    registry refers to a secret as `${VAR}`.
 8. **A `copied-from:` header sits only over text or code taken word for word.** Over code that was reimplemented the
-   header is `referent:` (a header once claimed a copy of a file that had been rewritten). `plugins/fwx/NOTICE` lists the
-   sources of the copies.
+   header is `referent:` (a header once claimed a copy of a file that had been rewritten). a plugin's own `NOTICE` lists the
+   sources of its copies.
 
 ## Optional integrations
 
@@ -107,8 +107,10 @@ branch, gives each changed path (both names of a rename) the highest floor of th
 medium; a PR's severity is the highest of its paths, its planner tags and any `sev:` or tag label (a label only raises), and an edit
 to what the checks run (fwx's `trusted_edits`) or to the gate's own files is critical. `.github/workflows/review-gate.yml`
 (pull_request_target and issue_comment, both checking out the default branch, so a PR never judges itself; only an open PR into
-the default branch is judged) runs `.github/scripts/review_gate.py`, which
-imports fwx's `core.tags` and `core.record` from that checkout (every file it imports is `area:gate`) and posts `Review gate` on the head commit as
+the default branch is judged) is the caller `forge guard` writes for every guarded repository: it calls the gate provider's reusable
+workflow (the plugin whose `forge-plugin.json` has a `gate` section; for forge, fwx's repository) pinned at one commit, the same sha
+in `uses:` and in its input, and a new pin is a change of this file (so critical). That workflow runs the gate script from the
+provider's repository, which reads the PR through the API and posts `Review gate` on the head commit as
 `<severity> [<tags>]: <what passed or is owed>`. A status belongs to the commit, not the PR, so every open PR into the default
 branch at that head counts together: their labels and files united, the newest of all their records deciding.
 

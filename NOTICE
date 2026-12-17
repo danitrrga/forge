@@ -1,5 +1,5 @@
 forge
-Copyright 2026 danitrrga, Apache License 2.0 (see LICENSE). This covers the whole repository, plugins/fwx included.
+Copyright 2026 danitrrga, Apache License 2.0 (see LICENSE). This covers the whole repository.
 
 This product includes software from other projects, under their own licences.
 
@@ -35,10 +35,9 @@ get-shit-done-cc (GSD, the package GSD Core continues)
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
-fwx (plugins/fwx)
-  The agentic-workflow framework, imported with its history into this repository and licensed with it (Apache License 2.0).
-  Before the import it was a repository of its own whose files that carry a `copied-from:` header were taken from the projects
-  below. plugins/fwx/NOTICE lists, file by file, what each one copied or read. It is part of this notice and stays where it is.
+fwx (its own repository)
+  The agentic-workflow framework, once part of this repository and now a repository of its own (Apache License 2.0). Its files that
+  carry a `copied-from:` header were taken from the projects below. fwx's own NOTICE lists, file by file, what each one copied or read.
 
   - marshal-factory, https://github.com/ski043/marshal-factory, commit 999ad209598517a4c826073b5a0edc2a4097a4fa, used with
     the author's permission.

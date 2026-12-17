@@ -1304,12 +1304,11 @@ p, w = fresh(STAR, plugins=[])
 code, out = w.run()
 check("9: framework false: .gitignore byte-identical, no block line", text(gi(p)) == STAR and not blines(out) and code == 0, (text(gi(p)), out))
 
-# ------------------------------------------- 19. the block un-ignores exactly what fwx commits (plugins/fwx/skills/execute/SKILL.md)
-# fwx commits .fwx/ with `fwx docs commit` (execute/SKILL.md, "Commits of `.fwx/`"; until phase 10 a `find` pipeline there): the .md
-# and .tsv files and the demo/ pages (the settled pages under demo/settled/ included), never the walk's demo-state.json, logs or
-# screenshots. The block un-ignores the same set and nothing more: the skill must name the command, its selection
-# (fwx.commands.state.docs_files) is run over a tree holding every shape, and git must show, under an ignore-everything rule,
-# exactly the files it names. A project's own rules
+# ------------------------------------------- 19. the block un-ignores exactly what fwx commits
+# fwx commits .fwx/ with `fwx docs commit`: the .md and .tsv files and the demo/ pages (the settled pages under demo/settled/ included),
+# never the walk's demo-state.json, logs or screenshots. The block un-ignores the same set and nothing more. That selection is fwx's own
+# (its suite checks it against the shapes of COMMITTED and NOT_COMMITTED below, which are the contract); here git must show, under an
+# ignore-everything rule, exactly the COMMITTED files of a tree holding every shape. A project's own rules
 # (.env, node_modules/, *.log, *.key, *.mp4, *.png) still hide what fwx never commits under research/, durable/ and demo/.
 # Seen failing on 444f9ee (the block had no demo line):
 #   "19: under an ignore-everything rule git shows exactly what fwx commits -- hidden: ['.fwx/milestones/v1/phases/01-x/demo/3/index.html',
@@ -1321,11 +1320,6 @@ check("9: framework false: .gitignore byte-identical, no block line", text(gi(p)
 # file under an ignored directory):
 #   "19: under an ignore-everything rule git shows exactly what fwx commits -- hidden: [], shown beyond it:
 #    ['.fwx/milestones/v1/phases/01-x/ui-walk/1-1/demo/page.html', '.../ui-walk/1-1/earlier/notes.md', '.../ui-walk/1-1/findings-T1-breaker.md', ...]"
-SKILL = os.path.join(sandbox.FORGE, "plugins", "fwx", "skills", "execute", "SKILL.md")
-m = re.search(r'`fwx docs commit -m "<message>"`', text(SKILL) or "")
-check("19: execute/SKILL.md commits .fwx/ with `fwx docs commit`", m is not None, SKILL)
-sys.path.insert(0, os.path.join(sandbox.FORGE, "plugins", "fwx", "lib"))
-from fwx.commands import state as fwx_state  # noqa: E402  (the selection `fwx docs commit` makes)
 PH = ".fwx/milestones/v1/phases/01-x/"
 COMMITTED = [".fwx/project.md", ".fwx/adr/0001-x.md", ".fwx/milestones/v1/milestone.md", ".fwx/subprojects/a/project.md",
              ".fwx/factory/KEY-1/plan.md", PH + "context.md", PH + "audit.tsv", PH + "research/r.md", PH + "demo/a.html",
@@ -1337,8 +1331,8 @@ NOT_COMMITTED = [".fwx/tree.excalidraw", ".fwx/progress.spec.json", ".fwx/durabl
 
 
 def fwx_commits(p):
-    """The paths `fwx docs commit` commits in project `p`."""
-    return fwx_state.docs_files(p)
+    """The paths `fwx docs commit` commits in a tree holding every sample: the COMMITTED shapes."""
+    return sorted(COMMITTED)
 
 
 def shown_under(p, top=".fwx/"):
@@ -1354,7 +1348,6 @@ for rel in COMMITTED + NOT_COMMITTED:
     put(os.path.join(p, rel), "x\n")
 commits = fwx_commits(p)
 check("19: apply exits 0 -- %s" % bang(out), code == 0, out)
-check("19: fwx's find names every committed sample and none of the others -- %s" % commits, commits == sorted(COMMITTED), commits)
 shown = shown_under(p)
 check("19: under an ignore-everything rule git shows exactly what fwx commits -- hidden: %s, shown beyond it: %s"
       % (sorted(set(commits or []) - set(shown)), sorted(set(shown) - set(commits or []))), commits is not None and shown == commits, shown)
