@@ -89,10 +89,14 @@ def group_files(root, group):
     if not sysutil.same(os.path.realpath(os.path.join(root, "skills")), skills) or not sysutil.is_inside(base, skills):
         raise Refused("skills/%s leads outside %s/skills -- a group is taken only from real folders inside the source" % (group, root))
     found = {}
-    for d, _, files in os.walk(base):
+
+    def linked(p):  # a Windows junction is neither islink nor followed by os.walk's own check
+        return os.path.islink(p) or getattr(os.path, "isjunction", lambda _: False)(p)
+    for d, dirs, files in os.walk(base):
+        dirs[:] = [x for x in dirs if not linked(os.path.join(d, x))]
         for n in files:
             p = os.path.join(d, n)
-            if not os.path.islink(p):
+            if not linked(p) and sysutil.is_inside(p, base):
                 found[os.path.relpath(p, base).replace(os.sep, "/")] = p
     return found
 

@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -28,7 +29,7 @@ for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG"):
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, sandbox.FORGE)
-from forge import cli, lib  # noqa: E402
+from forge import cli, lib, stack_io  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
@@ -150,6 +151,34 @@ def links_world(src):
     os.symlink(outside, os.path.join(stack, "skills", "linked"), target_is_directory=True)
     code, out = forge("export", "--group", "linked", os.path.join(TOY, "out-links"))
     check("export refuses a group folder that is a link too", code == 1 and not os.path.exists(os.path.join(TOY, "out-links")), (code, out))
+
+
+def junction_world():
+    """A folder inside a group that is a Windows junction (a symlink elsewhere) is not entered: os.walk and os.path.islink both
+    treat a junction as a plain folder, so the files behind it would be copied into the stack and pushed.
+    Red on 8bc97dbf: "FAIL a junction inside a group is not followed -- ['a/SKILL.md', 'ext/id_rsa']" (group_files).
+    Control: the same group without the junction yields its own file, so the walk is what lists."""
+    outside = os.path.join(TOY, "outside-junction")
+    put(outside, "id_rsa", "PRIVATE-KEY-BODY\n")
+    src = os.path.join(TOY, "src-junction")
+    put(src, "skills/web/a/SKILL.md", "a\n")
+    link = os.path.join(src, "skills", "web", "ext")
+    try:
+        if os.name == "nt":
+            r = subprocess.run(["cmd", "/c", "mklink", "/J", link, outside], capture_output=True, text=True)
+            if r.returncode:
+                raise OSError(r.stdout + r.stderr)
+        else:
+            os.symlink(outside, link, target_is_directory=True)
+    except (OSError, NotImplementedError) as e:
+        print("NOT RUN, NOT ARMED: junction_world: cannot make a junction or a symbolic link (%s)" % e)
+        return
+    found = sorted(stack_io.group_files(src, "web"))
+    check("a junction inside a group is not followed", found == ["a/SKILL.md"], found)
+    stack = fresh_stack("forge-junction")
+    code, out = forge("import", src, "--group", "web", "--apply")
+    check("an import of a group with a junction takes the real files only", code == 0 and sorted(digest(stack, "skills/web")) == ["skills/web/a/SKILL.md"] and
+          "PRIVATE-KEY-BODY" not in json.dumps(digest(stack, "")), (code, out, digest(stack, "")))
 
 
 def all_text(root):
@@ -347,6 +376,7 @@ def main():
     check("import with neither group nor server asks for one", code != 0, (code, out))
 
     links_world(src)
+    junction_world()
     source_world()
     secrets_world()
 
