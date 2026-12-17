@@ -378,9 +378,9 @@ def _unsplit_gitignore(dst):
 
 
 # Left out of a copy_engine world unless the suite names them in `trees`, for speed, not safety: about 85% of the
-# tracked files (the skill-bench tasks, the fwx plugin and its suite, the suites and their fixtures, the docs), which
-# no world reads. Each World copied all of them and some then git-committed them. A world that reads one (`forge init`
-# points framework.plugin_source at plugins/fwx when it is there) passes it: copy_engine(dst, trees=("plugins",)).
+# tracked files (the skill-bench tasks, the suites and their fixtures, the docs), which
+# no world reads. Each World copied all of them and some then git-committed them. A world that reads one passes it:
+# copy_engine(dst, trees=("docs",)).
 SPARE = {"benchmarks", "docs", "plugins", "tests"}
 
 
@@ -389,6 +389,18 @@ def copy_engine(dst, trees=()):
     no projects, no skills/: those are the stack's (`seed(dst, stack=...)`). Not a git repo: a suite that needs one runs `git init`
     itself."""
     copy_checkout(dst, untracked=False, skip=SPARE - set(trees))
+
+
+TOY_GATE_SECTION = {"workflow": ".github/workflows/review-gate.yml", "script": "gate/review_gate.py", "catalogue": "data/tags.default.json", "lib": "lib"}
+
+
+def toy_gate(dst):
+    """A gate provider's plugin folder at `dst`: the toy tree of tests/fixtures/toy-gate (a reusable workflow, a gate script, a default
+    catalogue and the catalogue code of a package of its own) and a manifest whose only key is the `gate` section."""
+    shutil.copytree(os.path.join(FORGE, "tests", "fixtures", "toy-gate"), dst, ignore=shutil.ignore_patterns("__pycache__"))
+    with open(os.path.join(dst, "forge-plugin.json"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps({"gate": TOY_GATE_SECTION}) + "\n")
+    return dst
 
 
 def seed(dst, stack=None):
@@ -510,7 +522,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
 def deliberate_kill(where):
     """Say, on stdout, that this test kills a process on purpose (a hang it checks for): `forge test`'s rerun of a file that a system SIGKILL cut
-    (forge/testgroup.py `killed`) ignores the -9 texts of a file that printed this line. plugins/fwx/tests/helpers.py has the same function for
+    (forge/testgroup.py `killed`) ignores the -9 texts of a file that printed this line. fwx's own tests/helpers.py has the same function for
     the plugin's tests, which cannot import this module."""
     print("DELIBERATE-KILL: %s" % where, flush=True)
 
