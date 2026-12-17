@@ -73,7 +73,7 @@ def url_secret(u):
 
 def literal_secret(name, definition):
     """The field (`servers.NAME.env.KEY`, `.args[N]`, `.url?KEY`, `.url#KEY`) holding a secret value written out, or None: a `${VAR}`
-    names a secret, a literal is one. Looked at: env and headers values under a secret-looking key (a cookie is one), args (the value
+    names a secret, a literal is one. Looked at: env and headers values (under a secret-looking key, a cookie is one; or holding a URL with a secret in it), args (the value
     after a secret-looking flag, a `key=value` word whose key looks secret, an `Authorization: value` or `Cookie: value` header word,
     and each word that is a URL or holds one after `=`, as the url is) and the url (url_secret)."""
     def literal(v):
@@ -91,7 +91,8 @@ def literal_secret(name, definition):
         return bool(m) and bool(SECRET_KEY.search(m.group(1))) and literal(m.group(2))
     for block in ("env", "headers"):
         for k, v in (definition.get(block) or {}).items():
-            if SECRET_KEY.search(str(k)) and literal(v):
+            found = URL_IN_WORD.search(v) if isinstance(v, str) else None  # a URL in a value, whatever its key is called: DATABASE_URL=postgresql://u:pw@h/db
+            if (SECRET_KEY.search(str(k)) and literal(v)) or (found and url_secret(found.group(0)) is not None):
                 return "servers.%s.%s.%s" % (name, block, k)
     args = definition.get("args")
     for i, word in enumerate(args if isinstance(args, list) else []):
