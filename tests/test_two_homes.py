@@ -22,6 +22,7 @@ Seen failing against the code before the move (lib.ROOT read config/ and skills/
 """
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -30,10 +31,12 @@ import sandbox  # noqa: E402
 from sandbox import git  # noqa: E402
 
 failures = []
+looked = [0]
 FIXTURES = os.path.join(sandbox.FORGE, "tests", "fixtures", "config")
 
 
 def want(label, got, expected):
+    looked[0] += 1
     if got != expected:
         failures.append("%s = %r, want %r" % (label, got, expected))
 
@@ -103,9 +106,15 @@ def main():
     want("forge sync --apply exits 0 in the two-home toy world", code, 0)
     claude = (read_json(os.path.join(home, ".claude.json")) or {}).get("projects", {})
     entry = next((v for k, v in claude.items() if os.path.normcase(os.path.normpath(k)) == os.path.normcase(os.path.normpath(app))), {})
-    want("the planted <engine>/config server appears in .mcp.json (the project's servers, in ~/.claude.json)",
+    want("the project's servers in ~/.claude.json are the stack's toy-echo alone, not the engine's planted-engine",
          sorted(entry.get("mcpServers", {})), ["toy-echo"])
-    want("the sync lock is in ~/.forge/state", os.path.isdir(os.path.join(machine, "state")), True)
+    # The settings come from the stack's forge.json: the engine's planted user_settings model must not reach them.
+    # Control: the planted file does hold it, so the check below can fail.
+    want("control: the engine's planted config/forge.json holds model 'planted'",
+         ((read_json(os.path.join(engine, "config", "forge.json")) or {}).get("user_settings") or {}).get("model"), "planted")
+    settings = read_json(os.path.join(home, ".claude", "settings.json"))
+    want("~/.claude/settings.json is written and holds no model 'planted'", (settings is not None, (settings or {}).get("model") != "planted"), (True, True))
+    want("the sync lock file is in ~/.forge/state", os.path.isfile(os.path.join(machine, "state", "sync.lock")), True)
     if failures:
         print(out[-6000:])
 
@@ -132,7 +141,8 @@ def main():
     homes = sandbox.manifest(home, skip={os.path.join(machine, "engine", ".git")})
     app_before = sandbox.manifest(app)
     code, out = forge(wt, env, "sync", "--all")
-    want("the worktree's dry-run lists the stack's project", (code, "app" in out), (0, True))
+    want("the worktree's dry-run lists the stack's project (its `== app.claude.json  (1 servers) ==` header)",
+         (code, bool(re.search(r"^== app\.claude\.json\s+\(1 servers\) ==$", out, re.M))), (0, True))
     code, out = forge(wt, env, "sync", "--all", "--apply")
     want("the worktree's --apply is refused", "linked worktree" in out, True)
     want("the worktree wrote nothing in the homes", sandbox.manifest(home, skip={os.path.join(machine, "engine", ".git")}), homes)
@@ -140,7 +150,7 @@ def main():
 
     for msg in failures:
         print("FAIL", msg)
-    print("%d failure(s)" % len(failures))
+    print("%d check(s), %d failure(s)" % (looked[0], len(failures)))
     sandbox.cleanup(failures)
     sys.exit(1 if failures else 0)
 
