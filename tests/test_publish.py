@@ -146,7 +146,7 @@ def write(root, rel, text, mode=None):
 _TOY_BASE = None
 
 
-def toy(name, overlay=False, deny=False, hooks=False, fwx_lib=False):
+def toy(name, overlay=False, deny=False, hooks=False):
     """A toy checkout with the real bin/forge, forge/ package and githooks/ in it. With `overlay`: an
     engine history that tracks what its allowlist un-ignores, and a data history beside it."""
     global _TOY_BASE
@@ -162,9 +162,6 @@ def toy(name, overlay=False, deny=False, hooks=False, fwx_lib=False):
     _n[0] += 1
     root = os.path.join(TMP, "%s-%d" % (name, _n[0]))
     shutil.copytree(_TOY_BASE, root)
-    if fwx_lib:
-        shutil.copytree(os.path.join(FORGE, "plugins", "fwx", "lib"), os.path.join(root, "plugins", "fwx", "lib"),
-                        ignore=shutil.ignore_patterns("__pycache__"))
     if deny and os.path.exists(DENY):
         write(root, "config/publish-deny.txt", open(DENY, "rb").read())
     if overlay:
@@ -1361,85 +1358,6 @@ def published_now_cases():
         forge_publish.run, forge_publish.lib.ROOT = real_run, real_root
 
 
-def layout_cases():
-    # Red before the change, at 56a196a, each message from the unchecked code:
-    #  "layout: a bad path = exit: got 0, want 2" (`forge commit -m m .fwx/Notes.md` commits it to the private history);
-    # checking `a.paths` instead of the routed paths: "layout: --all with a bad path = exit: got 0, want 2" (paths are empty;
-    # the root is named now, since --all takes no untracked data file);
-    # checking the deleted paths too: "layout: a rename to lowercase = exit: got 2, want 0" on `.fwx/PROJECT.md`.
-    root = toy("layout", overlay=True, fwx_lib=True)
-    write(root, ".fwx/project.md", "p\n")
-    write(root, "notes.txt", "n\n")
-    want("layout: seed = exit", forge(root, "commit", "-m", "seed", ".")[0], 0)
-    e0, d0 = head(root), head(root, data=True)
-    # A plain file name is not a file of the root: the check names it and neither history moves.
-    write(root, ".fwx/Notes.md", "x\n")
-    write(root, "notes.txt", "changed\n")
-    for label, argv in (("a bad path", ["commit", "-m", "m", ".fwx/Notes.md"]), ("the folder holding it", ["commit", "-m", "m", ".fwx"]),
-                        ("the root with it changed", ["commit", "-m", "m", "."])):
-        code, out = forge(root, *argv)
-        want("layout: %s = exit" % label, code, 2)
-        has("layout: %s" % label, out, ".fwx/Notes.md: upper-case letter or space in a name; belongs in")
-        want("layout: %s = neither history moved" % label, (head(root), head(root, data=True)), (e0, d0))
-    os.remove(os.path.join(root, ".fwx", "Notes.md"))
-    # Several bad paths are refused in the same order on every run, whatever the hash seed.
-    # Red with layout_lines walking the unsorted set: "layout: the refusal lines are sorted (PYTHONHASHSEED=1) = [...unsorted...], want [...sorted...]"
-    names = [".fwx/Bad%s.md" % c for c in "HGFEDCBA"]
-    for n in names:
-        write(root, n, "x\n")
-    for seed in ("1", "2", "3"):
-        code, out = run([sys.executable, os.path.join(root, "bin", "forge"), "commit", "-m", "m", "."], root, env=dict(ENV, PYTHONHASHSEED=seed))
-        got = [l.split(": ", 1)[0] for l in out.splitlines() if l.startswith(".fwx/Bad")]
-        want("layout: the refusal lines are sorted (PYTHONHASHSEED=%s)" % seed, got, sorted(names))
-    for n in names:
-        os.remove(os.path.join(root, n))
-    # A good path, even beside a changed one outside .fwx/, commits.
-    write(root, ".fwx/tree.excalidraw", "a\n")
-    code, out = forge(root, "commit", "-m", "good", ".fwx/tree.excalidraw")
-    want("layout: a good path = exit", code, 0)
-    want("layout: a good path: files", files_of(root, data=True), [".fwx/tree.excalidraw"])
-    # A rename to lowercase and a deletion each commit: the old side is gone from disk and is not checked.
-    if os.path.exists(os.path.join(root, ".fwx", "PROJECT.md")):
-        # project.md is there from the seed and this name finds it: the filesystem ignores case (macOS, Windows), so a legacy
-        # .fwx/PROJECT.md cannot be tracked beside it and the rename has nothing to rename.
-        notrun.append("layout: a rename to lowercase (a case-insensitive filesystem cannot hold .fwx/PROJECT.md beside project.md)")
-    else:
-        write(root, ".fwx/PROJECT.md", "p\n")
-        git_out(root, "add", "-f", ".fwx/PROJECT.md", data=True)
-        git_out(root, "commit", "-q", "-m", "legacy", data=True)
-        os.remove(os.path.join(root, ".fwx", "PROJECT.md"))
-        write(root, ".fwx/project.md", "renamed\n")
-        code, out = forge(root, "commit", "-m", "rename", ".fwx/PROJECT.md", ".fwx/project.md")
-        want("layout: a rename to lowercase = exit", code, 0)
-        want("layout: a rename: files", files_of(root, data=True), [".fwx/PROJECT.md", ".fwx/project.md"])
-    os.remove(os.path.join(root, ".fwx", "tree.excalidraw"))
-    code, out = forge(root, "commit", "-m", "delete", ".fwx/tree.excalidraw")
-    want("layout: a deletion = exit", code, 0)
-    want("layout: a deletion: files", files_of(root, data=True), [".fwx/tree.excalidraw"])
-    # Without the plugin's lib the commit goes on and says the check did not run.
-    root = toy("layout-nolib", overlay=True)
-    write(root, ".fwx/Notes.md", "x\n")
-    code, out = forge(root, "commit", "-m", "no lib", ".")
-    want("layout without the plugin's lib = exit", code, 0)
-    has("layout without the plugin's lib", out, "NOT RUN, NOT ARMED: fwx layout check (")
-    want("layout without the plugin's lib: committed", files_of(root, data=True), [".fwx/Notes.md"])
-    # A lib that is there but raises is a broken check, not a missing one: the commit is refused.
-    # Red against the fail-open code: "layout with a broken lib = exit: got 0, want 2" (the commit went through under NOT ARMED).
-    root = toy("layout-broken", overlay=True, fwx_lib=True)
-    write(root, "plugins/fwx/lib/fwx/layout.py", "raise RuntimeError('boom')\n")
-    write(root, ".fwx/Notes.md", "x\n")
-    d0 = head(root, data=True)
-    code, out = forge(root, "commit", "-m", "broken lib", ".fwx/Notes.md")
-    want("layout with a broken lib = exit", code, 2)
-    has("layout with a broken lib", out, "fwx layout check failed (RuntimeError: boom)")
-    want("layout with a broken lib: nothing committed", head(root, data=True), d0)
-    # Nothing under .fwx/ changed: no line about the check at all.
-    root = toy("layout-none", overlay=True)
-    write(root, "notes.txt", "n\n")
-    code, out = forge(root, "commit", "-m", "none", ".")
-    lacks("layout, nothing under .fwx/", out, "NOT ARMED", "layout")
-
-
 def data_tracked_cases():
     """The data history tracks a file the engine's .gitignore does not ignore (the engine's ignore file is a short denylist
     while both histories share one work tree): forge commit routes it to the data history, never the public one."""
@@ -1472,7 +1390,6 @@ def main():
     commit_edge_cases()
     commit_long_cases()
     published_now_cases()
-    layout_cases()
     hook_cases()
     push_scope_cases()
     for msg in failures:

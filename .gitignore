@@ -88,11 +88,8 @@
 !/benchmarks/skill-bench/
 /benchmarks/skill-bench/runs/
 
-# plugins/: fwx is part of the engine; every other plugin is a repository of its own.
-!/plugins/
-/plugins/*
-!/plugins/fwx/
-/plugins/fwx/.fwx/
+# plugins/: every plugin, fwx included, is a repository of its own (`forge plugin add`), never part of the engine.
+/plugins/
 
 # The private history lives here, in the same folder.
 /.forge-data.git

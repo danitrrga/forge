@@ -1,7 +1,7 @@
 """Every operating-system-specific thing forge does, done the same way on Linux, Windows and macOS.
 
 The rest of forge calls these instead of fcntl, pwd, os.kill, os.symlink or a text-mode write (scripts/dev/posix_calls.py refuses
-a new raw call outside this module and fwx's own plugins/fwx/lib/fwx/sysutil.py). Imports only the standard library, so the test
+a new raw call outside this module and fwx's own sysutil, in its repository). Imports only the standard library, so the test
 runner and a toy root can import it on any system.
 
 - lock: an exclusive lock on a file, given up after `timeout` seconds (fcntl.flock; msvcrt.locking on Windows).
@@ -344,7 +344,7 @@ def find_program(name, path=None):
     """The full path of `name` in the absolute PATH directories, or None; never the current directory, which Windows searches
     first (`shutil.which`, CreateProcess) unless NoDefaultCurrentDirectoryInExePath is set, so a planted `node.exe` in a
     project folder would be run by a hook row. On Windows only `<name>.exe` or `<name>.com`, never a .bat or .cmd. Same rules
-    as plugins/fwx/lib/fwx/sysutil.py program(); a program given as an absolute path is returned as it is when the file exists."""
+    as fwx's sysutil `program()`; a program given as an absolute path is returned as it is when the file exists."""
     if os.path.isabs(name):
         return name if os.path.isfile(name) else None
     for d in _path_dirs(path):

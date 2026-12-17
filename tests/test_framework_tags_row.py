@@ -2,7 +2,7 @@
 """12.5 T2: the `framework tags` row of `forge doctor` (forge/plugins.py tags_row, wired into both row tables of forge/cli.py).
 For each framework project it asks the project's fwx (`fwx tags list --json`, forge never imports fwx) which catalogue is in force and says
 how many tags and globs it looked at and how many protected_paths globs fwx still counts as area:protected. Runs in a toy world of
-tests/test_new.py (World), once with the real plugins/fwx as the framework plugin (so the answer is the real fwx's) and once with World's
+tests/test_new.py (World), once with the toy fwx of tests/fixtures/toy-fwx as the framework plugin (the plugin's command answers) and once with World's
 toy plugin, which has no bin/fwx.
 
 Cases (a project made by `forge project add --plugin fwx --apply`, then committed on branch master):
@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 import test_new as tn  # noqa: E402
 
-REAL_FWX = os.path.join(sandbox.FORGE, "plugins", "fwx")
+REAL_FWX = os.path.join(sandbox.FORGE, "tests", "fixtures", "toy-fwx")  # a toy fwx with the one command the row asks: bin/fwx tags list --json
 looked = [0]
 
 

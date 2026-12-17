@@ -1,196 +1,171 @@
 #!/usr/bin/env python3
-"""scripts/dev/live_check.py decides two things without a live run: whether the failing-check control counts as
-failed (`failed`, or `needs-owner` the gate refusing, with a result line) and how a dead pre-existing process is named.
+"""scripts/dev/live_check.py, forge's own live check of its agy adapter and PreToolUse hook (`--harness agy`; its fwx leg went to fwx's
+repository with fwx), without a live `agy`: the pieces that keep it from touching the real machine, and the leg run against a stand-in
+for the CLI.
 
-Seen failing first:
-  - control_failure(1, "needs-owner", ...): AttributeError: module 'live_check' has no attribute 'control_failure'
-    (today the control only accepts `failed`, so the gate's `needs-owner` printed "expected status 'failed'").
-
-Teardown (16.2 T4): the throwaway repo's Orca row is deleted, not hidden, so a live run leaves no `hiddenAt` row behind.
-Seen failing first (the teardown was inline in run_fwx's `finally`, calling only `repo hide`, so there was nothing to call):
-  - forget_toy: AttributeError: module 'live_check' has no attribute 'forget_toy'
-    (the stand-in for the old `finally`: orca calls [['repo', 'hide', '--repo', 'id:s1']], want [['project', 'setup-delete', '--setup', 's1', '--force', '--json']])
-  - _orca doubling --json and children_of are new with it
-  - children_of: AttributeError: module 'live_check' has no attribute 'children_of'
+Plain script: prints its FAILs and exits 1 on any. Needs git.
+Seen failing first, on 1659d363 where the script was deleted with fwx's leg:
+  ModuleNotFoundError: No module named 'live_check'
+Negative controls: the stand-in `agy` that answers like a working one passes leg 1 and the empty one fails it (so the leg can fail), the
+bg-updater list keeps the foreign pid out only because it is asked to, and a legacy `--fwx` flag is refused.
 """
+import contextlib
+import io
 import os
+import shutil
+import subprocess
 import sys
-import tempfile
 
-HERE = os.path.dirname(os.path.realpath(__file__))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "scripts", "dev"))
+import sandbox  # noqa: E402,F401
 import live_check  # noqa: E402
+from forge import lib, sysutil  # noqa: E402
 
 failures = []
 
 
 def check(name, got, want):
     if got != want:
-        failures.append("%s: got %r, want %r" % (name, got, want))
+        failures.append("FAIL %s: got %r, want %r" % (name, got, want))
 
 
-check("failed ends the control well", live_check.control_failure(1, "failed", "x"), None)
-check("needs-owner ends the control well", live_check.control_failure(1, "needs-owner", "x"), None)
-# a wave that crashes at launch (exit 127, a traceback) prints no result line: that is no proof the check gating is armed
-# Seen failing first: no result line, exit 1: got None, want True (the control passed)
-check("no result line is void", bool(live_check.control_failure(1, None, "x")), True)
-check("any other status is void", bool(live_check.control_failure(1, "blocked", "x")), True)
-# negative controls: the check can fail
-check("done is void", bool(live_check.control_failure(0, "done", "x")), True)
-check("done with a non-zero exit is void", bool(live_check.control_failure(1, "done", "x")), True)
-check("exit 0 is void", bool(live_check.control_failure(0, "failed", "x")), True)
+# Real folders under the temp dir, never an absolute path of the machine: point_lib_at_toy makes lib.PROJECTS, so on Linux "/toy/..." was
+# PermissionError: [Errno 13] Permission denied: '/toy' (red on the phase branch's CI shard).
+TOP = sandbox.mkdtemp("live-check-")
+TOY_HOME, TOY_STACK, TOY_MACHINE = (os.path.join(TOP, n) for n in ("home", "stack", "machine"))
 
-dead = live_check.describe_dead([11, 12], {11: "claude --resume a", 12: None})
-check("dead pid carries its command line", dead, ["11: claude --resume a", "12: (command line unknown)"])
-
-
-
-def stub_orca(calls, answers, seen_folder=None):
-    """A stand-in for live_check._orca: records each call, answers by its first two words (rc, body, stdout, stderr)."""
-    def fake(*args, timeout=120):
-        calls.append(list(args))
-        if seen_folder is not None:
-            calls_dir_present.append(os.path.exists(seen_folder))
-        rc, ok = answers.get(tuple(args[:2]), (0, True))
-        return rc, {"ok": ok, "result": {}}, "", "" if ok else "refused"
-    return fake
-
-
-calls_dir_present = []
-real_orca = live_check._orca
-
-
-def forget(answers, project_id="repo:s1", keep=False):
-    top = tempfile.mkdtemp(prefix="lc-test-")
-    calls_dir_present.clear()
-    calls = []
-    live_check._orca = stub_orca(calls, answers, top)
-    try:
-        bad = live_check.forget_toy(top, "s1", project_id, keep=keep)
-    finally:
-        live_check._orca = real_orca
-    gone = not os.path.exists(top)
-    if not gone:
-        live_check._rmtree(top)
-    return calls, bad, gone
-
-
-DELETE = ["project", "setup-delete", "--setup", "s1", "--force", "--json"]
-HIDE = ["repo", "hide", "--repo", "id:s1"]
-
-calls, bad, gone = forget({})
-check("teardown deletes the setup, no hide", calls, [DELETE])
-check("teardown is clean", bad, [])
-check("the folder is gone", gone, True)
-check("the folder was gone before the delete asked", calls_dir_present, [False])
-
-calls, bad, gone = forget({("project", "setup-delete"): (1, False)})
-check("a refused delete falls back to hide", calls, [DELETE, HIDE])
-check("a refused delete is reported", len(bad), 1)
-
-# negative control: a setup whose project is shared with a real repo is never force-deleted, only hidden
-calls, bad, gone = forget({}, project_id="github:owner/repo")
-check("a shared project is not deleted", calls, [HIDE])
-check("a shared project is reported", len(bad), 1)
-
-calls, bad, gone = forget({}, keep=True)
-check("--keep keeps the folder", gone, False)
-check("--keep still deletes the setup", calls, [DELETE])
-
-# `_orca` adds --json once: a caller that passes it (the delete does) must not double it
-seen = []
-real_run = live_check.subprocess.run
-class R:
-    returncode = 0
-    stdout = "{}"
-    stderr = ""
-live_check.subprocess.run = lambda cmd, **kw: seen.append(cmd) or R()
-# CI has no `orca` on PATH, so the resolver is stubbed: the test counts the argv, it never runs Orca
-# Seen failing first (a PATH without orca): FileNotFoundError: [Errno 2] program not found on PATH: 'orca'
-real_program = live_check.sysutil.program
-live_check.sysutil.program = lambda name: name
+# ---- the environment the CLI runs in is the toy's, never the user's
+os.environ["CLAUDE_TEST_LEAK"] = "1"
+os.environ["ORCA_TERMINAL_HANDLE"] = "h"
 try:
-    live_check._orca("repo", "list")
-    live_check._orca("project", "setup-delete", "--json")
+    env = live_check._agy_env(TOY_HOME)
 finally:
-    live_check.subprocess.run = real_run
-    live_check.sysutil.program = real_program
-check("_orca adds --json", [c[-2:] for c in seen][0], ["list", "--json"])
-check("_orca does not double --json", [c.count("--json") for c in seen], [1, 1])
+    del os.environ["CLAUDE_TEST_LEAK"]
+    del os.environ["ORCA_TERMINAL_HANDLE"]
+check("_agy_env HOME", env["HOME"], TOY_HOME)
+check("_agy_env drops CLAUDE_*", "CLAUDE_TEST_LEAK" in env, False)
+check("_agy_env drops the Orca session", "ORCA_TERMINAL_HANDLE" in env, False)
+check("_agy_env turns the auto update off", env["AGY_CLI_DISABLE_AUTO_UPDATE"], "1")
 
-rows = [
-    {"id": "p", "parentWorktreeId": None},
-    {"id": "w1", "parentWorktreeId": "p"},
-    {"id": "w2", "parentWorktreeId": "p"},
-    {"id": "x", "parentWorktreeId": "other"},
-    "junk",
-]
-check("children of the phase worktree", live_check.children_of(rows, "p"), ["w1", "w2"])
-check("no children", live_check.children_of(rows, "w1"), [])
-
-# Teardown must see a worker that real Orca still reports live: `worker-show --json` answers state "ready", liveness "live" for an
-# active worker (never "running"/"alive"). Seen failing first (the check looked for state "running" or liveness "alive"):
-#   FAIL: a live worker in state ready is reported still active after teardown: got [], want one failure
-import json
-import subprocess
-
-
-def teardown_failures(result, rc=0, keyword="still active", dispatches=("ctx_1",)):
-    top = tempfile.mkdtemp(prefix="lc-td-")
-    try:
-        subprocess.run(["git", "init", "-q", top], check=True)
-        run_dir = os.path.join(top, ".git", "fwx", "runs", "r1")
-        os.makedirs(run_dir)
-        with open(os.path.join(run_dir, "state.json"), "w", encoding="utf-8") as f:
-            json.dump({"workers": {"w%d" % i: {"dispatch": d, "released": True} for i, d in enumerate(dispatches)}, "worktrees": []}, f)
-        real = live_check._orca
-        live_check._orca = lambda *a, timeout=120: (rc, {"ok": True, "result": result} if rc == 0 else None, "", "")
-        out = []
-        try:
-            live_check._check_teardown(top, os.path.join(top, "wt"), "b", "r1", "t", out)
-        finally:
-            live_check._orca = real
-        return [m for m in out if keyword in m]
-    finally:
-        live_check._rmtree(top)
-
-
-check("a live worker in state ready is reported still active after teardown",
-      len(teardown_failures({"state": "ready", "liveness": "live", "activity": "working"})), 1)
-check("an exited worker is not reported after teardown",
-      teardown_failures({"state": "succeeded", "liveness": "exited"}), [])
-
-# A teardown that could read no worker proved nothing (AGENTS.md rule 4). Seen failing first (a worker whose `worker-show` failed was skipped
-# in silence, so the check passed having looked at nothing):
-#   FAIL: every worker-show fails: the teardown fails naming the unreadable workers: got [], want one failure
-check("every worker-show fails: the teardown fails naming the unreadable workers",
-      len(teardown_failures({}, rc=1, keyword="unreadable")), 1)
-check("no worker to read at all: nothing is unreadable", teardown_failures({}, rc=1, keyword="unreadable", dispatches=()), [])
-check("a readable worker: no unreadable report", teardown_failures({"state": "succeeded", "liveness": "exited"}, keyword="unreadable"), [])
-
-# The agy harness points forge.lib at its toy world; the stack and the machine folder are two homes of their own (14.2), so a toy that
-# leaves lib.STACK or lib.MACHINE alone reads the real ~/forge and ~/.forge. Seen failing first:
-#   AttributeError: module 'live_check' has no attribute 'point_lib_at_toy'
-# (run_harness_agy set HOME, ROOT, STATE, LOCK, PROJECTS and SETTINGS inline and never STACK or MACHINE).
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-from forge import lib  # noqa: E402
-
-toy = os.path.realpath(tempfile.mkdtemp(prefix="lc-lib-"))
-names = ("HOME", "ROOT", "STACK", "MACHINE", "STATE", "LOCK", "PROJECTS", "SETTINGS", "may_write")
-before = {n: getattr(lib, n) for n in names}
+# ---- forge's paths point at the toy and come back
+saved = {n: getattr(lib, n) for n in ("HOME", "ROOT", "STACK", "MACHINE", "STATE", "LOCK", "PROJECTS", "SETTINGS", "may_write")}
+restore = live_check.point_lib_at_toy(TOY_HOME, TOY_STACK, TOY_MACHINE)
 try:
-    restore = live_check.point_lib_at_toy(os.path.join(toy, "home"), os.path.join(toy, "forge"), os.path.join(toy, "machine"))
-    inside = {n: os.path.realpath(getattr(lib, n)).startswith(toy + os.sep) for n in names if n != "may_write"}
-    check("every path of forge.lib lies in the toy world while it is pointed there", inside, {n: True for n in inside})
-    check("the machine folder is not the toy home itself (a folder of its own)", lib.MACHINE != lib.HOME, True)
-    check("lib.may_write allows the toy checkout", lib.may_write(), (True, ""))
+    check("point_lib_at_toy HOME and ROOT", (lib.HOME, lib.ROOT), (TOY_HOME, TOY_STACK))
+    check("point_lib_at_toy MACHINE", lib.MACHINE, TOY_MACHINE)
+    check("point_lib_at_toy may_write is open", lib.may_write(), (True, ""))
+finally:
     restore()
-    check("restore puts every value back", {n: getattr(lib, n) for n in names}, before)
+check("point_lib_at_toy puts every value back", {n: getattr(lib, n) for n in saved}, saved)
+
+
+# ---- a stand-in for the programs the check starts: `agy` answers by what it is asked, the rest (git, tasklist, ps) is real
+class Shim:
+    def __init__(self, answer):
+        self.answer, self.agy_calls = answer, []
+
+    def run(self, cmd, *a, **k):
+        if cmd[0] == "agy":
+            self.agy_calls.append(cmd)
+            rc, out = self.answer(cmd)
+            return subprocess.CompletedProcess(cmd, rc, out, "")
+        return subprocess.run(cmd, *a, **k)
+
+    def __getattr__(self, name):
+        return getattr(subprocess, name)
+
+
+def run_leg(answer, keep=False):
+    """live_check.run_harness_agy with `agy` standing in: (exit code, failures, printed text, the shim)."""
+    shim = Shim(answer)
+    real = live_check.subprocess
+    live_check.subprocess = shim
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            rc, fails = live_check.run_harness_agy(keep=keep)
+    finally:
+        live_check.subprocess = real
+    return rc, fails, buf.getvalue(), shim
+
+
+def none_answer(cmd):
+    return 0, ""
+
+
+def skills_answer(cmd):
+    return 0, "toy-kept\n" if "List every skill name" in cmd[-1] else ""
+
+
+home_before = (lib.HOME, lib.ROOT, lib.MACHINE)
+rc, fails, text, shim = run_leg(none_answer, keep=True)
+kept = [x.split(": ", 1)[1].strip() for x in text.splitlines() if x.startswith("Kept temp dir: ")]
+try:
+    check("an agy that answers nothing fails the leg", rc, 1)
+    check("leg 1 fails when toy-kept is not listed", any(f.startswith("1. skills.json include_only") for f in fails), True)
+    check("leg 2 fails when the MCP tool is not called", any(f.startswith("2. mcp ON") for f in fails), True)
+    check("leg 4c is VOID when the secret is not read with both layers off", any(f.startswith("4c. control VOID") for f in fails), True)
+    check("the run's temp dir is named", len(kept), 1)
+    if kept:
+        toy_home = os.path.join(kept[0], "home")
+        # forge's real adapter wrote into the toy HOME (the registered plugin and the agent translated for it), not the user's
+        check("the adapter wrote the toy HOME's agy config", os.path.isdir(os.path.join(toy_home, ".gemini")), True)
+        # plugins live in the machine folder only (plugins.folder reads <MACHINE>/plugins): no second copy in the toy checkout
+        check("the toy plugin is in the toy machine folder", os.path.isdir(os.path.join(kept[0], "machine", "plugins", "fwx")), True)
+        check("the toy checkout holds no second copy of the plugin", os.path.exists(os.path.join(kept[0], "forge", "plugins")), False)
+        check("the toy plugin's role was translated for agy",
+              any(n.startswith("researcher") for _, _, fs in os.walk(os.path.join(toy_home, ".gemini")) for n in fs), True)
 finally:
-    for n, v in before.items():
-        setattr(lib, n, v)
-    live_check._rmtree(toy)
+    for d in kept:
+        shutil.rmtree(d, ignore_errors=True)
+check("forge's paths are back after the leg", (lib.HOME, lib.ROOT, lib.MACHINE), home_before)
+
+rc, fails, text, shim = run_leg(skills_answer)
+check("control: an agy that lists the kept skill passes leg 1", any(f.startswith("1. ") for f in fails), False)
+check("control: the same run still fails the legs it does not satisfy", rc, 1)
+removed = [x for x in text.splitlines() if x.startswith("Removed temp dir: ")]
+check("the temp dir is removed without --keep", len(removed), 1)
+check("... and is gone", bool(removed) and os.path.exists(removed[0].split(": ", 1)[1].strip()), False)
+
+
+# ---- the process list never names a pid it was told to leave alone
+class PsShim:
+    def run(self, cmd, *a, **k):
+        if sysutil.WINDOWS:
+            return subprocess.CompletedProcess(cmd, 0, "11\n12\n13\n", "")
+        return subprocess.CompletedProcess(cmd, 0, "11 agy --bg-updater\n12 agy --bg-updater\n13 other\n", "")
+
+
+real = live_check.subprocess
+live_check.subprocess = PsShim()
+try:
+    got = live_check._agy_bg_updater_pids(exclude={12})
+    every = live_check._agy_bg_updater_pids()
+finally:
+    live_check.subprocess = real
+check("bg-updater pids without the foreign one", sorted(got), [11, 13] if sysutil.WINDOWS else [11])
+check("control: nothing excluded lists them all", sorted(every), [11, 12, 13] if sysutil.WINDOWS else [11, 12])
+
+# ---- the command line
+calls = []
+live_check.run_harness_agy = lambda keep=False: calls.append(keep) or (0, [])
+check("main --harness agy", live_check.main(["--harness", "agy"]), 0)
+check("main --harness agy --keep", live_check.main(["--harness", "agy", "--keep"]), 0)
+check("the leg was asked to keep or not", calls, [False, True])
+for argv in ([], ["--fwx"]):
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        try:
+            live_check.main(argv)
+            got = None
+        except SystemExit as e:
+            got = e.code
+    check("main %s is refused" % (argv,), got, 2)
 
 for f in failures:
-    print("FAIL:", f)
+    print(f)
+print("%d failed" % len(failures))
 sys.exit(1 if failures else 0)

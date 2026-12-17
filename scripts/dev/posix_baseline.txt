@@ -4,7 +4,7 @@ docs/assets/src/build.py textwrite 3
 docs/assets/src/capture.py textwrite 5
 forge/cli.py textwrite 4
 forge/configure.py textwrite 3
-forge/fwxignore.py textwrite 2
+forge/ignoreblock.py textwrite 2
 forge/launch.py kill0 1
 forge/launch.py killpg 2
 forge/launch.py sighup 1
@@ -31,9 +31,6 @@ hooks/consent_guard.py textwrite 1
 hooks/guard_tool_use.py textwrite 1
 hooks/ponytail_subagent.py textwrite 1
 hooks/worktree_guard.py textwrite 3
-plugins/fwx/lib/fwx/execute/cleanup.py proc 1
-plugins/fwx/lib/fwx/execute/worktree_setup.py proc 2
-plugins/fwx/lib/fwx/execute/worktree_setup.py sigkill 1
 scripts/bench/auto_mode.py killpg 1
 scripts/bench/auto_mode.py sigkill 1
 scripts/bench/auto_mode.py textwrite 4

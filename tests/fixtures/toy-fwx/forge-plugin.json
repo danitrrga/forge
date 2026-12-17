@@ -1,0 +1,20 @@
+{
+  "harness": [
+    "claude",
+    "codex",
+    "agy"
+  ],
+  "permissions_file": "permissions.json",
+  "ignore": true,
+  "settings": true,
+  "worktrees": true,
+  "env": {
+    "LINEAR_API_KEY": "linear_key"
+  },
+  "catalogue": [
+    "bin/fwx",
+    "tags",
+    "list",
+    "--json"
+  ]
+}

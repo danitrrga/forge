@@ -854,10 +854,12 @@ def guard_section(out, a, name, target, fields, gh):
         out.say("ruleset      not asked: the shared file does not set default_branch_protected")
         out.lack("review gate", "%s does not set default_branch_protected: add it there, then forge guard %s --apply" % (SHARED_FILE, name), False)
         return
-    eng = guard.Engine(lib.ROOT)
-    if eng.slug is None:
-        out.say("ruleset      not set up: this checkout has no github.com origin, so the gate cannot be called")
-        out.lack("review gate", "this checkout has no github.com origin: forge guard %s --apply, once it has one" % name, False)
+    eng = guard.Engine()
+    try:
+        eng.provider()
+    except guard.GuardError as e:
+        out.say("ruleset      not set up: %s" % e)
+        out.lack("review gate", "%s: forge guard %s --apply, once one is installed" % (e, name), False)
         return
     prof = {"project": name, "project_path": target, **fields}
     try:

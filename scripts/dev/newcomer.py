@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A newcomer's first run, end to end, in the checkout this file is in (one with no data yet) and the HOME of the environment (a
-toy one: CI's, or scripts/dev/live_check.py's):
+toy one: CI's, or one the caller made):
 
     newcomer.py APP_DIR     exit 0 when every step passed and the control came out the other way, 1 otherwise
 

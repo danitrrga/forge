@@ -37,7 +37,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-from forge import sysutil  # noqa: E402
+from forge import plugins, sysutil  # noqa: E402
 
 SECTIONS = ["project file", "instructions", "plugins", ".fwx/", "hooks and guards", "repository (repo kit, ruleset and review gate)",
             "Linear", "missing", "doctor"]
@@ -161,10 +161,10 @@ class World:
         self.envplug = os.path.join(self.machine, "plugins", "envplug")
         write(os.path.join(self.envplug, "forge-plugin.json"), json.dumps({"env": {"TOY_SETUP_KEY": "toy_key"}, "setup": ["python3 <PLUGIN>/setup.py"]}) + "\n")
         write(os.path.join(self.envplug, "setup.py"), ENVSETUP)
-        # what the guard's catalogue reads of fwx: the engine's own copy of its default catalogue and code
-        for rel in ("lib", "data"):
-            shutil.copytree(os.path.join(sandbox.FORGE, "plugins", "fwx", rel), os.path.join(self.root, "plugins", "fwx", rel),
-                            ignore=shutil.ignore_patterns("__pycache__", "tests"))
+        # the gate provider the guard needs: an installed plugin whose manifest has a `gate` section, pinned at a recorded commit; it holds
+        # the gate files of a toy provider (the workflow, the script, the default catalogue and the code the catalogue is read with)
+        sandbox.toy_gate(os.path.join(self.machine, "plugins", "gatekeeper"))
+        write(os.path.join(cfg, "toolchain.json"), json.dumps({"tools": [plugins.pin_entry("gatekeeper", "example-org/gates", "a" * 40)]}) + "\n")
         self.gh_log, self.gh_mode = os.path.join(self.logs, "gh.log"), os.path.join(self.logs, "gh.mode")
         self.driver = os.path.join(self.top, "driver.py")
         write(self.driver, DRIVER % {"root": self.root, "log": self.gh_log, "mode": self.gh_mode})

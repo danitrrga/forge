@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Antigravity `/fwx:` commands & agent roles (plugins/fwx/.antigravity-plugin/plugin.json, forge/agyad.py):
+"""Antigravity `/fwx:` commands & agent roles (a plugin's .antigravity-plugin/plugin.json, forge/agyad.py; the plugin here is the toy fwx of tests/fixtures/toy-fwx):
 
-  manifest     plugins/fwx/.antigravity-plugin/plugin.json exists, has name "fwx", reuses plugins/fwx/skills/
+  manifest     the toy plugin's .antigravity-plugin/plugin.json exists, has name "fwx", reuses its skills/
                with zero second copy of skills, and passes `agy plugin validate --json` (when agy is on PATH)
-  register     with agy on and >= 1 non-frozen project listing `plugins: ["fwx"]`, registers plugins/fwx in
+  register     with agy on and >= 1 non-frozen project listing `plugins: ["fwx"]`, registers the toy plugin in
                ~/.gemini/config/plugins.json preserving foreign entries
-  agents       translates plugins/fwx/agents/*.md into ~/.gemini/config/agents/<name>.md with valid agy YAML
+  agents       translates the toy plugin's agents/*.md into ~/.gemini/config/agents/<name>.md with valid agy YAML
                `tools` list (Read->read_file, Write->write_file, Edit->edit_file, Bash->run_command,
                WebSearch->search_web), no Claude tool names, managed marker, preserving foreign agent files
   off-control  when agy is off OR no project lists the plugin, writes nothing to plugins.json or agents/
@@ -56,8 +56,8 @@ os.makedirs(lib.PROJECTS, exist_ok=True)
 failures, looked = [], [0]
 _cfg_n = [0]
 
-FWX_ROOT = os.path.join(lib.MACHINE, "plugins", "fwx")  # the plugin as installed: a folder of the toy ~/.forge/plugins, a copy of this checkout's
-shutil.copytree(os.path.join(sandbox.FORGE, "plugins", "fwx"), FWX_ROOT, ignore=shutil.ignore_patterns("tests", "__pycache__", ".git"))
+FWX_ROOT = os.path.join(lib.MACHINE, "plugins", "fwx")  # the plugin as installed: a folder of the toy ~/.forge/plugins, a copy of this checkout's toy fwx
+shutil.copytree(os.path.join(sandbox.FORGE, "tests", "fixtures", "toy-fwx"), FWX_ROOT, ignore=shutil.ignore_patterns("tests", "__pycache__", ".git"))
 
 
 def check(label, ok, detail=""):
@@ -151,13 +151,13 @@ def test_register_and_agents():
     mine = [e for e in entries if isinstance(e, dict)
             and e.get("path", "").replace("\\", "/").lower() == want_parent.lower()
             and e.get("include_only") == ["fwx"]]
-    check("register: plugins.json registers plugins/fwx with include_only=['fwx']",
+    check("register: plugins.json registers the toy plugin with include_only=['fwx']",
           len(mine) == 1, (entries, lines))
     check("register: foreign plugin entry preserved", foreign_plugin in entries, entries)
 
     # Check translated agents
     src_agents = sorted(f[:-3] for f in os.listdir(os.path.join(FWX_ROOT, "agents")) if f.endswith(".md"))
-    check("agents: source plugins/fwx/agents has roles to translate", len(src_agents) >= 5, src_agents)
+    check("agents: the toy plugin's agents/ has roles to translate", len(src_agents) >= 5, src_agents)
     for role in src_agents:
         out_path = os.path.join(agents_dir, role + ".md")
         check("agents: translated %s.md exists" % role, os.path.isfile(out_path), out_path)

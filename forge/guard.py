@@ -1,18 +1,22 @@
 """forge guard: sets up the PR guard in each GitHub repository whose own settings ask for it, and only there.
 
 A repository is guarded when its forge settings say `default_branch_protected: true`: a project's file in config/projects (whatever plugins
-it lists, fwx or none), or a plugin's committed `.claude/forge-project.json` when the plugin folder is its own git repository with a
+it lists, or none), or a plugin's committed `.claude/forge-project.json` when the plugin folder is its own git repository with a
 github.com origin. Each is keyed by `owner/repo` (two projects on one origin are one repository) and acted on only where the owner is
 admin. Everything goes through the GitHub API, so no working tree is touched, and only from the installed checkout (lib.may_write).
 
 Stage 1: `allow_auto_merge`, the branch ruleset (the active `~DEFAULT_BRANCH` one with a `pull_request` rule, updated in place and
 keeping its checks, or one built here) with the admin bypass in `pull_request` mode, and a PR on `forge/pr-guard` carrying the caller
-of the gate workflow and the catalogue. Stage 2, once a `Review gate` status by github-actions[bot] has been seen on one of the
-newest PRs, which proves the cross-repository call: `Review gate` (and `All checks` where a check run of that name reported on the
-default branch's head) become required. A second run finds nothing to change.
+of the gate workflow and the catalogue. The gate is provided by an installed plugin (the one whose forge-plugin.json has a `gate`
+section: never found by a name) and pinned at the plugin's recorded pin (`forge plugin add`), the same sha in `uses:` and in the input.
+Stage 2, once a `Review gate` status by github-actions[bot] has been seen on one of the newest PRs, which proves the cross-repository
+call: `Review gate` (and `All checks` where a check run of that name reported on the default branch's head) become required. A second
+run finds nothing to change.
 
 `plan` reads only; its steps write. `gh` is a callable `(method, path, body=None) -> parsed JSON`, raising GhError."""
+import ast
 import base64
+import importlib
 import json
 import os
 import re
@@ -21,18 +25,11 @@ import subprocess
 import sys
 from urllib.parse import quote
 
-from forge import lib
+from forge import lib, plugins
 
 BRANCH = "forge/pr-guard"
 CALLER = ".github/workflows/review-gate.yml"
 CATALOGUE = ".github/tags.json"
-DEFAULT_CATALOGUE = "plugins/fwx/data/tags.default.json"
-# The files the gate runs: its workflow, its script, the fwx modules the script imports (review_gate.py -> fwx.core.record, tags,
-# trusted; tags and trusted -> globs; record -> tags) and the default catalogue tags.py falls back to. The pin is the newest commit of
-# the engine's default branch that touched one of them; tests/test_pr_guard.py compares this list to the script's import closure.
-GATE_FILES = [CALLER, ".github/scripts/review_gate.py", DEFAULT_CATALOGUE,
-              "plugins/fwx/lib/fwx/__init__.py", "plugins/fwx/lib/fwx/core/__init__.py", "plugins/fwx/lib/fwx/core/tags.py",
-              "plugins/fwx/lib/fwx/core/record.py", "plugins/fwx/lib/fwx/core/trusted.py", "plugins/fwx/lib/fwx/core/globs.py"]
 GATE = "Review gate"
 ALL_CHECKS = "All checks"
 BOT = "github-actions[bot]"
@@ -41,11 +38,13 @@ NEWEST = 10  # how many of the newest PRs are looked at for the first gate statu
 WAITS = "stage 2 waits for the first gate status"
 PROTECTED_TAG = "area:guard-protected"
 SLUG = re.compile(r"github\.com[:/]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 BRANCH_NAME = re.compile(r"^[A-Za-z0-9._/-]+$")
 
 CALLER_TEXT = """name: Review gate
 
-# Written by `forge guard`: calls the engine's gate workflow, pinned to one commit (the same value in `uses:` and in the input).
+# Written by `forge guard`: calls the gate provider's workflow, pinned to one commit (the same value in `uses:` and in the input).
+# The pin moves with the provider's recorded pin: `forge guard NAME --apply` opens the PR that re-pins it.
 # The PR is read through the API only and never checked out or run.
 
 on:
@@ -64,9 +63,9 @@ jobs:
       pull-requests: read
       issues: read
       statuses: write
-    uses: %(engine)s/%(workflow)s@%(pin)s
+    uses: %(provider)s/%(workflow)s@%(pin)s
     with:
-      engine_repo: %(engine)s
+      engine_repo: %(provider)s
       engine_sha: %(pin)s
 """
 
@@ -111,24 +110,114 @@ def slug_of(path):
     return "%s/%s" % m.groups() if m else None
 
 
-class Engine:
-    """The engine's own checkout: its owner/repo (from its origin, so no name is in this code) and the pin."""
+def gate_files(home, gate):
+    """What the gate runs, relative to the plugin folder `home` whose `gate` section is `gate`: its workflow, its script, the default
+    catalogue, and the modules under the library folder that the script imports, transitively (a package's __init__ with each
+    package on the way to a module)."""
+    lib_dir = os.path.join(home, *gate["lib"].split("/"))
+    seen, todo = {gate["script"]}, [gate["script"]]
+    while todo:
+        rel = todo.pop()
+        with open(os.path.join(home, *rel.split("/")), encoding="utf-8") as f:
+            tree = ast.parse(f.read(), filename=rel)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                names = [node.module] + [node.module + "." + a.name for a in node.names]
+            else:
+                continue
+            for name in names:
+                parts = name.split(".")
+                for i in range(1, len(parts) + 1):
+                    base = os.path.join(lib_dir, *parts[:i])
+                    for cand in (base + ".py", os.path.join(base, "__init__.py")):
+                        found = os.path.relpath(cand, home).replace(os.sep, "/")
+                        if os.path.isfile(cand) and found not in seen:
+                            seen.add(found)
+                            todo.append(found)
+    return sorted(seen | {gate["workflow"], gate["catalogue"]})
 
-    def __init__(self, root):
-        self.root = root
-        self.slug = slug_of(root)
-        code, ref = _git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-        self.default = ref.split("/", 1)[1] if code == 0 and "/" in ref else "master"
+
+class Provider:
+    """The installed plugin that provides the gate: its folder, its `gate` section, the owner/repo and the commit its recorded pin names
+    (both None for a folder linked with --edit and never pinned: the slug then comes from the folder's own origin, when it has one),
+    and the files the gate runs (`files`)."""
+
+    def __init__(self, name, home, gate, slug, sha):
+        self.name, self.home, self.gate, self.slug, self.sha = name, home, gate, slug, sha
+        self.files = gate_files(home, gate)
+
+    def path(self, key):
+        return os.path.join(self.home, *self.gate[key].split("/"))
+
+
+def find_provider(plugins_root):
+    """The one plugin of `plugins_root` whose forge-plugin.json has a `gate` section, as a Provider; a GuardError saying what is wrong
+    otherwise: none, more than one, an invalid section, or a workflow that declares no workflow_call (a caller of it would fail every
+    run). It needs no recorded pin: reading the provider and its catalogue is the doctor's work, and only Engine.pin, which a caller
+    that is written needs, refuses a provider without one."""
+    try:
+        names = sorted(os.listdir(plugins_root))
+    except FileNotFoundError:
+        names = []
+    found = []
+    for n in names:
+        try:
+            with open(os.path.join(plugins_root, n, plugins.FILE), encoding="utf-8") as f:
+                doc = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(doc, dict) and "gate" in doc:
+            found.append((n, doc["gate"]))
+    if not found:
+        raise GuardError("no installed plugin provides the gate: none has a `gate` section in its forge-plugin.json (`forge plugin add OWNER/REPO` installs one)")
+    if len(found) > 1:
+        raise GuardError("more than one installed plugin has a `gate` section (%s): the guard cannot tell which one the callers run" % ", ".join(n for n, _ in found))
+    name, gate = found[0]
+    home = os.path.realpath(os.path.join(plugins_root, name))
+    why = plugins.gate_error(gate, home)
+    if why:
+        raise GuardError("plugins/%s/%s: %s" % (name, plugins.FILE, why))
+    pin = plugins.pins().get(name) or {}
+    slug, sha = pin.get("repo"), pin.get("version")
+    if not (isinstance(slug, str) and REPO.match(slug) and isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)):
+        slug, sha = slug_of(home), None
+    with open(os.path.join(home, *gate["workflow"].split("/")), encoding="utf-8") as f:
+        if "workflow_call" not in f.read():
+            raise GuardError("the gate workflow of plugin %s (%s) does not declare workflow_call, so a caller of it would fail every run" % (name, gate["workflow"]))
+    try:
+        return Provider(name, home, gate, slug, sha)
+    except (OSError, SyntaxError) as e:  # a gate file that cannot be read or parsed, so its imports cannot be followed
+        raise GuardError("plugin %s: the gate's files cannot be read (%s)" % (name, e))
+
+
+class Engine:
+    """What the guard acts for: the gate provider found among the installed plugins (`plugins_root`, the machine's by default), whose
+    recorded pin the callers use. Its repository runs the gate itself; every other repository, forge's included, is a caller."""
+
+    def __init__(self, plugins_root=None):
+        self.plugins_root = plugins_root
+        self._provider = None
+
+    def provider(self):
+        if self._provider is None:
+            self._provider = find_provider(self.plugins_root or os.path.join(lib.MACHINE, "plugins"))
+        return self._provider
 
     def pin(self):
-        code, sha = _git(self.root, "log", "-1", "--format=%H", "refs/remotes/origin/" + self.default, "--", *GATE_FILES)
-        if code or not re.fullmatch(r"[0-9a-f]{40}", sha):
-            raise GuardError("no commit of origin/%s touched the gate's files (fetch origin first)" % self.default)
-        code, wf = _git(self.root, "show", "%s:%s" % (sha, CALLER))
-        if code or "workflow_call" not in wf:
-            raise GuardError("the gate workflow at the pin %s does not declare workflow_call, so a caller of it would fail every run "
-                             "(origin/%s predates the gate: fetch origin first)" % (sha[:10], self.default))
-        return sha
+        """The commit the callers pin: the provider's recorded pin, which writing a caller needs and reading one does not."""
+        provider = self.provider()
+        if provider.sha is None:
+            raise GuardError("plugin %s provides the gate but has no recorded pin: `forge plugin add OWNER/REPO` pins it, and the callers need that commit" % provider.name)
+        return provider.sha
+
+    def own(self):
+        """The repositories that run the gate themselves and so get no caller: the provider's, when its repository is known."""
+        try:
+            return {self.provider().slug} - {None}
+        except GuardError:
+            return set()
 
 
 class Repo:
@@ -212,13 +301,21 @@ class Step:
         self.text, self.fn = text, fn
 
 
-def _fwx():
-    """fwx's catalogue code, from this checkout (the engine ships it); imported late, only a plan that builds a catalogue needs it."""
-    path = os.path.join(lib.ROOT, "plugins", "fwx", "lib")
+def _catalogue_code(provider):
+    """The provider's catalogue code, (tags, globs): the `core.tags` and `core.globs` modules of the one package in the library folder its
+    `gate` section names, which is the provider's contract (what it validates, classifies and matches with). Imported late, only a plan that
+    builds a catalogue needs it; a library folder with no such package or with several is a GuardError."""
+    path = provider.path("lib")
+    packages = sorted(n for n in os.listdir(path) if os.path.isfile(os.path.join(path, n, "__init__.py")))
+    if len(packages) != 1:
+        raise GuardError("plugin %s: the library folder %s holds %d package(s) (%s), the guard reads the catalogue code from exactly one"
+                         % (provider.name, provider.gate["lib"], len(packages), ", ".join(packages) or "none"))
     if path not in sys.path:
         sys.path.append(path)
-    from fwx.core import globs, tags
-    return tags, globs
+    try:
+        return importlib.import_module(packages[0] + ".core.tags"), importlib.import_module(packages[0] + ".core.globs")
+    except ImportError as e:
+        raise GuardError("plugin %s: the catalogue code cannot be imported from %s (%s)" % (provider.name, provider.gate["lib"], e))
 
 
 def _text(gh, base, path, ref):
@@ -308,21 +405,22 @@ def _ruleset_steps(repo, gh, base, default, steps, notes):
 
 
 def _catalogue(repo, gh, base, default, eng):
-    """The catalogue the repository should have, as a dict: its own or fwx's default, plus the tracked protected paths no tag holds at
-    critical, plus owner_merges medium for a production branch (a stricter one is kept). A catalogue fwx rejects is a GuardError."""
-    tags, globs = _fwx()
+    """The catalogue the repository should have, as a dict: its own or the provider's default, plus the tracked protected paths no tag holds at
+    critical, plus owner_merges medium for a production branch (a stricter one is kept). A catalogue the provider rejects is a GuardError."""
+    provider = eng.provider()
+    tags, globs = _catalogue_code(provider)
     try:
-        return _build_catalogue(repo, gh, base, default, eng, tags, globs)
+        return _build_catalogue(repo, gh, base, default, provider, tags, globs)
     except tags.TagsError as e:
         raise GuardError(str(e))
 
 
-def _build_catalogue(repo, gh, base, default, eng, tags, globs):
+def _build_catalogue(repo, gh, base, default, provider, tags, globs):
     own = _text(gh, base, CATALOGUE, default)
     if own:
         cat = json.loads(own[0])
     else:
-        with open(os.path.join(eng.root, *DEFAULT_CATALOGUE.split("/")), encoding="utf-8") as f:
+        with open(provider.path("catalogue"), encoding="utf-8") as f:
             cat = json.load(f)
     cat = tags.validate(cat, "the catalogue of %s" % repo.slug)
     prof = repo.prof
@@ -340,12 +438,13 @@ def _build_catalogue(repo, gh, base, default, eng, tags, globs):
 
 
 def _pr_steps(repo, gh, base, default, eng, steps):
-    if repo.slug == eng.slug:
+    if repo.slug in eng.own():
         return
     if not BRANCH_NAME.match(default):
         raise GuardError("%s: the default branch %r cannot be written into the caller" % (repo.slug, default))
     pin = eng.pin()
-    caller = CALLER_TEXT % {"branch": default, "engine": eng.slug, "workflow": CALLER, "pin": pin}
+    provider = eng.provider()
+    caller = CALLER_TEXT % {"branch": default, "provider": provider.slug, "workflow": provider.gate["workflow"], "pin": pin}
     catalogue = json.dumps(_catalogue(repo, gh, base, default, eng), indent=2) + "\n"
     desired = {CALLER: caller, CATALOGUE: catalogue}
 
@@ -388,7 +487,8 @@ def _pr_steps(repo, gh, base, default, eng, steps):
             gh("PUT", "%s/contents/%s" % (base, p), body)
         if not open_pr:
             gh("POST", base + "/pulls", {"title": "chore(guard): the PR guard", "head": BRANCH, "base": default,
-                                         "body": "Written by `forge guard`: the caller of the gate workflow, pinned to %s, and the catalogue.\n" % pin})
+                                         "body": "Written by `forge guard`: the caller of the gate workflow, pinned to %s of %s "
+                                                "(the commit that holds the gate's %d files), and the catalogue.\n" % (pin, provider.slug, len(provider.files))})
 
     steps.append(Step("%s the guard PR on %s (%s, pin %s)" % ("update" if open_pr else "open", BRANCH, ", ".join(todo), pin[:10]), go))
 
@@ -420,8 +520,10 @@ def run(projects, plugins_root, gh, eng, name, apply, out):
         if not ok:
             out(why)
             return 1
-    if eng.slug is None:
-        out("! forge guard: this checkout has no github.com origin, so the gate cannot be called")
+    try:
+        eng.provider()
+    except GuardError as e:
+        out("! forge guard: %s" % e)
         return 1
     try:
         found = find(projects, plugins_root, gh, name)

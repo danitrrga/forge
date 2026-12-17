@@ -13,7 +13,9 @@ The other keys: `harness` (the systems it is loaded in: `claude` makes the folde
 machine and turned on as `<name>@<name>` where the project trims plugins), `permissions_file` (a file of the plugin in the schema of
 permission_errors), `ignore` and `settings` (true: forge writes `.claude/<name>.json` from a fixed context,
 and the managed ignore block that keeps it out of git status), `setup` (commands `forge project add` runs with `<PROJECT>` the project's
-name) and `guide` (the plugin's agent guide, a path in the plugin). `<PLUGIN>` in a string is this plugin's folder, `<PLUGIN:other>`
+name) and `guide` (the plugin's agent guide, a path in the plugin) and `gate` (a plugin that provides the review gate every guarded repository calls:
+a table of `workflow` (the reusable workflow), `script` (the gate script it runs), `catalogue` (the default tag catalogue) and `lib` (the
+folder holding the packages the script imports), each a path in the plugin; `forge guard` finds the provider by this section, never by a name). `<PLUGIN>` in a string is this plugin's folder, `<PLUGIN:other>`
 another plugin's.
 
 A plugin's folder is a link to what `forge plugin add` made: with REPO a pin of REPO's archive (an `http:<name>` tool of
@@ -36,7 +38,8 @@ from forge import lib, sysutil
 FILE = "forge-plugin.json"
 TOKEN = "<PLUGIN>"
 CROSS = re.compile(r"<PLUGIN:([a-z0-9][a-z0-9._-]*)>")
-KEYS = ("skills", "scripts", "instructions", "harness", "permissions_file", "ignore", "settings", "setup", "guide", "worktrees", "env", "catalogue")
+KEYS = ("skills", "scripts", "instructions", "harness", "permissions_file", "ignore", "settings", "setup", "guide", "worktrees", "env", "catalogue", "gate")
+GATE_KEYS = ("workflow", "script", "catalogue", "lib")
 HARNESSES = ("claude", "codex", "agy")
 REPO = re.compile(r"^(?:https://github\.com/)?([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9._-]+?)(?:\.git)?(?:@([0-9a-f]{40}))?$")
 DEFAULT_KEY = "GITHUB_TOKEN"
@@ -93,12 +96,30 @@ def installed():
 
 def _script_error(name, rel):
     """None when `rel` is a relative path to a file inside the plugin's real folder, else why not."""
+    return _path_error(os.path.realpath(folder(name)), rel, os.path.isfile, "the script %r is not a file inside the plugin's folder")
+
+
+def _path_error(home, rel, exists, missing):
+    """None when `rel` is a relative path (no glob, no `..`) to what `exists` accepts inside the real folder `home`, else why not."""
     if not isinstance(rel, str) or not SCRIPT.match(rel) or rel.startswith("/") or ".." in rel.split("/"):
-        return "the script %r is not a relative path to a file of the plugin (no *, no .., no absolute path)" % (rel,)
-    home = os.path.realpath(folder(name))
+        return "%r is not a relative path inside the plugin (no *, no .., no absolute path)" % (rel,)
     real = os.path.realpath(os.path.join(home, rel))
-    if not sysutil.is_inside(real, home) or not os.path.isfile(real):
-        return "the script %r is not a file inside the plugin's folder" % rel
+    if not sysutil.is_inside(real, home) or not exists(real):
+        return missing % rel
+    return None
+
+
+def gate_error(gate, home):
+    """None when `gate` is a valid `gate` section of the plugin whose real folder is `home`, else why not: a table of exactly GATE_KEYS,
+    the workflow, the script and the catalogue each a file of the plugin, `lib` a folder of it."""
+    if not isinstance(gate, dict) or sorted(gate) != sorted(GATE_KEYS):
+        return "gate is not a table of %s" % ", ".join(GATE_KEYS)
+    for key in GATE_KEYS:
+        folder_key = key == "lib"
+        why = _path_error(home, gate[key], os.path.isdir if folder_key else os.path.isfile,
+                          "gate.%s %%r is not a %s inside the plugin's folder" % (key, "folder" if folder_key else "file"))
+        if why:
+            return "gate.%s: %s" % (key, why)
     return None
 
 
@@ -159,12 +180,16 @@ def load(name):
     rules, why = _permission_rules(name, doc.get("permissions_file"))
     if why:
         return None, "plugins/%s/%s: %s" % (name, FILE, why)
+    gate = doc.get("gate")
+    why = gate_error(gate, os.path.realpath(folder(name))) if gate is not None else None
+    if why:
+        return None, "plugins/%s/%s: %s" % (name, FILE, why)
     return {"skills": list(skills),
             "allow": ["Bash(%s %s/%s:*)" % (py, TOKEN, r) for r in scripts for py in ("python3", "python")] + rules,
             "additionalDirectories": [TOKEN] if scripts else [],
             "instructions": doc.get("instructions", ""), "harness": list(harness), "ignore": doc.get("ignore", False),
             "settings": doc.get("settings", False), "worktrees": doc.get("worktrees", False), "env": dict(env),
-            "catalogue": list(catalogue), "permissions_file": doc.get("permissions_file"), "setup": [cross(c, lambda n: lib.portable(folder(n))) for c in setup], "guide": guide}, None
+            "catalogue": list(catalogue), "gate": dict(gate) if gate else None, "permissions_file": doc.get("permissions_file"), "setup": [cross(c, lambda n: lib.portable(folder(n))) for c in setup], "guide": guide}, None
 
 
 def cross(text, where):
@@ -481,7 +506,7 @@ def _env_lines(spec, prof, secrets, n):
 
 def _write_file(ctx, prof, n, name, file):
     """The generated file and the ignore block that keeps it out of git status. Returns the lines to print."""
-    from forge import fwxignore, owned  # here: relink_skills.py loads this module in a toy root with lib alone
+    from forge import ignoreblock, owned  # here: relink_skills.py loads this module in a toy root with lib alone
     ppath = prof["project_path"]
     owner = prof.get("project") or name
     short = lib.short(file)
@@ -489,10 +514,10 @@ def _write_file(ctx, prof, n, name, file):
     block = []
     if spec["ignore"]:
         if prof.get("framework_ignore_block") is False:  # kept out of this git on purpose: nothing to write, nothing to ask git
-            ignored, block = True, fwxignore.switched_off(ctx.apply, ppath, owner)
+            ignored, block = True, ignoreblock.switched_off(ctx.apply, ppath, owner)
         else:
             try:
-                ignored, block = fwxignore.ensure(ctx.apply, ppath, n, lib.repo_owns_tracked_files(prof), owner)
+                ignored, block = ignoreblock.ensure(ctx.apply, ppath, n, lib.repo_owns_tracked_files(prof), owner)
             except lib.Unreadable as e:  # the project's .gitignore
                 return ["   ! plugin %s -> %s NOT written: %s unreadable (%s)" % (n, short, lib.short(e.path), e.reason)]
         if not ignored:
@@ -541,7 +566,7 @@ def write(ctx, name, prof, secrets=None):
     wants, and the marketplace registration of one loaded by Claude Code. What the project does not list is taken out: the files and the
     ignore block an earlier run wrote (by claim, an edited one stays and is named). A plugin that turns on through `plugins_keep` in a project
     without one writes nothing and says so."""
-    from forge import fwxignore, marketplace  # here: relink_skills.py loads this module in a toy root with lib alone
+    from forge import ignoreblock, marketplace  # here: relink_skills.py loads this module in a toy root with lib alone
     out, ppath, keep, ignore = [], prof["project_path"], set(), False
     for n in prof.get("plugins") or []:
         spec, _ = load(n)
@@ -563,7 +588,7 @@ def write(ctx, name, prof, secrets=None):
             mark, why = marketplace.plugin_name(folder(n))
             out += marketplace.register(ctx.apply, "plugin " + n, mark, folder(n)) if mark else ["   ! plugin %s -> %s" % (n, why)]
     if not ignore:
-        out += fwxignore.drop(ctx.apply, ppath, prof.get("project") or name)
+        out += ignoreblock.drop(ctx.apply, ppath, prof.get("project") or name)
     return out + _drop_stale(ctx, ppath, keep)
 # ---- the doctor's rows of the plugins that write into a project: `framework ignore`, `framework fields`, `framework tags`
 
@@ -589,11 +614,11 @@ def ignore_row(only=None):
     """The `framework ignore` row: in every project that lists a plugin with an ignore block (just `only`, when given) git answers as the
     plugin needs for the sample paths (.fwx/x/y.md and .fwx/audit.tsv not ignored, .claude/<plugin>.json and .claude/worktrees/x and a file
     under ui-walk/ ignored), by `git check-ignore -v --no-index` asked of a scratch repository with the project's real layout
-    (forge/fwxignore.py: the same function the sync uses, so the two agree). A FAIL names the path and the rule with file:line, and says
+    (forge/ignoreblock.py: the same function the sync uses, so the two agree). A FAIL names the path and the rule with file:line, and says
     when the rule is the machine's global ignore file. How many projects it looked at is in the detail; zero where such a project exists is
     a FAIL, and none at all is a SKIP, NOT RUN, NOT ARMED. A project with `framework_ignore_block: false` is switched off: not looked at,
     and a SKIP of the same wording when no other is."""
-    from forge import fwxignore  # here: relink_skills.py loads this module in a toy root with lib alone
+    from forge import ignoreblock  # here: relink_skills.py loads this module in a toy root with lib alone
     wanted = _asks("ignore", only)
     off = [n for n, (p, _) in wanted.items() if p.get("framework_ignore_block") is False]
     away = [n for n, (p, _) in wanted.items() if n not in off and lib.not_here(p)]  # no folder here: nothing to ask git about
@@ -616,7 +641,7 @@ def ignore_row(only=None):
             skipped.append("%s (not a git repository)" % name)
         else:
             try:
-                wrong = fwxignore.check(pp, have[0])
+                wrong = ignoreblock.check(pp, have[0])
             except lib.Unreadable as e:  # an ignore file of the project's layout
                 skipped.append("%s (%s unreadable: %s)" % (name, lib.short(e.path), e.reason))
                 continue
@@ -625,7 +650,7 @@ def ignore_row(only=None):
                 continue
             looked.append(name)
             if wrong:
-                bad.append("%s: %s -- %s" % (name, fwxignore._says(wrong), fwxignore.advice(wrong, lib.repo_owns_tracked_files(prof))))
+                bad.append("%s: %s -- %s" % (name, ignoreblock._says(wrong), ignoreblock.advice(wrong, lib.repo_owns_tracked_files(prof))))
     skipped += ["%s (framework_ignore_block is false: switched off)" % n for n in off] + ["%s (not on this machine)" % n for n in away]
     note = "; not looked at: %s" % ", ".join(skipped) if skipped else ""
     if bad:

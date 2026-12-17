@@ -1,121 +1,26 @@
 name: Review gate
 
-# Posts the commit status `Review gate` on a PR's head commit, which the ruleset requires by name: low at once, medium and high
-# when the newest review record at the head is valid, critical or `review`-labelled never (pending, "owner merges"; the owner
-# merges). The tags are .github/tags.json, the rules fwx's core.tags and core.record, both read from this checkout by
-# .github/scripts/review_gate.py; `fwx tags record --post` posts the record.
-#
-# Another repository calls it with `workflow_call`, pinned to a commit of the engine's repository (inputs engine_repo and
-# engine_sha): the caller's default branch is checked out into repo/ and supplies the catalogue and the recipe, the engine commit
-# is fetched without a token into engine/ and supplies the script and the rules. forge's own runs pass no input, fetch nothing and
-# use repo/ as both. Either way the PR is never checked out.
-#
-# The gate must not be judged by the PR it judges, so it runs only on events whose workflow and checkout are the default branch's:
-# pull_request_target (not pull_request, where this file would be the PR's copy and could rewrite the step that checks out base)
-# and issue_comment (a record posted, edited or deleted; it runs the default branch's copy). The PR's code is never checked out
-# or run: the script reads the PR through the API alone. There is no pull_request_review trigger for the same reason (its run
-# uses the PR's copy of this file). The only secret is the run's token, with statuses: write and read access.
+# Written by `forge guard`: calls the gate provider's workflow, pinned to one commit (the same value in `uses:` and in the input).
+# The pin moves with the provider's recorded pin: `forge guard NAME --apply` opens the PR that re-pins it.
+# The PR is read through the API only and never checked out or run.
 
 on:
   pull_request_target: # zizmor: ignore[dangerous-triggers] base-branch checkout only; the PR is read through the API, never checked out or run
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
-    # Only PRs into the default branch: a status keys on the head SHA, so a stacked PR's would stand for a PR into master.
     branches: [master]
-  issue_comment: # zizmor: ignore[dangerous-triggers] the same: runs the default branch's copy, reads the PR through the API only
+  issue_comment: # zizmor: ignore[dangerous-triggers] runs the default branch's copy; reads the PR through the API only
     types: [created, edited, deleted]
-  workflow_call:
-    inputs:
-      engine_repo:
-        description: owner/repo holding the engine (the gate script and fwx's rules)
-        type: string
-        default: ""
-      engine_sha:
-        description: the 40-hex commit of the engine to run; empty runs this repository's own checkout
-        type: string
-        default: ""
 
 permissions: {}
 
 jobs:
-  # The head commit the run is about: the status belongs to it, so the gate's runs queue per head (below). pull_request_target
-  # carries it; issue_comment does not, so it is read from the API. Only the token, read access.
-  head:
-    name: Head commit
-    if: ${{ github.event_name == 'pull_request_target' || github.event.issue.pull_request }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions:
-      pull-requests: read
-    outputs:
-      sha: ${{ steps.sha.outputs.sha }}
-    steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
-        with:
-          egress-policy: audit
-      - id: sha
-        run: |
-          if [ -z "$SHA" ]; then SHA=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha); fi
-          case "$SHA" in *[!0-9a-f]* | "") echo "not a commit SHA: $SHA" >&2; exit 1 ;; esac
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
-          SHA: ${{ github.event.pull_request.head.sha }}
-
   gate:
-    name: Gate (Review gate)
-    needs: head
-    # One queue per head commit, never two runs at once: every PR at that head decides its one status, and a run that started
-    # earlier must not post its older view after a later one (a review-labelled PR opened at the same head). A queued run is
-    # not cancelled by a newer event, only replaced by the newest queued one; the run that goes last re-reads every PR at the
-    # head and posts the final view.
-    concurrency:
-      group: review-gate-${{ needs.head.outputs.sha }}
-      cancel-in-progress: false
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
       issues: read
       statuses: write
-    steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
-        with:
-          egress-policy: audit
-      # The default branch on every event, never the PR's head: the catalogue and the recipe are read at HEAD of it, and for
-      # forge's own run its script and the fwx modules it imports are too. review_gate.py also refuses a PR whose base is not the
-      # default branch, the check issue_comment needs (it has no branch filter).
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          path: repo
-          persist-credentials: false
-      # A called run only: the engine at the commit the caller pinned, public so no token, and only what the gate imports.
-      - name: Engine checkout
-        if: ${{ inputs.engine_sha != '' }}
-        run: |
-          [[ "$ENGINE_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "engine_repo is not owner/repo" >&2; exit 1; }
-          [[ "$ENGINE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "engine_sha is not a 40-hex commit" >&2; exit 1; }
-          git init -q engine
-          git -C engine remote add origin "https://github.com/$ENGINE_REPO.git"
-          git -C engine sparse-checkout set .github/scripts plugins/fwx/lib plugins/fwx/data
-          git -C engine fetch -q --depth 1 origin "$ENGINE_SHA"
-          git -C engine checkout -q FETCH_HEAD
-        env:
-          GIT_TERMINAL_PROMPT: "0"
-          ENGINE_REPO: ${{ inputs.engine_repo }}
-          ENGINE_SHA: ${{ inputs.engine_sha }}
-      - name: Review gate status
-        run: |
-          if [ -n "$ENGINE_SHA" ]; then
-            GATE_REPO=repo python3 engine/.github/scripts/review_gate.py
-          else
-            python3 repo/.github/scripts/review_gate.py
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
-          ENGINE_SHA: ${{ inputs.engine_sha }}
+    uses: danitrrga/fwx/.github/workflows/review-gate.yml@91f74660b4b7650869d5b94eb42fb2ce2351c1e9
+    with:
+      engine_repo: danitrrga/fwx
+      engine_sha: 91f74660b4b7650869d5b94eb42fb2ce2351c1e9
