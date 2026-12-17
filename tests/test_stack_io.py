@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -194,13 +195,15 @@ def all_text(root):
 
 def source_world():
     """imports.json is tracked and pushed, so what it records as the source holds no token and no absolute home path.
+    Red on 8bc97dbf: "FAIL a URL with a secret in it is refused (example.test/r?private_token=tok)" (the query token was cloned from and recorded).
     Red on 23b4453b: "FAIL a URL with userinfo is refused -- (1, \\"! forge import: git clone https://u:tok@example.test/r failed: ...\\")"
     (the token was printed), and "FAIL a local source under HOME is recorded relative to ~ -- ... '<home>/src-home' ...".
     Control: a URL with no userinfo and an scp-like git@host:path pass the check (they fail later, on the missing host, not as userinfo)."""
     stack = fresh_stack("forge-source")
-    for url in ("https://u:tok@example.test/r", "https://tok@example.test/r", "ssh://git:tok@example.test/r"):
+    for url in ("https://u:tok@example.test/r", "https://tok@example.test/r", "ssh://git:tok@example.test/r",
+                "https://example.test/r?private_token=tok", "https://example.test/r?x=1#tok"):
         code, out = forge("import", url, "--group", "web", "--apply")
-        check("a URL with userinfo is refused (%s)" % url.split("//")[1].split("@")[0], code == 1 and "credential helper" in out and "tok@" not in out and ":tok" not in out,
+        check("a URL with a secret in it is refused (%s)" % url.split("//")[1].split("@")[0], code == 1 and "credential helper" in out and "tok@" not in out and ":tok" not in out and "=tok" not in out and "#tok" not in out,
               (code, out))
         check("nothing is written after it", all_text(stack).count("tok@") == 0 and not os.path.exists(os.path.join(stack, "config", "imports.json")), all_text(stack))
     for url in ("https://example.test/r", "git@example.test:o/r.git", "ssh://git@example.test/r"):
@@ -221,7 +224,14 @@ def source_world():
     stack = fresh_stack("forge-source2")
     code, out = forge("import", far, "--group", "web", "--apply")
     text = read(stack, "config/imports.json") or ""
-    check("a local source outside HOME is recorded by name", code == 0 and '"src-far"' in text and TOY not in text.replace("\\\\", "\\"), (code, text))
+    check("a local source outside HOME is recorded by name and a short hash, no path", code == 0 and re.search(r'"src-far@[0-9a-f]{8}"', text) and TOY not in text.replace("\\\\", "\\"), (code, text))
+    # Red on ef2914d6: "FAIL two local sources of the same folder name keep two records -- 1 ..." (imports.json keyed both by "src-far").
+    for parent in ("one", "two"):
+        put(TOY, parent + "/same/skills/web/x/SKILL.md", parent + "\n")
+    stack = fresh_stack("forge-source3")
+    codes = [forge("import", os.path.join(TOY, parent, "same"), "--group", "web", "--apply")[0] for parent in ("one", "two")]
+    records = json.loads(read(stack, "config/imports.json") or "{}").get("imports", {})
+    check("two local sources of the same folder name keep two records", codes == [0, 0] and len(records) == 2, (codes, sorted(records)))
 
 
 def secrets_world():
@@ -292,7 +302,7 @@ def main():
     check("config/forge.json of the source is not copied", read(stack, "config/forge.json") is None)
     rec = json.loads(read(stack, "config/imports.json") or "null")
     text = json.dumps(rec)
-    check("imports.json records the source by name (it lies outside HOME)", json.dumps(os.path.basename(src)) in text and TOY.replace("\\", "\\\\") not in text, text)
+    check("imports.json records the source by name and short hash (it lies outside HOME)", ('"%s@' % os.path.basename(src)) in text and TOY.replace("\\", "\\\\") not in text, text)
     sha = hashlib.sha256(b"defuddle v1\n").hexdigest()
     check("imports.json records a sha256 per file", sha in text and hashlib.sha256(b"notes\n").hexdigest() in text, text)
     check("imports.json records the commit field", "commit" in text, text)

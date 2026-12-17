@@ -142,15 +142,20 @@ def gather(root, groups, servers):
 
 
 def local_label(folder):
-    """What imports.json (tracked, pushed) records for a local source: `~/...` under HOME, else the folder's name; never an absolute path."""
+    """What imports.json (tracked, pushed) records for a local source: `~/...` under HOME, else the folder's name and a short hash of its
+    path (two folders of one name are two sources); never an absolute path."""
     shown = lib.portable(folder)
-    return shown if shown.startswith("~") else os.path.basename(folder.rstrip("/\\")) or "source"
+    if shown.startswith("~"):
+        return shown
+    tag = hashlib.sha256(os.path.normcase(os.path.abspath(folder)).encode()).hexdigest()[:8]
+    return "%s@%s" % (os.path.basename(folder.rstrip("/\\")) or "source", tag)
 
 
 def has_userinfo(src):
-    """True for a URL that carries a secret before the host: a password, or any user on a web URL (a token is often the user)."""
+    """True for a URL that carries a secret: a password, any user on a web URL (a token is often the user), or a query or fragment
+    (`?private_token=...`); a clone URL needs none of them."""
     parts = urllib.parse.urlsplit(src)
-    return bool(parts.password) or (bool(parts.username) and parts.scheme.lower() in WEB)
+    return bool(parts.password) or (bool(parts.username) and parts.scheme.lower() in WEB) or bool(parts.query or parts.fragment)
 
 
 def resolve(src):
@@ -165,7 +170,7 @@ def resolve(src):
     if not URL.match(src):
         raise Refused("the source is neither a folder nor a git URL")
     if has_userinfo(src):
-        raise Refused("the URL carries a user or password; imports.json would record it and the stack is pushed -- "
+        raise Refused("the URL carries a user, a password, a query or a fragment; imports.json would record it and the stack is pushed -- "
                       "leave it out of the URL and let a git credential helper supply it")
     tmp = tempfile.mkdtemp(prefix="forge-import-")
     r = subprocess.run(["git", "clone", "-q", "--depth", "1", "--", src, tmp], capture_output=True, text=True, env=lib.git_env())
