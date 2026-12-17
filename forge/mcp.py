@@ -884,7 +884,7 @@ def load_inputs(cfg):
     registry = registry if isinstance(registry, dict) else None
     secrets = load_secrets()
     if not os.path.exists(secrets_file()):
-        # A worktree has none (git ignores credentials/), so every ${VAR} there is unresolved.
+        # The store is lib.MACHINE/credentials (the machine folder ~/.forge, not the checkout), so without it every ${VAR} is unresolved.
         print("!! credentials/secrets.json is missing, so no secret resolves.")
         print("   Fix: create it as {} with mode 600 (forge init does) and name each secret there")
         print()

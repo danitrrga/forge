@@ -48,6 +48,7 @@ with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
 from forge import hooks, sync  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 failures, looked = [], [0]
 PY_MARKERS = ("forge session-start", "guard_tool_use.py --consent")
 MISSING = "TOY_MISSING_SECRET"

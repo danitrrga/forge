@@ -52,6 +52,7 @@ with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as fh:
 from forge import adapters, owned, uninstall  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 lib.STATE = os.path.join(HOME, ".local", "state", "forge")
 lib.LOCK = os.path.join(lib.STATE, "sync.lock")

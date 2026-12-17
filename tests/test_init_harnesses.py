@@ -32,6 +32,7 @@ sys.path.insert(0, sandbox.FORGE)
 from forge import adapters, cli, lib, system_doc  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 failures, looked = [], [0]
 
 

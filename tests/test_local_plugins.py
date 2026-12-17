@@ -53,6 +53,7 @@ except ImportError:  # master, before the step: every check about it goes red in
     marketplace = None
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")  # this checkout may be a linked worktree, which never writes
 hooks.USER_SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 

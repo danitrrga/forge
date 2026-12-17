@@ -80,6 +80,7 @@ with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
 from forge import hooks, sysutil  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 CODEX = os.path.join(HOME, ".codex", "hooks.json")

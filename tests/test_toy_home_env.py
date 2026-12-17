@@ -211,6 +211,28 @@ def env_cases(tmp):
          "/srv/real-config")
 
 
+def toy_homes_cases(home, outside):
+    """sandbox.assert_toy_homes(lib, home): the suites call it right after they import forge, so a lib.STACK or lib.MACHINE that is not
+    under the toy HOME (the real ~/forge, ~/.forge) stops the suite before it runs. Seen failing first:
+    "AttributeError: module 'sandbox' has no attribute 'assert_toy_homes'"."""
+    def verdict(**override):
+        saved = {k: getattr(lib, k) for k in ("HOME", "STACK", "MACHINE")}
+        try:
+            for k, v in override.items():
+                setattr(lib, k, v)
+            sandbox.assert_toy_homes(lib, home)
+            return "ok"
+        except AssertionError as e:
+            return str(e)
+        finally:
+            for k, v in saved.items():
+                setattr(lib, k, v)
+    want("toy homes: the toy stack and machine folder pass", verdict(), "ok")
+    for name in ("MACHINE", "STACK", "HOME"):
+        got = verdict(**{name: os.path.join(outside, "real")})
+        want("toy homes: a lib.%s outside the toy HOME stops the suite, naming it" % name, ("lib.%s" % name in got, got == "ok"), (True, False))
+
+
 def main():
     # lib.SETTINGS and the settings cache: the toolchain run reads a toy forge.json, never this checkout's
     restore = tt.toy_settings(sandbox.mkdtemp("toy-home-env-settings-"))
@@ -232,6 +254,7 @@ def main():
     lib.STATE = os.path.join(lib.MACHINE, "state")
     lib.LOCK = os.path.join(lib.STATE, "sync.lock")
     try:
+        toy_homes_cases(home, outside)
         geometry_cases(world, home, stack, outside)
         refusal_cases(world, home, outside)
         incident_cases(tmp, home, outside)
