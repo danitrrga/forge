@@ -534,14 +534,29 @@ def case_pr():
     run(top, hub3, {"a": prof(p)}, apply=True)
     got = json.loads(read_branch(r3, ".github/tags.json") or "{}")
     check(got.get("unmatched") == "low" and "area:x" in got.get("tags", {}), "the repository's own catalogue was not the base: %s" % got)
-    # forge's own repository and the provider's get no caller: each runs the gate itself
-    for slug in ("eng/forge", PROVIDER_SLUG):
-        hub4 = Hub()
-        r4 = hub4.add(slug)
-        ep = project_repo(top, "own-" + slug.split("/")[1], "https://github.com/%s.git" % slug)
-        run(top, hub4, {"f": prof(ep)}, apply=True)
-        check(read_branch(r4, ".github/workflows/review-gate.yml") is None and not r4["prs"],
-              "%s got a caller: %s" % (slug, list(r4["files"].get(guard.BRANCH, {}))))
+    # only the provider's repository runs the gate itself and gets no caller; forge's own is a caller of the provider's gate like any other
+    # (G2). Red on 1659d363: FAIL eng/forge got no caller: [] (Engine.own() still held forge's slug) and, after a new recorded pin,
+    # FAIL eng/forge's caller was not re-pinned
+    hub4 = Hub()
+    r4 = hub4.add(PROVIDER_SLUG)
+    ep = project_repo(top, "own-provider", "https://github.com/%s.git" % PROVIDER_SLUG)
+    run(top, hub4, {"f": prof(ep)}, apply=True)
+    check(read_branch(r4, ".github/workflows/review-gate.yml") is None and not r4["prs"],
+          "%s got a caller: %s" % (PROVIDER_SLUG, list(r4["files"].get(guard.BRANCH, {}))))
+    hub7 = Hub()
+    r7 = hub7.add("eng/forge")
+    fp = project_repo(top, "own-forge", "https://github.com/eng/forge.git")
+    forge_proj = {"f": prof(fp)}
+    run(top, hub7, forge_proj, apply=True)
+    now = PINS[PROVIDER]["version"]
+    check(now in (read_branch(r7, ".github/workflows/review-gate.yml") or ""),
+          "eng/forge got no caller: %s" % list(r7["files"].get(guard.BRANCH, {})))
+    r7["files"]["main"].update(r7["files"][guard.BRANCH])
+    r7["prs"][0]["state"] = "closed"
+    PINS[PROVIDER]["version"] = "b" * 40
+    run(top, hub7, forge_proj, apply=True)
+    check("b" * 40 in (read_branch(r7, ".github/workflows/review-gate.yml") or ""), "eng/forge's caller was not re-pinned by a new recorded pin")
+    PINS[PROVIDER]["version"] = now
     # a repository with no catalogue of its own gets the provider's default, read from the provider's tree (a tag only it holds)
     marker = os.path.join(top, "plugins", PROVIDER, GATE["catalogue"])
     doc = json.load(open(marker, encoding="utf-8"))
@@ -725,13 +740,13 @@ def case_sync_calls():
         w.close()
 
 
-def guarded_world(top, production=True):
+def guarded_world(top, production=True, slug="o/a"):
     """A repository guarded all the way: stage 1 and 2 applied, the guard PR merged. (hub, repo dict, projects)."""
     hub = Hub()
-    r = hub.add("o/a")
+    r = hub.add(slug)
     r["prs"].append({"number": 1, "state": "closed", "head": {"ref": "x", "sha": "s1"}})
     r["statuses"]["s1"] = [{"context": "Review gate", "state": "success", "creator": {"login": "github-actions[bot]"}}]
-    p = project_repo(top, "a", "https://github.com/o/a.git", {"README.md": "x\n", "infra/fw.v4": "r\n"})
+    p = project_repo(top, "a", "https://github.com/%s.git" % slug, {"README.md": "x\n", "infra/fw.v4": "r\n"})
     extra = {"production": {"branches": ["main"], "commands": []}} if production else {}
     projects = {"a": prof(p, protected_paths=["infra/**"], **extra)}
     run(top, hub, projects, apply=True)
@@ -819,6 +834,15 @@ def case_row():
     check(res.level == "FAIL" and "forge guard a --apply" in res.detail, "no pin and no caller: want FAIL naming forge guard a --apply, got %s %s" % (res.level, res.detail))
     r["files"]["main"][".github/workflows/review-gate.yml"] = caller
     PINS.update(saved_pins)
+    # forge's own repository is a caller like any other, so the row looks at its caller too (G2). Red on 1659d363: PASS looked at 1
+    # repository: eng/forge (a) for a forge whose caller is gone, since Engine.own() held forge's slug and the row skipped the check
+    topf, _, _ = toy()
+    hubf, rf, projectsf = guarded_world(topf, slug="eng/forge")
+    check(row(topf, hubf, projectsf).level == "PASS", "control: forge guarded all the way: %s" % row(topf, hubf, projectsf).detail)
+    rf["files"]["main"].pop(".github/workflows/review-gate.yml")
+    res = row(topf, hubf, projectsf)
+    check(res.level == "FAIL" and "forge guard a --apply" in res.detail and "eng/forge" in res.detail,
+          "forge's own repository without its caller: want FAIL naming forge guard a --apply, got %s %s" % (res.level, res.detail))
     # a checkout not on this machine is named, not counted
     gone = dict(projects, away=prof(os.path.join(top, "projects", "away")))
     res = row(top, hub, gone)
@@ -925,6 +949,12 @@ def case_own_gate():
     if m:
         check("engine_sha: " + PROVEN_PIN in text and "engine_repo: " + m.group(1) in text, "the caller's input does not repeat the provider and the pin")
     check("workflow_call:" not in text, "forge's own review-gate.yml still declares workflow_call: it is a caller now, not the provider")
+    # G2: forge's own caller is the text `forge guard` writes (so `forge guard forge --apply` finds nothing to change), and it says how its pin moves.
+    # Red on 1659d363: FAIL forge's own review-gate.yml is not the caller forge guard writes: it says "Move the pin with ... (`forge plugin update`)"
+    want = guard.CALLER_TEXT % {"branch": "master", "provider": m.group(1) if m else "", "workflow": ".github/workflows/review-gate.yml", "pin": PROVEN_PIN}
+    check(text == want, "forge's own review-gate.yml is not the caller forge guard writes for a repository whose default branch is master")
+    check("forge guard NAME --apply" in text, "forge's own review-gate.yml does not say how its pin moves (forge guard NAME --apply)")
+    check(text != want.replace(PROVEN_PIN, "0" * 40), "control: the comparison does not notice a different pin")
     # control: the caller the guard writes for another repository passes the same checks
     top, e, _ = toy()
     caller = guard.CALLER_TEXT % {"branch": "master", "provider": PROVIDER_SLUG, "workflow": GATE["workflow"], "pin": PIN}

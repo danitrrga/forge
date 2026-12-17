@@ -44,6 +44,7 @@ BRANCH_NAME = re.compile(r"^[A-Za-z0-9._/-]+$")
 CALLER_TEXT = """name: Review gate
 
 # Written by `forge guard`: calls the gate provider's workflow, pinned to one commit (the same value in `uses:` and in the input).
+# The pin moves with the provider's recorded pin: `forge guard NAME --apply` opens the PR that re-pins it.
 # The PR is read through the API only and never checked out or run.
 
 on:
@@ -192,8 +193,8 @@ def find_provider(plugins_root):
 
 
 class Engine:
-    """What the guard acts for: forge's own checkout, whose repository runs the gate itself (and so gets no caller), and the gate provider
-    found among the installed plugins (`plugins_root`, the machine's by default). The pin is the provider's recorded pin."""
+    """What the guard acts for: forge's own checkout (a caller of the gate like every guarded repository) and the gate provider found among
+    the installed plugins (`plugins_root`, the machine's by default). The pin is the provider's recorded pin."""
 
     def __init__(self, root, plugins_root=None):
         self.slug = slug_of(root)
@@ -213,11 +214,11 @@ class Engine:
         return provider.sha
 
     def own(self):
-        """The repositories that run the gate themselves: forge's and the provider's, whichever are known."""
+        """The repositories that run the gate themselves and so get no caller: the provider's, when its repository is known."""
         try:
-            return {x for x in (self.slug, self.provider().slug) if x}
+            return {self.provider().slug} - {None}
         except GuardError:
-            return {self.slug} if self.slug else set()
+            return set()
 
 
 class Repo:
