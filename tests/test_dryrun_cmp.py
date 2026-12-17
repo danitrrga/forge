@@ -16,6 +16,10 @@ build of the toy world is dryrun_cmp.py --self-test. Red first, against the code
   FAIL no label: output does not say the fix is the pull request body
   FAIL no label: output does not say to push again
   7 failure(s)
+Round 1 review (G2): the copy block is exactly the changed lines, and a partly quoted body gets only the missing ones. These cases passed
+on the code at hand; their negative control is the mutation `how_to_fix(missing)` -> `how_to_fix(changed_lines(a, b))`, seen failing:
+  FAIL partly quoted (the added line is in the body): exit 1, copy block [<both lines>], want 1 and only [<the old line>]
+  FAIL partly quoted (the removed line is in the body): exit 1, copy block [<both lines>], want 1 and only [<the new line>]
 Controls (must stay green: the help appears only when there is something to fix): a body that quotes every changed line exits 0 and prints no copy block.
 """
 import contextlib
@@ -97,6 +101,23 @@ if "NOT NAMED in the pull request: " + ADDED not in out:  # the per-line report 
     failures.append("unquoted: the NOT NAMED line is gone")
 rc, out = run(None, base, head)
 check("no label", rc, out, True)
+
+# The copy block is exactly the changed lines (a sorted list: no more, no fewer), and a body that quotes some of them gets only the rest.
+rc, out = run("a body that quotes nothing", base, head)
+if copy_block(out) != sorted([ADDED, GONE]):
+    failures.append("unquoted: the copy block is %r, want exactly the changed lines %r" % (copy_block(out), sorted([ADDED, GONE])))
+rc, out = run("quoted so far:\n%s\n" % ADDED, base, head)
+if rc != 1 or copy_block(out) != [GONE]:
+    failures.append("partly quoted (the added line is in the body): exit %d, copy block %r, want 1 and only [%r]" % (rc, copy_block(out), GONE))
+if "NOT NAMED in the pull request: " + GONE not in out or "NOT NAMED in the pull request: " + ADDED in out:
+    failures.append("partly quoted: the NOT NAMED lines are not exactly the missing one")
+rc, out = run("quoted so far:\n%s\n" % GONE, base, head)
+if rc != 1 or copy_block(out) != [ADDED]:
+    failures.append("partly quoted (the removed line is in the body): exit %d, copy block %r, want 1 and only [%r]" % (rc, copy_block(out), ADDED))
+# The diff keeps its direction: the line the base printed is removed (`-`), the head's is added (`+`).
+rc, out = run("a body that quotes nothing", base, head)
+if "-   " + GONE not in out or "+   " + ADDED not in out:
+    failures.append("the diff does not show the base's line as removed and the head's as added")
 
 # Controls: nothing to fix, no help.
 rc, out = run("quoted:\n%s\n%s\n" % (ADDED, GONE), base, head)
