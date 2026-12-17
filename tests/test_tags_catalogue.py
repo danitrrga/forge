@@ -104,6 +104,41 @@ def main():
           "control: a glob naming no tracked file was not reported")
     check(sum(len(t["paths"]) for t in catalogue["tags"].values()) > 0, "the catalogue has no glob at all")
 
+    # G5: the toy rejects what the provider's real core.tags.validate rejects, so this suite cannot pass a catalogue the real gate answers with
+    # `Review gate: error` on every PR. Red on 1659d363, each of these accepted by the toy:
+    #   FAIL toy validate accepted an unknown top-level field ('owner_merge'); ... a bool schema; ... a catalogue with no unmatched; ... a tag named 'Area:x';
+    #   ... an unknown tag field ('path'); ... an empty glob; ... a non-string glob; ... a brace glob ('forge/*.{py,sh}')
+    good = {"schema": 1, "about": "x", "unmatched": "medium", "owner_merges": "high",
+            "tags": {"area:x": {"floor": "low", "paths": ["x/**"], "description": "d"}, "surface:y-2": {"floor": "high", "paths": []}}}
+    try:
+        tags.validate(json.loads(json.dumps(good)), "control")
+    except tags.TagsError as e:
+        check(False, "control: the toy refused a catalogue the real validate accepts: %s" % e)
+    row = lambda **kw: {"floor": "low", "paths": ["x/**"], **kw}  # noqa: E731
+    bad = [("a catalogue that is not an object", ["schema"]),
+           ("an unknown top-level field ('owner_merge')", dict(good, owner_merge="high")),
+           ("a bool schema", dict(good, schema=True)),
+           ("a schema of 2", dict(good, schema=2)),
+           ("a catalogue with no unmatched", {k: v for k, v in good.items() if k != "unmatched"}),
+           ("an unmatched that is no severity", dict(good, unmatched="urgent")),
+           ("an owner_merges that is no severity", dict(good, owner_merges="soon")),
+           ("tags that are not an object", dict(good, tags=[])),
+           ("a tag named 'Area:x'", dict(good, tags={"Area:x": row()})),
+           ("a tag named 'area:'", dict(good, tags={"area:": row()})),
+           ("a tag named 'docs'", dict(good, tags={"docs": row()})),
+           ("a tag that is not an object", dict(good, tags={"area:x": "low"})),
+           ("an unknown tag field ('path')", dict(good, tags={"area:x": row(path=["y"])})),
+           ("a tag floor that is no severity", dict(good, tags={"area:x": row(floor="urgent")})),
+           ("paths that are not a list", dict(good, tags={"area:x": row(paths="x/**")})),
+           ("an empty glob", dict(good, tags={"area:x": row(paths=[""])})),
+           ("a non-string glob", dict(good, tags={"area:x": row(paths=[1])})),
+           ("a brace glob ('forge/*.{py,sh}')", dict(good, tags={"area:x": row(paths=["forge/*.{py,sh}"])}))]
+    for what, doc in bad:
+        try:
+            tags.validate(doc, "case")
+            check(False, "toy validate accepted %s" % what)
+        except tags.TagsError:
+            check(True, what)
     for m in FAILS:
         print("FAIL " + m)
     print("%d failure(s) in %d checks" % (len(FAILS), CHECKED[0]))
