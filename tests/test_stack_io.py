@@ -154,6 +154,16 @@ def links_world(src):
     check("export refuses a group folder that is a link too", code == 1 and not os.path.exists(os.path.join(TOY, "out-links")), (code, out))
 
 
+def make_dirlink(link, target):
+    """A Windows junction on nt (no privilege needed), else a symbolic link; OSError when neither can be made."""
+    if os.name == "nt":
+        r = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True)
+        if r.returncode:
+            raise OSError(r.stdout + r.stderr)
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
 def junction_world():
     """A folder inside a group that is a Windows junction (a symlink elsewhere) is not entered: os.walk and os.path.islink both
     treat a junction as a plain folder, so the files behind it would be copied into the stack and pushed.
@@ -165,12 +175,7 @@ def junction_world():
     put(src, "skills/web/a/SKILL.md", "a\n")
     link = os.path.join(src, "skills", "web", "ext")
     try:
-        if os.name == "nt":
-            r = subprocess.run(["cmd", "/c", "mklink", "/J", link, outside], capture_output=True, text=True)
-            if r.returncode:
-                raise OSError(r.stdout + r.stderr)
-        else:
-            os.symlink(outside, link, target_is_directory=True)
+        make_dirlink(link, outside)
     except (OSError, NotImplementedError) as e:
         print("NOT RUN, NOT ARMED: junction_world: cannot make a junction or a symbolic link (%s)" % e)
         return
@@ -209,16 +214,18 @@ def source_world():
             clones.append(cmd)
         return real_run(cmd, *a, **k)
     stack_io.subprocess.run = counting_run
-    for url in ("https://u:tok@example.test/r", "https://tok@example.test/r", "ssh://git:tok@example.test/r",
-                "https://example.test/r?private_token=tok", "https://example.test/r?x=1#tok"):
-        code, out = forge("import", url, "--group", "web", "--apply")
-        check("a URL with a secret in it is refused (%s)" % url.split("//")[1].split("@")[0], code == 1 and "credential helper" in out and "tok@" not in out and ":tok" not in out and "=tok" not in out and "#tok" not in out,
-              (code, out))
-        check("nothing is written after it", all_text(stack).count("tok@") == 0 and not os.path.exists(os.path.join(stack, "config", "imports.json")), all_text(stack))
-    for url in ("https://example.test/r", "git@example.test:o/r.git", "ssh://git@example.test/r"):
-        check("a URL without a secret is not refused for userinfo (%s)" % url, stack_io.URL.match(url) and not stack_io.has_userinfo(url), url)
-    check("no case of this world ran git clone (no network, no ssh)", not clones, clones)
-    stack_io.subprocess.run = real_run
+    try:
+        for url in ("https://u:tok@example.test/r", "https://tok@example.test/r", "ssh://git:tok@example.test/r",
+                    "https://example.test/r?private_token=tok", "https://example.test/r?x=1#tok"):
+            code, out = forge("import", url, "--group", "web", "--apply")
+            check("a URL with a secret in it is refused (%s)" % url.split("//")[1].split("@")[0], code == 1 and "credential helper" in out and "tok@" not in out and ":tok" not in out and "=tok" not in out and "#tok" not in out,
+                  (code, out))
+            check("nothing is written after it", all_text(stack).count("tok@") == 0 and not os.path.exists(os.path.join(stack, "config", "imports.json")), all_text(stack))
+        for url in ("https://example.test/r", "git@example.test:o/r.git", "ssh://git@example.test/r"):
+            check("a URL without a secret is not refused for userinfo (%s)" % url, stack_io.URL.match(url) and not stack_io.has_userinfo(url), url)
+        check("no case of this world ran git clone (no network, no ssh)", not clones, clones)
+    finally:  # DTC-383 U6: a failed check or a raise must not leave subprocess.run patched for the cases after
+        stack_io.subprocess.run = real_run
 
     home_src = os.path.join(HOME, "src-home")
     put(home_src, "skills/web/a/SKILL.md", "a\n")
@@ -242,6 +249,19 @@ def source_world():
     codes = [forge("import", os.path.join(TOY, parent, "same"), "--group", "web", "--apply")[0] for parent in ("one", "two")]
     records = json.loads(read(stack, "config/imports.json") or "{}").get("imports", {})
     check("two local sources of the same folder name keep two records", codes == [0, 0] and len(records) == 2, (codes, sorted(records)))
+    # DTC-383 U4: a link to a folder and the folder are one source (lib.portable already names the real path).
+    # Red on 87ba498a: "FAIL a link to a source and the source get one label -- ('src-real@<hash>', 'src-link@<hash>')" (hash of abspath).
+    real = os.path.join(TOY, "src-real")
+    put(real, "skills/web/x/SKILL.md", "x\n")
+    link = os.path.join(TOY, "src-link")
+    try:
+        make_dirlink(link, real)
+    except (OSError, NotImplementedError) as e:
+        print("NOT RUN, NOT ARMED: source_world: a link to a source: cannot make a junction or a symbolic link (%s)" % e)
+        return
+    labels = (stack_io.local_label(real), stack_io.local_label(link))
+    check("a link to a source and the source get one label", labels[0] == labels[1] and re.fullmatch(r"src-real@[0-9a-f]{8}", labels[0]), labels)
+    check("control: two different folders get two labels", stack_io.local_label(real) != stack_io.local_label(far), (real, far))
 
 
 def secrets_world():
@@ -251,8 +271,17 @@ def secrets_world():
     Red on 8bc97dbf: "FAIL header word is refused on import, naming servers.leaky.args[1] -- (0, 'added: servers.leaky ...')" (the header
     forms and a user on a web url: a token is often the user).
     Red on baefb931: "FAIL a no- flag is taken (control) -- (1, '! forge import: servers.fine.args[1] holds a literal secret ...')" (a flag
-    that looks secret followed by a word that is a path, a number, or a flag meant to switch it off)."""
+    that looks secret followed by a word that is a path, a number, or a flag meant to switch it off).
+    DTC-383, red on 0048b572 (19 cases, each also red on export and on "writes nothing"; 59 FAIL lines in all):
+    "FAIL args userinfo url is refused on import, naming servers.leaky.args[1] -- (0, 'added: servers.leaky')", the same for "--url form",
+    "--url word", "args wss user", "args sig query", "args fragment", "url fragment" (servers.leaky.url#access_token), "url ws user",
+    "url sig", "url X-Amz-Signature", "Cookie word", "Set-Cookie=", "Cookie header", "numeric password" (--password 123456), "numeric password=",
+    "path-like password" (--password /s3cret), "numeric pin", "numeric secret", "a -port flag with a word" (--token-port abcdef).
+    Controls that pass before and after: a plain url in args, a ${VAR} url, --design x, --assign x, a design/assign query, --port 8080,
+    --token-port 8080. One control is red before on purpose: "FAIL a url after a secret-looking flag is taken (control) -- (1, '! forge import:
+    servers.fine.args[1] holds a literal secret ...')" (--auth-url https://...: a URL's own secrets are the url check's)."""
     stdio = lambda args: {"type": "stdio", "command": "x", "args": args}
+    LEAKS = ("sk-live-123", "123456", "/s3cret", "abcdef", "ghp_tok123", "pw123", "ab://cd", "x://y")  # no refusal message may print any of them
     bad = {"flag": (stdio(["--api-key", "sk-live-123"]), "servers.leaky.args[1]"),
            "flag=": (stdio(["--api-key=sk-live-123"]), "servers.leaky.args[0]"),
            "key=": (stdio(["-y", "pkg", "apiKey=sk-live-123"]), "servers.leaky.args[2]"),
@@ -261,7 +290,38 @@ def secrets_world():
            "header word": (stdio(["--header", "Authorization: Bearer sk-live-123"]), "servers.leaky.args[1]"),
            "header=": (stdio(["--header=Authorization:Bearer sk-live-123"]), "servers.leaky.args[0]"),
            "-H word": (stdio(["-H", "X-Api-Key: sk-live-123"]), "servers.leaky.args[1]"),
-           "url user": ({"type": "http", "url": "https://sk-live-123@h.example.test/mcp"}, "servers.leaky.url")}
+           "url user": ({"type": "http", "url": "https://sk-live-123@h.example.test/mcp"}, "servers.leaky.url"),
+           # DTC-383: the url checks run on every args word that is, or holds after `=`, a URL; the url also reads a fragment, a user on ws/wss, sig
+           "args userinfo url": (stdio(["mcp-remote", "https://user:sk-live-123@h.example.test/sse"]), "servers.leaky.args[1]"),
+           "--url form": (stdio(["--url=https://user:sk-live-123@h.example.test/sse"]), "servers.leaky.args[0]"),
+           "--url word": (stdio(["--url", "https://user:sk-live-123@h.example.test/sse"]), "servers.leaky.args[1]"),
+           "args wss user": (stdio(["wss://sk-live-123@h.example.test/ws"]), "servers.leaky.args[0]"),
+           "args sig query": (stdio(["https://h.example.test/sse?sig=sk-live-123"]), "servers.leaky.args[0]"),
+           "args fragment": (stdio(["--url=https://h.example.test/sse#access_token=sk-live-123"]), "servers.leaky.args[0]"),
+           "url fragment": ({"type": "http", "url": "https://h.example.test/mcp#access_token=sk-live-123"}, "servers.leaky.url#access_token"),
+           "url ws user": ({"type": "http", "url": "ws://sk-live-123@h.example.test/ws"}, "servers.leaky.url"),
+           "url sig": ({"type": "http", "url": "https://h.example.test/mcp?sig=sk-live-123"}, "servers.leaky.url?sig"),
+           "url X-Amz-Signature": ({"type": "http", "url": "https://h.example.test/mcp?X-Amz-Signature=sk-live-123"}, "servers.leaky.url?X-Amz-Signature"),
+           "Cookie word": (stdio(["--header", "Cookie: session=sk-live-123"]), "servers.leaky.args[1]"),
+           "Set-Cookie=": (stdio(["--header=Set-Cookie: session=sk-live-123"]), "servers.leaky.args[0]"),
+           "Cookie header": ({"type": "http", "url": "https://h.example.test/mcp", "headers": {"Cookie": "session=sk-live-123"}}, "servers.leaky.headers.Cookie"),
+           # DTC-383: the number and path exemptions are for flags that are not a password, a secret or a pin; -port is exempt for a digit value only
+           "numeric password": (stdio(["--password", "123456"]), "servers.leaky.args[1]"),
+           "numeric password=": (stdio(["--password=123456"]), "servers.leaky.args[0]"),
+           "path-like password": (stdio(["--password", "/s3cret"]), "servers.leaky.args[1]"),
+           "numeric pin": (stdio(["--pin", "123456"]), "servers.leaky.args[1]"),
+           "numeric secret": (stdio(["--client-secret", "123456"]), "servers.leaky.args[1]"),
+           "a -port flag with a word": (stdio(["--token-port", "abcdef"]), "servers.leaky.args[1]"),
+           # review round 1, S1: a user on git+https:// is a token like one on https://
+           "git+https user": (stdio(["--from", "git+https://ghp_tok123@h.example.test/o/r", "srv"]), "servers.leaky.args[1]"),
+           # review round 1, S2: an env or header value is read as a URL whatever its key is called
+           "env url password": ({"type": "stdio", "command": "x", "env": {"DATABASE_URL": "postgresql://u:pw123@h.example.test/db"}}, "servers.leaky.env.DATABASE_URL"),
+           "header url query": ({"type": "http", "url": "https://h.example.test/mcp", "headers": {"X-Callback": "https://h.example.test/cb?token=sk-live-123"}}, "servers.leaky.headers.X-Callback"),
+           # review round 1, S3: a URL somewhere in a word does not excuse the rest of the word; a password flag's value is a value even when it looks like a URL
+           "key= then a url": (stdio(["token=sk-live-123,https://h.example.test"]), "servers.leaky.args[0]"),
+           "flag= json with a url": (stdio(['--api-key={"key":"sk-live-123","base":"https://h.example.test"}']), "servers.leaky.args[0]"),
+           "password= url-like": (stdio(["--password=ab://cd"]), "servers.leaky.args[0]"),
+           "password url-like word": (stdio(["--password", "x://y"]), "servers.leaky.args[1]")}
     good = {"${VAR} after a flag": stdio(["--api-key", "${EXA_API_KEY}"]), "${VAR} in key=": stdio(["token=${T}"]),
             "plain args": stdio(["-y", "@scope/pkg", "--port", "3000"]), "${VAR} in the query": {"type": "http", "url": "https://h.example.test/mcp?apiKey=${EXA_API_KEY}"},
             "plain query": {"type": "http", "url": "https://h.example.test/mcp?page=2"},
@@ -271,17 +331,41 @@ def secrets_world():
             "a non-secret header": stdio(["--header", "Content-Type: application/json"]),
             "a no- flag": stdio(["--no-auth", "serve"]), "a -file flag": stdio(["--key-file", "/etc/x.pem"]),
             "a -file flag=": stdio(["--key-file=./k.pem"]), "a -port flag": stdio(["--oauth-port", "3334"]),
-            "a path value": stdio(["--token-cache", "~/cache"]), "a number value": stdio(["--auth-timeout", "30"])}
+            "a path value": stdio(["--token-cache", "~/cache"]), "a number value": stdio(["--auth-timeout", "30"]),
+            # DTC-383 controls: the wider url reading must not refuse these
+            "a plain url in args": stdio(["mcp-remote", "https://h.example.test/sse"]),
+            "a plain --url form": stdio(["--url=https://h.example.test/sse"]),
+            "a ${VAR} url in args": stdio(["mcp-remote", "https://${U}:${T}@h.example.test/sse"]),
+            "a ${VAR} --url query": stdio(["--url=https://h.example.test/sse?apiKey=${K}"]),
+            "an ssh user in args": stdio(["ssh://git@h.example.test/r"]),
+            "a ${VAR} ws user": {"type": "http", "url": "wss://${T}@h.example.test/ws"},
+            "a fragment anchor": {"type": "http", "url": "https://h.example.test/mcp#section"},
+            "a ${VAR} in the fragment": {"type": "http", "url": "https://h.example.test/mcp#access_token=${T}"},
+            "a design and assign query": {"type": "http", "url": "https://h.example.test/mcp?design=1&assign=2"},
+            "--design x": stdio(["--design", "x"]), "--assign x": stdio(["--assign", "x"]),
+            "--port 8080": stdio(["--port", "8080"]), "--token-port 8080": stdio(["--token-port", "8080"]),
+            "a ${VAR} password": stdio(["--password", "${P}"]), "a password file": stdio(["--password-file", "/etc/p"]),
+            "a url after a secret-looking flag": stdio(["--auth-url", "https://h.example.test/auth"]),
+            "a git+ssh user": stdio(["--from", "git+ssh://git@h.example.test/o/r", "srv"]),
+            "an env plain url": {"type": "stdio", "command": "x", "env": {"API_BASE": "https://h.example.test/v1"}},
+            "an env ${VAR} url": {"type": "stdio", "command": "x", "env": {"DATABASE_URL": "postgresql://u:${DB_PW}@h.example.test/db"}},
+            "a url with key in its path": stdio(["https://h.example.test/key/x?a=b"]),
+            "a url after a secret-looking flag=": stdio(["--auth-url=https://h.example.test/auth"]),
+            # review round 1, S4: refused by the first DTC-383 commit, accepted at 0048b572
+            "a -dir flag": stdio(["--secrets-dir", "/run/secrets"]), "a pin-version flag": stdio(["--pin-version", "3"]),
+            "a pin-memory flag": stdio(["--pin-memory", "true"]), "a -domain flag": stdio(["--cookie-domain", "example.test"]),
+            "a -jar flag": stdio(["--cookie-jar", "cookies.txt"]), "a -id flag": stdio(["--secret-id", "123"]),
+            "a Referer header word": stdio(["--header", "Referer: https://h.example.test/"])}
     for label, (definition, field) in bad.items():
         src = os.path.join(TOY, "src-secret-" + label.replace(" ", "").replace("=", "eq"))
         put(src, "config/mcp-registry.json", registry({"leaky": definition}))
         stack = fresh_stack("forge-secret-" + label.replace(" ", "").replace("=", "eq"))
         code, out = forge("import", src, "--server", "leaky", "--apply")
-        check("%s is refused on import, naming %s" % (label, field), code == 1 and field in out and "literal secret" in out and "sk-live-123" not in out, (code, out))
+        check("%s is refused on import, naming %s" % (label, field), code == 1 and field in out and "literal secret" in out and not any(v in out for v in LEAKS), (code, out))
         check("%s: the refused import writes nothing" % label, digest(stack, "") == {}, digest(stack, ""))
         put(stack, "config/mcp-registry.json", registry({"leaky": definition}))
         code, out = forge("export", "--server", "leaky", os.path.join(TOY, "out-secret-" + label.replace(" ", "").replace("=", "eq")))
-        check("%s is refused on export, naming %s" % (label, field), code == 1 and field in out, (code, out))
+        check("%s is refused on export, naming %s" % (label, field), code == 1 and field in out and not any(v in out for v in LEAKS), (code, out))
     for label, definition in good.items():
         src = os.path.join(TOY, "src-ok-" + label.replace(" ", "").replace("=", "eq").replace("$", "").replace("{", "").replace("}", ""))
         put(src, "config/mcp-registry.json", registry({"fine": definition}))

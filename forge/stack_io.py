@@ -23,9 +23,13 @@ LEFT_OUT = (("profiles", ("config/profile-defs",)),
             ("forge.json", ("config/forge.json",)),
             ("credentials", ("credentials", "config/secrets.json")))
 URL = re.compile(r"^([a-z][a-z0-9+.-]*://|[\w.-]+@[\w.-]+:)", re.I)
-SECRET_KEY = re.compile(r"key|token|secret|passw|auth|credential|bearer", re.I)
-NOT_SECRET_FLAG = re.compile(r"^no-|-(file|path|port)$", re.I)  # --no-auth, --key-file, --oauth-port name no secret
-WEB = ("http", "https", "ftp", "ftps")  # a user before the host of these is often a token
+SECRET_KEY = re.compile(r"key|token|secret|passw|auth|credential|bearer|cookie", re.I)
+SIG_KEY = re.compile(r"(?<![a-z0-9])(sig|signature)(?![a-z0-9])", re.I)  # a signed URL's `sig=`, `X-Amz-Signature=`; bare "sig" would hit --design, --assign
+PASSWORD_FLAG = re.compile(r"passw|secret|^pin$|-pin$", re.I)  # a flag whose value is a secret even when it is a number or starts with `/`; --pin-version is none
+NOT_SECRET_FLAG = re.compile(r"^no-|-(file|path|dir|jar|domain|id)$", re.I)  # --no-auth, --key-file, --secrets-dir, --cookie-jar, --cookie-domain, --secret-id name no secret
+PORT_FLAG = re.compile(r"-port$", re.I)  # --oauth-port names no secret, for a number
+WEB = ("http", "https", "ftp", "ftps", "ws", "wss")  # a user before the host of these is often a token
+URL_IN_WORD = re.compile(r"[a-z][a-z0-9+.-]*://.*", re.I | re.S)
 
 
 class Refused(Exception):
@@ -48,23 +52,49 @@ def group_error(name):
     return None
 
 
-def literal_secret(name, definition):
-    """The field (`servers.NAME.env.KEY`, `.args[N]`, `.url?KEY`) holding a secret value written out, or None: a `${VAR}` names a
-    secret, a literal is one. Looked at: env and headers values under a secret-looking key, args (the value after a secret-looking
-    flag, a `key=value` word whose key looks secret, an `Authorization: value` header word) and the url (a password, a user on a web
-    url, a secret-looking query parameter)."""
+def url_secret(u):
+    """None for a URL with no literal secret in it, else where it sits: "" (a password, or a user on a web or ws URL, git+https too: a token is
+    often the user), "?KEY" (a query parameter), "#KEY" (a fragment parameter). A `${VAR}` names a secret, a literal is one;
+    a URL that does not parse is refused (the check fails closed)."""
     def literal(v):
         return isinstance(v, str) and bool(v) and "${" not in v
-    def secret_value(flag, v):  # a secret-looking flag and a literal that is not a number, a path or a switch-off flag
-        return (bool(SECRET_KEY.search(flag)) and literal(v) and not NOT_SECRET_FLAG.search(flag)
-                and not v.isdigit() and not v.startswith(("/", "~", "./")))
+    try:
+        parts = urllib.parse.urlsplit(u)
+        if literal(parts.password) or (literal(parts.username) and parts.scheme.lower().rsplit("+", 1)[-1] in WEB):  # git+https is https
+            return ""
+    except ValueError:
+        return ""
+    for mark, params in (("?", parts.query), ("#", parts.fragment)):
+        for k, v in urllib.parse.parse_qsl(params, keep_blank_values=True):
+            if (SECRET_KEY.search(k) or SIG_KEY.search(k)) and literal(v):
+                return mark + k
+    return None
 
-    def header(word):  # an HTTP header written as one word: `Authorization: Bearer x`
+
+def literal_secret(name, definition):
+    """The field (`servers.NAME.env.KEY`, `.args[N]`, `.url?KEY`, `.url#KEY`) holding a secret value written out, or None: a `${VAR}`
+    names a secret, a literal is one. Looked at: env and headers values (under a secret-looking key, a cookie is one; or holding a URL with a secret in it), args (the value
+    after a secret-looking flag, a `key=value` word whose key looks secret, an `Authorization: value` or `Cookie: value` header word,
+    and each word that is a URL or holds one, as the url is) and the url (url_secret)."""
+    def literal(v):
+        return isinstance(v, str) and bool(v) and "${" not in v
+
+    def secret_value(flag, v):  # a secret-looking flag and a literal that is not a URL, a path, a port or a switch-off flag
+        if not ((SECRET_KEY.search(flag) or PASSWORD_FLAG.search(flag)) and literal(v)) or NOT_SECRET_FLAG.search(flag):
+            return False
+        if URL_IN_WORD.match(v) and not PASSWORD_FLAG.search(flag):  # `--auth-url=https://h`: the url check judges it; a password is a value even if it looks like a URL
+            return False
+        if PORT_FLAG.search(flag) and v.isdigit():
+            return False
+        return bool(PASSWORD_FLAG.search(flag)) or not (v.isdigit() or v.startswith(("/", "~", "./")))
+
+    def header(word):  # an HTTP header written as one word: `Authorization: Bearer x`, `Cookie: a=b`
         m = re.match(r"^\s*([\w-]+)\s*:\s*(\S.*)$", word)
         return bool(m) and bool(SECRET_KEY.search(m.group(1))) and literal(m.group(2))
     for block in ("env", "headers"):
         for k, v in (definition.get(block) or {}).items():
-            if SECRET_KEY.search(str(k)) and literal(v):
+            found = URL_IN_WORD.search(v) if isinstance(v, str) else None  # a URL in a value, whatever its key is called: DATABASE_URL=postgresql://u:pw@h/db
+            if (SECRET_KEY.search(str(k)) and literal(v)) or (found and url_secret(found.group(0)) is not None):
                 return "servers.%s.%s.%s" % (name, block, k)
     args = definition.get("args")
     for i, word in enumerate(args if isinstance(args, list) else []):
@@ -73,18 +103,21 @@ def literal_secret(name, definition):
         flag, eq, value = word.lstrip("-").partition("=")
         if header(word) or (eq and header(value)):
             return "servers.%s.args[%d]" % (name, i)
+        found = URL_IN_WORD.search(word)
+        if found:  # a URL in the word, bare, after `--url=` or later: its own secrets are url_secret's
+            if url_secret(found.group(0)) is not None:
+                return "servers.%s.args[%d]" % (name, i)
+            if found.start() == 0:  # the word is the URL: `https://h/key/x?a=b` is no `key=value`; any other word still gets the test below
+                continue
         if eq and secret_value(flag, value):
             return "servers.%s.args[%d]" % (name, i)
         if word.startswith("-") and not eq and i + 1 < len(args) and secret_value(flag, args[i + 1]) and not args[i + 1].startswith("-"):
             return "servers.%s.args[%d]" % (name, i + 1)
     url = definition.get("url")
     if isinstance(url, str):
-        parts = urllib.parse.urlsplit(url)
-        if literal(parts.password) or (literal(parts.username) and parts.scheme.lower() in WEB):
-            return "servers.%s.url" % name
-        for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
-            if SECRET_KEY.search(k) and literal(v):
-                return "servers.%s.url?%s" % (name, k)
+        where = url_secret(url)
+        if where is not None:
+            return "servers.%s.url%s" % (name, where)
     return None
 
 
@@ -143,12 +176,14 @@ def gather(root, groups, servers):
 
 def local_label(folder):
     """What imports.json (tracked, pushed) records for a local source: `~/...` under HOME, else the folder's name and a short hash of its
-    path (two folders of one name are two sources); never an absolute path."""
+    real path (two folders of one name are two sources, a link to a folder and the folder are one, as lib.portable has it); never an
+    absolute path."""
     shown = lib.portable(folder)
     if shown.startswith("~"):
         return shown
-    tag = hashlib.sha256(os.path.normcase(os.path.abspath(folder)).encode()).hexdigest()[:8]
-    return "%s@%s" % (os.path.basename(folder.rstrip("/\\")) or "source", tag)
+    real = os.path.realpath(folder)
+    tag = hashlib.sha256(os.path.normcase(real).encode()).hexdigest()[:8]
+    return "%s@%s" % (os.path.basename(real.rstrip("/\\")) or "source", tag)
 
 
 def has_userinfo(src):
