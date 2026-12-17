@@ -475,6 +475,9 @@ for vars_, harness in ((("CLAUDE_CODE_SESSION_ID",), "Claude Code"), (("CODEX_TH
     else:
         s.ok("head's launch line in %s names `fwx agent start` and the role" % harness, "fwx agent start pre-mortem" in launch and "Agent tool" not in launch, "got %r" % launch)
     s.ok("head in %s keeps agent, model and round" % harness, {"agent", "model", "round"} <= set(got), "got %s" % sorted(got))
+# the texts an orchestrator reads say how a session without the `Agent` tool launches (they name the command; the command is tested above)
+for rel in ("playbooks/orchestrating.md", "skills/premortem/SKILL.md", "skills/premortem/references/another-model.md", "skills/discuss/SKILL.md", "skills/catch-up/SKILL.md"):
+    s.ok("%s names `fwx agent start`" % rel, "fwx agent start" in texts.get(rel, ""))
 # a role whose configured agent is not claude is never the `Agent` tool's, even in Claude Code
 other_repo = with_file({"schema": 1, "agents": {"pre-mortem": "antigravity"}, "models": {"pre-mortem": sizes("gemini-4-neon-high")}})
 other_phase = os.path.join(other_repo, ".fwx", "milestones", "v1", "phases", "01-thing")
