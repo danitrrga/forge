@@ -17,6 +17,7 @@ Seen failing first, on the code before the row existed:
 Controls (one line of forge/plugins.py tags_row changed in the world), seen when written, not run since the purge of inline mutants: the
 FAIL branch taken out is caught by c; a row that PASSes with nothing looked at is caught by e."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -64,9 +65,13 @@ def exit_1_cause(real, out):
     if real:
         if beyond:
             return "doctor fails on something besides `instruction files`: %s" % beyond[0]
-        # fwx's setup (`fwx linear project ensure`) fails with no LINEAR_API_KEY; its stderr wording reaches `out` on one
-        # platform and not another, so the cause is held by the doctor alone failing on nothing but `instruction files`.
-        return None
+        # fwx's setup (`fwx linear project ensure`) fails with no LINEAR_API_KEY. Its stderr wording reaches `out` on one platform
+        # and not another, so the cause is held by the rows: the failed rows are fwx's setup and nothing else.
+        failed = [l for l in out.splitlines() if re.match(r"^  \S.* exited \d+", l)]
+        if not any(l.lstrip().startswith("fwx setup") for l in failed):
+            return "no failed `fwx setup` row"
+        other = [l for l in failed if not l.lstrip().startswith("fwx setup")]
+        return "a failed row that is not fwx's setup: %s" % other[0].strip() if other else None
     if len(beyond) != 1 or "FAIL  generated" not in beyond[0] or " | FAIL" in beyond[0]:
         return "doctor does not fail on `generated` alone: %s" % (beyond or "no `fails beyond` line")
     return None
