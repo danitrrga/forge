@@ -418,7 +418,7 @@ PROJECT_FIELDS = {
     # fixes to the factory, `checks` is the gate's recipe and `protected_paths` the globs that always go to a person.
     "framework": bool, "factory": str, "factory_ui_bugs": bool,
     # false: the project keeps its framework documents out of its git history on purpose, so forge writes and checks no
-    # ignore block there (forge/fwxignore.py) and takes out one it wrote earlier. Default true.
+    # ignore block there (forge/ignoreblock.py) and takes out one it wrote earlier. Default true.
     "framework_ignore_block": bool,
     "checks": (list, str), "protected_paths": (list, str),
     # The Linear project the framework files issues in, when it is not the repository's name (the default).

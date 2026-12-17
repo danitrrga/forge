@@ -1805,7 +1805,7 @@ WOULD = re.compile(r"""
                                   # update)", "(would chmod 600 config.toml)", "~/.claude.json -> would
                                   # write", "would chmod 600 ~/.claude.json (it carries ...)", ".bak would be
                                   # removed"; forge/lib.py ensure_ignored "+gitignore(would add .codex/)";
-                                  # forge/plugins.py _drop_stale and forge/fwxignore.py drop "(would remove)";
+                                  # forge/plugins.py _drop_stale and forge/ignoreblock.py drop "(would remove)";
                                   # forge/marketplace.py register "plugin <name> -> would run `claude plugin ...`"
     | \[dry-run\]$                # forge/skills.py mirror_for_codex "codex sees project skills -> <dst>
                                   #                (2 skill(s), +2)  [dry-run]"

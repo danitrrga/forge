@@ -506,7 +506,7 @@ def _env_lines(spec, prof, secrets, n):
 
 def _write_file(ctx, prof, n, name, file):
     """The generated file and the ignore block that keeps it out of git status. Returns the lines to print."""
-    from forge import fwxignore, owned  # here: relink_skills.py loads this module in a toy root with lib alone
+    from forge import ignoreblock, owned  # here: relink_skills.py loads this module in a toy root with lib alone
     ppath = prof["project_path"]
     owner = prof.get("project") or name
     short = lib.short(file)
@@ -514,10 +514,10 @@ def _write_file(ctx, prof, n, name, file):
     block = []
     if spec["ignore"]:
         if prof.get("framework_ignore_block") is False:  # kept out of this git on purpose: nothing to write, nothing to ask git
-            ignored, block = True, fwxignore.switched_off(ctx.apply, ppath, owner)
+            ignored, block = True, ignoreblock.switched_off(ctx.apply, ppath, owner)
         else:
             try:
-                ignored, block = fwxignore.ensure(ctx.apply, ppath, n, lib.repo_owns_tracked_files(prof), owner)
+                ignored, block = ignoreblock.ensure(ctx.apply, ppath, n, lib.repo_owns_tracked_files(prof), owner)
             except lib.Unreadable as e:  # the project's .gitignore
                 return ["   ! plugin %s -> %s NOT written: %s unreadable (%s)" % (n, short, lib.short(e.path), e.reason)]
         if not ignored:
@@ -566,7 +566,7 @@ def write(ctx, name, prof, secrets=None):
     wants, and the marketplace registration of one loaded by Claude Code. What the project does not list is taken out: the files and the
     ignore block an earlier run wrote (by claim, an edited one stays and is named). A plugin that turns on through `plugins_keep` in a project
     without one writes nothing and says so."""
-    from forge import fwxignore, marketplace  # here: relink_skills.py loads this module in a toy root with lib alone
+    from forge import ignoreblock, marketplace  # here: relink_skills.py loads this module in a toy root with lib alone
     out, ppath, keep, ignore = [], prof["project_path"], set(), False
     for n in prof.get("plugins") or []:
         spec, _ = load(n)
@@ -588,7 +588,7 @@ def write(ctx, name, prof, secrets=None):
             mark, why = marketplace.plugin_name(folder(n))
             out += marketplace.register(ctx.apply, "plugin " + n, mark, folder(n)) if mark else ["   ! plugin %s -> %s" % (n, why)]
     if not ignore:
-        out += fwxignore.drop(ctx.apply, ppath, prof.get("project") or name)
+        out += ignoreblock.drop(ctx.apply, ppath, prof.get("project") or name)
     return out + _drop_stale(ctx, ppath, keep)
 # ---- the doctor's rows of the plugins that write into a project: `framework ignore`, `framework fields`, `framework tags`
 
@@ -614,11 +614,11 @@ def ignore_row(only=None):
     """The `framework ignore` row: in every project that lists a plugin with an ignore block (just `only`, when given) git answers as the
     plugin needs for the sample paths (.fwx/x/y.md and .fwx/audit.tsv not ignored, .claude/<plugin>.json and .claude/worktrees/x and a file
     under ui-walk/ ignored), by `git check-ignore -v --no-index` asked of a scratch repository with the project's real layout
-    (forge/fwxignore.py: the same function the sync uses, so the two agree). A FAIL names the path and the rule with file:line, and says
+    (forge/ignoreblock.py: the same function the sync uses, so the two agree). A FAIL names the path and the rule with file:line, and says
     when the rule is the machine's global ignore file. How many projects it looked at is in the detail; zero where such a project exists is
     a FAIL, and none at all is a SKIP, NOT RUN, NOT ARMED. A project with `framework_ignore_block: false` is switched off: not looked at,
     and a SKIP of the same wording when no other is."""
-    from forge import fwxignore  # here: relink_skills.py loads this module in a toy root with lib alone
+    from forge import ignoreblock  # here: relink_skills.py loads this module in a toy root with lib alone
     wanted = _asks("ignore", only)
     off = [n for n, (p, _) in wanted.items() if p.get("framework_ignore_block") is False]
     away = [n for n, (p, _) in wanted.items() if n not in off and lib.not_here(p)]  # no folder here: nothing to ask git about
@@ -641,7 +641,7 @@ def ignore_row(only=None):
             skipped.append("%s (not a git repository)" % name)
         else:
             try:
-                wrong = fwxignore.check(pp, have[0])
+                wrong = ignoreblock.check(pp, have[0])
             except lib.Unreadable as e:  # an ignore file of the project's layout
                 skipped.append("%s (%s unreadable: %s)" % (name, lib.short(e.path), e.reason))
                 continue
@@ -650,7 +650,7 @@ def ignore_row(only=None):
                 continue
             looked.append(name)
             if wrong:
-                bad.append("%s: %s -- %s" % (name, fwxignore._says(wrong), fwxignore.advice(wrong, lib.repo_owns_tracked_files(prof))))
+                bad.append("%s: %s -- %s" % (name, ignoreblock._says(wrong), ignoreblock.advice(wrong, lib.repo_owns_tracked_files(prof))))
     skipped += ["%s (framework_ignore_block is false: switched off)" % n for n in off] + ["%s (not on this machine)" % n for n in away]
     note = "; not looked at: %s" % ", ".join(skipped) if skipped else ""
     if bad:

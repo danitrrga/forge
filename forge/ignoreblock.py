@@ -13,7 +13,7 @@ negates:
                              ignored (`!/.fwx/**` re-exposed it)
     !/.fwx/**/*.tsv          the project's memory; a `*.tsv` rule, or a `*` allowlist, ignores it
     !/.fwx/**/demo/**/*.html the demo pages (demo/settled/<name>.html included), the last of what fwx commits
-                             (plugins/fwx/skills/execute/SKILL.md); any other file there (logs, screenshots)
+                             (the execute skill's list of what fwx commits); any other file there (logs, screenshots)
                              stays as the project's rules have them
     /.fwx/**/ui-walk/        a UI walk's run folders (findings, earlier/, scratch, downloads) stay out of git, as
                              `fwx docs commit` skips them; after the `!` lines, because git cannot re-include a file
