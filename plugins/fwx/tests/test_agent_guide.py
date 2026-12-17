@@ -17,7 +17,7 @@ Seen red with the guide written and the `### fwx tags` section deleted (the nega
 Negative controls, in this file: a guide without one object's section, with a heading for an object routes.py lacks, without
 an agent, a skill, a playbook, a stage and a config key named; a README with a table, with a configuration list and with
 a `## Use` block of 40 lines; a manifest naming no guide; a manifest with a `doctor` row the guide lacks; an empty routes
-table, each fails with the message shown in its check.
+table, and a link to a file that is not there, each fails with the message shown in its check.
 """
 import json
 import os
@@ -132,6 +132,17 @@ def check_readme(text):
     return problems
 
 
+def broken_links(text, folder):
+    """The relative markdown links `[x](target)` of a text whose file is not in `folder` (a URL or a `#anchor` is not looked at)."""
+    out = []
+    for target in re.findall(r"\]\(([^)\s]+)\)", text):
+        if re.match(r"[a-z]+:|#", target):
+            continue
+        if not os.path.exists(os.path.join(folder, target.split("#")[0])):
+            out.append(target)
+    return out
+
+
 def check_docs(agents, contributing):
     problems = []
     if GUIDE not in agents:
@@ -189,6 +200,8 @@ for label, text, want in (
 s.eq("toy AGENTS and CONTRIBUTING pass", check_docs("see docs/agent-guide.md\n", "## Philosophy\n"), [])
 s.ok("control: AGENTS.md without the pointer fails", check_docs("nothing\n", "## Philosophy\n") != [])
 s.ok("control: CONTRIBUTING.md without a philosophy fails", check_docs("docs/agent-guide.md\n", "## Other\n") != [])
+s.ok("control: a link to a missing file is found", broken_links("see [x](no-such-file.md#a)", helpers.ROOT) == ["no-such-file.md#a"])
+s.ok("control: a link to an existing file and a URL are not", broken_links("[r](README.md) [u](https://example.com/a) [h](#top)", helpers.ROOT) == [])
 s.ok("control: an empty routes table reads no object", route_objects([]) == [])
 
 # the real files
@@ -207,6 +220,10 @@ for p in check_manifest(manifest):
     s.ok("manifest", False, p)
 for p in check_readme(read("README.md")):
     s.ok("README", False, p)
+for name in ("README.md", "AGENTS.md", "CONTRIBUTING.md", GUIDE):
+    if os.path.isfile(os.path.join(helpers.ROOT, name)):
+        folder = os.path.dirname(os.path.join(helpers.ROOT, name))
+        s.eq("%s links to files that exist" % name, broken_links(read(name), folder), [])
 for name in ("AGENTS.md", "CONTRIBUTING.md"):
     s.ok("%s exists" % name, os.path.isfile(os.path.join(helpers.ROOT, name)), "no such file")
 if os.path.isfile(os.path.join(helpers.ROOT, "AGENTS.md")) and os.path.isfile(os.path.join(helpers.ROOT, "CONTRIBUTING.md")):
