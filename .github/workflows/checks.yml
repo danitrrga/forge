@@ -136,7 +136,8 @@ jobs:
       # fails the install; `--only-binary` keeps pip from building an sdist whose hash is not listed), from a file under .github/
       # so a change to it is a change to CI itself.
       - name: PyYAML (pinned by hash)
-        run: python3 -m pip install --require-hashes --only-binary :all: -r .github/requirements-ci.txt
+        run: |
+          python3 -m pip install --require-hashes --only-binary :all: -r .github/requirements-ci.txt
       # The real mise, at the version the plugin pin was measured on: tests/test_plugin_pin_mise.py reads forge's mise config with it
       # (a fake cannot render a template); without it that file prints NOT RUN, NOT ARMED and exits 77.
       - name: mise (pinned)
