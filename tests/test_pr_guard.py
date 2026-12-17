@@ -784,6 +784,12 @@ def case_row():
         ("no caller on the default branch", lambda: r["files"]["main"].pop(".github/workflows/review-gate.yml")),
         ("a caller whose two pin values differ", lambda: r["files"]["main"].update(
             {".github/workflows/review-gate.yml": caller.replace("engine_sha: " + sha, "engine_sha: " + other)})),
+        # G4: the pin pair agrees, but the caller names another repository than the provider's. Red on 1659d363: the row said PASS for each of
+        # these two (it compared only `uses: ...@SHA` with `engine_sha:`), so a repository still calling forge's old gate passed C2
+        ("a caller of another repository's gate (uses: and engine_repo:)", lambda: r["files"]["main"].update(
+            {".github/workflows/review-gate.yml": caller.replace(PROVIDER_SLUG, "old/forge")})),
+        ("a caller whose uses: and engine_repo: name two repositories", lambda: r["files"]["main"].update(
+            {".github/workflows/review-gate.yml": caller.replace("engine_repo: " + PROVIDER_SLUG, "engine_repo: old/forge")})),
         ("production repository without owner_merges", lambda: r["files"]["main"].update(
             {".github/tags.json": json.dumps({k: v for k, v in cat.items() if k != "owner_merges"})})),
         ("a catalogue lacking an implied protected path", lambda: r["files"]["main"].update(
@@ -832,6 +838,9 @@ def case_row():
     r["files"]["main"].pop(".github/workflows/review-gate.yml")
     res = row(top, hub, projects)
     check(res.level == "FAIL" and "forge guard a --apply" in res.detail, "no pin and no caller: want FAIL naming forge guard a --apply, got %s %s" % (res.level, res.detail))
+    r["files"]["main"][".github/workflows/review-gate.yml"] = caller.replace("engine_repo: " + PROVIDER_SLUG, "engine_repo: old/forge")
+    res = row(top, hub, projects)  # no pin and no known slug: the caller's two repositories must still agree with each other
+    check(res.level == "FAIL" and "another repository" in res.detail, "no pin, uses: and engine_repo: differ: want FAIL, got %s %s" % (res.level, res.detail))
     r["files"]["main"][".github/workflows/review-gate.yml"] = caller
     PINS.update(saved_pins)
     # forge's own repository is a caller like any other, so the row looks at its caller too (G2). Red on 1659d363: PASS looked at 1
