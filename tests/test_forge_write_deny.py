@@ -307,6 +307,34 @@ if linked:
     check("symlinked stack: a write through either path is denied",
           bool(denied(d, os.path.join(real_stack, "config", "forge.json"))) and any(r == own for r in d), d)
 
+# A project inside a home reached through a link: each spelling of the home gets the rules for the siblings along the way (the
+# siblings are read from the real path, and joined onto the link's spelling too, or a tool that reaches them by the link is let in).
+# Seen failing: 'linked machine folder, project inside it: the link's spelling denies the credentials -- ... [real spelling only]'.
+H3b = Homes()
+real_machine = os.path.join(H3b.base, "elsewhere", "machine")
+os.makedirs(os.path.join(real_machine, "credentials"))
+os.makedirs(os.path.join(real_machine, "plugins", "other"))
+os.makedirs(os.path.join(real_machine, "plugins", "toyplug"))
+os.rmdir(H3b.machine)
+linked_b = True
+try:
+    os.symlink(real_machine, H3b.machine, target_is_directory=True)
+except (OSError, NotImplementedError) as e:
+    linked_b = False
+    print("NOT RUN, NOT ARMED: symlinks (%s)" % e)
+if linked_b:
+    pp3b = os.path.join(H3b.machine, "plugins", "toyplug")
+    w3b = World()
+    w3b.put(project_file(pp3b, "toyplug3b"))
+    w3b.run(H3b)
+    d = deny_of(pp3b) or []
+    for what, rel in (("the credentials", "credentials"), ("a sibling plugin", os.path.join("plugins", "other"))):
+        for spelling, base in (("link", H3b.machine), ("real", real_machine)):
+            want = "Edit(/%s/**)" % posix_form(os.path.join(base, rel))
+            check("linked machine folder, project inside it: the %s spelling denies %s -- %s" % (spelling, what, d), want in d, d)
+    check("linked machine folder, project inside it: its own folder is writable by either spelling",
+          not denied(d, os.path.join(pp3b, "x.py")) and not denied(d, os.path.join(real_machine, "plugins", "toyplug", "x.py")), d)
+
 # ------------------------------------------------------------------------------------------ 4. exemptions
 H4 = Homes()
 w4 = World()

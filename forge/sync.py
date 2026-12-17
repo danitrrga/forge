@@ -70,14 +70,14 @@ def _denied_paths(home, ppath):
     if not _within(ppath, root):
         return [(home, True)]
     parts = os.path.relpath(os.path.realpath(ppath), root).split(os.sep) if not sysutil.same(ppath, root) else []
-    out, cur = [], root
+    out, cur, named = [], root, home  # `cur` is read, `named` is the spelling the rule carries (the link's when `home` is one)
     for part in parts:
         try:
             names = sorted(os.listdir(cur))
         except OSError:
             break
-        out += [(os.path.join(cur, n), os.path.isdir(os.path.join(cur, n))) for n in names if n != part]
-        cur = os.path.join(cur, part)
+        out += [(os.path.join(named, n), os.path.isdir(os.path.join(cur, n))) for n in names if n != part]
+        cur, named = os.path.join(cur, part), os.path.join(named, part)
     return out
 
 
