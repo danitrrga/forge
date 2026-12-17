@@ -10,7 +10,7 @@ The factory builds what you send with nobody watching, so offer only what the cl
 1. Run `fwx discuss --json`. Exit 1 means the framework is off here: say so and stop. Work from the phase in `bound.phase_dir` (its `context.md`), or from this conversation when none is bound. Note `factory_ui_bugs`.
 
 2. **Check each task against the closed list before anything else.** It passes only if it is:
-   - a change that fits a row of `${CLAUDE_PLUGIN_ROOT}/data/mechanical.tsv` and none of what that row's `not` column excludes;
+   - a change that fits a row of the plugin's `data/mechanical.tsv` (not written yet; `fwx path` prints it once it is) and none of what that row's `not` column excludes;
    - a bug with a known reproduction (the factory's intake checks it). The risk of the work does not limit what the factory builds: a pull request whose parcel is critical is built like any other and waits for the owner's merge;
    - a UI bug with a mechanical fix, when `factory_ui_bugs` is `true` and the owner has screenshots of it. That flag is the only switch (true once the project's image passed its checks): look at nothing else. A mechanical change to what a person sees on a screen needs the flag as well: the intake sends it back otherwise.
 
@@ -19,7 +19,7 @@ The factory builds what you send with nobody watching, so offer only what the cl
 
 3. Write one issue per task when the owner decided to split the work, in English. Each is a JSON object for `fwx linear new --template general`: `title`, `context`, `reproduce`, `expected`, `out_of_scope`, `evidence`, `origin`, and `"labels": ["factory"]`. Put the lines of `## Decisions` of the phase's `context.md` in `context` under "Decided by the owner". Each must stand alone for a reader who never saw this conversation. A UI bug carries its screenshot paths in `evidence` (without them it is not offered) and says in `origin` that the discuss marked it `ui`.
 
-4. Show every issue to the owner in one message, in the form of `${CLAUDE_PLUGIN_ROOT}/skills/discuss/references/playback.md`: the problem, what we're building in a sentence or two, and call outs for the bets you made without asking. Create only after his own yes to what you showed. A reviewer's approval is not one, and neither is a change he asks for: show the revised issues again and wait.
+4. Show every issue to the owner in one message, in the form of `$(fwx path skills/discuss/references/playback.md)`: the problem, what we're building in a sentence or two, and call outs for the bets you made without asking. Create only after his own yes to what you showed. A reviewer's approval is not one, and neither is a change he asks for: show the revised issues again and wait.
 
 5. Pipe it to `fwx linear new --template general` and relay each line it prints (identifier, URL, created or already there). If it stops part way, run the same input again: an issue already made comes back as "already there". Tell the owner if it fails twice. When the work came from a phase, run `fwx phase remove <phase_dir>`: the issues now hold what was decided.
 

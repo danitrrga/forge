@@ -1,13 +1,13 @@
 ---
 name: execute
-description: "Carries one phase from execution by parts through review to its close. Use only when the owner says 'execute' or 'retake <KEY>', or types /fwx:execute, after the premortem stop."
+description: "Carries one phase from execution by parts through review to its close. Use only when the owner says 'execute' or 'retake <KEY>', after the premortem stop."
 argument-hint: "[v1 --phase 8.1 | retake <KEY>]"
 ---
 <!-- referent: pstack plugins/pstack/skills/poteto-mode/playbooks/session-pickup.md @36885ea (step 0: read the trail, redo nothing) and pause-safely.md @36885ea (the cut: nothing irreversible, all on disk, the first action on resuming) -->
 <!-- referent: pstack plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md @36885ea and orchestrate.md @36885ea (the walk through parts; one writer per file) -->
 <!-- Differs from the referents: they have no owner gates, no stage table and no return to the discuss; the gates, the stage rows and the phase branch are this repo's. The steps are numbered as the tree's session lane; where the code names a command, the code rules. -->
 
-The owner asked for this (typed `/fwx:execute`, or said it in his own message), so the stop of `/fwx:premortem` is passed. You carry one phase from here to its close, alone: no agent reads a playbook, and the owner is asked only at the gates below. Read `${CLAUDE_PLUGIN_ROOT}/playbooks/orchestrating.md` first: its rules (Who speaks, Agents, Stages, Questions, Ownership and Back to the discuss) are cited by name below.
+The owner asked for this (asked for `execute`, typed or said it in his own message), so the stop of `premortem` is passed. You carry one phase from here to its close, alone: no agent reads a playbook, and the owner is asked only at the gates below. Read `$(fwx path playbooks/orchestrating.md)` first: its rules (Who speaks, Agents, Stages, Questions, Ownership and Back to the discuss) are cited by name below.
 
 Your argument is `$ARGUMENTS`: nothing ("continue"), a phase (`v1 --phase 8`, or `v1 --phase 8.1` for a part) or `retake <KEY>`. Started from his words rather than typed, the argument is the phase he named or nothing, never one he did not name; a bare number ("phase 8") takes the milestone that the refusal of `fwx phase find 8` names (`v1 --phase 8`).
 
@@ -21,7 +21,7 @@ Each stage's reference below says what to do there; these three hold in all of t
 
 ## Where you are
 
-With `retake <KEY>`, follow `${CLAUDE_PLUGIN_ROOT}/skills/execute/references/factory-return.md` and stop here. Run `fwx phase find <the rest of $ARGUMENTS>`: the folder it prints is the phase. Exit 1 (no such phase, or none bound and several open): ask the numbered question of the Questions rule from the open phases it lists on stderr. When `phase find` or `session attach` refuses, show its refusal line to the person as it is and do what it names (never add `--take` unless the person asked). Then bind it: `fwx session attach <that folder>`; when the folder is a part (`.../phases/NN-slug/N.K-slug`, the `v1 --phase 8.1` form), `attach` refuses it, so attach its parent phase (the folder above) and resume at that part (it describes the phase and its parts only once bound; with several open phases and none bound, or another bound, `fwx session --json` shows nothing or the wrong parts), and run `fwx session --json`. You own the resume point: read the trail, redo nothing. Read the last `stage` rows of the phase's `audit.tsv` and of each subphase's (`fwx audit <folder> --kind stage --last 4`; `part_stages` of `fwx session --json` names each part's last), then `context.md` and the frontmatter of `plan.md` if it exists; with a branch in the last `executing` row, also `git log <default_branch>..<branch>` and `git worktree list` (paths read from it, never typed). Go by the last stage, and read only the file its row names (under `${CLAUDE_PLUGIN_ROOT}/skills/execute/`):
+With `retake <KEY>`, follow `$(fwx path skills/execute/references/factory-return.md)` and stop here. Run `fwx phase find <the rest of $ARGUMENTS>`: the folder it prints is the phase. Exit 1 (no such phase, or none bound and several open): ask the numbered question of the Questions rule from the open phases it lists on stderr. When `phase find` or `session attach` refuses, show its refusal line to the person as it is and do what it names (never add `--take` unless the person asked). Then bind it: `fwx session attach <that folder>`; when the folder is a part (`.../phases/NN-slug/N.K-slug`, the `v1 --phase 8.1` form), `attach` refuses it, so attach its parent phase (the folder above) and resume at that part (it describes the phase and its parts only once bound; with several open phases and none bound, or another bound, `fwx session --json` shows nothing or the wrong parts), and run `fwx session --json`. You own the resume point: read the trail, redo nothing. Read the last `stage` rows of the phase's `audit.tsv` and of each subphase's (`fwx audit <folder> --kind stage --last 4`; `part_stages` of `fwx session --json` names each part's last), then `context.md` and the frontmatter of `plan.md` if it exists; with a branch in the last `executing` row, also `git log <default_branch>..<branch>` and `git worktree list` (paths read from it, never typed). Go by the last stage, and read only the file its row names (the files of `skills/execute/references/` in the plugin, each found with `fwx path`):
 
 | Last stage | Read | Notes |
 |---|---|---|
@@ -39,10 +39,10 @@ After a compaction, redo this section.
 
 ## Start
 
-The owner asked to execute a phase whose stage is before `executing`. First check the chain with `fwx plan status <phase folder>` (`${CLAUDE_PLUGIN_ROOT}/playbooks/stage-commands.md` says what it prints): its first line says `finished` or `not finished`, and why. Three states:
+The owner asked to execute a phase whose stage is before `executing`. First check the chain with `fwx plan status <phase folder>` (`$(fwx path playbooks/stage-commands.md)` says what it prints): its first line says `finished` or `not finished`, and why. Three states:
 
 - Finished: the stop was shown and he has passed it. Go on below.
-- Not finished (the line says so: a missing plan, a `failed` step): say in one line what is missing and that `/fwx:premortem` continues it, and stop. Make no branch.
+- Not finished (the line says so: a missing plan, a `failed` step): say in one line what is missing and that `premortem` continues it, and stop. Make no branch.
 - `executing` onward: Where you are.
 
 Then, once: make the phase branch and worktree as `references/branch.md` says (one per repository of `part_repos`, each when its first part comes up), write stage `executing` with `part 1 branch <branch>` and commit `.fwx/` (Commits of `.fwx/`). Nothing irreversible has been done before this point. Then `references/executing.md`.

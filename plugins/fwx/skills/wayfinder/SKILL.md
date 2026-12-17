@@ -63,4 +63,4 @@ Out-of-scope work never graduates (the frontier stops at the destination), so it
 
 ## After
 
-Commit `.fwx/` as the project's instructions say, say in one line what you made and where the session is bound, and stop. Later phases go through `/fwx:discuss`, `/fwx:premortem` and `/fwx:execute`.
+Commit `.fwx/` as the project's instructions say, say in one line what you made and where the session is bound, and stop. Later phases go through `discuss`, `premortem` and `execute`.

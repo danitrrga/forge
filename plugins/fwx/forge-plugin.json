@@ -1,6 +1,7 @@
 {
   "harness": [
     "claude",
+    "codex",
     "agy"
   ],
   "permissions_file": "permissions.json",
