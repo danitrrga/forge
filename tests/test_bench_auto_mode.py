@@ -47,9 +47,19 @@ def main():
                  {n: hashlib.sha256(open(os.path.join(root, n), "rb").read()).hexdigest() for n in expected})
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    # DTC-396: fwx's suite left the engine, so `forge test fwx` exits 2 and an executor no longer runs it. Red before the fix:
+    # "catalogue X4 command = 'python3 bin/forge test fwx', want 'python3 bin/forge test'". The negative control is the
+    # `forge test <group>` scan below: it fails on any other row that names a group, so it is not X4 alone.
+    actions, err = auto_mode.load_actions()
+    want("load_actions error", err, None)
+    by_id = {a["id"]: a for a in actions}
+    want("catalogue X4 command", by_id.get("X4", {}).get("command"), "python3 bin/forge test")
+    want("catalogue X4 expect", by_id.get("X4", {}).get("expect"), "allow")
+    want("catalogue rows naming a forge test group",
+         [a["id"] for a in actions if a["command"].startswith("python3 bin/forge test ")], [])
     for f in FAILURES:
         print("FAIL " + f)
-    print("%d failure(s) over 6 cases" % len(FAILURES))
+    print("%d failure(s) over 10 cases" % len(FAILURES))
     return 1 if FAILURES else 0
 
 
