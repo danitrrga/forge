@@ -24,6 +24,7 @@ LEFT_OUT = (("profiles", ("config/profile-defs",)),
             ("credentials", ("credentials", "config/secrets.json")))
 URL = re.compile(r"^([a-z][a-z0-9+.-]*://|[\w.-]+@[\w.-]+:)", re.I)
 SECRET_KEY = re.compile(r"key|token|secret|passw|auth|credential|bearer", re.I)
+WEB = ("http", "https", "ftp", "ftps")  # a user before the host of these is often a token
 
 
 class Refused(Exception):
@@ -49,9 +50,13 @@ def group_error(name):
 def literal_secret(name, definition):
     """The field (`servers.NAME.env.KEY`, `.args[N]`, `.url?KEY`) holding a secret value written out, or None: a `${VAR}` names a
     secret, a literal is one. Looked at: env and headers values under a secret-looking key, args (the value after a secret-looking
-    flag, or a `key=value` word whose key looks secret) and the url (a password, a secret-looking query parameter)."""
+    flag, a `key=value` word whose key looks secret, an `Authorization: value` header word) and the url (a password, a user on a web
+    url, a secret-looking query parameter)."""
     def literal(v):
         return isinstance(v, str) and bool(v) and "${" not in v
+    def header(word):  # an HTTP header written as one word: `Authorization: Bearer x`
+        m = re.match(r"^\s*([\w-]+)\s*:\s*(\S.*)$", word)
+        return bool(m) and bool(SECRET_KEY.search(m.group(1))) and literal(m.group(2))
     for block in ("env", "headers"):
         for k, v in (definition.get(block) or {}).items():
             if SECRET_KEY.search(str(k)) and literal(v):
@@ -61,6 +66,8 @@ def literal_secret(name, definition):
         if not isinstance(word, str):
             continue
         flag, eq, value = word.lstrip("-").partition("=")
+        if header(word) or (eq and header(value)):
+            return "servers.%s.args[%d]" % (name, i)
         if eq and SECRET_KEY.search(flag) and literal(value):
             return "servers.%s.args[%d]" % (name, i)
         if word.startswith("-") and not eq and SECRET_KEY.search(flag) and i + 1 < len(args) and literal(args[i + 1]) and not args[i + 1].startswith("-"):
@@ -68,7 +75,7 @@ def literal_secret(name, definition):
     url = definition.get("url")
     if isinstance(url, str):
         parts = urllib.parse.urlsplit(url)
-        if literal(parts.password):
+        if literal(parts.password) or (literal(parts.username) and parts.scheme.lower() in WEB):
             return "servers.%s.url" % name
         for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
             if SECRET_KEY.search(k) and literal(v):
@@ -138,7 +145,7 @@ def local_label(folder):
 def has_userinfo(src):
     """True for a URL that carries a secret before the host: a password, or any user on a web URL (a token is often the user)."""
     parts = urllib.parse.urlsplit(src)
-    return bool(parts.password) or (bool(parts.username) and parts.scheme.lower() in ("http", "https", "ftp", "ftps"))
+    return bool(parts.password) or (bool(parts.username) and parts.scheme.lower() in WEB)
 
 
 def resolve(src):

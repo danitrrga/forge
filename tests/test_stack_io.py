@@ -227,16 +227,26 @@ def source_world():
 def secrets_world():
     """A literal secret in a server's args (after a secret-looking flag, or as key=value) or in its url query is refused, with its field,
     on import and on export; `${VAR}` values and harmless args and parameters pass.
-    Red on 23b4453b: "FAIL args after a secret flag is refused -- (0, 'added: servers.leaky')" (each of the four refused cases)."""
+    Red on 23b4453b: "FAIL args after a secret flag is refused -- (0, 'added: servers.leaky')" (each of the four refused cases).
+    Red on 8bc97dbf: "FAIL header word is refused on import, naming servers.leaky.args[1] -- (0, 'added: servers.leaky ...')" (the header
+    forms and a user on a web url: a token is often the user)."""
     stdio = lambda args: {"type": "stdio", "command": "x", "args": args}
     bad = {"flag": (stdio(["--api-key", "sk-live-123"]), "servers.leaky.args[1]"),
            "flag=": (stdio(["--api-key=sk-live-123"]), "servers.leaky.args[0]"),
            "key=": (stdio(["-y", "pkg", "apiKey=sk-live-123"]), "servers.leaky.args[2]"),
            "url query": ({"type": "http", "url": "https://h.example.test/mcp?page=2&apiKey=sk-live-123"}, "servers.leaky.url?apiKey"),
-           "url password": ({"type": "http", "url": "https://user:sk-live-123@h.example.test/mcp"}, "servers.leaky.url")}
+           "url password": ({"type": "http", "url": "https://user:sk-live-123@h.example.test/mcp"}, "servers.leaky.url"),
+           "header word": (stdio(["--header", "Authorization: Bearer sk-live-123"]), "servers.leaky.args[1]"),
+           "header=": (stdio(["--header=Authorization:Bearer sk-live-123"]), "servers.leaky.args[0]"),
+           "-H word": (stdio(["-H", "X-Api-Key: sk-live-123"]), "servers.leaky.args[1]"),
+           "url user": ({"type": "http", "url": "https://sk-live-123@h.example.test/mcp"}, "servers.leaky.url")}
     good = {"${VAR} after a flag": stdio(["--api-key", "${EXA_API_KEY}"]), "${VAR} in key=": stdio(["token=${T}"]),
             "plain args": stdio(["-y", "@scope/pkg", "--port", "3000"]), "${VAR} in the query": {"type": "http", "url": "https://h.example.test/mcp?apiKey=${EXA_API_KEY}"},
-            "plain query": {"type": "http", "url": "https://h.example.test/mcp?page=2"}}
+            "plain query": {"type": "http", "url": "https://h.example.test/mcp?page=2"},
+            "${VAR} in a header word": stdio(["--header", "Authorization: Bearer ${EXA_API_KEY}"]),
+            "${VAR} in header=": stdio(["--header=Authorization:Bearer ${EXA_API_KEY}"]),
+            "${VAR} as the url user": {"type": "http", "url": "https://${EXA_API_KEY}@h.example.test/mcp"},
+            "a non-secret header": stdio(["--header", "Content-Type: application/json"])}
     for label, (definition, field) in bad.items():
         src = os.path.join(TOY, "src-secret-" + label.replace(" ", "").replace("=", "eq"))
         put(src, "config/mcp-registry.json", registry({"leaky": definition}))
