@@ -183,7 +183,7 @@ def resolve_archive(e, skills):
     m = ARCHIVE_URL.match(opts.get("url", ""))
     if not m:
         return Row(name, "tools", e, "skip", note="its url is not a GitHub archive of {{ version }}, so its newest commit cannot be found")
-    code, out, err = toolchain.tool_run(["git", "ls-remote", m.group(1), "HEAD"], LATEST_TIMEOUT, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+    code, out, err = toolchain.tool_run(["git", "ls-remote", m.group(1), "HEAD"], LATEST_TIMEOUT, env=lib.git_env(GIT_TERMINAL_PROMPT="0"))
     found = SHA.search(out)
     if code != 0 or not found:
         return Row(name, "tools", e, "error", note="`git ls-remote %s HEAD` %s" % (m.group(1), "failed (exit %s): %s" % (code, err) if code != 0

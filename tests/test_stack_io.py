@@ -14,6 +14,8 @@ import hashlib
 import io
 import json
 import os
+import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -28,7 +30,7 @@ for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG"):
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, sandbox.FORGE)
-from forge import cli, lib  # noqa: E402
+from forge import cli, lib, stack_io  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
@@ -152,6 +154,34 @@ def links_world(src):
     check("export refuses a group folder that is a link too", code == 1 and not os.path.exists(os.path.join(TOY, "out-links")), (code, out))
 
 
+def junction_world():
+    """A folder inside a group that is a Windows junction (a symlink elsewhere) is not entered: os.walk and os.path.islink both
+    treat a junction as a plain folder, so the files behind it would be copied into the stack and pushed.
+    Red on 8bc97dbf: "FAIL a junction inside a group is not followed -- ['a/SKILL.md', 'ext/id_rsa']" (group_files).
+    Control: the same group without the junction yields its own file, so the walk is what lists."""
+    outside = os.path.join(TOY, "outside-junction")
+    put(outside, "id_rsa", "PRIVATE-KEY-BODY\n")
+    src = os.path.join(TOY, "src-junction")
+    put(src, "skills/web/a/SKILL.md", "a\n")
+    link = os.path.join(src, "skills", "web", "ext")
+    try:
+        if os.name == "nt":
+            r = subprocess.run(["cmd", "/c", "mklink", "/J", link, outside], capture_output=True, text=True)
+            if r.returncode:
+                raise OSError(r.stdout + r.stderr)
+        else:
+            os.symlink(outside, link, target_is_directory=True)
+    except (OSError, NotImplementedError) as e:
+        print("NOT RUN, NOT ARMED: junction_world: cannot make a junction or a symbolic link (%s)" % e)
+        return
+    found = sorted(stack_io.group_files(src, "web"))
+    check("a junction inside a group is not followed", found == ["a/SKILL.md"], found)
+    stack = fresh_stack("forge-junction")
+    code, out = forge("import", src, "--group", "web", "--apply")
+    check("an import of a group with a junction takes the real files only", code == 0 and sorted(digest(stack, "skills/web")) == ["skills/web/a/SKILL.md"] and
+          "PRIVATE-KEY-BODY" not in json.dumps(digest(stack, "")), (code, out, digest(stack, "")))
+
+
 def all_text(root):
     """Every file under root as one string, and every path under it relative to root."""
     out = []
@@ -165,18 +195,30 @@ def all_text(root):
 
 def source_world():
     """imports.json is tracked and pushed, so what it records as the source holds no token and no absolute home path.
+    Red on 8bc97dbf: "FAIL a URL with a secret in it is refused (example.test/r?private_token=tok)" (the query token was cloned from and recorded).
     Red on 23b4453b: "FAIL a URL with userinfo is refused -- (1, \\"! forge import: git clone https://u:tok@example.test/r failed: ...\\")"
     (the token was printed), and "FAIL a local source under HOME is recorded relative to ~ -- ... '<home>/src-home' ...".
-    Control: a URL with no userinfo and an scp-like git@host:path pass the check (they fail later, on the missing host, not as userinfo)."""
+    Control: a URL with no userinfo and an scp-like git@host:path pass the check, asked of has_userinfo directly: importing them would run
+    a real git clone (DNS, ssh) from the suite.
+    Red on 211608a7 (controls still imported): \"FAIL no case of this world ran git clone (no network, no ssh) -- [['git', 'clone', '-q', '--depth', '1', '--', 'https://example.test/r', ...\" (the three controls)."""
     stack = fresh_stack("forge-source")
-    for url in ("https://u:tok@example.test/r", "https://tok@example.test/r", "ssh://git:tok@example.test/r"):
+    clones, real_run = [], subprocess.run
+
+    def counting_run(cmd, *a, **k):
+        if "clone" in cmd:
+            clones.append(cmd)
+        return real_run(cmd, *a, **k)
+    stack_io.subprocess.run = counting_run
+    for url in ("https://u:tok@example.test/r", "https://tok@example.test/r", "ssh://git:tok@example.test/r",
+                "https://example.test/r?private_token=tok", "https://example.test/r?x=1#tok"):
         code, out = forge("import", url, "--group", "web", "--apply")
-        check("a URL with userinfo is refused (%s)" % url.split("//")[1].split("@")[0], code == 1 and "credential helper" in out and "tok@" not in out and ":tok" not in out,
+        check("a URL with a secret in it is refused (%s)" % url.split("//")[1].split("@")[0], code == 1 and "credential helper" in out and "tok@" not in out and ":tok" not in out and "=tok" not in out and "#tok" not in out,
               (code, out))
         check("nothing is written after it", all_text(stack).count("tok@") == 0 and not os.path.exists(os.path.join(stack, "config", "imports.json")), all_text(stack))
     for url in ("https://example.test/r", "git@example.test:o/r.git", "ssh://git@example.test/r"):
-        code, out = forge("import", url, "--group", "web", "--apply")
-        check("a URL without a secret is not refused for userinfo (%s)" % url, "credential helper" not in out, (code, out))
+        check("a URL without a secret is not refused for userinfo (%s)" % url, stack_io.URL.match(url) and not stack_io.has_userinfo(url), url)
+    check("no case of this world ran git clone (no network, no ssh)", not clones, clones)
+    stack_io.subprocess.run = real_run
 
     home_src = os.path.join(HOME, "src-home")
     put(home_src, "skills/web/a/SKILL.md", "a\n")
@@ -192,22 +234,44 @@ def source_world():
     stack = fresh_stack("forge-source2")
     code, out = forge("import", far, "--group", "web", "--apply")
     text = read(stack, "config/imports.json") or ""
-    check("a local source outside HOME is recorded by name", code == 0 and '"src-far"' in text and TOY not in text.replace("\\\\", "\\"), (code, text))
+    check("a local source outside HOME is recorded by name and a short hash, no path", code == 0 and re.search(r'"src-far@[0-9a-f]{8}"', text) and TOY not in text.replace("\\\\", "\\"), (code, text))
+    # Red on ef2914d6: "FAIL two local sources of the same folder name keep two records -- 1 ..." (imports.json keyed both by "src-far").
+    for parent in ("one", "two"):
+        put(TOY, parent + "/same/skills/web/x/SKILL.md", parent + "\n")
+    stack = fresh_stack("forge-source3")
+    codes = [forge("import", os.path.join(TOY, parent, "same"), "--group", "web", "--apply")[0] for parent in ("one", "two")]
+    records = json.loads(read(stack, "config/imports.json") or "{}").get("imports", {})
+    check("two local sources of the same folder name keep two records", codes == [0, 0] and len(records) == 2, (codes, sorted(records)))
 
 
 def secrets_world():
     """A literal secret in a server's args (after a secret-looking flag, or as key=value) or in its url query is refused, with its field,
     on import and on export; `${VAR}` values and harmless args and parameters pass.
-    Red on 23b4453b: "FAIL args after a secret flag is refused -- (0, 'added: servers.leaky')" (each of the four refused cases)."""
+    Red on 23b4453b: "FAIL args after a secret flag is refused -- (0, 'added: servers.leaky')" (each of the four refused cases).
+    Red on 8bc97dbf: "FAIL header word is refused on import, naming servers.leaky.args[1] -- (0, 'added: servers.leaky ...')" (the header
+    forms and a user on a web url: a token is often the user).
+    Red on baefb931: "FAIL a no- flag is taken (control) -- (1, '! forge import: servers.fine.args[1] holds a literal secret ...')" (a flag
+    that looks secret followed by a word that is a path, a number, or a flag meant to switch it off)."""
     stdio = lambda args: {"type": "stdio", "command": "x", "args": args}
     bad = {"flag": (stdio(["--api-key", "sk-live-123"]), "servers.leaky.args[1]"),
            "flag=": (stdio(["--api-key=sk-live-123"]), "servers.leaky.args[0]"),
            "key=": (stdio(["-y", "pkg", "apiKey=sk-live-123"]), "servers.leaky.args[2]"),
            "url query": ({"type": "http", "url": "https://h.example.test/mcp?page=2&apiKey=sk-live-123"}, "servers.leaky.url?apiKey"),
-           "url password": ({"type": "http", "url": "https://user:sk-live-123@h.example.test/mcp"}, "servers.leaky.url")}
+           "url password": ({"type": "http", "url": "https://user:sk-live-123@h.example.test/mcp"}, "servers.leaky.url"),
+           "header word": (stdio(["--header", "Authorization: Bearer sk-live-123"]), "servers.leaky.args[1]"),
+           "header=": (stdio(["--header=Authorization:Bearer sk-live-123"]), "servers.leaky.args[0]"),
+           "-H word": (stdio(["-H", "X-Api-Key: sk-live-123"]), "servers.leaky.args[1]"),
+           "url user": ({"type": "http", "url": "https://sk-live-123@h.example.test/mcp"}, "servers.leaky.url")}
     good = {"${VAR} after a flag": stdio(["--api-key", "${EXA_API_KEY}"]), "${VAR} in key=": stdio(["token=${T}"]),
             "plain args": stdio(["-y", "@scope/pkg", "--port", "3000"]), "${VAR} in the query": {"type": "http", "url": "https://h.example.test/mcp?apiKey=${EXA_API_KEY}"},
-            "plain query": {"type": "http", "url": "https://h.example.test/mcp?page=2"}}
+            "plain query": {"type": "http", "url": "https://h.example.test/mcp?page=2"},
+            "${VAR} in a header word": stdio(["--header", "Authorization: Bearer ${EXA_API_KEY}"]),
+            "${VAR} in header=": stdio(["--header=Authorization:Bearer ${EXA_API_KEY}"]),
+            "${VAR} as the url user": {"type": "http", "url": "https://${EXA_API_KEY}@h.example.test/mcp"},
+            "a non-secret header": stdio(["--header", "Content-Type: application/json"]),
+            "a no- flag": stdio(["--no-auth", "serve"]), "a -file flag": stdio(["--key-file", "/etc/x.pem"]),
+            "a -file flag=": stdio(["--key-file=./k.pem"]), "a -port flag": stdio(["--oauth-port", "3334"]),
+            "a path value": stdio(["--token-cache", "~/cache"]), "a number value": stdio(["--auth-timeout", "30"])}
     for label, (definition, field) in bad.items():
         src = os.path.join(TOY, "src-secret-" + label.replace(" ", "").replace("=", "eq"))
         put(src, "config/mcp-registry.json", registry({"leaky": definition}))
@@ -248,7 +312,7 @@ def main():
     check("config/forge.json of the source is not copied", read(stack, "config/forge.json") is None)
     rec = json.loads(read(stack, "config/imports.json") or "null")
     text = json.dumps(rec)
-    check("imports.json records the source by name (it lies outside HOME)", json.dumps(os.path.basename(src)) in text and TOY.replace("\\", "\\\\") not in text, text)
+    check("imports.json records the source by name and short hash (it lies outside HOME)", ('"%s@' % os.path.basename(src)) in text and TOY.replace("\\", "\\\\") not in text, text)
     sha = hashlib.sha256(b"defuddle v1\n").hexdigest()
     check("imports.json records a sha256 per file", sha in text and hashlib.sha256(b"notes\n").hexdigest() in text, text)
     check("imports.json records the commit field", "commit" in text, text)
@@ -347,6 +411,7 @@ def main():
     check("import with neither group nor server asks for one", code != 0, (code, out))
 
     links_world(src)
+    junction_world()
     source_world()
     secrets_world()
 

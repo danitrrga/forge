@@ -860,7 +860,7 @@ def move_pin(name, apply):
         if os.path.realpath(out.strip().splitlines()[-1]) != os.path.realpath(link):
             print("plugin %s: linked to %s (forge plugin add --edit), left alone" % (name, lib.short(os.path.realpath(link))))
             return 0
-    code, out, err = _run(["git", "ls-remote", "https://github.com/%s.git" % entry["repo"], "HEAD"], CALL_TIMEOUT)
+    code, out, err = _run(["git", "ls-remote", "https://github.com/%s.git" % entry["repo"], "HEAD"], CALL_TIMEOUT, env=lib.git_env(GIT_TERMINAL_PROMPT="0"))
     sha = out.split()[0] if code == 0 and out.split() else ""
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         print("! plugin %s: could not read the newest commit of %s (%s)" % (name, entry["repo"], err or "no answer"))
@@ -926,7 +926,7 @@ def _add(a):
         return 1
     var = a.key_var or DEFAULT_KEY
     if not sha:
-        code, out, err = _run(["git", "ls-remote", "https://github.com/%s/%s.git" % (owner, repo), "HEAD"], CALL_TIMEOUT)
+        code, out, err = _run(["git", "ls-remote", "https://github.com/%s/%s.git" % (owner, repo), "HEAD"], CALL_TIMEOUT, env=lib.git_env(GIT_TERMINAL_PROMPT="0"))
         sha = out.split()[0] if code == 0 and out.split() else ""
         if not re.fullmatch(r"[0-9a-f]{40}", sha):
             print("! forge plugin add: could not read the newest commit of %s/%s (%s): say it with %s/%s@<commit>" % (owner, repo, err or "no answer", owner, repo))

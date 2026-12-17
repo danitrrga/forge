@@ -100,6 +100,8 @@ sys.exit(99)
 GIT = """#!%(py)s
 import json, os, sys
 a = sys.argv[1:]
+if a[:1] == ["ls-remote"]:  # before the call's own line, which stays the last of the log
+    open(os.environ["FAKE_LOG"], "a").write("ls-remote-env GIT_DIR=%%s\\n" %% os.environ.get("GIT_DIR"))
 open(os.environ["FAKE_LOG"], "a").write("git " + " ".join(a) + "\\n")
 if len(a) == 3 and a[0] == "ls-remote" and a[2] == "HEAD":
     sha = json.loads(os.environ["FAKE_LS"]).get(a[1])
@@ -414,6 +416,12 @@ def cases(tmp):
     want("dry-run: every mise latest ran with MISE_MINIMUM_RELEASE_AGE=0 from HOME",
          {tuple(l.split(" | ")[1:]) for l in latest}, {("age=0", "cwd=%s" % os.path.realpath(w.home))})
     want("dry-run: git ls-remote asked for the repository's HEAD", [l for l in w.calls() if l.startswith("git")], ["git ls-remote https://github.com/o/toy-skills HEAD"])
+    # a git hook's GIT_DIR must not aim the ls-remote at another repository's config.
+    # Red on 410d3a76 (WSL): "dry-run: ls-remote ran without the hook's GIT_DIR (two runs, both asked) = ['ls-remote-env GIT_DIR=None', 'ls-remote-env GIT_DIR=<decoy>/.git'], want ['ls-remote-env GIT_DIR=None', 'ls-remote-env GIT_DIR=None']"
+    # (the same GIT_DIR reached git ls-remote of an archive, and of forge plugin add/update, through the caller's environment).
+    w.run("update", GIT_DIR=os.path.join(w.base, "decoy", ".git"))
+    want("dry-run: ls-remote ran without the hook's GIT_DIR (two runs, both asked)",
+         [l for l in w.calls() if l.startswith("ls-remote-env")], ["ls-remote-env GIT_DIR=None"] * 2)
     want("dry-run: the archive was downloaded once, PyPI asked for the three libraries",
          sorted(seen["fetched"]), sorted([TOY_URL.replace("{{ version }}", NEW)] + [update.PYPI % n for n in ("PyYAML", "native", "requests")]))
 

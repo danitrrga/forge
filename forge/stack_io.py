@@ -24,6 +24,8 @@ LEFT_OUT = (("profiles", ("config/profile-defs",)),
             ("credentials", ("credentials", "config/secrets.json")))
 URL = re.compile(r"^([a-z][a-z0-9+.-]*://|[\w.-]+@[\w.-]+:)", re.I)
 SECRET_KEY = re.compile(r"key|token|secret|passw|auth|credential|bearer", re.I)
+NOT_SECRET_FLAG = re.compile(r"^no-|-(file|path|port)$", re.I)  # --no-auth, --key-file, --oauth-port name no secret
+WEB = ("http", "https", "ftp", "ftps")  # a user before the host of these is often a token
 
 
 class Refused(Exception):
@@ -49,9 +51,17 @@ def group_error(name):
 def literal_secret(name, definition):
     """The field (`servers.NAME.env.KEY`, `.args[N]`, `.url?KEY`) holding a secret value written out, or None: a `${VAR}` names a
     secret, a literal is one. Looked at: env and headers values under a secret-looking key, args (the value after a secret-looking
-    flag, or a `key=value` word whose key looks secret) and the url (a password, a secret-looking query parameter)."""
+    flag, a `key=value` word whose key looks secret, an `Authorization: value` header word) and the url (a password, a user on a web
+    url, a secret-looking query parameter)."""
     def literal(v):
         return isinstance(v, str) and bool(v) and "${" not in v
+    def secret_value(flag, v):  # a secret-looking flag and a literal that is not a number, a path or a switch-off flag
+        return (bool(SECRET_KEY.search(flag)) and literal(v) and not NOT_SECRET_FLAG.search(flag)
+                and not v.isdigit() and not v.startswith(("/", "~", "./")))
+
+    def header(word):  # an HTTP header written as one word: `Authorization: Bearer x`
+        m = re.match(r"^\s*([\w-]+)\s*:\s*(\S.*)$", word)
+        return bool(m) and bool(SECRET_KEY.search(m.group(1))) and literal(m.group(2))
     for block in ("env", "headers"):
         for k, v in (definition.get(block) or {}).items():
             if SECRET_KEY.search(str(k)) and literal(v):
@@ -61,14 +71,16 @@ def literal_secret(name, definition):
         if not isinstance(word, str):
             continue
         flag, eq, value = word.lstrip("-").partition("=")
-        if eq and SECRET_KEY.search(flag) and literal(value):
+        if header(word) or (eq and header(value)):
             return "servers.%s.args[%d]" % (name, i)
-        if word.startswith("-") and not eq and SECRET_KEY.search(flag) and i + 1 < len(args) and literal(args[i + 1]) and not args[i + 1].startswith("-"):
+        if eq and secret_value(flag, value):
+            return "servers.%s.args[%d]" % (name, i)
+        if word.startswith("-") and not eq and i + 1 < len(args) and secret_value(flag, args[i + 1]) and not args[i + 1].startswith("-"):
             return "servers.%s.args[%d]" % (name, i + 1)
     url = definition.get("url")
     if isinstance(url, str):
         parts = urllib.parse.urlsplit(url)
-        if literal(parts.password):
+        if literal(parts.password) or (literal(parts.username) and parts.scheme.lower() in WEB):
             return "servers.%s.url" % name
         for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
             if SECRET_KEY.search(k) and literal(v):
@@ -89,10 +101,14 @@ def group_files(root, group):
     if not sysutil.same(os.path.realpath(os.path.join(root, "skills")), skills) or not sysutil.is_inside(base, skills):
         raise Refused("skills/%s leads outside %s/skills -- a group is taken only from real folders inside the source" % (group, root))
     found = {}
-    for d, _, files in os.walk(base):
+
+    def linked(p):  # a Windows junction is neither islink nor followed by os.walk's own check
+        return os.path.islink(p) or getattr(os.path, "isjunction", lambda _: False)(p)
+    for d, dirs, files in os.walk(base):
+        dirs[:] = [x for x in dirs if not linked(os.path.join(d, x))]
         for n in files:
             p = os.path.join(d, n)
-            if not os.path.islink(p):
+            if not linked(p) and sysutil.is_inside(p, base):
                 found[os.path.relpath(p, base).replace(os.sep, "/")] = p
     return found
 
@@ -126,15 +142,20 @@ def gather(root, groups, servers):
 
 
 def local_label(folder):
-    """What imports.json (tracked, pushed) records for a local source: `~/...` under HOME, else the folder's name; never an absolute path."""
+    """What imports.json (tracked, pushed) records for a local source: `~/...` under HOME, else the folder's name and a short hash of its
+    path (two folders of one name are two sources); never an absolute path."""
     shown = lib.portable(folder)
-    return shown if shown.startswith("~") else os.path.basename(folder.rstrip("/\\")) or "source"
+    if shown.startswith("~"):
+        return shown
+    tag = hashlib.sha256(os.path.normcase(os.path.abspath(folder)).encode()).hexdigest()[:8]
+    return "%s@%s" % (os.path.basename(folder.rstrip("/\\")) or "source", tag)
 
 
 def has_userinfo(src):
-    """True for a URL that carries a secret before the host: a password, or any user on a web URL (a token is often the user)."""
+    """True for a URL that carries a secret: a password, any user on a web URL (a token is often the user), or a query or fragment
+    (`?private_token=...`); a clone URL needs none of them."""
     parts = urllib.parse.urlsplit(src)
-    return bool(parts.password) or (bool(parts.username) and parts.scheme.lower() in ("http", "https", "ftp", "ftps"))
+    return bool(parts.password) or (bool(parts.username) and parts.scheme.lower() in WEB) or bool(parts.query or parts.fragment)
 
 
 def resolve(src):
@@ -149,7 +170,7 @@ def resolve(src):
     if not URL.match(src):
         raise Refused("the source is neither a folder nor a git URL")
     if has_userinfo(src):
-        raise Refused("the URL carries a user or password; imports.json would record it and the stack is pushed -- "
+        raise Refused("the URL carries a user, a password, a query or a fragment; imports.json would record it and the stack is pushed -- "
                       "leave it out of the URL and let a git credential helper supply it")
     tmp = tempfile.mkdtemp(prefix="forge-import-")
     r = subprocess.run(["git", "clone", "-q", "--depth", "1", "--", src, tmp], capture_output=True, text=True, env=lib.git_env())

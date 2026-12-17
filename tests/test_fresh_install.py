@@ -682,8 +682,9 @@ def track_world():
           code == 2 and "git" in out and "~/forge" in out and changed_since(before, w.snapshot()) == [], "exit %d: %s" % (code, tail(out)))
 
 
-def make_stack_repo(top, name="stack-src", ignore=None):
-    """A bare repository holding a stack (config/forge.json with a marker, skills/) as its owner's one commit."""
+def make_stack_repo(top, name="stack-src", ignore=None, ignore_is_folder=False):
+    """A bare repository holding a stack (config/forge.json with a marker, skills/) as its owner's one commit; `ignore_is_folder`: its
+    `.gitignore` is a folder (one that open() cannot read as a file)."""
     work = os.path.join(top, name)
     os.makedirs(os.path.join(work, "config"))
     os.makedirs(os.path.join(work, "skills", "mine"))
@@ -693,6 +694,10 @@ def make_stack_repo(top, name="stack-src", ignore=None):
     if ignore is not None:
         with open(os.path.join(work, ".gitignore"), "w") as fh:
             fh.write(ignore)
+    if ignore_is_folder:
+        os.makedirs(os.path.join(work, ".gitignore"))
+        with open(os.path.join(work, ".gitignore", "keep"), "w") as fh:
+            fh.write("x\n")
     sandbox.git(work, "init", "-q")
     sandbox.git(work, "add", "-A")
     sandbox.git(work, "commit", "-q", "-m", "stack")
@@ -718,6 +723,13 @@ def from_world():
     code, out = weak.forge("init", "--yes", "--without", "codex", "--from", make_stack_repo(weak.top, ignore="node_modules/\n"))
     check("init --from a stack whose .gitignore lacks the credential lines names them",
           code == 0 and "does not ignore" in out and "credentials/" in out and "config/secrets*" in out, "exit %d: %s" % (code, tail(out, 30)))
+    # A .gitignore that cannot be read (here a folder) is named, with the credential lines it may lack; init does not stop on a traceback.
+    # Red on 6d6b2a2d: "FAIL init --from a stack whose .gitignore cannot be read: one `!` line, exit 0, the credential lines named -- exit 1: Traceback ... PermissionError".
+    odd = World("from-unreadable")
+    code, out = odd.forge("init", "--yes", "--without", "codex", "--from", make_stack_repo(odd.top, ignore_is_folder=True))
+    check("init --from a stack whose .gitignore cannot be read: one `!` line, exit 0, the credential lines named",
+          code == 0 and "Traceback" not in out and len([l for l in out.splitlines() if l.startswith("!") and "cannot be read" in l]) == 1
+          and "does not ignore" in out and "credentials/" in out, "exit %d: %s" % (code, tail(out, 30)))
     whole = World("from-whole")
     code, out = whole.forge("init", "--yes", "--without", "codex", "--from",
                             make_stack_repo(whole.top, ignore="\n".join(CREDENTIAL_LINES) + "\n"))
