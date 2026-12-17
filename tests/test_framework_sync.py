@@ -361,6 +361,28 @@ check("manifest: settings false and ignore false write no file and no block",
       code == 0 and not os.path.exists(os.path.join(project, ".claude", "fwx.json"))
       and "FORGE-FWX" not in (open(os.path.join(project, ".gitignore")).read() if os.path.exists(os.path.join(project, ".gitignore")) else ""), (code, out[-400:]))
 
+# ---------------------------------------------------------------------------------------------------------- 6. wave_ci
+# wave_ci turns on fwx's CI after every wave (CI minutes cost money on a private repository): a bool, written to project.wave_ci only when
+# the project sets it (rule 2: a project without it leaves the file as it was; fwx reads a missing key as false).
+# Red before the line in forge/plugins.py: FAIL wave_ci: the project file reaches fwx.json project.wave_ci -- no key
+for value in (True, False):
+    check("wave_ci: %r is a valid project field" % value, lib.project_error({"project": "x", "project_path": "/x", "wave_ci": value}) is None,
+          lib.project_error({"project": "x", "project_path": "/x", "wave_ci": value}))
+why = lib.project_error({"project": "x", "project_path": "/x", "wave_ci": "yes"})
+check("wave_ci: \"yes\" is refused, naming wave_ci", bool(why) and "wave_ci" in why, why)
+fjson = forge_json(agy=False)
+for label, extra in (("set", {"wave_ci": True}), ("unset", {})):
+    project = make_project(os.path.join(TOY, "toyproj-waveci-" + label))
+    cfg = make_world(os.path.join(TOY, "world-waveci-" + label), fjson, {"toyapp": dict(RICH, project_path=project, plugins=["fwx"], **extra)})
+    code, out = run_head(cfg, ["toyapp"], fjson)
+    proj = (json.load(open(os.path.join(project, ".claude", "fwx.json"))) if os.path.exists(os.path.join(project, ".claude", "fwx.json")) else {}).get("project", {})
+    if extra:
+        check("wave_ci: the project file reaches fwx.json project.wave_ci -- %s" % proj.get("wave_ci", "no key"), code == 0 and proj.get("wave_ci") is True,
+              (code, out[-400:]))
+    else:
+        check("wave_ci: without it, project.wave_ci is not written -- %s" % proj.get("wave_ci", "no key"), code == 0 and bool(proj) and "wave_ci" not in proj,
+              (code, out[-400:]))
+
 sandbox.cleanup(bool(failures))
 for f in failures:
     print("FAIL", f)

@@ -57,7 +57,7 @@ DEFAULTS = {
     "project": {"name": None, "main_checkout": None, "linear_project": None, "default_branch": None,
                 "factory_branch": "factory", "checks": [], "protected_paths": [],
                 "production": {"branches": [], "commands": []}, "verdict_command": None, "ui": False,
-                "checks_quick": [], "worktree_setup": [], "check_timeout_s": 20 * 60, "repos": {}, "app_run": None, "team": False, "docs_branch": False},
+                "checks_quick": [], "worktree_setup": [], "check_timeout_s": 20 * 60, "repos": {}, "app_run": None, "team": False, "docs_branch": False, "wave_ci": False},
     "factory": {"ui_bugs": False},
     "models": _seed(),
     "agents": {"council": "antigravity"},
@@ -319,6 +319,14 @@ def _check_team(cfg, path):
         raise _bad(path, "project.team is %r, not true or false" % (v,))
 
 
+def _check_wave_ci(cfg, path):
+    """project.wave_ci: whether CI also runs after every wave (execute/run.py), not only at the final gate. A boolean or nothing; off by default because
+    a run of CI costs minutes, which are money on a private repository."""
+    v = cfg["project"].get("wave_ci")
+    if not isinstance(v, bool):
+        raise _bad(path, "project.wave_ci is %r, not true or false" % (v,))
+
+
 def _docs_branch_error(project, path):
     """The refusal of project.docs_branch, or None: a boolean, true only in a team project and never beside a protected default branch
     (the documents go to their own branch precisely so the default branch needs no pull request)."""
@@ -400,6 +408,7 @@ def load(cwd=None, quiet=False):
             cfg["project"][key] = copy.deepcopy(entry.get(key, DEFAULTS["project"][key]))
     _check_timeout(cfg, source)
     _check_team(cfg, source)
+    _check_wave_ci(cfg, source)
     _check_docs_branch(cfg, source)
     if cfg["project"].get("repos") is None:  # an explicit `"repos": null` means none, as a missing key does
         cfg["project"]["repos"] = {}

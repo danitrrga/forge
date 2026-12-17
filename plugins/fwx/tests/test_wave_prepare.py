@@ -300,6 +300,24 @@ def case_ignored(R, S):
     r = sc.prepare(R)
     S.eq("ignored: prepare exit %d with ignored config/forge.json" % r.returncode, r.returncode, 2)
     refused(S, "ignored", sc, r, "config/forge.json")
+    # DTC-346: a task that lists the `.gitignore` of the path's folder (or a parent) edits the rule itself, so the path is allowed when
+    # that task or one of an earlier wave lists it. Red before the code: `prepare exit 2 ... refused: a task writes a file git ignores`
+    # for the first three cases below (the last three must stay refused).
+    def tried(label, tasks, want):
+        r = Scene(tasks=tasks).prepare(R)
+        S.eq("ignored: %s: exit %d" % (label, r.returncode), r.returncode, want)
+    tried("the same task lists the .gitignore", [task("T1", 1, ["config/forge.json", ".gitignore"])], 0)
+    tried("a task of an earlier wave lists it", [task("T1", 1, [".gitignore"]), task("T2", 2, ["config/forge.json"], deps=["T1"])], 0)
+    tried("a .gitignore in a parent folder of the path", [task("T1", 1, ["config/.gitignore", "config/forge.json"])], 0)
+    tried("control: a later wave lists it", [task("T1", 1, ["config/forge.json"]), task("T2", 2, [".gitignore"], deps=["T1"])], 2)
+    tried("control: a .gitignore of another folder", [task("T1", 1, ["config/forge.json", "src/.gitignore"])], 2)
+    # G-F8: every task that lists the path needs the edit, not only one of them. Red before the fix:
+    #   FAIL: ignored: the first task lists the path before any .gitignore: exit 0: got 0, want 2
+    tried("the first task lists the path before any .gitignore", [task("T1", 1, ["config/forge.json"]),
+          task("T2", 2, ["config/forge.json", ".gitignore"], deps=["T1"])], 2)
+    tried("control: .gitignore in wave 1 covers a later task and its own", [task("T1", 1, [".gitignore", "config/forge.json"]),
+          task("T2", 2, ["config/forge.json"], deps=["T1"])], 0)
+    tried("control: no .gitignore listed", [task("T1", 1, ["config/forge.json", "src/a.py"])], 2)
 
 
 def case_default_branch(R, S):
@@ -961,17 +979,19 @@ def case_base_ci_stops(R, S):
             helpers.git(sc.cwd, "commit", "-q", "-m", "the CI workflow")
         return sc
 
-    def stub(rows, jobs="", other=(), commit=False):
+    def stub(rows, jobs="", other=(), commit=False, log=""):
         """The fake gh: the push query answers `rows` in turn (one list of (status, conclusion) per call, the last one for every later call), the
         jobs query answers `jobs`, the query of the sha in any event (the push query found nothing) answers `other`, anything else is an error."""
         count = os.path.join(helpers.mkdtemp("fwx-count-"), "n").replace("\\", "/")
         text = ""
         for i, row in enumerate(rows, 1):
             text += 'if [ "$n" -ge %d ]; then out=\'%s\'; fi\n' % (i, "".join("%s\\t%s\\t%s\\t55\\t%s\\n" % (CI, st, co, RUN) for st, co in row))
-        return ('case "$*" in\n*/actions/runs/55/jobs*) echo \'%s\'; exit 0;;\n"api repos/example/toy/actions/runs?head_sha="*"&event=push&"*) ;;\n"api repos/example/toy/actions/runs?head_sha="*) printf \'%s\'; exit 0;;\n'
+        view = ('"run view 55 "*) printf \'%s\\n\'; exit 0;;\n' % log) if log else ""
+        script = ('case "$*" in\n*/actions/runs/55/jobs*) echo \'%s\'; exit 0;;\n"api repos/example/toy/actions/runs?head_sha="*"&event=push&"*) ;;\n"api repos/example/toy/actions/runs?head_sha="*) printf \'%s\'; exit 0;;\n'
                 '*) echo "unexpected query: $*" >&2; exit 1;; esac\n'
                 '%sn=0; if [ -f %s ]; then read n < %s; fi; n=$((n+1)); echo $n > %s\nout=\'\'\n%sprintf "$out"\n' % (jobs, "".join("%s\\t%s\\t%s\\t56\\t%s\\n" % (CI, st, co, RUN) for st, co in other),
                 "git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m moved\n" if commit else "", count, count, count, text))  # builtins only: the PATH has no cat
+        return script.replace('case "$*" in\n', 'case "$*" in\n' + view, 1)
 
     def go(sc, gh, **env):
         before = ran(runs)
@@ -1017,6 +1037,54 @@ def case_base_ci_stops(R, S):
     sc = scene(ci=False)  # the negative control: no ci.yml at the base sha, so the project has no CI to wait for
     r, n = go(sc, stub([[("completed", "failure")]], jobs))
     S.eq("no ci.yml at the sha: a red push run does not stop it, the recipe runs here", (r.returncode, n), (0, 1))
+    # A red CI run on a base that carries this part's own commit (its `Fwx-Task: <part>/` trailer) is the part's to fix: `base_fix` in the args, no stop. A CI answer that is not
+    # red (no run) still stops, trailer or not (lane L1b; test_wave_run_redbase.py has the run). Seen failing before: FAIL: ci red, own commit: base_fix, exit 0: got (1, None), want (0, True)
+    sc = scene()
+    sc.commit("own.txt", "a wave\n\nFwx-Task: %s/T0" % os.path.basename(sc.part))
+    r, n = go(sc, stub([[("completed", "failure")]], jobs))
+    got = args_of(r) or {}
+    S.eq("ci red, own commit: base_fix, exit 0", (r.returncode, bool((got.get("base_fix") or {}).get("brief"))), (0, True))
+    S.ok("ci red, own commit: the fixer's why names the failed job", "suite" in ((got.get("base_fix") or {}).get("why") or ""), repr(got.get("base_fix")))
+    # The fixer of a CI-red base gets the failed jobs' log tails as a fixer of a red gate does. Seen failing: FAIL: ci red, own commit: the fixer's brief holds the log tail of the failed job
+    sc = scene()
+    sc.commit("own.txt", "a wave\n\nFwx-Task: %s/T0" % os.path.basename(sc.part))
+    r, n = go(sc, stub([[("completed", "failure")]], jobs, log="suite\\ttest step\\tAssertionError: expected 3"))
+    got = args_of(r) or {}
+    text = open((got.get("base_fix") or {}).get("brief") or os.devnull, encoding="utf-8").read()
+    S.ok("ci red, own commit: the fixer's brief holds the log tail of the failed job", "AssertionError: expected 3" in text and "suite" in text, text[-400:])
+    sc = scene()
+    sc.commit("own.txt", "a wave\n\nFwx-Task: %s/T0" % os.path.basename(sc.part))
+    r, n = go(sc, stub([[("completed", "failure")]], jobs))  # the fake answers the log query with an error: the names only, the same base_fix
+    got = args_of(r) or {}
+    text = open((got.get("base_fix") or {}).get("brief") or os.devnull, encoding="utf-8").read()
+    S.ok("ci red, own commit, no log from gh: base_fix still, with the job name and no tail", bool(got.get("base_fix")) and "suite" in text and "AssertionError" not in text, text[-300:])
+    sc = scene()
+    sc.commit("own.txt", "a wave\n\nFwx-Task: %s/T0" % os.path.basename(sc.part))
+    r, n = go(sc, stub([[]]))
+    S.eq("ci no run, own commit: still needs-owner, exit 1", (r.returncode, "base_fix" in r.stdout), (1, False))
+    # A base run that was cancelled (ci.yml cancels in-progress runs) or skipped proves nothing: only `failure` is red (review G-F3). Seen failing before:
+    # FAIL: ci cancelled, own commit: still needs-owner, no fixer: got (0, True), want (1, False)
+    for conclusion in ("cancelled", "skipped"):
+        sc = scene()
+        sc.commit("own.txt", "a wave\n\nFwx-Task: %s/T0" % os.path.basename(sc.part))
+        r, n = go(sc, stub([[("completed", conclusion)]], jobs))
+        S.eq("ci %s, own commit: still needs-owner, no fixer" % conclusion, (r.returncode, "base_fix" in r.stdout), (1, False))
+    sc = scene()
+    r, n = go(sc, stub([[("completed", "failure")]], jobs))
+    S.eq("ci red, no commit of the part: still needs-owner, exit 1", (r.returncode, "base_fix" in r.stdout), (1, False))
+
+
+def case_quick_base(R, S):
+    """The briefs `wave new` writes show `{base}` of `checks_quick` filled in (the head the part starts from, when origin and the default branch say nothing), never
+    the literal text. Seen red: FAIL: quick {base}: the executor's brief has no literal {base}: ... python3 -c ... {base}"""
+    cmd = 'echo {base}'
+    sc = Scene(config={"project": {"checks": ["true"], "checks_quick": [cmd]}})
+    f = os.path.join(helpers.mkdtemp("fwx-find-"), "f.json")
+    helpers.write(os.path.dirname(f), "f.json", json.dumps([{"id": "F1", "file": "src/a.py", "line": 1, "claim": "c", "evidence": "e", "severity": "low"}]))
+    a = ok_args(S, "quick {base}", sc.prepare(R, "--fix", f))
+    path = (a.get("fix") or {}).get("brief") or os.devnull
+    text = open(path, encoding="utf-8").read()
+    S.ok("quick {base}: the --fix brief shows the command with the head filled in", "{base}" not in text and ("echo %s" % sc.head()) in text, text[-600:])
 
 
 def case_nested(R, S):
@@ -1124,7 +1192,7 @@ def case_run_id_claimed(R, S):
 
 CASES = [case_base, case_models, case_clash, case_red_base, case_ignored, case_default_branch, case_plan, case_base_ref,
          case_unattended, case_cap, case_security, case_small_plan, case_done, case_worktree_checks, case_subphase, case_fix_options, case_from_gate, case_check_base,
-         case_check_base_moves_fresh, case_scratch, case_dispatch, case_base_reuse, case_base_reuse_sibling, case_base_reuse_sibling_edges, case_base_moved, case_base_ci, case_base_ci_retry, case_base_ci_stops, case_nested, case_run_id_claimed, case_orca_missing]
+         case_check_base_moves_fresh, case_scratch, case_dispatch, case_base_reuse, case_base_reuse_sibling, case_base_reuse_sibling_edges, case_base_moved, case_base_ci, case_base_ci_retry, case_base_ci_stops, case_quick_base, case_nested, case_run_id_claimed, case_orca_missing]
 
 
 

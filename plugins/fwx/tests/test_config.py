@@ -322,6 +322,18 @@ for label, value in (("a string", "true"), ("1", 1), ("null", None), ("a list", 
     put(tdir, {"schema": 1, "project": {"team": value}})
     refuses("project.team %s" % label, tdir, "project.team")
 
+# --- project.wave_ci: false unless the file says true (CI after every wave); anything but a boolean is refused, naming the field
+# Seen red before the code: FAIL: project.wave_ci default: KeyError 'wave_ci' (the key was not in the default table; a string was accepted)
+tdir = helpers.toy_repo()
+cfg, _ = load(tdir)
+s.eq("project.wave_ci default", cfg["project"].get("wave_ci", "missing") if isinstance(cfg, dict) else cfg, False)
+put(tdir, {"schema": 1, "project": {"wave_ci": True}})
+cfg, _ = load(tdir)
+s.eq("project.wave_ci true is read", cfg["project"].get("wave_ci", "missing") if isinstance(cfg, dict) else cfg, True)
+for label, value in (("a string", "true"), ("1", 1), ("null", None), ("a list", [True])):
+    put(tdir, {"schema": 1, "project": {"wave_ci": value}})
+    refuses("project.wave_ci %s" % label, tdir, "project.wave_ci")
+
 # --- the time limit of one check: project.check_timeout_s, a positive whole number of seconds, default 1200 (DTC-113)
 # Seen red on master (no such key: the default table had none, and a bad value was never looked at):
 #   FAIL: no file value: project.check_timeout_s is the default 1200: got 'missing', want 1200

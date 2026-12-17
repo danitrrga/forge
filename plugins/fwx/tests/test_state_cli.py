@@ -713,7 +713,11 @@ for f, heads in (("plan.md", ("## Purpose", "## Extent", "## Growth")), ("status
     s.ok("heal new: %s has no referent line" % f, "<!-- referent" not in text and "<!-- copied-from" not in text, text[:120])
     for h in heads:
         s.ok("heal new: plan.md has %s" % h, h in text, text[:200])
-s.ok("heal new: plan.md says maintenance and optimization only", "maintenance and optimization only" in (read(os.path.join(hd, "plan.md")) or b"").decode("utf-8"))
+# heal 13 D8: a heal fixes problems, small fixing features included. Red before the template changed:
+#   FAIL: heal new: plan.md says a heal fixes problems, small features that fix it included: 'A heal fixes problems' not in ...
+plan_text = (read(os.path.join(hd, "plan.md")) or b"").decode("utf-8")
+s.ok("heal new: plan.md says a heal fixes problems, small features that fix it included", "A heal fixes problems" in plan_text and "small features" in plan_text, plan_text[:300])
+s.ok("heal new: plan.md no longer bans every new feature", "Never a new feature" not in plan_text)
 clean("heal new: a second call", st(hh, "heal", "new", "again", session="s-h"), 0, os.path.join(hroot, "heal", "09-again"))
 s.eq("heal new: the phases are as they were", sorted(os.listdir(os.path.join(hroot, "phases"))), ["01-alpha", "02-beta"])
 s.eq("heal new: the session still names its phase", (session_file(hh, "s-h") or {}).get("phase_dir"), ".fwx/milestones/v1/phases/02-beta")

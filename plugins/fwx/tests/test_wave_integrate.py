@@ -265,6 +265,56 @@ def case_integrate_quick(R, S):
     st.stop()
 
 
+def case_quick_base(R, S):
+    """`{base}` in a `checks_quick` command is the head before this merge (so a command can scan only the commits about to be pushed); the result's `cmds`
+    keep the text as written. Seen red: FAIL: quick {base}: the command got the literal '{base}': got ['{base}'], want ['<head before>']"""
+    out = os.path.join(helpers.mkdtemp("fwx-base-"), "seen")
+    cmd = 'python3 -c "import sys; open(sys.argv[1], \'a\').write(sys.argv[2] + chr(10))" %s {base}' % out.replace("\\", "/")
+    sc = Scene(quick=[cmd])
+    before = sc.head()
+    b1 = sc.agent("one", [("src/a.py", "a1\n", None)])
+    v = ok_json(S, "integrate, quick with {base}", sc.integrate(R, b1))
+    seen = open(out).read().split() if os.path.exists(out) else []
+    S.eq("quick {base}: the command got the head before the merge", seen, [before])
+    S.eq("quick {base}: the result's cmds keep the placeholder", (v.get("quick") or {}).get("cmds"), [cmd])
+    S.ok("quick {base}: the merge moved the head", v.get("head") != before)
+
+
+def case_quick_base_origin(R, S):
+    """`{base}` is the commit origin holds for the phase branch (what the next push sends), not the head before this merge: a quick check red on a leaking
+    commit merged locally stays red at the fixer's merge, though the fixer removed the leak, because the leaking commit is still in the range to push.
+    Seen red: FAIL: quick {base} at the fixer's merge scans the leaking commit: the check passed (rc 0), want it red"""
+    cmd = 'python3 -c "import subprocess,sys; sys.exit(1 if \'+LEAKED\' in subprocess.run([\'git\',\'log\',\'-p\',\'{base}..HEAD\'],capture_output=True,text=True).stdout else 0)"'
+    sc = Scene(quick=[cmd])
+    bare = os.path.join(helpers.mkdtemp("fwx-origin-"), "origin.git")
+    helpers.git(os.path.dirname(bare), "init", "-q", "--bare", bare)
+    helpers.git(sc.repo, "remote", "add", "origin", bare)
+    helpers.git(sc.cwd, "push", "-q", "origin", "phase")
+    b1 = sc.agent("leak", [("src/a.py", "LEAKED\n", None)])
+    v = ok_json(S, "quick on a leaking commit", sc.integrate(R, b1), code=1)
+    S.eq("the leaking commit makes the quick check red", (v.get("quick") or {}).get("rc"), 1)
+    b2 = sc.agent("fixer", [("src/a.py", "clean\n", None)])
+    v = ok_json(S, "the fixer removes the leak", sc.integrate(R, b2), code=1)
+    S.eq("quick {base} at the fixer's merge scans the leaking commit: still red", (v.get("quick") or {}).get("rc"), 1)
+    helpers.git(sc.cwd, "push", "-q", "origin", "phase")  # what the next push sends is then in origin: nothing left to scan
+    b3 = sc.agent("more", [("src/b.py", "b2\n", None)])
+    v = ok_json(S, "after a push", sc.integrate(R, b3))
+    S.eq("once origin holds the branch, the range starts there and the check is green", (v.get("quick") or {}).get("rc"), 0)
+
+
+def case_quick_base_brief(R, S):
+    """The fixer of a red quick check is told the command with `{base}` replaced (the `why` and the brief's VERIFY), never a literal `{base}` it cannot resolve.
+    Seen red: FAIL: red quick with {base}: the why has no literal {base}: got '... python3 -c ... {base}'"""
+    sc = Scene(quick=['python3 -c "import sys; sys.exit(3)" {base}'])
+    b = sc.agent("one", [("src/a.py", "a1\n", None)])
+    v = ok_json(S, "red quick with {base}", sc.integrate(R, b), code=1)
+    text = open(v["brief"], encoding="utf-8").read() if v.get("brief") and os.path.exists(v["brief"]) else ""
+    S.ok("red quick with {base}: the why says a leak already in the range cannot be removed by a new commit", "cannot be removed by a new commit" in (v.get("why") or ""), repr(v.get("why")))
+    S.ok("red quick with {base}: the why has no literal {base}", "{base}" not in (v.get("why") or "") and sc.base in (v.get("why") or ""), repr(v.get("why")))
+    S.ok("red quick with {base}: the brief has no literal {base}", bool(text) and "{base}" not in text, text[-500:])
+    S.eq("red quick with {base}: the result keeps the text as written", (v.get("quick") or {}).get("cmds"), ['python3 -c "import sys; sys.exit(3)" {base}'])
+
+
 def case_integrate_dirty(R, S):
     sc = Scene()
     b1 = sc.agent("one", [("src/a.py", "a1\n", None)])
@@ -1394,7 +1444,7 @@ def case_next_rules(R, S):
         S.ok("%s: why has %r" % (label, needle), needle in why, repr(why))
 
 
-CASES = [case_integrate_clean, case_integrate_conflict, case_integrate_quick, case_integrate_dirty, case_integrate_lock,
+CASES = [case_integrate_clean, case_integrate_conflict, case_integrate_quick, case_quick_base, case_quick_base_origin, case_quick_base_brief, case_integrate_dirty, case_integrate_lock,
          case_integrate_findings, case_integrate_resume, case_findings_two_commits, case_integrate_final, case_integrate_default_merge, case_integrate_gate_only,
          case_integrate_paths, case_integrate_package_recipe, case_finding_scope, case_fix_round, case_mechanical_round, case_update, case_cleanup, case_cleanup_scratch, case_cleanup_no_proc, case_cleanup_live_run, case_orca_removal, case_summary,
          case_step_files, case_next, case_next_rules]

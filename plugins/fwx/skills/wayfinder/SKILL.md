@@ -25,7 +25,7 @@ Run `fwx discuss --json`. Exit 1 means the framework is off: size the topic in w
 Read the topic and the brief, then ask the owner one question with these options, each saying what it implies. Then give your recommendation with its reason, one option and why it fits this topic; the owner still decides. The recommendation never names a size tag:
 
 1. **Plain Claude.** One session holds it and it needs no plan. Implies: the phase, if there is one, is dropped and you do the work now, with no pre-mortem, plan or wave.
-2. **A heal.** It is maintenance only: a fix, a deletion, a refactor, tests or docs. Implies: a heal folder with its own plan and status, and the phase, if there is one, is dropped; it never adds a feature, a command, a field or a flow.
+2. **A heal.** A heal fixes a problem: a fix, a deletion, a refactor, tests, docs, or a small feature that fixes the problem. Implies: a heal folder with its own plan and status, and the phase, if there is one, is dropped.
 3. **This phase.** One phase holds it. Implies: the discuss goes on in the phase it has, or, with no phase named, in one made now.
 4. **This phase, with parts (subphases).** One phase holds it, but its plan will be cut into parts that are reviewed separately (as phase 19 had 19.1 and 19.2). Implies: one discuss, one `context.md` and one pre-mortem; the planner then cuts the plan into parts with `fwx subphase new <phase folder> <slug>`, and each part is its own run, branch and review. The cut is the planner's, so nothing is made now beyond what option 3 makes.
 5. **Several phases.** The way is clear but it needs more than one session. Implies: each phase is made with the question it answers in its `context.md`; the discuss goes on with the first.
@@ -33,7 +33,7 @@ Read the topic and the brief, then ask the owner one question with these options
 
 If the brief shows no fog (the way is already clear, the whole journey small enough for one session), say so in the question and offer options 1 to 4 only.
 
-Called from a heal's growth step (no phase named), offer options 3 to 6 only: a heal never adds a feature, so Plain Claude (do it now in the heal session) and a heal are not on offer, and the heal itself goes on with its maintenance. With no fog that leaves options 3 and 4.
+Called from a heal's growth step (no phase named), offer options 3 to 6 only: what grows the system beyond the heal's problem is not done in the heal, so Plain Claude (do it now in the heal session) and a heal are not on offer, and the heal itself goes on with its fixes. With no fog that leaves options 3 and 4.
 
 ## Make it
 

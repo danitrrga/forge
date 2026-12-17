@@ -14,6 +14,10 @@ This is the one module that starts a worker, the seam 01-factory adds `claude -p
     from one fwx made for the run (`terminal_create`, closed when the run ends), named with `--from`,
     because with those variables gone Orca has no sender for them (`no_active_sender_terminal`; `orchestration send` takes `--from` too, fwx sends none,
     the workers do from their own terminals; worker-show, -read, -stop and -release take none); the workers' `worker_done` go to the run's inbox, not to any chat;
+  - the calls the poll loop makes (`show`, `last_text`, `peek_questions`, `send_status`, `stop`, `release`) are asked again when Orca answers a transient
+    fault (`runtime_unavailable`, a refused or reset connection, a CLI time-out), with a growing pause, for RETRY_S in all (FWX_ORCA_RETRY_S; the pause starts at
+    FWX_ORCA_RETRY_POLL_S); past it `OrcaDown` (an OrcaError) is raised, and the run is fenced, not failed (execute/run.py). A call that starts something
+    (`worker-start`, `run-create`, `worktree create`) is never repeated: the answer that was lost may have been a success;
   - `repo` is added once, and not at all when `orca repo list` already shows the checkout.
   - with an orchestrator (`--orchestrator`), a worker's question is read with `check --peek --types question,escalation` and what the run tells the orchestrator is one
     `status` message from the run's terminal (`peek_questions`, `send_status`); the orchestrator answers a worker with `send --to dispatch:<id>`, which wakes it.
@@ -41,6 +45,7 @@ SETTINGS = ".claude/settings.local.json"  # with / on every OS: a path below the
 MARKER = "fwx-worker.json"
 REVIEW_ROLES = ("reviewer", "security-reviewer", "review-verifier", "pre-mortem", "post-mortem")  # the council seat is a reviewer
 REVIEW_PLUGINS = ("fwx@fwx", "ponytail@ponytail")
+TRANSIENT = ("runtime_unavailable", "connection refused", "connection reset", "econnrefused", "econnreset", "timed out")  # what an OrcaError says of a fault that passes
 REPLY_LINE = re.compile(
     r"(?:(?:done|wrong-base|question|failed) (?:\S+[/\\])?\.fwx-agent[/\\]\S+[/\\]report\.json commits=\d+"
     r"|reviewed (?:\S+[/\\])?\.fwx-agent[/\\]\S+[/\\]report\.json looked_at=\d+ findings=\d+ criteria_no=\d+ criteria_unproven=\d+"
@@ -48,11 +53,53 @@ REPLY_LINE = re.compile(
 )
 
 
+RETRY_S, RETRY_POLL_S, RETRY_POLL_MAX_S = 300.0, 2.0, 30.0  # how long a transient fault is asked again in all, the first pause (doubled up to the last); FWX_ORCA_RETRY_S / FWX_ORCA_RETRY_POLL_S
 DISCOVER_S, DISCOVER_POLL_S = 60.0, 1.0  # how long `start` waits for Orca to discover a worktree, and how often it asks; FWX_ORCA_DISCOVER_S / FWX_ORCA_DISCOVER_POLL_S
 
 
 class OrcaError(WaveError):
     """A call to Orca failed or answered something unreadable."""
+
+
+class OrcaDown(OrcaError):
+    """Orca kept answering a transient fault for the whole of RETRY_S: the caller stops where it is (the run is fenced and resumes)."""
+
+
+def transient(e):
+    """Whether the OrcaError `e` says a fault that passes (Orca restarting, a connection that dropped, a CLI that timed out)."""
+    text = str(e).lower()
+    return any(t in text for t in TRANSIENT)
+
+
+def retrying(attempt, retry=True):
+    """`attempt()` again, with a pause that doubles, while it raises a transient OrcaError, for RETRY_S in all; past that OrcaDown naming the last answer. Any other
+    OrcaError is raised at once. Only for a call that is safe to repeat. `retry` False makes one attempt (a run that is ending must not wait minutes on Orca)."""
+    bound, pause = env_seconds("FWX_ORCA_RETRY_S", RETRY_S), env_seconds("FWX_ORCA_RETRY_POLL_S", RETRY_POLL_S)
+    deadline = time.monotonic() + bound
+    while True:
+        try:
+            return attempt()
+        except OrcaDown:
+            raise
+        except OrcaError as e:
+            if not retry or not transient(e):
+                raise
+            if time.monotonic() >= deadline:
+                raise OrcaDown("Orca did not answer for %d s (last answer: %s)" % (bound, e))
+            time.sleep(pause)
+            pause = min(pause * 2, RETRY_POLL_MAX_S)
+
+
+def answered_no(e):
+    """Whether the OrcaError `e` is an answer that refused the call (Orca replied with an error, and not a transient one), as against a transport failure or a time-out, after which
+    the call may have been done."""
+    return ("failed (exit" in str(e) and not transient(e)) or "did not take the follow-up" in str(e)
+
+
+def unknown_dispatch(e):
+    """Whether the OrcaError `e` says Orca does not know the dispatch (or selector) asked about."""
+    text = str(e).lower()
+    return "not_found" in text or "not found" in text
 
 
 def _env():
@@ -218,8 +265,8 @@ def start(run, spec_file, model, worktree, sender, title=None, agent="claude"):
     return dispatch
 
 
-def show(dispatch):
-    return result("orchestration", "worker-show", "--dispatch", dispatch)
+def show(dispatch, retry=True):
+    return retrying(lambda: result("orchestration", "worker-show", "--dispatch", dispatch), retry)
 
 
 def _messages(node):
@@ -238,13 +285,18 @@ def _messages(node):
 def peek_questions(term, run):
     """The unread `question` and `escalation` mail of the run's inbox, as Orca lists it (`--peek` marks nothing read, so a worker's routine
     `worker_done` mail stays unread beside it: Orca 1.4.273, live probe; `--peek` and `--all` cannot be combined)."""
-    return _messages(result("orchestration", "check", "--terminal", term, "--run", run, "--peek", "--types", "question,escalation"))
+    return _messages(retrying(lambda: result("orchestration", "check", "--terminal", term, "--run", run, "--peek", "--types", "question,escalation")))
 
 
-def send_status(term, to, subject, body_file):
+def send_status(term, to, subject, body_file, retry=True):
     """One `status` message from the run's terminal to `to` (an `orca_session_id:<uuid>` chat): it wakes that chat. An `escalation` from the run's
     terminal is refused (`sender_not_assignee`), a status is not."""
-    result("orchestration", "send", "--from", term, "--to", to, "--type", "status", "--subject", subject, "--body-file", body_file)
+    retrying(lambda: result("orchestration", "send", "--from", term, "--to", to, "--type", "status", "--subject", subject, "--body-file", body_file), retry)
+
+
+def note(term, dispatch, subject, body):
+    """One follow-up message from the run's terminal to the worker of `dispatch` (it reads it in its own session, as an answer of the orchestrator is read)."""
+    result("orchestration", "send", "--from", term, "--to", "dispatch:%s" % dispatch, "--subject", subject, "--body", body)
 
 
 def last_text(dispatch):
@@ -252,8 +304,8 @@ def last_text(dispatch):
     When a later assistant turn adds closing prose after `worker_done`, the last line matching a worker reply grammar wins."""
     messages, cursor = [], None
     for _ in range(50):
-        got = result("orchestration", "worker-read", "--dispatch", dispatch, "--source", "transcript", "--limit", "200",
-                     *(["--cursor", cursor] if cursor else []))
+        got = retrying(lambda: result("orchestration", "worker-read", "--dispatch", dispatch, "--source", "transcript", "--limit", "200",
+                                      *(["--cursor", cursor] if cursor else [])))
         tr = got.get("transcript") or {}
         batch = tr.get("messages") or []
         messages += batch
@@ -277,15 +329,26 @@ def last_text(dispatch):
     return fallback
 
 
-def stop(dispatch):
-    result("orchestration", "worker-stop", "--dispatch", dispatch)
+def stop(dispatch, retry=True):
+    retrying(lambda: result("orchestration", "worker-stop", "--dispatch", dispatch), retry)
 
 
-def release(dispatch, state):
+def release(dispatch, state, retry=True):
     """Release a dispatch, stopping it first unless `state` (what Orca last said) is settled."""
     if state not in SETTLED:
-        stop(dispatch)
-    result("orchestration", "worker-release", "--dispatch", dispatch)
+        stop(dispatch, retry)
+    retrying(lambda: result("orchestration", "worker-release", "--dispatch", dispatch), retry)
+
+
+def follow_up(term, dispatch, subject, body_file):
+    """A follow-up message to the worker of `dispatch`, even one already released: Orca reopens it in the same session with its memory, in the same worktree,
+    under a NEW dispatch id (`delivery: reopened`; a settled worker not yet released answers `delivery: follow_up`, also a new dispatch id, same session: both live). That id, or OrcaError when Orca did not reopen it (the worker is gone). Not repeated: a lost
+    answer may have been a delivery."""
+    got = result("orchestration", "send", "--from", term, "--to", "dispatch:" + dispatch, "--subject", subject, "--body-file", body_file)
+    new = _first(got, ("dispatchId",))
+    if _first(got, ("delivery",)) not in ("reopened", "follow_up") or not new or new == dispatch:
+        raise OrcaError("orca send to dispatch:%s did not take the follow-up: %s" % (dispatch, json.dumps(got)[:200]))
+    return new
 
 
 def agent_body(role):
@@ -321,7 +384,7 @@ def worktree_rm(wid):
 
 
 def worktree_list():
-    return result("worktree", "list").get("worktrees") or []
+    return retrying(lambda: result("worktree", "list")).get("worktrees") or []
 
 
 def worktree_show(selector):

@@ -65,6 +65,11 @@ def fail(msg):
 
 if SC.get("down"):
     fail("gh: connection refused")
+if args[:2] == ["run", "view"]:  # `gh run view ID -R o/r --log-failed`: the log of the failed steps, `<job>\\t<step>\\t<timestamp> <line>` per line
+    if SC.get("logs_fail"):
+        fail("gh: run view failed")
+    print(SC.get("logs", {}).get(args[2], ""))
+    sys.exit(0)
 method, path, body, rest = "GET", None, None, args[1:]
 while rest:
     a = rest.pop(0)
@@ -123,7 +128,7 @@ class World:
     that pushes into a bare repository, and a PATH of git, bash, sh and a fake `gh` that answers from `scenario`."""
 
     def __init__(self, polls=GREEN, quick=False, gh=True, origin=URL, ci_file=True, project=None, check_timeout_s=None, mergeable=True,
-                 jobs=None, sha="head", down=False, env=None, stale_reads=0):
+                 jobs=None, sha="head", down=False, env=None, stale_reads=0, logs=None, logs_fail=False):
         d = helpers.mkdtemp("fwx-ci-")
         self.runs, self.qruns = os.path.join(d, "runs"), os.path.join(d, "qruns")
         self.sc = Scene(quick=[counting(self.qruns, "q")] if quick else (), checks=[counting(self.runs)], check_timeout_s=check_timeout_s)
@@ -150,7 +155,8 @@ class World:
         self.path = helpers.git_tools(self.tools)
         if gh:
             helpers.stub(self.tools, "gh", FAKE_GH.split("\n", 1)[1])
-        self.scenario = {"sha": sc.head() if sha == "head" else sha, "polls": polls, "mergeable": mergeable, "jobs": jobs or {}, "down": down, "bare": self.bare, "stale_reads": stale_reads}
+        self.scenario = {"sha": sc.head() if sha == "head" else sha, "polls": polls, "mergeable": mergeable, "jobs": jobs or {}, "down": down, "bare": self.bare, "stale_reads": stale_reads,
+                         "logs": logs or {}, "logs_fail": logs_fail}
         helpers.write(self.tools, "scenario.json", json.dumps(self.scenario))
         self.extra_env = env or {}
 
@@ -230,6 +236,35 @@ def case_red(R, S):
     S.ok("a red CI run's URL reaches `why` and the fixer's brief", RUN_URL % 102 in (v.get("why") or "") and RUN_URL % 102 in brief,
          "why=%r brief_has=%s" % (v.get("why"), RUN_URL % 102 in brief))
     S.ok("the audited CI evidence row carries no extra `urls` key", "urls" not in (w.rows()[0] if w.rows() else {}), repr(w.rows()[:1]))
+    stop_scenes()
+
+
+def case_tails(R, S):
+    """A red CI verdict carries the failed steps' log tail per failed job into the fixer's brief (redacted, capped); a gh that cannot give the log leaves the names
+    as before and never changes the verdict.
+    Seen red: FAIL: the fixer's brief holds the log tail of the failed job: no `AssertionError: expected 3` in the brief"""
+    log = "\n".join("suite\ttest step\t20" + "00-01-01T10:00:%02d.0000000Z line %d noise" % (i, i) for i in range(200))
+    log += "\nsuite\ttest step\t20" + "00-01-01T10:01:00.0000000Z AssertionError: expected 3, token " + "gh" + "p_abcdefghijklmnopqrstuvwxyz0123456789 leaked"
+    log += "\nlint\tlint step\t20" + "00-01-01T10:01:01.0000000Z unused import os"
+    polls = [[run_of(102, "completed", "failure")]]
+    jobs = {"102": [{"name": "suite", "conclusion": "failure"}, {"name": "lint", "conclusion": "failure"}]}
+    w = World(polls=polls, jobs=jobs, logs={"102": log})
+    r = w.final(R)
+    v = J(r) or {}
+    brief = open(v["brief"], encoding="utf-8").read() if v.get("brief") and os.path.exists(v["brief"]) else ""
+    S.eq("tails: the verdict is the same red (exit, gate rc, next)", (r.returncode, (v.get("verify") or {}).get("rc"), v.get("next")), (1, 1, "fix"))
+    S.ok("tails: the fixer's brief holds the log tail of the failed job", "AssertionError: expected 3" in brief and "unused import os" in brief, brief[-600:])
+    S.ok("tails: the tail is cut to the last lines (the first noise line is not there)", "line 1 noise" not in brief and "line 100 noise" not in brief, "noise in brief")
+    S.ok("tails: a token in the log is redacted", ("gh" + "p_abcdefghijklmnopqrstuvwxyz0123456789") not in brief and "[redacted]" in brief, "token in brief")
+    S.ok("tails: each tail names its job", "suite" in brief and "lint" in brief)
+    S.ok("tails: the audited CI row carries no `tails` key", all("tails" not in x for x in w.rows()), repr(w.rows()[:1]))
+    stop_scenes()
+    w = World(polls=polls, jobs=jobs, logs={"102": log}, logs_fail=True)
+    r = w.final(R)
+    v = J(r) or {}
+    brief = open(v["brief"], encoding="utf-8").read() if v.get("brief") and os.path.exists(v["brief"]) else ""
+    S.eq("tails: gh failing on the log keeps the red verdict and the names", (r.returncode, (v.get("verify") or {}).get("rc"), v.get("next"), "suite" in (v.get("why") or "")), (1, 1, "fix", True))
+    S.ok("tails: with no log the brief has no tail", "AssertionError" not in brief, brief[-300:])
     stop_scenes()
 
 
@@ -455,7 +490,7 @@ def case_base_reuse(R, S):
     S.eq("a green row of other checks that is not CI's still stands in for nothing", (r.returncode, ran(runs)), (0, n + 1))
 
 
-CASES = [case_green, case_red, case_runs, case_quick_red, case_fallback, case_conflict, case_by_hand, case_final_after_merge, case_base_reuse]
+CASES = [case_green, case_red, case_tails, case_runs, case_quick_red, case_fallback, case_conflict, case_by_hand, case_final_after_merge, case_base_reuse]
 
 
 if __name__ == "__main__":

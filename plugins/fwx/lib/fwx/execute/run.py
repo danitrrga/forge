@@ -7,9 +7,19 @@ base check out of time have already ended the command before any worker) and dri
   `--from gate`   `wave merge --final` with no branch; ends at the gate
   `--fix F`       one fixer worker on the fix brief, `wave merge --final --findings`; ends at the gate
   `--from close`  `close_review()` (started by `fwx wave close`): the review, fixer, gate and recheck loop
-  otherwise       per wave up to `cap` executors, `wave merge` (`--final` for the last); ends at the gate
+  otherwise       per wave up to `cap` executors, `wave merge` (`--final` for the last); ends at the gate. When the base is red and this part made it (`args["base_fix"]`,
+                  execute/prepare.py: a red check or CI run, and a commit of the phase branch with the part's `Fwx-Task` trailer), `fix_base` runs first: a mechanical round
+                  (`spend`), one fixer on the brief `prepare` wrote, its branch merged, then the waves. A red base the part did not make still stops before any worker.
 In `close_review()`, the review is `wave review`, the reviewers (and the council / security reviewer where `wave review` says so), `wave findings`, the verifier
 when it says so, a fixer for what is to be fixed, `wave merge --final --findings`, and a recheck pass over the fix diff, until `wave findings` says `done`.
+
+With `project.wave_ci` (and a project with CI) the loop also runs CI after every wave but the last: once wave N is merged and its quick checks passed, `wave_ci_start` pushes the phase
+branch through core/ci_gate.py (`start`, never forced) and keeps the pending verdict in `state.json["wave_ci"][<wave>]` (one record per wave, so a resume replaying a wave finds its own); wave N+1's executors start at once, from that head. While they run,
+`run_jobs` hands each turn to `wave_ci_tick`, which looks at the verdict (`ci_gate.look`, by the head's sha, so a resume asks again). Wave N+1's merge, the final one included, first
+calls `wave_ci_settle`, which waits for it (no push cancels a run in flight). Green: go on. Red on a job no wave fixer has had: the fixer of wave N's files starts beside the executors
+(inside the cap), with the log tails; its branch is merged before wave N+1's own; each running executor gets one `orca orchestration send --to dispatch:<id>` message naming the red jobs
+("a fixer owns them: do not fix them"). A job still red after a wave fixer is not given another (`state.json["wave_ci_fixed"]`): it is carried to the final gate, which is unchanged. A
+verdict that cannot be had (gh, no run, a conflict, the timeout) is "lost", never a stop: the final gate decides.
 
 Every agent is an Orca worker (execute/orca.py: the one module that talks to Orca) of one Orca run per part, never more at once than the cap.
 Each gets a worktree of the part's repository (the workspace's own, or the nested repository its plan names) made through execute/spawn.py (an Orca child row of the phase worktree, `fwx-wt/<run>-<unit>[-a<k>]`; a git worktree under `<main checkout>/.claude/worktrees/` with no Orca) at the sha its brief names, prepared (the settings copy with the 5-minute cache switch, the marker), and a spec file: the body of its agent file
@@ -25,6 +35,17 @@ worker is stopped and the run ends failed. Every dispatch not settled gets `work
 `finally` after a failure or a raised error. The poll, the idle window and the limit are read from FWX_RUN_POLL_S, FWX_RUN_IDLE_S and
 FWX_RUN_LIMIT_S (seconds) so that a test need not wait minutes.
 
+Orca faults: the poll loop's calls (`show`, `last_text`, `peek_questions`, `send_status`, stop and release) are asked again by `orca.retrying` while Orca answers a transient fault
+(`runtime_unavailable`, a refused or reset connection, a CLI time-out), for FWX_ORCA_RETRY_S in all (300 s). Past it `orca.OrcaDown` ends the run as `Fenced` does: needs-owner, state
+`active`, workers kept, `--resume` re-polls the recorded workers by dispatch (`worker-show` by dispatch); a recorded dispatch that Orca no longer knows ends the resumed run needs-owner naming it; the fence is never `failed`. A run that is ending (`finish`) asks once.
+Starting calls (`worker-start`, `run-create`) are never repeated. Any other OrcaError still ends the run failed.
+
+A rejected executor report (`wave report` says `relaunch` with a note, the report's `outside` list is what was wrong in all 8 cases of the data) is sent back to the same worker (`repair`):
+the note goes as a follow-up to its dispatch, which Orca reopens in the same session, worktree and branch under a new dispatch id (`orca.follow_up`), written on the worker's record; the run
+polls it as before and `wave report` judges its next `done` line. One repair per unit (`state["repaired"]`, un-marked when Orca answered and refused; the lines it replaced stay on the record as `repaired_lines`, and a resume feeds them through `wave report` first, `replay_repairs`). When Orca refuses the follow-up (the worker is gone) or the repaired report is rejected
+too, the unit starts again as a new worker in a new worktree (attempt 2) with the note, as before this existed, and a third rejection ends the run (report._chain counts the stop). The review
+seats' relaunch (`wave findings` says `relaunch`) does not use it: a seat reads the diff fresh and holds no work a rewrite would keep, so a new seat costs minutes, not the 20-45 of an executor.
+
 With an orchestrator (`--orchestrator orca_session_id:<uuid>`, the Claude session that started the run; the session plane only) the run also steers
 through it. Every poll tick it peeks the run's inbox for `question` and `escalation` mail (execute/orca.py `peek_questions`: routine `worker_done` is never
 read) and sends each new one, once (`state.json["forwarded"]` holds the ids, recorded after the send exited 0), to the orchestrator as one `status` message
@@ -35,7 +56,8 @@ the run, before its terminal is closed; a wave's merge sends none (the panel not
 A worker Orca shows as `working` whose `lastActivity` (Orca's text, "20m ago") is STALL_S (15 minutes) old or older is reported to the orchestrator once, as one `status` message: the run does not stop it, its limit goes on, and a send that fails is dropped (the run is not ended for it).
 
 The guard (execute/guard.py) is read around every batch of workers (`run_jobs`): a snapshot of the shared git setup when it starts, a comparison as each worker settles, before its line is judged.
-A change stops the run needs-owner naming it and holds the worktrees of the batch (`state["held"]`, kept); a read-only seat that left its worktree dirty is started once more, the second time stops the run.
+A change fences the run (`Fenced`: needs-owner, state `active`, every worker and worktree kept, nothing released) naming it and the batch; a read-only seat that left its worktree dirty is started once more, the second time fences the run too.
+Both are pauses: the owner checks, then `--resume`: the git-setup stop first stops the batch's live workers (a worker that planted the change must not plant it again), the resume takes a new baseline (`batch_snap` dropped) and sends each stopped worker a follow-up, else starts it again; the seat stop keeps the paths it showed (`state["stray_seen"]`) and the resume judges that seat's report with exactly those, a path not among them is a new write and stops it again. The other needs-owner stops (review findings, rounds or the mechanical limit used up, a trusted edit, a red base the part did not make) are ends: `--resume` refuses them.
 
 State is `<fwx folder>/runs/<run>/state.json`: the Orca run and the terminal made for it (the sender of `run-create`, closed after the workers when the run ends), the pid, the workers, the worktrees the run made, the journal of the `fwx wave`
 calls it made (in order, with their results) and the result. `--resume R` runs the same path again: a call the journal holds is not made again (its
@@ -69,7 +91,7 @@ import threading
 import time
 
 from fwx import config, state as audit, sysutil
-from fwx.core import stages, tags, verify
+from fwx.core import ci_gate, stages, tags, verify
 from fwx.execute import cleanup, guard, integrate, orca, report, spawn
 from fwx.execute.base import AGENT_DIR, WaveError, out
 from fwx.util import env_seconds
@@ -94,8 +116,9 @@ def progress(line):
 
 
 class Fenced(Exception):
-    """The run's sender terminal is gone: Orca would refuse the next `worker-start` with `consumer_fenced`. The run stops where it is, as a killed one does
-    (its state stays `active`, its workers are left), and `--resume` makes a new terminal and a new Orca run."""
+    """The run stops where it is, as a killed one does (its state stays `active`, its workers and worktrees are kept), and `--resume` carries on: the run's sender terminal is
+    gone (Orca would refuse the next `worker-start` with `consumer_fenced`; the resume makes a new terminal and a new Orca run), Orca did not answer for the whole retry bound
+    (`orca.OrcaDown`), or a guard pause (the shared git setup changed, which also stops the live workers of the batch; a read-only seat left changes twice)."""
 
 
 class Stop(Exception):
@@ -303,6 +326,8 @@ class Job:
         self.unit, self.role, self.model, self.brief, self.head, self.on_line = unit, role, model, brief, head, on_line
         self.branch, self.beside, self.seat = branch, beside, seat  # `seat`: the council seat is a reviewer (its agent file) that has its own agent and model
         self.note, self.prev, self.result = "", None, None
+        self.replaying = False  # `replay_repairs` is feeding the lines a repair replaced through `on_line`: no follow-up is sent for them
+        self.rec, self.reopened = None, False  # the worker record being judged (set by `Run.judge`); True when `on_line` sent the report back to that same worker
 
 
 class Run:
@@ -317,11 +342,15 @@ class Run:
         self.cap = args["cap"]
         self.head = args["base"]
         self.seq, self.counts = 0, {}
+        self.ci_job = None  # the fixer of a red wave CI, once started (`wave_ci_tick`, `wave_ci_settle`)
+        self.wave_now = 0  # the number of the wave being run: a pending verdict of this wave or a later one is a resume's leftover, not ours to act on
+        self.ci_seen = 0.0  # when the wave CI was last asked (monotonic)
         self.taken = set()  # journal entries past `seq` already replayed (a wave's reports, matched by unit)
         self.owed = []  # blockers the review left as `consider`: no fix can close them, the record cannot pass without the owner
         self.council_owed = False  # the parcel of the pass in hand is high or critical
         self.poll_s, self.idle_s = env_seconds("FWX_RUN_POLL_S", 5.0), env_seconds("FWX_RUN_IDLE_S", 60.0)
         self.limit_override = env_seconds("FWX_RUN_LIMIT_S", 0.0)
+        self.ending = False  # set by `finish`: Orca is asked once per call from then on
 
     # ---- state ----------------------------------------------------------------------------------------------------------------
     def save(self):
@@ -466,7 +495,7 @@ class Run:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(body.rstrip("\n") + "\n")
-        orca.send_status(self.st["terminal"], self.orchestrator, subject, path)
+        orca.send_status(self.st["terminal"], self.orchestrator, subject, path, retry=not self.ending)
 
     def unreachable(self, e, what):
         return Stop("needs-owner", "cannot reach the orchestrator %s (%s), so %s" % (self.orchestrator, e, what))
@@ -483,6 +512,8 @@ class Run:
             return
         try:
             self.tell(subject, body)
+        except orca.OrcaDown:
+            raise
         except orca.OrcaError as e:
             self._check_sender()
             if not best_effort:
@@ -497,6 +528,8 @@ class Run:
         done = self.st.setdefault("forwarded", {})
         try:
             msgs = orca.peek_questions(self.st["terminal"], self.orca_run)
+        except orca.OrcaDown:
+            raise
         except orca.OrcaError:
             self._check_sender()
             raise
@@ -514,6 +547,8 @@ class Run:
                     % (m["type"], self.run, who, "\n\n".join(dict.fromkeys(text)), dispatch))
             try:
                 self.tell(subject, body)
+            except orca.OrcaDown:
+                raise
             except orca.OrcaError as e:
                 self._check_sender()
                 raise self.unreachable(e, "the %s of %s is unanswered: %s" % (m["type"], who, subject[len(who) + 3:][:100]))
@@ -570,6 +605,9 @@ class Run:
         key = "%s/%d" % (job.unit, k)
         rec = self.st["workers"].get(key)
         if rec:
+            self.replay_repairs(job, rec)
+            if rec.get("paused"):
+                self.unpause(rec)
             return rec
         self._check_sender()
         have = {w["worktree"] for w in self.st["workers"].values()}
@@ -603,6 +641,45 @@ class Run:
         self.note("worker %s started (%s, %s%s)" % (job.unit, job.role, model, ", attempt %d" % k if k > 1 else ""))
         return rec
 
+    def unpause(self, rec):
+        """A worker the run stopped at its git-setup pause: told so in a follow-up to its dispatch (Orca reopens it in the same worktree, as `repair` does) and polled again under
+        the new dispatch; when Orca will not reopen it, its line says it failed and the job starts again as for any stopped worker."""
+        path = os.path.join(self.folder, "told", "resume-%s-%d.md" % (rec["unit"], rec.get("attempt") or 1))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("The run was paused and you were stopped: the shared git setup had changed and the owner checked it. Carry on from where you were in this worktree, finish your work, "
+                    "and end as before with ONLY the reply line and nothing after it. Do not touch the repository's git configuration, hooks or other branches.\n")
+        try:
+            new = orca.follow_up(self.st["terminal"], rec["dispatch"], "The run was paused: carry on", path)
+        except orca.OrcaDown:
+            raise
+        except orca.OrcaError as e:
+            self._check_sender()
+            if not orca.answered_no(e):  # no answer: it may have been reopened and be running, so no second worker beside it
+                raise Stop("needs-owner", "%s was stopped when the run paused and Orca did not answer the follow-up that carries it on (%s): the owner looks at its worktree %s and its dispatch %s"
+                           % (rec["unit"], " ".join(str(e).split())[:150], rec["worktree"], rec["dispatch"]))
+            self.note("worker %s could not be reopened after the pause (%s): it starts again in a new worktree" % (rec["unit"], " ".join(str(e).split())[:120]))
+            rec.update(paused=False, state="stopped", line="failed: stopped by the run's pause and not reopened")
+            self.save()
+            return
+        rec.update(dispatch=new, paused=False, released=False, state=None, line=None, started=time.time(), idle_since=None, settled_since=None, asking=None, asked_idle=None, ask_since=None)
+        self.note("worker %s was stopped when the run paused: sent on" % rec["unit"])
+        self.save()
+
+    def replay_repairs(self, job, rec):
+        """A resumed run: the lines this worker's reports had before it was repaired (`rec["repaired_lines"]`) go through `on_line` first, which takes the journal's rejection for each
+        without sending a follow-up again; then its current line (or its new dispatch) is judged as the journal's next entry."""
+        lines = rec.get("repaired_lines") or []
+        if not lines:
+            return
+        job.rec, job.replaying = rec, True
+        try:
+            for line in lines:
+                job.on_line(line)
+        finally:
+            job.replaying = False
+        job.note = ""
+
     def phase_parent(self):
         """The phase worktree when Orca lists it, so a worker's row goes under it; None (a top-level row) for a phase worktree Orca does not manage, or with no Orca."""
         if sysutil.find_program("orca") is None:
@@ -615,14 +692,19 @@ class Run:
         never raises: what could not be released is in the state."""
         if rec["released"] or not rec["dispatch"]:
             return
+        retry = not self.ending  # a run that is ending asks Orca once: it must not wait minutes on one that is down
         try:
             if state is None:
                 try:
-                    state = orca.show(rec["dispatch"]).get("state")
+                    state = orca.show(rec["dispatch"], retry).get("state")
+                except orca.OrcaDown:
+                    raise
                 except orca.OrcaError:
                     state = None
-            orca.release(rec["dispatch"], state)
+            orca.release(rec["dispatch"], state, retry)
             rec["released"] = True
+        except orca.OrcaDown:
+            raise
         except orca.OrcaError as e:
             self.st.setdefault("release_errors", []).append("%s: %s" % (rec["dispatch"], e))
         self.keep_report(rec)
@@ -654,12 +736,19 @@ class Run:
     def reply(self, rec):
         try:
             return last_line(orca.last_text(rec["dispatch"]))
+        except orca.OrcaDown:
+            raise
         except orca.OrcaError:
             return ""
 
     def poll(self, rec):
         """None while the worker goes on; else its last line (settled, or stopped for idling). Past its limit: Stop failed."""
-        info = orca.show(rec["dispatch"])
+        try:
+            info = orca.show(rec["dispatch"])
+        except orca.OrcaError as e:
+            if not isinstance(e, orca.OrcaDown) and orca.unknown_dispatch(e):
+                raise Stop("needs-owner", "Orca does not know the dispatch %s of %s (%s): the owner looks at its worktree %s" % (rec["dispatch"], rec["unit"], " ".join(str(e).split())[:150], rec["worktree"]))
+            raise
         state = info.get("state")
         rec["state"] = state
         waiting = _waiting(info)
@@ -729,20 +818,38 @@ class Run:
         return guard.snapshot(self.repo, "refs/heads/" + self.args["branch"], ["refs/heads/" + n for n in sorted(names)])
 
     def vet(self, job, rec, snap, batch):
-        """Whether the line of the settled worker `rec` may be judged. A change to the shared git setup since `snap` stops the run needs-owner, naming it and every worker
-        of the batch, whose worktrees are kept. A read-only seat that left its worktree dirty (or its HEAD moved) is False once, its review discarded and the job started
-        again with a note; the second time it stops the run naming what it left. The attempts are in the state: a resume keeps them."""
+        """Whether the line of the settled worker `rec` may be judged. A change to the shared git setup since `snap` fences the run (`Fenced`) naming it and every worker
+        of the batch, whose worktrees are kept; every live worker of the run is stopped first (not released; one that cannot be stopped ends the run needs-owner, through `finish`), `paused`, and `--resume` sends each a follow-up (`unpause`; an answer that is no starts the job again, no answer ends needs-owner). A read-only seat that left its worktree dirty (or its HEAD moved) is False once, its review discarded and the job started
+        again with a note; the second time it fences the run naming every path it left. The attempts are in the state: a resume keeps them."""
         changes = guard.compare(self.repo, snap)
         if changes:
-            self.st.pop("batch_snap", None)  # the owner takes it from here: a resume after they dealt with the change starts from a new baseline
-            held = self.st.setdefault("held", {})
-            for b in batch:
-                held[b["worktree"]] = "kept: a change to the shared git setup was found while it was live"
-            raise Stop("needs-owner", "the shared git setup changed while %s ran (%s): %s. Workers live since: %s; their worktrees are kept"
-                       % (rec["unit"], rec["role"], "; ".join(changes), ", ".join(b["unit"] for b in batch)))
+            live, failed = [], []
+            for b in list(self.st["workers"].values()):  # every worker of the run still running, not only this batch's (a resume replays an earlier wave under the cut batch's baseline)
+                if b is not rec and b.get("line") is None and not b.get("released") and b.get("dispatch"):
+                    try:  # it may have planted the change and plant it again once the owner undid it: stopped (not released) before the run lets go
+                        orca.stop(b["dispatch"])
+                        b["paused"] = True
+                        live.append(b["unit"])
+                    except orca.OrcaError as e:  # also Orca not answering: the change is told, not Orca's message
+                        failed.append("%s (%s)" % (b["unit"], " ".join(str(e).split())[:100]))
+            said = ("the shared git setup changed while %s ran (%s): %s. Any worker of the run may have made the change (%s); %s"
+                    % (rec["unit"], rec["role"], "; ".join(changes), ", ".join(sorted({x["unit"] for x in self.st["workers"].values()})),
+                       ("%s stopped now" % ", ".join(live)) if live else "none was still running"))
+            if failed:  # a worker that could not be stopped may plant it again: the old safe end, which stops and releases every worker
+                self.st.pop("batch_snap", None)
+                raise Stop("needs-owner", "%s; COULD NOT stop %s, so the run ends and `finish` stops and releases every worker: undo every listed change you did not make" % (said, ", ".join(failed)))
+            self.st.pop("batch_snap", None)  # the owner takes it from here: the resume starts from a new baseline, with whatever they left or undid
+            self.save()
+            raise Fenced("%s. Worktrees are kept and nothing is released. Undo every listed change you did not make, then `fwx wave run --resume %s`: it takes the git setup as it is "
+                         "then as the new baseline, and carries on with the stopped workers (a follow-up to each, else it starts them again)" % (said, self.run))
         if job.role not in READ_ONLY:
             return True
         left = guard.stray(rec["worktree"], job.head)
+        seen = self.st.setdefault("stray_seen", {}).pop(rec["unit"], None)  # judged now, strays or not: what the owner was shown is used up
+        if seen is not None:
+            self.save()
+        if left and seen is not None and set(left) <= set(seen):  # a resume after the stop below: the owner looked at exactly these, a path that is not among them is a new write
+            return True
         if not left:
             return True
         tries = self.st.setdefault("strays", [])
@@ -750,9 +857,16 @@ class Run:
         if key not in tries:
             tries.append(key)
         self.save()
-        shown = ", ".join(left[:5]) + (" and %d more" % (len(left) - 5) if len(left) > 5 else "")
+        shown = ", ".join(left[:5]) + (" and %d more" % (len(left) - 5) if len(left) > 5 else "")  # the note and the progress line stay short
         if len([k for k in tries if k.split("/")[0] == job.unit]) >= 2:
-            raise Stop("needs-owner", "%s, a read-only seat, left changes in its worktree %s twice, the last time: %s (test output, or a write?)" % (rec["unit"], rec["worktree"], shown))
+            listing = os.path.join(self.folder, "told", "stray-%s.txt" % rec["unit"])  # every path, one per line: what a resume will accept
+            os.makedirs(os.path.dirname(listing), exist_ok=True)
+            with open(listing, "w", encoding="utf-8", newline="\n") as f:
+                f.write("\n".join(left) + "\n")
+            self.st["stray_seen"][rec["unit"]] = list(left)
+            self.save()
+            raise Fenced("%s, a read-only seat, left changes in its worktree %s twice, the last time: %s (test output, or a write?); all of them are listed in %s. Look at them, then "
+                         "`fwx wave run --resume %s`: it judges the seat's report with those paths as they are, a path that is not among them stops it again" % (rec["unit"], rec["worktree"], shown, listing, self.run))
         job.prev = None
         job.note += ("\nYour last attempt left changes in its worktree (%s) and its review was discarded. You read and write nothing but your report: "
                               "run nothing that writes in the worktree." % shown)
@@ -767,8 +881,9 @@ class Run:
         ok = self.read(line)
         self.note("worker %s done" % job.unit if ok else "worker %s failed: %s" % (job.unit, str(line or "no reply")[:200]))
 
-    def run_jobs(self, jobs, width=None):
-        """Start and judge `jobs`, at most `cap` open at once (`width` fewer where the wave is serial); a worker is released as it settles."""
+    def run_jobs(self, jobs, width=None, tick=None):
+        """Start and judge `jobs`, at most `cap` open at once (`width` fewer where the wave is serial); a worker is released as it settles. `tick(active)`, each
+        turn of the loop, may hand back more jobs for the queue (the fixer of a red wave CI, which then runs inside the same cap): `active` is [(job, record)]."""
         queue, active, batch = list(jobs), [], []
         room = min(self.cap, width or self.cap)
         snap = self.st.get("batch_snap")  # kept in the state: a resume compares against the baseline of when the batch started, not one with a tamper planted before the cut
@@ -786,12 +901,13 @@ class Run:
                         queue.insert(0, job)
                         continue
                     self.finished(job, rec["line"])
-                    if not job.on_line(rec["line"]):
-                        queue.insert(0, job)
+                    self.judge(job, rec, rec["line"], queue, active)
                 else:
                     active.append((job, rec))
             moved = False
             self.steer()
+            if tick:
+                queue.extend(tick(active))
             for job, rec in list(active):
                 line = self.poll(rec)
                 if line is None:
@@ -803,12 +919,53 @@ class Run:
                     queue.insert(0, job)
                     continue
                 self.finished(job, line)
-                if not job.on_line(line):
-                    queue.insert(0, job)
+                self.judge(job, rec, line, queue, active)
             if active and not moved:
                 time.sleep(self.poll_s)
         self.st.pop("batch_snap", None)
         self.save()
+
+    def judge(self, job, rec, line, queue, active):
+        """`job.on_line(line)`; False starts the job again: with the same worker when `on_line` sent its report back to it (`repair`: `rec` is polled again, under its new
+        dispatch), else as a new worker."""
+        job.rec, job.reopened = rec, False
+        if job.on_line(line):
+            return
+        if job.reopened:
+            active.append((job, rec))
+        else:
+            queue.insert(0, job)
+
+    def repair(self, job, note):
+        """A rejected executor report goes back to the worker that wrote it: `note` (what to rewrite) as a follow-up to its dispatch, which Orca reopens in the same session and
+        worktree under a new dispatch id, recorded on the worker's record (its worktree, branch and unit stay); polled as before, its next line is judged again. One repair per
+        unit (`state["repaired"]`); True when the worker was reopened, False when Orca refused (the worker is gone) and the caller relaunches as it always did."""
+        rec = job.rec
+        done = self.st.setdefault("repaired", [])
+        if job.replaying or rec is None or job.unit in done or not rec.get("dispatch"):
+            return False
+        done.append(job.unit)
+        path = os.path.join(self.folder, "told", "repair-%s.md" % job.unit)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(note.strip() + "\n\nRewrite your report.json now, send `worker_done` again as before, and end your turn with ONLY the reply line and nothing after it.\n")
+        try:
+            new = orca.follow_up(self.st["terminal"], rec["dispatch"], "Your report was rejected: rewrite it", path)
+        except orca.OrcaDown:
+            raise
+        except orca.OrcaError as e:
+            self._check_sender()
+            if orca.answered_no(e):  # Orca answered and did not reopen it: the unit is not repaired, so its relaunch's own rejection ends the run; a time-out may have reopened it, so that stays marked
+                done.remove(job.unit)
+            self.note("worker %s could not be reopened for its rejected report (%s): it starts again in a new worktree" % (job.unit, " ".join(str(e).split())[:120]))
+            self.save()
+            return False
+        rec.setdefault("repaired_lines", []).append(rec["line"])
+        rec.update(dispatch=new, released=False, state=None, line=None, started=time.time(), idle_since=None, settled_since=None, asking=None, asked_idle=None, ask_since=None)
+        job.reopened = True
+        self.note("worker %s: its report was rejected, sent back to the same worker" % job.unit)
+        self.save()
+        return True
 
     # ---- jobs ------------------------------------------------------------------------------------------------------------------
     def beside(self, unit):
@@ -829,8 +986,14 @@ class Run:
             if nxt == "merge":
                 job.result = r["branch"]
                 return True
+            if nxt == "stop" and r.get("rejected") and (job.rec or {}).get("repaired_lines"):
+                # the repaired report is rejected too: the relaunch the run made before the repair existed, once (the relaunch's own rejection has no repaired line, so it ends the run)
+                job.note = "\nYour last report was rejected, so write it again: %s." % r["rejected"]
+                return False
             if nxt == "relaunch":
                 job.note = r.get("note") or ""
+                if job.note and self.repair(job, job.note):
+                    job.note = ""
                 return False
             if nxt == "retry":
                 self.spend(r.get("why"))
@@ -842,9 +1005,153 @@ class Run:
         job.on_line = on_line
         return job
 
+    # ---- CI after every wave (project.wave_ci) ---------------------------------------------------------------------------------
+    def wave_ci_start(self, w):
+        """After wave `w` merged and its quick checks passed (and it is not the last): push the phase branch and keep the pending verdict in the state, under
+        `wave_ci`; the next wave's executors start at once. Nothing when the switch is off or the project has no CI."""
+        cfg = config.load(self.top)
+        recs = self.wave_ci_recs()
+        if cfg["project"].get("wave_ci") is not True or str(w["n"]) in recs:  # a resume replaying this wave has its record already: no second push
+            return
+        protected = verify.default_names(self.top, cfg) | set((cfg["project"].get("production") or {}).get("branches") or [])
+        pend = ci_gate.start(self.top, self.head, cfg, self.note, protected)
+        recs[str(w["n"])] = (dict(pend, wave=w["n"], tasks=[t["id"] for t in w["tasks"]], verdict=None, fixer=None, noted=[]) if pend
+                             else {"wave": w["n"], "sha": self.head, "verdict": "none", "settled": True})  # no CI to ask: nothing to wait for
+        self.save()
+
+    def wave_ci_recs(self):
+        """`st["wave_ci"]`: {wave: record}. A state written before the records were kept per wave (one record, or None) is not that shape and starts empty."""
+        recs = self.st.get("wave_ci")
+        if not isinstance(recs, dict) or not all(isinstance(v, dict) for v in recs.values()):
+            recs = self.st["wave_ci"] = {}
+        return recs
+
+    def wave_ci_prev(self):
+        """The record of the wave before the one being run (the one whose CI runs beside it), or None: the records are kept per wave under `wave_ci`, so a resume
+        replaying an earlier wave finds that wave's own record and never the latest one."""
+        before = [r for r in self.wave_ci_recs().values() if r["wave"] < self.wave_now]
+        return max(before, key=lambda r: r["wave"]) if before else None
+
+    def next_files(self):
+        """The files of the tasks of the wave being run: its executors run beside the fixer of the wave before."""
+        wave = next((w for w in self.args["waves"] if w["n"] == self.wave_now), None)
+        done = set(self.args["done"])
+        return sorted({f for t in (wave or {"tasks": []})["tasks"] if t["id"] not in done for f in t["files"]})
+
+    def wave_ci_judge(self, cur, beside=True):
+        """One look at the pending verdict; when it is in, record it: green, lost (the final gate decides), carried (every red job already had a wave fixer: the final
+        gate decides) or red with the brief of its fixer. `beside`: the next wave's executors are running, so the fixer's brief names their files (not from the settle)."""
+        state, ev = ci_gate.look(self.top, cur, self.note)
+        if state == "running":
+            return
+        n = cur["wave"]
+        if state == "lost":
+            cur["verdict"] = "lost"
+            self.note("wave %s CI gave no verdict (%s): the final gate decides" % (n, ev))
+        elif ev["rc"] == 0:
+            cur["verdict"] = "green"
+            self.note("wave %s CI green at %s" % (n, cur["sha"][:8]))
+        else:
+            jobs = list(dict.fromkeys((re.match(r"ci:.*?:run-\d+(?::(.+))?\Z", c["cmd"]) or re.match(r"(.*)", c["cmd"])).group(1) or c["cmd"] for c in ev["commands"]))  # the job of `ci:<workflow>:run-<id>:<job>`
+            fixed = self.st.setdefault("wave_ci_fixed", [])
+            new = [j for j in jobs if j not in fixed]
+            if not new:
+                cur["verdict"] = "carried"
+                self.note("wave %s CI is still red on %s after a wave fixer: the final gate decides" % (n, ", ".join(jobs)))
+            else:
+                why = "wave %s's CI is red at %s on %s (%s)" % (n, cur["sha"][:8], ", ".join(new), ", ".join(ev.get("urls") or ["no URL"]))
+                try:
+                    unit, path = integrate.wave_fix_brief(self.top, self.part, self.run, cur["sha"], why, cur["tasks"], {j: t for j, t in (ev.get("tails") or {}).items() if j in new}, self.next_files() if beside else None)
+                except (WaveError, config.ConfigError, audit.StateError, OSError) as e:
+                    cur["verdict"] = "carried"
+                    self.note("wave %s CI is red on %s and no fixer brief could be written (%s): the final gate decides" % (n, ", ".join(new), e))
+                else:
+                    cur.update(verdict="red", jobs=new, fixer={"unit": unit, "brief": path})
+                    fixed.extend(new)
+                    self.note("wave %s CI is red on %s: a fixer (%s) owns them" % (n, ", ".join(new), unit))
+        self.save()
+
+    def wave_ci_fixer(self, cur):
+        """The job of the fixer of a red wave CI (a resumed run builds it again: its worker is in the state)."""
+        if self.ci_job is None:
+            self.ci_job = self.executor(cur["fixer"]["unit"], self.args["models"]["fixer"], cur["fixer"]["brief"], cur["sha"])
+        return self.ci_job
+
+    def wave_ci_tick(self, active):
+        """From `run_jobs`, while the next wave's executors run: look at the pending verdict now and then, and on red hand back the fixer's job (queued inside the
+        cap) and tell each running executor once, in one follow-up message, which jobs are red and that a fixer owns them."""
+        cur = self.wave_ci_prev()
+        if not cur or cur.get("settled"):
+            return []
+        if cur["verdict"] is None:
+            if time.monotonic() - self.ci_seen < env_seconds("FWX_CI_POLL_S", ci_gate.POLL_S):
+                return []
+            self.ci_seen = time.monotonic()
+            self.wave_ci_judge(cur)
+        if cur["verdict"] != "red" or self.ci_job is not None:
+            return []
+        for _job, rec in active:
+            if rec.get("asking") or rec.get("state") in orca.SETTLED:  # a note to a settled worker reopens it untracked, one to a worker with an open question reads as its answer
+                continue
+            if rec.get("dispatch") and rec["dispatch"] not in cur["noted"]:
+                body = "Wave %s's CI is red on %s; a fixer owns them: do not fix them." % (cur["wave"], ", ".join(cur["jobs"]))
+                try:
+                    orca.note(self.st["terminal"], rec["dispatch"], "Wave %s CI is red" % cur["wave"], body)
+                except orca.OrcaError as e:
+                    self.note("could not tell %s about the red wave CI: %s" % (rec["unit"], e))
+                cur["noted"].append(rec["dispatch"])
+        self.save()
+        return [self.wave_ci_fixer(cur)]
+
+    def wave_ci_settle(self):
+        """Before the merge of the next wave (or the final one): wait for the verdict of the pending wave CI, so that no push cancels its run; on red with no fixer
+        started yet, run it now. The branches of the fixer, to merge before the wave's own."""
+        cur = self.wave_ci_prev()
+        if not cur:
+            return []
+        if cur.get("settled") and cur["verdict"] != "red":
+            return []
+        limit = config.load(self.top)["project"]["check_timeout_s"]
+        started = time.monotonic()  # a settled red record (a replayed wave) has its verdict: the loop below is skipped, and the fixer's report is replayed from the journal
+        while cur["verdict"] is None:
+            self.wave_ci_judge(cur, beside=False)  # nothing runs beside a fixer started here: the wave's executors are done
+            if cur["verdict"] is None:
+                if time.monotonic() - started >= limit:
+                    cur["verdict"] = "lost"
+                    self.note("wave %s CI gave no result in %d s (project.check_timeout_s): the final gate decides" % (cur["wave"], limit))
+                    self.save()
+                    break
+                time.sleep(env_seconds("FWX_CI_POLL_S", ci_gate.POLL_S))
+        if cur["verdict"] == "red":
+            job = self.wave_ci_fixer(cur)
+            if not job.result:
+                self.run_jobs([job])
+            cur["fixer"]["branch"] = job.result
+            self.ci_job = None  # taken: the next wave's replay or tick builds its own record's fixer, never this one
+            self.save()
+            return [job.result]
+        return []
+
+    def wave_ci_close(self):
+        """The wave after the pending verdict merged: the verdict is settled."""
+        cur = self.wave_ci_prev()
+        if cur and not cur.get("settled"):
+            cur["settled"] = True
+            self.ci_job = None
+            self.save()
+
     # ---- the join and the gate -----------------------------------------------------------------------------------------------
     def owner_status(self):
         return "needs-owner" if self.plane == "session" else "failed"
+
+    def fix_base(self, fix):
+        """The base was red and this part made it (`prepare`'s `base_fix`): a fixer on the brief it wrote, as a red gate gets one: a mechanical round spent, the fixer's branch merged
+        (`merge`: a conflict or a red quick check goes to its own round), then the waves from the head that holds the fix."""
+        self.at("fix base")
+        self.spend(fix["why"], mechanical=True)
+        job = self.executor(fix["unit"], self.args["models"]["fixer"], fix["brief"], self.head)
+        self.run_jobs([job])
+        self.merge([job.result])
 
     def merge(self, branches, final=False, findings=None, update=False):
         """`wave merge` until it is ok: a failure goes to a fixer or a resolver, whose branch is merged next. Returns the ok result. `update` (the first call only) merges the
@@ -1060,14 +1367,21 @@ class Run:
             if not todo:
                 raise Stop("needs-owner", "every task of the part is already on the phase branch: nothing to execute; to run the gate and the review on it: "
                            "fwx wave run --part-dir %s --plane %s --branch %s --from gate" % (self.part, self.plane, args["branch"]))
+            if args.get("base_fix"):
+                self.fix_base(args["base_fix"])
             self.at("update")
             self.merge([], update=True)
             for i, w in enumerate(todo):
                 self.at("wave %s" % w["n"])
+                self.wave_now = w["n"]
                 jobs = [self.executor(t["id"], args["models"]["executor"][t["id"]], t["brief"], self.head, self.beside(t["id"])) for t in w["tasks"] if t["id"] not in done]
-                self.run_jobs(jobs, 1 if w["serial"] else None)
-                self.merge([j.result for j in jobs], final=i == len(todo) - 1)
+                self.run_jobs(jobs, 1 if w["serial"] else None, tick=self.wave_ci_tick)
+                first = self.wave_ci_settle()  # the fixer of the earlier wave's red CI merges before this wave's branches
+                self.merge(first + [j.result for j in jobs], final=i == len(todo) - 1)
+                self.wave_ci_close()
                 self.note("wave %s merged: %d/%d tasks, head %s" % (w["n"], len([j for j in jobs if j.result]), len(jobs), str(self.head)[:8]))
+                if i < len(todo) - 1:
+                    self.wave_ci_start(w)
         return "the gate passed on %s" % str(self.head)[:8]  # the review belongs to the close (`close_review`), once over the whole phase
 
 
@@ -1110,6 +1424,8 @@ def drive(args, top, flags, state=None):
         status, why = e.status, e.reason
     except KeyboardInterrupt:
         status, why = "failed", "interrupted by %s" % (got_sig[0] or "SIGINT")
+    except orca.OrcaDown as e:  # Orca did not answer for the whole retry bound: the run stops where it is, as a killed one does, and `--resume` re-polls its workers
+        status, why, fenced = "needs-owner", "%s; the workers are kept, resume with `fwx wave run --resume %s`" % (e, args["run"]), True
     except orca.OrcaError as e:
         status, why = "failed", "orca: %s" % e
     except WaveError as e:
@@ -1151,6 +1467,7 @@ def record_end(r, st, why):
 
 def finish(r, st, folder, status, why):
     """Release every worker still open, tell the orchestrator how the run ended, then remove the worktrees of the run: `{removed, kept, leftover}`."""
+    r.ending = True
     for rec in st["workers"].values():
         r.release(rec)
     if r.orchestrator and st.get("terminal") and r.args.get("from") != "close":  # the close sends its own end mail after the arm (close.close). Before the terminal is closed: it is the sender; the end of the run cannot be stopped, so a refusal is only recorded

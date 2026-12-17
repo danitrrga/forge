@@ -37,6 +37,7 @@ Avoid:
 - 2-5 minute micro-steps
 - Units that span multiple unrelated concerns
 - Units that are so vague an implementer still has to invent the plan
+- A sweep in one task: split it by area into tasks with disjoint files so they can share a wave, and keep a hub file that every task would touch (an entry point such as a CLI dispatcher) in as few tasks as possible. `fwx plan lint` warns above 12 files in a task and refuses above 25.
 
 An executor does each task and verifies it alone. A task's `size` is how hard it is for its executor, since it picks the executor's model.
 
