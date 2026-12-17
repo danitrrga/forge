@@ -281,6 +281,7 @@ def secrets_world():
     --token-port 8080. One control is red before on purpose: "FAIL a url after a secret-looking flag is taken (control) -- (1, '! forge import:
     servers.fine.args[1] holds a literal secret ...')" (--auth-url https://...: a URL's own secrets are the url check's)."""
     stdio = lambda args: {"type": "stdio", "command": "x", "args": args}
+    LEAKS = ("sk-live-123", "123456", "/s3cret", "abcdef", "ghp_tok123", "pw123", "ab://cd", "x://y")  # no refusal message may print any of them
     bad = {"flag": (stdio(["--api-key", "sk-live-123"]), "servers.leaky.args[1]"),
            "flag=": (stdio(["--api-key=sk-live-123"]), "servers.leaky.args[0]"),
            "key=": (stdio(["-y", "pkg", "apiKey=sk-live-123"]), "servers.leaky.args[2]"),
@@ -341,11 +342,11 @@ def secrets_world():
         put(src, "config/mcp-registry.json", registry({"leaky": definition}))
         stack = fresh_stack("forge-secret-" + label.replace(" ", "").replace("=", "eq"))
         code, out = forge("import", src, "--server", "leaky", "--apply")
-        check("%s is refused on import, naming %s" % (label, field), code == 1 and field in out and "literal secret" in out and not any(v in out for v in ("sk-live-123", "123456", "/s3cret", "abcdef")), (code, out))
+        check("%s is refused on import, naming %s" % (label, field), code == 1 and field in out and "literal secret" in out and not any(v in out for v in LEAKS), (code, out))
         check("%s: the refused import writes nothing" % label, digest(stack, "") == {}, digest(stack, ""))
         put(stack, "config/mcp-registry.json", registry({"leaky": definition}))
         code, out = forge("export", "--server", "leaky", os.path.join(TOY, "out-secret-" + label.replace(" ", "").replace("=", "eq")))
-        check("%s is refused on export, naming %s" % (label, field), code == 1 and field in out, (code, out))
+        check("%s is refused on export, naming %s" % (label, field), code == 1 and field in out and not any(v in out for v in LEAKS), (code, out))
     for label, definition in good.items():
         src = os.path.join(TOY, "src-ok-" + label.replace(" ", "").replace("=", "eq").replace("$", "").replace("{", "").replace("}", ""))
         put(src, "config/mcp-registry.json", registry({"fine": definition}))
