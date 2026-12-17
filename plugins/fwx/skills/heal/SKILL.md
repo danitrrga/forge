@@ -1,6 +1,6 @@
 ---
 name: heal
-description: Open a heal, a session that fixes problems (fixes, deletions, refactors, tests, docs, small fixing features). Use only when the owner says 'heal' or 'open a heal', or types /fwx:heal.
+description: Open a heal, a session that fixes problems (fixes, deletions, refactors, tests, docs, small fixing features). Use only when the owner says 'heal' or 'open a heal',
 argument-hint: "[what is broken, or a name]"
 ---
 <!-- referent: plugins/fwx/skills/discuss/SKILL.md (step 1: `fwx discuss --json`, exit 1 means the framework is off), in words of its own -->

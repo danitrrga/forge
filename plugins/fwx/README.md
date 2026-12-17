@@ -67,6 +67,8 @@ A phase keeps its documents in its own folder, `.fwx/[subprojects/<name>/]milest
 
 Each agent gets, by path in its brief, only what its job needs; nothing is injected into every agent. A critic or a reviewer gets files, never the author's reasoning. The agent files are `agents/<role>.md`; the fixer and the conflict resolver are modes of the executor, chosen by the brief.
 
+Claude Code loads the files as they are; `python3 "$(fwx path agents/render.py)" agy|codex --out DIR` writes the same roles in agy's form (its tool names, no `color:`) or as Codex's `.codex/agents/*.toml`. The skills and playbooks find the plugin's files with `fwx path <file>` (its absolute path, on any harness) and name a skill by its name: `/fwx:<skill>` is Claude Code's form of it, and Codex and agy ask for the skill in words.
+
 | Role | Launched by | What its brief gives |
 | --- | --- | --- |
 | `planner` | `/fwx:premortem` | the phase folder: `context.md` (its `## Decisions` and `## Assumptions`) and any critique, via `fwx plan brief` |

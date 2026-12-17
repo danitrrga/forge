@@ -1,7 +1,8 @@
 #!/bin/sh
-"exec" "sh" "-c" 'for c in python3 python "py -3"; do $c -c "import sys" >/dev/null 2>&1 && exec $c "$0" "$@"; done; echo "fwx needs Python 3: install it from https://www.python.org/downloads/" >&2; exit 127' "$0" "$@"
-# sh runs line 2 and finds the first candidate that really runs (the Windows Store's `python` stub exits 9009 and is skipped);
-# Python reads the same line as a string expression, so `python3 bin/fwx` works as before.
+"exec" "sh" "-c" 'for c in python3 python "py -3"; do $c -P -c "import sys" >/dev/null 2>&1 && exec $c -P "$0" "$@"; $c -c "import sys" >/dev/null 2>&1 && exec $c "$0" "$@"; done; echo "fwx needs Python 3: install it from https://www.python.org/downloads/" >&2; exit 127' "$0" "$@"
+# sh runs line 2 and finds the first candidate that really runs (the Windows Store's `python` stub exits 9009 and is skipped), with `-P`
+# (3.11+: the script's folder is not put on sys.path) when it knows it; Python reads the same line as a string expression, so
+# `python3 bin/fwx` works as before.
 """fwx: the framework's command line. `fwx <object> [<verb>] [args]` runs the handler lib/fwx/routes.py names for it.
 
 A command is a name of the grammar (tool, object, verb: `fwx phase new`); lib/fwx/routes.py is the one table that says which file
@@ -11,14 +12,31 @@ that names the new one. An object alone runs its default verb where the table gi
 Dispatch imports only the module asked for, never its neighbours: a
 neighbour that fails to import must not break the command that was asked. The listing reads the table and imports nothing.
 """
-import importlib
-import os
-import re
 import sys
 
+if __name__ == "__main__" and not getattr(sys.flags, "safe_path", False):
+    sys.path.pop(0)  # the script's own folder: a bin/re.py there would be imported in place of the standard library's
+import importlib.util
+import os
+import re
+
 LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
-sys.path.insert(0, LIB)
 NAME = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*\Z")
+
+
+def bind_package():
+    """`fwx` is the package beside this file, found by its path: neither bin/ nor lib/ goes on sys.path, so no module of either
+    shadows the standard library, and an `fwx` in site-packages or on PYTHONPATH is never the one imported."""
+    if "fwx" in sys.modules:  # a test that already loaded it in this process
+        return
+    folder = os.path.join(LIB, "fwx")
+    spec = importlib.util.spec_from_file_location("fwx", os.path.join(folder, "__init__.py"), submodule_search_locations=[folder])
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["fwx"] = module
+    spec.loader.exec_module(module)
+
+
+bind_package()
 
 
 def usage(out, only=None):

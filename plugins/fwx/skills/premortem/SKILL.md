@@ -1,12 +1,12 @@
 ---
 name: premortem
-description: "Closes the discussion and runs the checks before any code (freeze, pre-mortem, plan, post-mortem), then stops for the owner. Use only when the owner says 'premortem' or types /fwx:premortem."
+description: "Closes the discussion and runs the checks before any code (freeze, pre-mortem, plan, post-mortem), then stops for the owner. Use only when the owner says 'premortem'."
 argument-hint: "[v1 --phase 8.1] [model: <name>]"
 ---
 <!-- referent: pstack plugins/pstack/skills/thermos/SKILL.md @36885ea (one agent per step, waited for) and plugins/pstack/skills/poteto-mode/playbooks/session-pickup.md @36885ea (step 0: read the trail, redo nothing) -->
-<!-- Differs from the referents: the steps are the phase's stage rows, run in one conversation with no owner question between them; the agent reads its own brief, so the brief never enters this conversation; the model comes from the project's configuration unless the owner names another, and then a Claude model is the launch's model and another provider's runs through Orca; the chain ends in a stop that only his own ask to execute passes (`/fwx:execute`, typed or said). -->
+<!-- Differs from the referents: the steps are the phase's stage rows, run in one conversation with no owner question between them; the agent reads its own brief, so the brief never enters this conversation; the model comes from the project's configuration unless the owner names another, and then a Claude model is the launch's model and another provider's runs through Orca; the chain ends in a stop that only his own ask to execute passes (`execute`, typed or said). -->
 
-The owner asked for this (typed `/fwx:premortem`, or said it in his own message): that is his sign-off of the discuss. Carry the phase from here to the stop alone, with `${CLAUDE_PLUGIN_ROOT}/playbooks/orchestrating.md` (read it first: who speaks, agents, stages, questions, ownership, back to the discuss). You write no code, and the owner is asked nothing until the stop.
+The owner asked for this (asked for `premortem`, typed or said it in his own message): that is his sign-off of the discuss. Carry the phase from here to the stop alone, with `$(fwx path playbooks/orchestrating.md)` (read it first: who speaks, agents, stages, questions, ownership, back to the discuss). You write no code, and the owner is asked nothing until the stop.
 
 Your argument is `$ARGUMENTS`: nothing or a phase (`v1 --phase 8`, or `v1 --phase 8.1` for a part), and optionally `model: <name>`, the model of the critiques (Claude's: the `model` of the launch; Gemini's or Codex's: `references/another-model.md`). Started from his words rather than typed, the argument is the phase he named or nothing, never one he did not name; a bare number ("phase 8") takes the milestone that the refusal of `fwx phase find 8` names (`v1 --phase 8`). `--unattended` in it means nobody can answer: there is no stop, and the chain ends with the last `fwx plan status` line printed. That path belongs to the factory, which is paused in v2, and nothing here starts execution unattended; this text never tells you to pass the flag.
 
@@ -15,8 +15,8 @@ Your argument is `$ARGUMENTS`: nothing or a phase (`v1 --phase 8`, or `v1 --phas
 Take `model: <name>` and `--unattended` out of `$ARGUMENTS`, then run `fwx phase find <the rest>`: the folder it prints is the phase. Exit 1 (no such phase, or none bound and several open): ask the numbered question of the Questions rule from the open phases it lists on stderr. When the command refuses, show its refusal line to the person as it is and do what it names (never add `--take` unless the person asked). Run `fwx plan status <folder>` (no step): it prints the stage, whether the chain is finished, each step's word, the size and each part. Then read `context.md`. Redo nothing: the stage says where to go on, and the word of a step says whether it finished.
 
 - `discuss` (or none): step 1. `premortem`: step 2. `planning`: step 3. `postmortem`: step 4.
-- The chain is finished (`${CLAUDE_PLUGIN_ROOT}/playbooks/stage-commands.md` says how to tell): step 5, the stop again.
-- An `executing` row anywhere in the phase or its parts: the checks are past. Say `/fwx:execute` continues it and stop.
+- The chain is finished (`$(fwx path playbooks/stage-commands.md)` says how to tell): step 5, the stop again.
+- An `executing` row anywhere in the phase or its parts: the checks are past. Say `execute` continues it and stop.
 - `closed` or `cancelled`: say so and stop.
 
 The last row is already written, so skip the "Stage ..." sentence of the step you resume at (the table refuses a stage after itself).
@@ -37,10 +37,10 @@ Stage `discuss` is already the phase's; write no row.
 
 1. When `Surfaces` of the draft `context.md` lists `ui`, and before anything else:
 
-   > Before closing the discussion, check that every screen, component or flow the work changes has a settled page listed under `## Approved UI` in `context.md` (a path under `demo/settled/`), or a waiver line `none: <screen>: <his words>` for it. If one has neither, do not start the chain and write no stage: tell him in plain words which screen has no settled prototype, and that the discussion goes on with it (`/fwx:discuss`). His typing `/fwx:premortem` does not waive it; only a sentence of his naming the screen does, and you record it as that waiver line.
+   > Before closing the discussion, check that every screen, component or flow the work changes has a settled page listed under `## Approved UI` in `context.md` (a path under `demo/settled/`), or a waiver line `none: <screen>: <his words>` for it. If one has neither, do not start the chain and write no stage: tell him in plain words which screen has no settled prototype, and that the discussion goes on with it (`discuss`). His asking for `premortem` does not waive it; only a sentence of his naming the screen does, and you record it as that waiver line.
 
 2. **Demo in the app.** With UI and `verdict_command` (`fwx discuss --json`), launch `demo` (`models.demo.normal`) to run it in the app; a UI change goes back to the discuss.
-3. **Freeze.** Rewrite the discuss's draft `context.md` as final, with the sections of `${CLAUDE_PLUGIN_ROOT}/templates/phase/context.md` and the `Approved UI` its demos settled.
+3. **Freeze.** Rewrite the discuss's draft `context.md` as final, with the sections of `$(fwx path templates/phase/context.md)` and the `Approved UI` its demos settled.
 4. **The claim check.** Launch one `researcher` (`models.researcher.normal`) in the background with the absolute path of `context.md`: it checks every claim in them against the code and the documents and lists who and what the change touches (callers, documents, other phases, rules, ADRs). It runs beside the pre-mortem; step 2 reads its summary before the plan.
 
 ## 2. Pre-mortem
@@ -61,4 +61,4 @@ Read `size.tag` in the first lines of the frontmatter of each part's `plan.md` (
 
 ## 5. The stop
 
-Read `${CLAUDE_PLUGIN_ROOT}/skills/premortem/references/stop.md` and do what it says: you end your turn there, and only the owner's own ask to execute (`/fwx:execute`, typed or said in his message) goes on.
+Read `$(fwx path skills/premortem/references/stop.md)` and do what it says: you end your turn there, and only the owner's own ask to execute (`execute`, typed or said in his message) goes on.

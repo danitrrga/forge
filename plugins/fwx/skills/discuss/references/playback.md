@@ -16,7 +16,7 @@ Leave out anything the owner cannot judge without reading code (file paths, name
 
 If a question genuinely cannot be defaulted, resolve it before presenting the playback, then integrate the answer. Never present the playback with open questions beside it, since the owner then has no clear way to respond.
 
-A revision is not a confirmation. The playback is read at the stop of `/fwx:premortem`, after `context.md` is frozen. An owner revision there (even a trivially-understood swap like "move deferred item X back into scope") sends the phase back to the discuss, which integrates the change; `/fwx:premortem` again gives the revised playback with the change reflected.
+A revision is not a confirmation. The playback is read at the stop of `premortem`, after `context.md` is frozen. An owner revision there (even a trivially-understood swap like "move deferred item X back into scope") sends the phase back to the discuss, which integrates the change; `premortem` again gives the revised playback with the change reflected.
 
 **Before the playback: integration check.** Mentally combine what the owner has said so far and raise any non-obvious consequences the dialogue hasn't probed. If owner-stated X plus owner-stated Y plus your-default-Z produces a downstream effect the owner is unlikely to have tracked through the rounds, probe it now while you're still in dialogue. One probe per genuine combination effect, asked open-ended. The playback's call-outs are a safety net for residuals — NOT a punt list for consequences you could have asked about now.
 
