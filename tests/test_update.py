@@ -108,7 +108,10 @@ if len(a) == 3 and a[0] == "ls-remote" and a[2] == "HEAD":
         sys.exit(0)
     sys.stderr.write("fatal: repository not found\\n")
     sys.exit(128)
-if os.environ.get("FAKE_REAL_GIT"):
+# Only what the code under test runs in a repository of this world goes to the real git (-C <folder of the world> rev-parse | pull | log):
+# a clone, a fetch or any other argv would leave the toy, so it is the fake's 99.
+if os.environ.get("FAKE_REAL_GIT") and len(a) > 2 and a[0] == "-C" and a[2] in ("rev-parse", "pull", "log") and \\
+        os.path.realpath(a[1]).startswith(os.path.realpath(os.environ["FAKE_WORLD"]) + os.sep):
     os.execv(os.environ["FAKE_REAL_GIT"], [os.environ["FAKE_REAL_GIT"]] + a)
 sys.stderr.write("fake git: unexpected argv %%r\\n" %% (a,))
 sys.exit(99)
@@ -676,7 +679,7 @@ def plugin_world(tmp, name, pinned=True, linked=False, pips=False):
     if pinned:
         d["tools"].append(plugins.pin_entry("fwx", "o/fwx", PIN_OLD))
     w = World(tmp, name, d)
-    w.env["FAKE_REAL_GIT"] = REAL_GIT
+    w.env["FAKE_REAL_GIT"], w.env["FAKE_WORLD"] = REAL_GIT, w.base
     old, new = (os.path.join(w.base, "installs", "fwx-" + v) for v in ("old", "new"))
     for p in (old, new):
         os.makedirs(p)
@@ -703,6 +706,27 @@ def pin_version(w):
     return next(t["version"] for t in json.load(open(w.manifest)).get("tools", []) if t.get("plugin") == "fwx")
 
 
+def fake_git_cases(tmp):
+    """The fake git hands the real one only `-C <folder of the world> rev-parse|pull|log`; anything else is its 99, so a regression that ran
+    `git clone https://...` or a fetch could not reach a network. Red on 23b4453b (every unexpected argv went to the real git):
+    "fake git: a clone of an https URL: exit = 128, want 99" (the real git tried to resolve the host)."""
+    w = plugin_world(tmp, "fakegit")
+    repo = os.path.join(w.base, "somerepo")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main")
+    fake = os.path.join(w.base, "bin", "git")
+    env = dict(w.env)
+    outside = os.path.join(os.path.dirname(w.base), "outside-repo")
+    os.makedirs(outside, exist_ok=True)
+    git(outside, "init", "-q", "-b", "main")
+    for label, argv, rc in (("a clone of an https URL", ["clone", "https://example.test/o/r.git", os.path.join(w.base, "c")], 99),
+                            ("a fetch in the world", ["-C", repo, "fetch", "origin"], 99),
+                            ("a pull outside the world", ["-C", outside, "pull", "--ff-only"], 99),
+                            ("a rev-parse in the world (control: it passes through)", ["-C", repo, "rev-parse", "--git-dir"], 0)):
+        r = subprocess.run([fake] + argv, env=env, capture_output=True, text=True)
+        want("fake git: %s: exit" % label, r.returncode, rc)
+
+
 def plugin_cases(tmp):
     # a pin moves: both spellings run one implementation, so each prints the same lines
     seen = {}
@@ -719,6 +743,7 @@ def plugin_cases(tmp):
         want("%s: no toolchain entry was asked and nothing was fetched" % label, ([l for l in w.calls() if l.startswith("mise latest")], fetched["fetched"]), ([], []))
         want("%s: the line says what moved" % label, "plugin fwx: %s -> %s" % (PIN_OLD[:7], PIN_NEW[:7]) in out, True)
         want("%s: the manifest keeps the header and the url (the key is not written)" % label, (KEY in w.read(w.manifest), "{{ env.GITHUB_TOKEN | default(value='') }}" in w.read(w.manifest)), (False, True))
+        want("%s: the key is not in what it printed" % label, KEY in out, False)
     want("update fwx and plugin update fwx print the same lines", seen["update"], seen["plugin"])
 
     # a dry-run writes nothing and says what it would do
@@ -739,6 +764,30 @@ def plugin_cases(tmp):
     code, out, _ = w.run("update", "fwx", "--apply", FAKE_MISE_INSTALL_FAIL="1")
     want("failed install: (exit, a `!` line, the pin is back, the link is the old one)",
          (code, errline(out, "plugin fwx"), pin_version(w), os.path.realpath(w.link) == os.path.realpath(w.old)), (1, True, PIN_OLD, True))
+    want("failed install: the key is not in what it printed", KEY in out, False)
+
+    # a checkout lib.may_write refuses (a linked worktree, a copy) moves nothing: the pin, the install, the link, the engine and the stack
+    # are the person's real ones. Control (seen): with the may_write check of update.plugin_part removed, "forge update fwx --apply, may_write
+    # refuses: no mise install, ls-remote or pull, nothing fetched = (['git ls-remote https://github.com/o/fwx.git HEAD', 'mise install http:fwx@dddd...',
+    # 'git -C <world>/root pull --ff-only'], []), want ([], [])" (6 failures over the three spellings).
+    for spelling in (("update", "fwx", "--apply"), ("plugin", "update", "fwx", "--apply"), ("update", "forge", "--apply")):
+        w = plugin_world(tmp, "refused")
+        eng = os.path.join(w.home, ".forge", "engine")
+        os.makedirs(eng)
+        with open(os.path.join(eng, "README"), "w") as fh:
+            fh.write("one\n")
+        eng_origin, stack_origin = tracked(w, eng), tracked(w, w.root)
+        push(eng_origin, "NEWS", "two\n", "engine: second")
+        push(stack_origin, "note.txt", "new\n", "stack: second")
+        w.engine = eng
+        before = (w.read(w.manifest), os.path.realpath(w.link), git(eng, "rev-parse", "HEAD"), git(w.root, "rev-parse", "HEAD"))
+        refusal = "forge: toy refusal -- nothing written"
+        code, out, seen = w.run(*spelling, may_write=(False, refusal))
+        after = (w.read(w.manifest), os.path.realpath(w.link), git(eng, "rev-parse", "HEAD"), git(w.root, "rev-parse", "HEAD"))
+        label = "forge %s, may_write refuses" % " ".join(spelling)
+        want("%s: (exit, refusal printed, manifest, link and both HEADs unchanged)" % label, (code, refusal in out, after), (1, True, before))
+        want("%s: no mise install, ls-remote or pull, nothing fetched" % label,
+             ([l for l in w.calls() if "install" in l or "ls-remote" in l or " pull" in l], seen["fetched"]), ([], []))
 
     # a linked (--edit) plugin is left alone with one line
     w = plugin_world(tmp, "linked", pinned=False, linked=True)
@@ -800,6 +849,33 @@ def plugin_cases(tmp):
     code, out, _ = w.run("update", "fwx", "--apply")
     said = [l for l in out.splitlines() if l.startswith("stack")]
     want("~/forge is no repository: (exit, one line saying the stack is not tracked)", (code, len(said), "not tracked" in " ".join(said)), (0, 1, True))
+    # a git hook's GIT_DIR (or a session started from one) must not aim the pulls at another repository.
+    # Red on 23b4453b: "stack pulled under a decoy's GIT_DIR: (exit, stack HEAD moved, decoy HEAD unchanged) = (1, False, True), want (0, True, True)"
+    # (the pull ran in the decoy, which has no upstream: "cannot be fast-forwarded").
+    for what in ("stack", "engine"):
+        w = plugin_world(tmp, what + "-gitdir")
+        if what == "engine":
+            repo = os.path.join(w.home, ".forge", "engine")
+            os.makedirs(repo)
+            with open(os.path.join(repo, "README"), "w") as fh:
+                fh.write("one\n")
+            w.engine = repo
+        else:
+            repo = w.root
+        origin = tracked(w, repo)
+        push(origin, "NEWS", "two\n", "%s: second" % what)
+        decoy = os.path.join(w.base, "decoy")
+        os.makedirs(decoy)
+        git(decoy, "init", "-q", "-b", "main")
+        with open(os.path.join(decoy, "d.txt"), "w") as fh:
+            fh.write("decoy\n")
+        git(decoy, "add", "-A")
+        git(decoy, "commit", "-q", "-m", "decoy")
+        head, decoy_head = git(repo, "rev-parse", "HEAD"), git(decoy, "rev-parse", "HEAD")
+        code, out, _ = w.run("update", "forge" if what == "engine" else "fwx", "--apply", GIT_DIR=os.path.join(decoy, ".git"))
+        want("%s pulled under a decoy's GIT_DIR: (exit, %s HEAD moved, decoy HEAD unchanged)" % (what, what),
+             (code, git(repo, "rev-parse", "HEAD") != head, git(decoy, "rev-parse", "HEAD") == decoy_head), (0, True, True))
+
     for how in ("local commit", "local edit"):
         w = plugin_world(tmp, "stack-" + how.replace(" ", ""))
         with open(os.path.join(w.root, "config", "note.txt"), "w") as fh:
@@ -822,6 +898,7 @@ def main():
     tmp = sandbox.mkdtemp("update-test-")
     wheel_cases()
     cases(tmp)
+    fake_git_cases(tmp)
     plugin_cases(tmp)
     for msg in failures:
         print("FAIL", msg)

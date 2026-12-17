@@ -174,6 +174,15 @@ def set_home(home):
         os.environ[var] = env[var]
 
 
+def assert_toy_homes(lib, home):
+    """A suite that imported forge stops here when lib.HOME is not `home`, or lib.STACK (the stack ~/forge) or lib.MACHINE (the machine
+    folder ~/.forge, where credentials/ lives) lies outside it: a real home would be read, or written."""
+    for name in ("HOME", "STACK", "MACHINE"):
+        where = os.path.realpath(getattr(lib, name))
+        assert name == "HOME" and where == os.path.realpath(home) or name != "HOME" and where.startswith(os.path.realpath(home) + os.sep), \
+            "lib.%s = %s is not the toy HOME %s or under it: forge/lib.py saw the real HOME" % (name, getattr(lib, name), home)
+
+
 def bare_env(home, tmp, bin_dir=None, **extra):
     """An environment built from nothing: no CLAUDE_PROJECT_DIR, which scopes every generator to
     one project, and no DBUS_SESSION_BUS_ADDRESS or XDG_RUNTIME_DIR, since a network namespace

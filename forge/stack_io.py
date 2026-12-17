@@ -10,8 +10,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import urllib.parse
 
-from . import lib
+from . import lib, sysutil
 
 IMPORTS = "imports.json"
 REGISTRY = "mcp-registry.json"
@@ -46,17 +47,47 @@ def group_error(name):
 
 
 def literal_secret(name, definition):
-    """The field (`servers.NAME.env.KEY`) holding a secret value written out, or None: a `${VAR}` names a secret, a literal is one."""
+    """The field (`servers.NAME.env.KEY`, `.args[N]`, `.url?KEY`) holding a secret value written out, or None: a `${VAR}` names a
+    secret, a literal is one. Looked at: env and headers values under a secret-looking key, args (the value after a secret-looking
+    flag, or a `key=value` word whose key looks secret) and the url (a password, a secret-looking query parameter)."""
+    def literal(v):
+        return isinstance(v, str) and bool(v) and "${" not in v
     for block in ("env", "headers"):
         for k, v in (definition.get(block) or {}).items():
-            if SECRET_KEY.search(str(k)) and isinstance(v, str) and v and "${" not in v:
+            if SECRET_KEY.search(str(k)) and literal(v):
                 return "servers.%s.%s.%s" % (name, block, k)
+    args = definition.get("args")
+    for i, word in enumerate(args if isinstance(args, list) else []):
+        if not isinstance(word, str):
+            continue
+        flag, eq, value = word.lstrip("-").partition("=")
+        if eq and SECRET_KEY.search(flag) and literal(value):
+            return "servers.%s.args[%d]" % (name, i)
+        if word.startswith("-") and not eq and SECRET_KEY.search(flag) and i + 1 < len(args) and literal(args[i + 1]) and not args[i + 1].startswith("-"):
+            return "servers.%s.args[%d]" % (name, i + 1)
+    url = definition.get("url")
+    if isinstance(url, str):
+        parts = urllib.parse.urlsplit(url)
+        if literal(parts.password):
+            return "servers.%s.url" % name
+        for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
+            if SECRET_KEY.search(k) and literal(v):
+                return "servers.%s.url?%s" % (name, k)
     return None
 
 
 def group_files(root, group):
-    """{path inside the group: absolute path} of the files of `root/skills/group`; a link is not followed."""
+    """{path inside the group: absolute path} of the files of `root/skills/group`; a link is not followed, and a group reached through
+    one (skills/ or a folder on the way) is Refused: the files behind it would be copied into the stack and pushed."""
     base = os.path.join(root, "skills", *group.split("/"))
+    skills = os.path.join(os.path.realpath(root), "skills")
+    here = root
+    for part in ["skills"] + group.split("/"):
+        here = os.path.join(here, part)
+        if os.path.islink(here):
+            raise Refused("skills/%s is behind a link (%s) -- a group is taken only from real folders inside the source" % (group, part))
+    if not sysutil.same(os.path.realpath(os.path.join(root, "skills")), skills) or not sysutil.is_inside(base, skills):
+        raise Refused("skills/%s leads outside %s/skills -- a group is taken only from real folders inside the source" % (group, root))
     found = {}
     for d, _, files in os.walk(base):
         for n in files:
@@ -94,6 +125,18 @@ def gather(root, groups, servers):
     return files, defs
 
 
+def local_label(folder):
+    """What imports.json (tracked, pushed) records for a local source: `~/...` under HOME, else the folder's name; never an absolute path."""
+    shown = lib.portable(folder)
+    return shown if shown.startswith("~") else os.path.basename(folder.rstrip("/\\")) or "source"
+
+
+def has_userinfo(src):
+    """True for a URL that carries a secret before the host: a password, or any user on a web URL (a token is often the user)."""
+    parts = urllib.parse.urlsplit(src)
+    return bool(parts.password) or (bool(parts.username) and parts.scheme.lower() in ("http", "https", "ftp", "ftps"))
+
+
 def resolve(src):
     """(folder, where it came from, commit or None, temporary folder to delete or None). A git URL is cloned shallow."""
     if os.path.isdir(src):
@@ -102,9 +145,12 @@ def resolve(src):
         if os.path.exists(os.path.join(folder, ".git")):
             r = subprocess.run(["git", "-C", folder, "rev-parse", "HEAD"], capture_output=True, text=True, env=lib.git_env())
             commit = r.stdout.strip() or None if r.returncode == 0 else None
-        return folder, folder, commit, None
+        return folder, local_label(folder), commit, None
     if not URL.match(src):
-        raise Refused("%s is neither a folder nor a git URL" % src)
+        raise Refused("the source is neither a folder nor a git URL")
+    if has_userinfo(src):
+        raise Refused("the URL carries a user or password; imports.json would record it and the stack is pushed -- "
+                      "leave it out of the URL and let a git credential helper supply it")
     tmp = tempfile.mkdtemp(prefix="forge-import-")
     r = subprocess.run(["git", "clone", "-q", "--depth", "1", "--", src, tmp], capture_output=True, text=True, env=lib.git_env())
     if r.returncode:

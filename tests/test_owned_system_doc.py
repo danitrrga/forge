@@ -38,6 +38,7 @@ sys.path.insert(0, os.path.join(sandbox.FORGE, "scripts", "sync"))
 from forge import lib, owned, sysutil  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 import sync_system_doc as sd  # noqa: E402
 

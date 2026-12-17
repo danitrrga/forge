@@ -53,6 +53,7 @@ lib.SETTINGS = os.path.join(FIXTURES, "forge.json")
 from forge import skills, sync  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 
 APPLY = lib.Ctx(True, None, False)
 DRY = lib.Ctx(False, None, False)

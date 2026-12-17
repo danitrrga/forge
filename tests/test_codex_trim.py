@@ -41,6 +41,7 @@ sys.path.insert(0, sandbox.FORGE)
 from forge import lib, skills, sysutil  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 
 FIXTURE_JSON = os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "forge.json")
 RELINK = os.path.join("scripts", "sync", "relink_skills.py")

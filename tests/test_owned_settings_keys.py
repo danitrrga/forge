@@ -57,6 +57,7 @@ os.environ.update(sandbox.GIT_ENV)
 from forge import lib, owned, skills  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 
 APPLY = lib.Ctx(True, None, False)

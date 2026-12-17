@@ -7,14 +7,14 @@ toy plugin, which has no bin/fwx.
 
 Cases (a project made by `forge project add --plugin fwx --apply`, then committed on branch master):
   a  no catalogue committed: PASS naming fwx's default catalogue, the counts and the protected_paths globs.
-  b  its own `.github/tags.json` committed (the copy `forge new` wrote): PASS naming it as the project's own.
+  b  its own `.github/tags.json` committed (a copy of fwx's default catalogue): PASS naming it as the project's own.
   c  a catalogue with floor `huge`: FAIL naming the field, the value and the file to edit; `forge doctor` (no name) FAILs too, exit 1.
   d  no framework project, or the project's framework off: SKIP, NOT RUN, NOT ARMED, saying nothing was looked at.
   e  fwx missing from the plugin: SKIP, NOT RUN, NOT ARMED (neither a PASS nor a FAIL), the project named as not looked at.
 Seen failing first, on the code before the row existed:
   FAIL real: a: want a PASS naming fwx's default catalogue ...: no `framework tags` row in forge doctor demo
   FAIL real: c: want a FAIL ...: no `framework tags` row in forge doctor demo (a planted catalogue with floor huge does not FAIL)
-Controls (one line of forge/framework.py changed in the world), seen when written, not run since the purge of inline mutants: the
+Controls (one line of forge/plugins.py tags_row changed in the world), seen when written, not run since the purge of inline mutants: the
 FAIL branch taken out is caught by c; a row that PASSes with nothing looked at is caught by e."""
 import os
 import shutil
@@ -53,10 +53,14 @@ def git(path, *args):
 
 
 def make(w):
-    """forge project add demo --team --plugin <the framework plugin> --apply (a team project: a plugin Claude Code loads turns on through plugins_keep only there) (its setup command may fail: the project file is what matters), then the
+    """forge project add demo --team --plugin <the framework plugin> --apply (a team project: a plugin Claude Code loads turns on through plugins_keep only there) (exit 0, or the 1 it gives while the project has no CLAUDE.md yet: the
+    setup prints its interview and the `instruction files` row fails until the owner's block is pasted; any other exit raises), then the
     project's first commit on `master`, the default branch fwx.json names (fwx reads the catalogue of a commit)."""
     code, out = w.forge("project", "add", "demo", "--template", "generic", "--team", "--plugin", w.fw, "--no-guard", "--no-guard-reason", "toy world", "--apply")
     p = w.project("demo")
+    if code not in (0, 1) or (code == 1 and "`instruction files` row of `forge doctor demo` fails" not in out):
+        raise AssertionError("forge project add demo --plugin %s --apply: exit %d, and not the one tolerated (1 with the interview for the project's "
+                             "CLAUDE.md, whose `instruction files` row fails until it is written): %s" % (w.fw, code, tn.tail(out, 5)))
     if not os.path.isfile(w.path("config", "projects", "demo.claude.json")):
         raise AssertionError("forge project add demo --plugin %s --apply: exit %d: %s" % (w.fw, code, tn.tail(out, 5)))
     os.makedirs(os.path.join(p, ".github"), exist_ok=True)  # the project's own copy of fwx's default catalogue (nothing in forge writes it now)

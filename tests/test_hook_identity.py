@@ -44,6 +44,7 @@ with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
 from forge import adapters, cli, hooks, owned, skills, uninstall  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 failures, looked = [], [0]
 CHECKOUT = os.path.join(TOY, "my forge")  # a space in the checkout's path
 COPY = os.path.join(TOY, "a copy")

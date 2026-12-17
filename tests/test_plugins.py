@@ -32,6 +32,7 @@ os.environ.update(sandbox.GIT_ENV)
 from forge import lib, plugins, profiles, skills, system_doc  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 
 def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)

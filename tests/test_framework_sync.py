@@ -56,6 +56,7 @@ with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
 from forge import owned, sync  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 
 failures, n_checks = [], [0]

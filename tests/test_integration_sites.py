@@ -84,6 +84,7 @@ if not sysutil.can_symlink():  # Windows without Developer Mode: the Codex skill
     sys.exit(77)
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 
 failures, n_cases = [], [0]
 called = []

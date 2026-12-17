@@ -91,6 +91,7 @@ from forge import hooks, mcp, sync  # noqa: E402
 import privmode  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 hooks.CODEX_HOOKS = os.path.join(HOME, ".codex", "hooks.json")
 hooks.USER_SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 

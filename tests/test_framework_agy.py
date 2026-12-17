@@ -46,6 +46,7 @@ from forge import adapters, uninstall  # noqa: E402
 from forge.adapters import agy as agyad  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 lib.STATE = os.path.join(HOME, ".local", "state", "forge")
 lib.LOCK = os.path.join(lib.STATE, "sync.lock")

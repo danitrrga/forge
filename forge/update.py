@@ -378,7 +378,7 @@ def step_lock():
 def checkout_pull(label, path, apply):
     """The lines of a git checkout moved by `git pull --ff-only`; the exit code. A pull that cannot fast-forward (a local commit, or an edit
     the incoming change would overwrite, or no upstream) changes nothing and says what to run."""
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    env = lib.git_env(GIT_TERMINAL_PROMPT="0")
     git = lambda *argv: plugins._run(["git", "-C", path] + list(argv), LATEST_TIMEOUT, env)  # noqa: E731
     code, head, err = git("rev-parse", "HEAD")
     if code != 0:

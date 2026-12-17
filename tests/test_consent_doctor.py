@@ -62,6 +62,7 @@ from forge import cli, hooks, sysutil  # noqa: E402
 sysutil.LINUX = True
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 hooks.USER_SETTINGS = SETTINGS
 REAL_PATH = os.environ.get("PATH", "")

@@ -31,6 +31,7 @@ sys.path.insert(0, sandbox.FORGE)
 from forge import cli, lib  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")  # the toy checkout is not the installed one; the refusal case below swaps it
 failures, looked = [], [0]
 
@@ -113,6 +114,118 @@ def fresh_stack(name):
     return stack
 
 
+def links_world(src):
+    """A group folder, or skills/, that is a link leading out of the source is refused and nothing is written: the files behind it
+    would be copied into the stack and pushed. A linked subfolder or file inside a group is skipped.
+    Red on 23b4453b: "FAIL a group folder that links outside the source is refused -- (0, 'added: skills/leak/id_rsa ...')" and
+    "FAIL ... nothing from behind the link is in the stack -- ['skills/leak/id_rsa']"."""
+    outside = os.path.join(TOY, "outside-secrets")
+    put(outside, "id_rsa", "PRIVATE-KEY-BODY\n")
+    put(outside, "web/SKILL.md", "from behind the skills link\n")
+    bad = make_source("src-links")
+    try:
+        os.symlink(outside, os.path.join(bad, "skills", "leak"), target_is_directory=True)
+        os.symlink(outside, os.path.join(bad, "skills", "web", "ext"), target_is_directory=True)
+    except (OSError, NotImplementedError) as e:
+        print("NOT RUN, NOT ARMED: links_world: this process may not make symbolic links (%s)" % e)
+        return
+    stack = fresh_stack("forge-links")
+    code, out = forge("import", bad, "--group", "leak", "--apply")
+    check("a group folder that links outside the source is refused", code == 1 and "link" in out, (code, out))
+    check("nothing from behind the link is in the stack", digest(stack, "") == {} and "PRIVATE-KEY-BODY" not in json.dumps(digest(stack, "")),
+          digest(stack, ""))
+    code, out = forge("import", bad, "--group", "web", "--apply")
+    check("a group that holds a linked subfolder still imports (control: the link is the refusal's cause)", code == 0 and
+          read(stack, "skills/web/defuddle/SKILL.md") == "defuddle v1\n", (code, out))
+    check("a linked subfolder of a group is skipped", sorted(digest(stack, "skills/web")) ==
+          ["skills/web/defuddle/SKILL.md", "skills/web/search/SKILL.md", "skills/web/search/refs/notes.md"], digest(stack, ""))
+    whole = os.path.join(TOY, "src-skills-link")
+    put(whole, "config/mcp-registry.json", registry({}))
+    os.symlink(outside, os.path.join(whole, "skills"), target_is_directory=True)
+    stack = fresh_stack("forge-links2")
+    code, out = forge("import", whole, "--group", "web", "--apply")
+    check("a skills/ that is a link is refused", code == 1 and "link" in out and digest(stack, "") == {}, (code, out, digest(stack, "")))
+    stack = fresh_stack("forge-links3")
+    put(stack, "skills/web/own/SKILL.md", "mine\n")
+    os.symlink(outside, os.path.join(stack, "skills", "linked"), target_is_directory=True)
+    code, out = forge("export", "--group", "linked", os.path.join(TOY, "out-links"))
+    check("export refuses a group folder that is a link too", code == 1 and not os.path.exists(os.path.join(TOY, "out-links")), (code, out))
+
+
+def all_text(root):
+    """Every file under root as one string, and every path under it relative to root."""
+    out = []
+    for d, _, files in os.walk(root):
+        for n in files:
+            out.append(os.path.relpath(os.path.join(d, n), root))
+            with open(os.path.join(d, n), "rb") as f:
+                out.append(f.read().decode("utf-8", "replace"))
+    return "\n".join(out)
+
+
+def source_world():
+    """imports.json is tracked and pushed, so what it records as the source holds no token and no absolute home path.
+    Red on 23b4453b: "FAIL a URL with userinfo is refused -- (1, \\"! forge import: git clone https://u:tok@example.test/r failed: ...\\")"
+    (the token was printed), and "FAIL a local source under HOME is recorded relative to ~ -- ... '<home>/src-home' ...".
+    Control: a URL with no userinfo and an scp-like git@host:path pass the check (they fail later, on the missing host, not as userinfo)."""
+    stack = fresh_stack("forge-source")
+    for url in ("https://u:tok@example.test/r", "https://tok@example.test/r", "ssh://git:tok@example.test/r"):
+        code, out = forge("import", url, "--group", "web", "--apply")
+        check("a URL with userinfo is refused (%s)" % url.split("//")[1].split("@")[0], code == 1 and "credential helper" in out and "tok@" not in out and ":tok" not in out,
+              (code, out))
+        check("nothing is written after it", all_text(stack).count("tok@") == 0 and not os.path.exists(os.path.join(stack, "config", "imports.json")), all_text(stack))
+    for url in ("https://example.test/r", "git@example.test:o/r.git", "ssh://git@example.test/r"):
+        code, out = forge("import", url, "--group", "web", "--apply")
+        check("a URL without a secret is not refused for userinfo (%s)" % url, "credential helper" not in out, (code, out))
+
+    home_src = os.path.join(HOME, "src-home")
+    put(home_src, "skills/web/a/SKILL.md", "a\n")
+    code, out = forge("import", home_src, "--group", "web", "--apply")
+    text = read(stack, "config/imports.json") or ""
+    check("a local source under HOME is recorded relative to ~", code == 0 and '"~/src-home"' in text, (code, out, text))
+    check("no absolute home path is in any file of the stack", HOME not in all_text(stack) and HOME.replace("\\", "/") not in all_text(stack), HOME)
+    code, out = forge("import", home_src, "--group", "web", "--apply")
+    check("the relative record is what a second import finds (it asks for --update)", code == 1 and "--update" in out, (code, out))
+
+    far = os.path.join(TOY, "src-far")
+    put(far, "skills/web/b/SKILL.md", "b\n")
+    stack = fresh_stack("forge-source2")
+    code, out = forge("import", far, "--group", "web", "--apply")
+    text = read(stack, "config/imports.json") or ""
+    check("a local source outside HOME is recorded by name", code == 0 and '"src-far"' in text and TOY not in text.replace("\\\\", "\\"), (code, text))
+
+
+def secrets_world():
+    """A literal secret in a server's args (after a secret-looking flag, or as key=value) or in its url query is refused, with its field,
+    on import and on export; `${VAR}` values and harmless args and parameters pass.
+    Red on 23b4453b: "FAIL args after a secret flag is refused -- (0, 'added: servers.leaky')" (each of the four refused cases)."""
+    stdio = lambda args: {"type": "stdio", "command": "x", "args": args}
+    bad = {"flag": (stdio(["--api-key", "sk-live-123"]), "servers.leaky.args[1]"),
+           "flag=": (stdio(["--api-key=sk-live-123"]), "servers.leaky.args[0]"),
+           "key=": (stdio(["-y", "pkg", "apiKey=sk-live-123"]), "servers.leaky.args[2]"),
+           "url query": ({"type": "http", "url": "https://h.example.test/mcp?page=2&apiKey=sk-live-123"}, "servers.leaky.url?apiKey"),
+           "url password": ({"type": "http", "url": "https://user:sk-live-123@h.example.test/mcp"}, "servers.leaky.url")}
+    good = {"${VAR} after a flag": stdio(["--api-key", "${EXA_API_KEY}"]), "${VAR} in key=": stdio(["token=${T}"]),
+            "plain args": stdio(["-y", "@scope/pkg", "--port", "3000"]), "${VAR} in the query": {"type": "http", "url": "https://h.example.test/mcp?apiKey=${EXA_API_KEY}"},
+            "plain query": {"type": "http", "url": "https://h.example.test/mcp?page=2"}}
+    for label, (definition, field) in bad.items():
+        src = os.path.join(TOY, "src-secret-" + label.replace(" ", "").replace("=", "eq"))
+        put(src, "config/mcp-registry.json", registry({"leaky": definition}))
+        stack = fresh_stack("forge-secret-" + label.replace(" ", "").replace("=", "eq"))
+        code, out = forge("import", src, "--server", "leaky", "--apply")
+        check("%s is refused on import, naming %s" % (label, field), code == 1 and field in out and "literal secret" in out and "sk-live-123" not in out, (code, out))
+        check("%s: the refused import writes nothing" % label, digest(stack, "") == {}, digest(stack, ""))
+        put(stack, "config/mcp-registry.json", registry({"leaky": definition}))
+        code, out = forge("export", "--server", "leaky", os.path.join(TOY, "out-secret-" + label.replace(" ", "").replace("=", "eq")))
+        check("%s is refused on export, naming %s" % (label, field), code == 1 and field in out, (code, out))
+    for label, definition in good.items():
+        src = os.path.join(TOY, "src-ok-" + label.replace(" ", "").replace("=", "eq").replace("$", "").replace("{", "").replace("}", ""))
+        put(src, "config/mcp-registry.json", registry({"fine": definition}))
+        stack = fresh_stack("forge-secret-ok-" + os.path.basename(src))
+        code, out = forge("import", src, "--server", "fine", "--apply")
+        check("%s is taken (control)" % label, code == 0 and json.loads(read(stack, "config/mcp-registry.json") or "{}").get("servers", {}).get("fine") == definition, (code, out))
+
+
 def main():
     src = make_source("src-a")
     stack = fresh_stack("forge")
@@ -135,7 +248,7 @@ def main():
     check("config/forge.json of the source is not copied", read(stack, "config/forge.json") is None)
     rec = json.loads(read(stack, "config/imports.json") or "null")
     text = json.dumps(rec)
-    check("imports.json records the source", json.dumps(src) in text, text)
+    check("imports.json records the source by name (it lies outside HOME)", json.dumps(os.path.basename(src)) in text and TOY.replace("\\", "\\\\") not in text, text)
     sha = hashlib.sha256(b"defuddle v1\n").hexdigest()
     check("imports.json records a sha256 per file", sha in text and hashlib.sha256(b"notes\n").hexdigest() in text, text)
     check("imports.json records the commit field", "commit" in text, text)
@@ -232,6 +345,10 @@ def main():
     check("a group that climbs out is refused", code != 0, (code, out))
     code, out = forge("import", src)
     check("import with neither group nor server asks for one", code != 0, (code, out))
+
+    links_world(src)
+    source_world()
+    secrets_world()
 
     sandbox.cleanup(failed=bool(failures))
 

@@ -1,1 +1,9 @@
+# The stack is pushed to a remote: nothing that holds a secret may be committed here. The values live in ~/.forge/credentials/.
 config/secrets*
+credentials/
+.env
+.secrets
+.secrets/
+client_secret_*.json
+*googleusercontent.com.json
+*.bak

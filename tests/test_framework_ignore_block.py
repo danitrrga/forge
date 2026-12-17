@@ -99,6 +99,7 @@ def link(target, path, what):
         return False
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")  # this checkout may be a linked worktree, which never writes
 
 failures, n_checks = [], [0]

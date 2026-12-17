@@ -54,6 +54,7 @@ with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as fh:
 from forge import adapters, cli, hooks, mcp, owned, skills, uninstall  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 lib.CODEX_HOME = CODEX_HOME
 lib.STATE = os.path.join(HOME, ".local", "state", "forge")

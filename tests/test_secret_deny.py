@@ -46,6 +46,7 @@ from forge import hooks  # noqa: E402
 from forge import cli  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 hooks.USER_SETTINGS = SETTINGS
 failures, n_checks = [], [0]

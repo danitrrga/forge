@@ -48,6 +48,7 @@ import privmode  # noqa: E402
 
 assert hooks.HOME == HOME and hooks.USER_SETTINGS.startswith(HOME + os.sep), "the import saw the real HOME"
 assert lib.HOME == HOME and lib.CODEX_HOME == CODEX_HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 # agent_config() builds its Ctx with lib.context(argv); every run here gets run_ctx instead,
 # which each case sets (apply included), as sac.ctx was set before the S7 split.
 run_ctx = lib.context([])._replace(apply=True)
