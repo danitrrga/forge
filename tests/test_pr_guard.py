@@ -247,7 +247,7 @@ def checks_of(rs):
 
 def run(top, hub, projects, plugins_root=None, eng=None, apply=False, name=None):
     out = []
-    eng = eng or guard.Engine(os.path.join(top, "engine"))
+    eng = eng or guard.Engine()
     code = guard.run(projects, plugins_root or os.path.join(top, "plugins"), hub, eng, name, apply, out.append)
     return code, "\n".join(out)
 
@@ -456,7 +456,7 @@ def case_pr():
     check(caller is not None and cat is not None, "the guard PR branch lacks the caller or the catalogue: %s" % list(r["files"].get(guard.BRANCH, {})))
     open_prs = [x for x in r["prs"] if x["head"]["ref"] == guard.BRANCH and x["state"] == "open"]
     check(len(open_prs) == 1 and open_prs[0]["base"]["ref"] == "main", "no guard PR into the default branch: %s" % r["prs"])
-    pin = guard.Engine(e).pin()
+    pin = guard.Engine().pin()
     check(pin == sha, "the pin is %s, want the plugin's recorded pin %s (not a commit of any branch)" % (pin, sha))
     want_uses = "%s/%s@%s" % (PROVIDER_SLUG, GATE["workflow"], PIN)
     check(caller and caller.count(PIN) == 2 and "uses: " + want_uses in caller and "engine_sha: " + PIN in caller and "engine_repo: " + PROVIDER_SLUG in caller,
@@ -611,7 +611,7 @@ def closure(home, gate):
 
 def case_provider():
     top, e, sha = toy()
-    eng = guard.Engine(e)
+    eng = guard.Engine()
     prov = eng.provider()
     check(prov.name == PROVIDER and prov.slug == PROVIDER_SLUG and prov.sha == PIN,
           "the provider is %s %s@%s, want %s %s@%s: found by the manifest's gate section, slug and pin from the recorded pin" %
@@ -622,17 +622,17 @@ def case_provider():
     home = os.path.join(top, "plugins", PROVIDER)
     repo(home, "https://github.com/other/place.git")
     git(home, "update-ref", "refs/remotes/origin/main", commit(home, "tip"))
-    check(guard.Engine(e).pin() == PIN and guard.Engine(e).provider().slug == PROVIDER_SLUG,
-          "the provider's git history or origin moved the pin or the slug: %s@%s" % (guard.Engine(e).provider().slug, guard.Engine(e).pin()))
+    check(guard.Engine().pin() == PIN and guard.Engine().provider().slug == PROVIDER_SLUG,
+          "the provider's git history or origin moved the pin or the slug: %s@%s" % (guard.Engine().provider().slug, guard.Engine().pin()))
     # a plugin named fwx whose manifest has no gate section is not the provider (found by the section, never by the name) ...
     write(os.path.join(top, "plugins", "fwx", "forge-plugin.json"), "{}\n")
     PINS["fwx"] = {"name": "http:fwx", "plugin": "fwx", "repo": "dec/oy", "version": "e" * 40}
-    check(guard.Engine(e).provider().name == PROVIDER, "a plugin named fwx without a gate section was taken for the provider")
+    check(guard.Engine().provider().name == PROVIDER, "a plugin named fwx without a gate section was taken for the provider")
     # ... and two plugins that do hold one are ambiguous
     provider_plugin(top, name="second")
     PINS["second"] = {"name": "http:second", "plugin": "second", "repo": "sec/ond", "version": "f" * 40}
     try:
-        guard.Engine(e).provider()
+        guard.Engine().provider()
         check(False, "two plugins with a gate section were accepted")
     except guard.GuardError as exc:
         check("second" in str(exc) and PROVIDER in str(exc), "the refusal for two providers does not name both: %s" % exc)
@@ -642,7 +642,7 @@ def case_provider():
     os.remove(os.path.join(none, "plugins", PROVIDER, "forge-plugin.json"))
     write(os.path.join(none, "plugins", PROVIDER, "forge-plugin.json"), "{}\n")
     try:
-        guard.Engine(os.path.join(none, "engine")).provider()
+        guard.Engine().provider()
         check(False, "no plugin with a gate section, and the guard found a provider")
     except guard.GuardError as exc:
         check("gate" in str(exc) and "forge plugin add" in str(exc), "the refusal without a provider does not name the gate section and forge plugin add: %s" % exc)
@@ -653,14 +653,14 @@ def case_provider():
     # a provider with no recorded pin (a folder linked with --edit and never pinned) cannot be called: no pin to write into the caller
     nopin, _, _ = toy()
     PINS.clear()
-    unpinned = guard.Engine(os.path.join(nopin, "engine")).provider()  # G1, red on 1659d363: GuardError: plugin gatekeeper provides the gate but has no recorded pin
+    unpinned = guard.Engine().provider()  # G1, red on 1659d363: GuardError: plugin gatekeeper provides the gate but has no recorded pin
     check(unpinned.name == PROVIDER and unpinned.sha is None and unpinned.slug is None,
           "a provider with no recorded pin is located with no pin and no slug: %s %s@%s" % (unpinned.name, unpinned.slug, unpinned.sha))
     # an --edit clone is a git checkout: its origin names the repository, which the row's check of the callers' repository needs
     repo(os.path.join(nopin, "plugins", PROVIDER), "https://github.com/prov/gates.git")
-    check(guard.Engine(os.path.join(nopin, "engine")).provider().slug == PROVIDER_SLUG, "the unpinned provider's slug is not its origin's")
+    check(guard.Engine().provider().slug == PROVIDER_SLUG, "the unpinned provider's slug is not its origin's")
     try:
-        guard.Engine(os.path.join(nopin, "engine")).pin()
+        guard.Engine().pin()
         check(False, "a provider with no recorded pin gave a pin")
     except guard.GuardError as exc:
         check("pin" in str(exc) and "forge plugin add" in str(exc), "the refusal without a recorded pin does not name it and forge plugin add: %s" % exc)
@@ -673,7 +673,7 @@ def case_provider():
         w, _, _ = toy()
         mutate(os.path.join(w, "plugins", PROVIDER))
         try:
-            guard.Engine(os.path.join(w, "engine")).pin()
+            guard.Engine().pin()
             check(False, "a provider without %s was accepted" % what)
         except guard.GuardError as exc:
             check(word in str(exc), "the refusal for a provider without %s does not name %s: %s" % (what, word, exc))
@@ -759,7 +759,7 @@ def guarded_world(top, production=True, slug="o/a"):
 
 def row(top, hub, projects, only=None, eng=None):
     return cli.pr_guard_row(only, projects=projects, plugins_root=os.path.join(top, "plugins"), gh=hub,
-                            eng=eng or guard.Engine(os.path.join(top, "engine")))
+                            eng=eng or guard.Engine())
 
 
 def case_row():
@@ -775,7 +775,7 @@ def case_row():
     check(len(hub.writes()) == setup_writes, "the doctor row wrote to GitHub: %s" % hub.writes()[setup_writes:][:2])
     cat = json.loads(r["files"]["main"][".github/tags.json"])
     caller = r["files"]["main"][".github/workflows/review-gate.yml"]
-    sha = guard.Engine(os.path.join(top, "engine")).pin()
+    sha = guard.Engine().pin()
     other = "0" * 40
     mutations = [
         ("allow_auto_merge off", lambda: r.update(allow_auto_merge=False)),
@@ -924,7 +924,7 @@ def case_stage2_late():
     hub, r, projects = stage_world(top)
     hub.ruleset("o/a", "p", ["pull_request"], checks=[{"context": "Review gate"}])
     r["check_runs"]["sha-main"] = ["All checks"]
-    res = cli.pr_guard_row(None, projects=projects, plugins_root=os.path.join(top, "plugins"), gh=hub, eng=guard.Engine(os.path.join(top, "engine")))
+    res = cli.pr_guard_row(None, projects=projects, plugins_root=os.path.join(top, "plugins"), gh=hub, eng=guard.Engine())
     check(res.level == "FAIL" and "All checks" in res.detail, "Review gate required, All checks reported: row want FAIL naming All checks, got %s %s" % (res.level, res.detail))
 
 

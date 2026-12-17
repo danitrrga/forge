@@ -193,11 +193,10 @@ def find_provider(plugins_root):
 
 
 class Engine:
-    """What the guard acts for: forge's own checkout (a caller of the gate like every guarded repository) and the gate provider found among
-    the installed plugins (`plugins_root`, the machine's by default). The pin is the provider's recorded pin."""
+    """What the guard acts for: the gate provider found among the installed plugins (`plugins_root`, the machine's by default), whose
+    recorded pin the callers use. Its repository runs the gate itself; every other repository, forge's included, is a caller."""
 
-    def __init__(self, root, plugins_root=None):
-        self.slug = slug_of(root)
+    def __init__(self, plugins_root=None):
         self.plugins_root = plugins_root
         self._provider = None
 

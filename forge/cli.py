@@ -1274,7 +1274,7 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
     from forge import guard
     projects = lib.projects() if projects is None else projects
     plugins_root = plugins_root or os.path.join(lib.MACHINE, "plugins")
-    eng = eng or guard.Engine(lib.ROOT)
+    eng = eng or guard.Engine()
     dead = []
 
     def ask(method, path, body=None):
@@ -2112,7 +2112,7 @@ def cmd_guard(a):
         print("! forge guard: --apply needs a NAME or --all (it writes to every guarded repository)")
         return 2
     from forge import guard
-    return guard.run(lib.projects(), os.path.join(lib.MACHINE, "plugins"), guard.gh_api, guard.Engine(lib.ROOT), a.project, a.apply, print)
+    return guard.run(lib.projects(), os.path.join(lib.MACHINE, "plugins"), guard.gh_api, guard.Engine(), a.project, a.apply, print)
 
 
 def cmd_doctor(a):

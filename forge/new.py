@@ -854,7 +854,7 @@ def guard_section(out, a, name, target, fields, gh):
         out.say("ruleset      not asked: the shared file does not set default_branch_protected")
         out.lack("review gate", "%s does not set default_branch_protected: add it there, then forge guard %s --apply" % (SHARED_FILE, name), False)
         return
-    eng = guard.Engine(lib.ROOT)
+    eng = guard.Engine()
     try:
         eng.provider()
     except guard.GuardError as e:
