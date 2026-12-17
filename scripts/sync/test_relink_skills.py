@@ -380,24 +380,27 @@ def main():
     if not r.stdout.startswith("FAIL|") or "skills/web/research/SKILL.md:allowed-tools" not in r.stdout or "2 of them skills" not in r.stdout:
         failures.append("portable config row: want a FAIL naming skills/web/research/SKILL.md:allowed-tools after reading 2 skills, got %s" % tail(r.stdout, 2))
 
-    # A forge plugin that is itself a Claude Code plugin (a .claude-plugin/plugin.json) already reaches Claude Code as <plugin>:<skill>:
-    # its skills are not linked flat as well, or each shows twice. One without it (design) keeps its flat links.
-    # Red before: "claude plugin skills: linked ['dsk', 'fsk'], want ['dsk']" (fwx's skill linked flat beside fwx:fsk).
+    # A forge plugin that Claude Code gets as <plugin>:<skill> (plugins.plans() wires it: a valid .claude-plugin/marketplace.json and a
+    # harness that says claude) has its skills not linked flat as well, or each shows twice. One without it (design) keeps its flat links,
+    # and so does one with a plugin.json but no marketplace, or a marketplace but no `claude` in its harness (nothing wires it into a session, so the flat link is its only way in).
+    # Red before: "claude plugin skills: linked [], want ['dsk', 'hsk', 'nsk']" (the plugin.json alone skipped the links).
     tmp = bare_root()
     tmps.append(tmp)
-    for plugin, claude in (("fwx", True), ("design", False)):
+    for plugin, claude, market in (("fwx", True, True), ("design", False, False), ("half", True, False), ("nocl", False, True)):
         pdir = os.path.join(tmp, "home", ".forge", "plugins", plugin)
-        skill_dir(os.path.join(pdir, "skills", "fsk" if claude else "dsk"))
+        skill_dir(os.path.join(pdir, "skills", {"fwx": "fsk", "design": "dsk", "half": "hsk", "nocl": "nsk"}[plugin]))
         with open(os.path.join(pdir, "forge-plugin.json"), "w") as f:
+            json.dump({"harness": ["claude"] if claude else []}, f)
+        os.makedirs(os.path.join(pdir, ".claude-plugin"))
+        with open(os.path.join(pdir, ".claude-plugin", "plugin.json"), "w") as f:
             json.dump({"name": plugin}, f)
-        if claude:
-            os.makedirs(os.path.join(pdir, ".claude-plugin"))
-            with open(os.path.join(pdir, ".claude-plugin", "plugin.json"), "w") as f:
-                json.dump({"name": plugin}, f)
+        if market:
+            with open(os.path.join(pdir, ".claude-plugin", "marketplace.json"), "w") as f:
+                json.dump({"name": plugin, "plugins": [{"name": plugin, "source": "./"}]}, f)
     rc, out = run(tmp, "--apply")
-    flat = sorted(n for n in os.listdir(os.path.join(tmp, "home", ".claude", "skills")) if n in ("fsk", "dsk"))
-    if rc or flat != ["dsk"]:
-        failures.append("claude plugin skills: exit %d, linked %s, want ['dsk']: %s" % (rc, flat, tail(out, 2)))
+    flat = sorted(n for n in os.listdir(os.path.join(tmp, "home", ".claude", "skills")) if n in ("fsk", "dsk", "hsk", "nsk"))
+    if rc or flat != ["dsk", "hsk", "nsk"]:
+        failures.append("claude plugin skills: exit %d, linked %s, want ['dsk', 'hsk', 'nsk']: %s" % (rc, flat, tail(out, 2)))
 
     failures += RULE
     for msg in failures:

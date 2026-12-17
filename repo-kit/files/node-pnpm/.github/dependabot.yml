@@ -1,5 +1,5 @@
 version: 2
-# Shape copied from Kaneo (.github/dependabot.yml, MIT). One npm entry at the root, because
+# referent: Kaneo .github/dependabot.yml (MIT), the shape, reimplemented in words of its own; NOTICE lists it. One npm entry at the root, because
 # pnpm has one root lockfile.
 #
 # The cooldown matches minimumReleaseAge in pnpm-workspace.yaml (4320 minutes): a version

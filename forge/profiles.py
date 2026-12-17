@@ -500,7 +500,8 @@ def _problem(project, prof, profile):
     return None
 
 
-# The claude that has --system-prompt-snapshot off, which a resume of a session with instructions needs (DTC-327).
+# The claude that has --system-prompt-snapshot off, which every resume of a profile session adds (a session may have run under a profile
+# with instructions) and which a profile's instructions need (DTC-327).
 INSTRUCTIONS_FLOOR = (2, 1, 283)
 
 
@@ -522,8 +523,8 @@ def doctor_row(only=None):
     one receives none and is left out), every offered profile resolves, is not empty and has session files that can be built, and
     `claude` is on PATH (forge start @NAME runs it). A FAIL names `project/profile` and the cause, never a secret's value. How many
     projects and profiles it looked at is in the detail; zero where a project declares profiles is a FAIL, and no project declaring
-    them is a SKIP, NOT RUN, NOT ARMED, in which `claude` is not looked for. When a profile carries `instructions`, `claude --version`
-    must be INSTRUCTIONS_FLOOR or newer (asked only then)."""
+    them is a SKIP, NOT RUN, NOT ARMED, in which `claude` is not looked for. `claude --version` must be INSTRUCTIONS_FLOOR or
+    newer wherever a profile was looked at."""
     wanted = {n: p for n, p in sorted(lib.projects().items()) if isinstance(p.get("profiles"), dict) and (only is None or n == only)}
     frozen = [n for n, p in wanted.items() if p.get("frozen")]
     wanted = {n: p for n, p in wanted.items() if n not in frozen}
@@ -546,11 +547,12 @@ def doctor_row(only=None):
     claude = shutil.which("claude", path=os.environ.get("PATH", os.defpath))
     if not claude:
         problems.append("claude is not on PATH: forge start @NAME runs it; install Claude Code or put its folder on PATH")
-    if claude and carries:
+    if claude and looked:
         old = _claude_below_floor(claude)
         if old:
-            problems.append("%s carry instructions, which need claude %s or newer (--system-prompt-snapshot off): %s; upgrade Claude Code"
-                            % (", ".join(carries), ".".join(map(str, INSTRUCTIONS_FLOOR)), old))
+            problems.append("every resume, continue and switch of a profile session needs claude %s or newer (--system-prompt-snapshot off)%s: "
+                            "%s; upgrade Claude Code" % (".".join(map(str, INSTRUCTIONS_FLOOR)),
+                                                        " and %s carry instructions" % ", ".join(carries) if carries else "", old))
     if problems:
         return lib.Result("FAIL", "profiles", "%s%s: %s" % (head, note, " | ".join(problems)))
     return lib.Result("PASS", "profiles", "%s%s: each resolves, adds something of its own and has session files that build; claude is at %s"

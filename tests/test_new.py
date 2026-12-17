@@ -19,6 +19,10 @@ Cases, each seen failing first on the tree before `forge project add` existed (e
   - a GitHub that answers 403 to every write: each guard step is listed under missing with GitHub's words, the Linear step still runs,
     the exit is 1. Control: the team case, the same run against the answering GitHub, lists no 403.
   - `forge new NAME`, `forge new PATH` and `forge new ... --stack` exit 2 naming `forge project add` (and `--template`), writing nothing.
+  - the safety of the run, each case with a control that breaks one line of the engine copy and must see the case fail ("control NAME"):
+    a folder that is not empty, a link as the folder, GIT_DIR in the caller's environment, a failed step rolled back, STATE/new.lock held
+    by another run, a name that is no project name, a --path inside the checkout. (The catalogue copy, .github/tags.json, is the guard's
+    now: tests/test_pr_guard.py.)
 Mutant of the 403 case (Report.step not catching GitHub's errors, so a guard error stops the run): FAIL refused: the words -- missing: ;
 FAIL refused: the run goes on -- setup.log [], sections ['project file', ..., 'repository (repo kit, ruleset and review gate)'] (no Linear).
 The driver replaces guard.gh_api in the world's own forge: a fake `gh` on PATH is a .cmd on Windows, where cmd.exe reads the `&` of a
@@ -33,10 +37,11 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+from forge import sysutil  # noqa: E402
 
 SECTIONS = ["project file", "instructions", "plugins", ".fwx/", "hooks and guards", "repository (repo kit, ruleset and review gate)",
             "Linear", "missing", "doctor"]
-failures, n_checks = [], [0]
+failures, n_checks, NOT_RUN = [], [0], []
 
 # The driver every command runs through: the world's own forge with `guard.gh_api` (the `gh api` call) replaced by a fake GitHub that
 # knows one repository, alice/myapp, an admin of it, with no rulesets and no pull requests. It logs each call. In the mode `refuse` every
@@ -66,6 +71,10 @@ def hub(method, path, body=None):
     return []
 
 guard.gh_api = hub
+if os.environ.get("TOY_LOCK_TIMEOUT"):  # the creation lock waits 60 s for another run: a test that holds it must not
+    from forge import new
+    _lock = new.creation_lock
+    new.creation_lock = lambda timeout=int(os.environ["TOY_LOCK_TIMEOUT"]): _lock(timeout)
 sys.exit(cli.main(sys.argv[1:]))
 '''
 ENVSETUP = "import os, sys\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'env.log'), 'a').write(os.environ.get('TOY_SETUP_KEY', 'unset') + '\\n')\n"
@@ -360,15 +369,112 @@ def a_refused(w):
     check("refused: registered", w.project_file() is not None, "no project file")
 
 
+def a_not_empty(w):
+    """A folder that is there and holds something is never written into: refused with exit 1, its files and the world as they were."""
+    target = w.project()
+    write(os.path.join(target, "keep.txt"), "mine\n")
+    before = w.fingerprint()
+    code, out = w.forge("project", "add", "myapp", "--template", "python", "--apply")
+    check("not empty: refused", code == 1 and "not empty" in out, "exit %d: %s" % (code, tail(out)))
+    check("not empty: nothing written", w.fingerprint() == before and w.project_file() is None, "changed: %s" % left_behind(before, w.fingerprint()))
+
+
+def a_link(w):
+    """A link in the folder's place is refused, never written through."""
+    elsewhere = os.path.join(w.top, "elsewhere")
+    os.makedirs(elsewhere)
+    try:
+        os.symlink(elsewhere, w.project(), target_is_directory=True)
+    except (OSError, NotImplementedError) as e:
+        NOT_RUN.append("a link as the project's folder (this account cannot make a link: %s)" % e)
+        return
+    code, out = w.forge("project", "add", "myapp", "--template", "python", "--apply")
+    check("link: refused", code == 1 and "is a link" in out, "exit %d: %s" % (code, tail(out)))
+    check("link: nothing written through it", os.listdir(elsewhere) == [] and w.project_file() is None,
+          "elsewhere holds %s, project file %s" % (os.listdir(elsewhere), w.project_file()))
+
+
+def a_git_dir(w):
+    """GIT_DIR in the caller's environment must not send `git init` of the new project somewhere else."""
+    stray = os.path.join(w.top, "stray.git")
+    w.forge("project", "add", "myapp", "--template", "python", "--apply", env=dict(w.env, GIT_DIR=stray))
+    check("GIT_DIR: the repository is in the project", os.path.isdir(os.path.join(w.project(), ".git")), "no .git in %s" % w.project())
+    check("GIT_DIR: nothing made where the variable points", not os.path.exists(stray), "%s was made" % stray)
+
+
+def a_rollback(w):
+    """A step that fails after the folder exists takes out what the run made: here git init, refused by an invalid init.defaultBranch."""
+    env = dict(w.env, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="a..b")
+    code, out = w.forge("project", "add", "myapp", "--template", "python", "--apply", env=env)
+    check("rollback: the run fails with git's words", code == 1 and "git init failed" in out, "exit %d: %s" % (code, tail(out)))
+    check("rollback: it says what it removed", "what this run made was removed" in out, tail(out))
+    check("rollback: the folder and the registration are gone", not os.path.lexists(w.project()) and w.project_file() is None,
+          "folder %s, project file %s" % (os.path.lexists(w.project()), w.project_file()))
+
+
+def a_lock(w):
+    """Two runs take turns: with one holding STATE/new.lock the second stops (exit 2) and writes nothing; once the first is done it goes."""
+    os.makedirs(os.path.join(w.machine, "state"), exist_ok=True)
+    before = w.fingerprint()
+    env = dict(w.env, TOY_LOCK_TIMEOUT="1")
+    with sysutil.lock(os.path.join(w.machine, "state", "new.lock"), 5):
+        code, out = w.forge("project", "add", "myapp", "--template", "python", "--apply", env=env)
+    check("lock: the second run stops", code == 2 and "another forge new still holds" in out, "exit %d: %s" % (code, tail(out)))
+    check("lock: it wrote nothing", not os.path.lexists(w.project()) and w.project_file() is None, "folder %s" % os.path.lexists(w.project()))
+    code, out = w.forge("project", "add", "myapp", "--template", "python", "--apply", env=env)
+    check("lock: free again, the run goes", w.project_file() is not None, "exit %d: %s" % (code, tail(out)))
+
+
+def a_names(w):
+    """A name that is no project name, a folder named so without --name, and a --path inside the forge checkout: exit 2, nothing written."""
+    before = w.fingerprint()
+    for args, want in ((("project", "add", "My_App", "--template", "python", "--apply"), "not a project name"),
+                       (("project", "add", "myapp", "--template", "python", "--path", w.root, "--apply"), "inside the forge checkout")):
+        code, out = w.forge(*args)
+        check("names: %s" % want, code == 2 and want in out, "exit %d: %s" % (code, tail(out)))
+    odd = os.path.join(w.top, "Odd_Name")
+    write(os.path.join(odd, "README.md"), "x\n")
+    before = w.fingerprint()
+    code, out = w.forge("project", "add", odd, "--apply")
+    check("names: an adopted folder with no valid name", code == 2 and "--name" in out, "exit %d: %s" % (code, tail(out)))
+    check("names: nothing written", w.fingerprint() == before, "changed: %s" % left_behind(before, w.fingerprint()))
+
+
+# Each control breaks one line of the world's engine copy (forge/new.py) and the case must then fail: a check that cannot fail proves nothing.
+CONTROLS = [
+    ("not empty", a_not_empty, ("forge/new.py", "        if os.listdir(target):", "        if False:")),
+    ("link", a_link, ("forge/new.py", "    if os.path.islink(target):", "    if False:")),
+    ("GIT_DIR", a_git_dir, ("forge/new.py", "capture_output=True, text=True, env=lib.git_env())\n    except FileNotFoundError:",
+                           "capture_output=True, text=True)\n    except FileNotFoundError:")),
+    ("rollback", a_rollback, ("forge/new.py", "                    complete = rollback(undo)\n                    raise", "                    complete = True\n                    raise")),
+    ("lock", a_lock, ("forge/new.py", "            held.enter_context(sysutil.lock(path, timeout))", "            pass")),
+    ("name", a_names, ("forge/new.py", "    if not KEBAB.match(name):", "    if False:")),
+]
+
+
 def main():
     for label, fn in (("the old command", a_old_command), ("plan", a_plan), ("make", a_make), ("adopt", a_adopt), ("team", a_team),
-                      ("setup env", a_setup_env), ("no guard", a_no_guard), ("a refused guard", a_refused)):
+                      ("setup env", a_setup_env), ("no guard", a_no_guard), ("a refused guard", a_refused),
+                      ("a folder that is not empty", a_not_empty), ("a link", a_link), ("GIT_DIR", a_git_dir), ("a failed step", a_rollback),
+                      ("the lock", a_lock), ("names and paths", a_names)):
         w = World("w")
         try:
             fn(w)
         finally:
             w.close()
+    for label, fn, mutation in CONTROLS:
+        w = World("c", mutate=[mutation])
+        was = len(failures)
+        try:
+            fn(w)
+        finally:
+            w.close()
+        broke = failures[was:]
+        del failures[was:]
+        check("control %s: the case fails on a broken copy" % label, not w.anchors_missing and broke, "; ".join(w.anchors_missing) or "it passed")
     sandbox.cleanup()
+    for n in NOT_RUN:
+        print("NOT RUN, NOT ARMED: %s" % n)
     if failures:
         print("%d check(s), %d failure(s)" % (n_checks[0], len(failures)))
         for f in failures:

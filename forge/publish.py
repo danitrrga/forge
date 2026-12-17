@@ -26,6 +26,7 @@ import ipaddress
 import os
 import re
 import subprocess
+import tempfile
 import sys
 
 from forge import lib, sysutil
@@ -469,7 +470,28 @@ def route(paths, two):
     if r.returncode not in (0, 1):  # 1 is "none ignored"
         raise CheckError("git check-ignore failed: %s" % r.stderr.strip())
     ignored = set(nul_list(r.stdout)) | gone
+    # A path the data history tracks is private whatever the engine ignores, unless the engine tracks it too or the working
+    # .gitignore un-ignores what the committed one ignored (a publish in progress).
+    data_tracked = set(nul_list(run(history(True) + ["ls-files", "-z"]).stdout))
+    held = [p for p in ordered if p in data_tracked and p not in tracked and p not in ignored]
+    ignored |= set(held) - published_now(held)
     return {p for p in ordered if p not in ignored}, {p for p in ordered if p in ignored}, untracked & ignored, left
+
+
+def published_now(paths):
+    """The `paths` that the engine's committed .gitignore ignores and its working copy no longer does: a path the person is
+    publishing by un-ignoring it. With no committed .gitignore (or it ignores none of them) the set is empty."""
+    r = run(history(False) + ["show", "HEAD:.gitignore"])
+    if r.returncode or not paths:
+        return set()
+    fd, rules = tempfile.mkstemp(prefix="forge-ignore-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(r.stdout)
+        r = run(history(False) + ["ls-files", "-o", "-i", "-z", "--exclude-from=" + rules, "--"] + paths)
+    finally:
+        os.unlink(rules)
+    return set(nul_list(r.stdout)) if r.returncode == 0 else set()
 
 
 def layout_lines(paths):

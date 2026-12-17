@@ -1,9 +1,9 @@
 name: CI
 
 # One workflow for every PR, from forge's repo kit. `all-checks` aggregates every result into
-# the single check a branch rule can require. Shape copied from trigger.dev
-# (.github/workflows/pr_checks.yml, Apache-2.0); workflow security from trigger.dev's
-# workflow-checks.yml and Kaneo's zizmor.yml (MIT).
+# the single check a branch rule can require.
+# referent: trigger.dev .github/workflows/pr_checks.yml (the shape) and workflow-checks.yml (workflow security), Apache-2.0,
+# and Kaneo's zizmor.yml, MIT, reimplemented in words of its own; NOTICE lists both.
 #
 # The kit wrote this file once and the project owns it. The project's own jobs
 # live in checks.yml, which `project` calls: every job added there is inside the aggregate,

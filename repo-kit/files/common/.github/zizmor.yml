@@ -1,5 +1,5 @@
 # zizmor configuration: https://docs.zizmor.sh/configuration/
-# Copied from Kaneo (zizmor.yml, MIT): every action is pinned by commit hash.
+# referent: Kaneo zizmor.yml (MIT), reimplemented in words of its own; NOTICE lists it. Every action is pinned by commit hash.
 rules:
   unpinned-uses:
     config:

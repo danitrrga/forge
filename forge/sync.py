@@ -62,6 +62,25 @@ def _within(path, folder):
     return p == f or p.startswith(f.rstrip("\\/") + os.sep)
 
 
+def _denied_paths(home, ppath):
+    """[(path, is a folder)] a rule names for one home: the home itself when the project lies outside it; when the project lies
+    inside it, every sibling along the way from the home down to the project, so the project's own folder (and what is below it)
+    stays writable and the rest of the home does not."""
+    root = os.path.realpath(home)
+    if not _within(ppath, root):
+        return [(home, True)]
+    parts = os.path.relpath(os.path.realpath(ppath), root).split(os.sep) if not sysutil.same(ppath, root) else []
+    out, cur = [], root
+    for part in parts:
+        try:
+            names = sorted(os.listdir(cur))
+        except OSError:
+            break
+        out += [(os.path.join(cur, n), os.path.isdir(os.path.join(cur, n))) for n in names if n != part]
+        cur = os.path.join(cur, part)
+    return out
+
+
 def forge_deny(name, prof):
     """(rules, error) for the project `name`: `<Tool>(//<home>/**)` for the stack, the machine folder and the engine checkout (`lib.STACK`,
     `lib.MACHINE`, `lib.ROOT`, read at call time; a home reached through a link gets a rule for each of its two paths; the engine
@@ -77,17 +96,18 @@ def forge_deny(name, prof):
     folders = []
     if not sysutil.same(ppath, lib.STACK):
         folders += lib.home_paths(lib.STACK)
-    if not _within(ppath, lib.MACHINE):
-        folders += lib.home_paths(lib.MACHINE)
-    if not _within(ppath, engine) and not (_within(engine, lib.MACHINE) and not _within(ppath, lib.MACHINE)):  # the machine rule covers an engine inside it
+    folders += lib.home_paths(lib.MACHINE)
+    if not (_within(engine, lib.MACHINE) and not _within(ppath, lib.MACHINE)):  # the machine rule covers an engine inside it
         folders.append(engine)
-    rules = []
+    rules, targets = [], []
     for folder in dict.fromkeys(folders):
+        targets += _denied_paths(folder, ppath)
+    for target, is_dir in dict.fromkeys(targets):
         try:
-            paths = sysutil.rule_path(folder)
+            path = sysutil.rule_path(target)
         except ValueError as err:  # a ')' in a path ends a rule early: no rule form, say so
-            return [], "   ! forge write deny -> %s cannot be named in a deny rule (%s) -- nothing written for this project; move it" % (folder, err)
-        rules += ["%s(%s/**)" % (t, paths) for t in FORGE_DENY_TOOLS]
+            return [], "   ! forge write deny -> %s cannot be named in a deny rule (%s) -- nothing written for this project; move it" % (target, err)
+        rules += ["%s(%s%s)" % (t, path, "/**" if is_dir else "") for t in FORGE_DENY_TOOLS]
     return rules, None
 
 

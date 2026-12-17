@@ -1,5 +1,5 @@
 version: 2
-# Shape copied from Kaneo (.github/dependabot.yml, MIT).
+# referent: Kaneo .github/dependabot.yml (MIT), the shape, reimplemented in words of its own; NOTICE lists it.
 #
 # The cooldown matches exclude-newer in uv.toml ("3 days"): a version younger than three days
 # is one uv would refuse to resolve anyway. The two change together.

@@ -1,5 +1,5 @@
 version: 2
-# Shape copied from Kaneo (.github/dependabot.yml, MIT). One npm entry at the root, because
+# referent: Kaneo .github/dependabot.yml (MIT), the shape, reimplemented in words of its own; NOTICE lists it. One npm entry at the root, because
 # npm has one root lockfile (package-lock.json).
 #
 # The cooldown matches dependabot-cooldown in .github/zizmor.yml (3 days): zizmor asks for it, and
