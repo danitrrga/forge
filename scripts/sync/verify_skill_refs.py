@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Fail if any project's skills_keep names a skill that is not installed, or keeps nothing.
+"""Fail if any project's skills_keep keeps nothing or cannot be read; exit 3 (a WARN) when it names a skill not installed here.
 
 Set subtraction in forge/skills.py write_settings_local makes a dangling entry a silent no-op, so a
 renamed or deleted skill would otherwise sit in the projects forever while the
 SessionStart banner kept counting it in "kept-global N". Exit 0 = every name resolves.
+
+A name that is not installed on THIS machine is not a defect of the project: the skill can be installed on another machine of the
+user's (omarchy and diagnose-crash live only on the Linux one). It exits DANGLING (3) and prints each project's names as
+`! NAME  N dangling: a, b`, which the doctor's row (cli.skill_refs_row) turns into a WARN. Any other problem exits 1, and wins
+over a dangling name: exit 1 if a project's skills_keep is [] or its file cannot be read, or no project was read at all.
 
 An EMPTY skills_keep fails too. `[]` is not "keep nothing on purpose", it
 is trimming switched on with nothing behind it: every global skill off, no message anywhere.
@@ -17,16 +22,20 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, ROOT)
 from forge import lib, skills  # noqa: E402
 
+DANGLING = 3  # the exit code of a run whose only problem is names not installed on this machine: the doctor's WARN
+
 
 def main():
     # The generator's own definition of an installed skill: a dot directory (~/.claude/skills/.trash)
     # is not one, so `skills_keep: [".trash"]` passed here while the generator never kept it.
     installed = skills.global_skills()
-    bad = 0
+    bad = dangling = 0
+    read = names = 0  # projects read, and skill names looked at (a wildcard is not a name)
     # A project lib cannot read is skipped by lib.projects(); it is counted here, so a broken
     # project still exits 1 as the json.load traceback did, now on its own line.
     skipped = []
     for name, prof in lib.projects(skipped).items():
+        read += 1
         keep = prof.get("skills_keep")
         if keep is None:
             print("  - %-28s no skills_keep (untrimmed pass-through)" % name)
@@ -40,18 +49,24 @@ def main():
             print("  = %-28s keep-all wildcard (*), %d installed skills available"
                   % (name, len(installed)))
             continue
+        names += len(keep)
         missing = [s for s in keep if s not in installed]
         if missing:
-            bad += len(missing)
+            dangling += len(missing)
             print("  ! %-28s %d dangling: %s" % (name, len(missing), ", ".join(missing)))
         else:
             print("  = %-28s %3d names, all resolve" % (name, len(keep)))
     for fname, why in skipped:
         bad += 1
         print("  ! %-28s could not be read: %s" % (fname, why))
-    print("\n%d installed skills | %s" % (len(installed),
-          "%d problem(s)" % bad if bad else "every skills_keep name resolves, none empty"))
-    return 1 if bad else 0
+    if not read and not skipped:
+        bad += 1
+        print("  ! no project read: looked at zero skills_keep lists")
+    seen = "looked at %d project(s), %d name(s)" % (read, names)
+    verdict = ("%d problem(s)" % bad if bad else "%d name(s) not installed on this machine" % dangling if dangling
+               else "every skills_keep name resolves, none empty")
+    print("\n%d installed skills | %s | %s" % (len(installed), seen, verdict))
+    return 1 if bad else DANGLING if dangling else 0
 
 
 if __name__ == "__main__":
