@@ -187,6 +187,13 @@ s.ok("wayfinder: no heal text says a heal never adds a feature", not re.search(r
 s.ok("negative control: the old wording is caught", re.search(r"never adds a feature", "a heal never adds a feature"))
 with open(os.path.join(helpers.ROOT, "lib", "fwx", "routes.py"), encoding="utf-8") as f_:
     s.ok("routes: heal new is no longer 'maintenance and optimization only'", "maintenance and optimization only" not in f_.read())
+# heal 14 L1 (heal 13's leftover): the project.md template's pointer line said the same; red before the template changed:
+#   FAIL: template project.md: a heal session is not described as 'maintenance and optimization only'
+with open(os.path.join(helpers.ROOT, "templates", "project.md"), encoding="utf-8") as f_:
+    template = f_.read()
+s.ok("template project.md: a heal session is not described as 'maintenance and optimization only'", "maintenance and optimization only" not in template)
+s.ok("template project.md: a heal session is described as fixing problems", "fixes problems" in template)
+s.ok("negative control: the old template wording is caught", "maintenance and optimization only" in "a heal session (maintenance and optimization only) in")
 # Wayfinder offers one phase cut into parts, naming the real command (the planner's `fwx subphase new`), and recommends
 # (the owner decides). Seen red against the text before the change (git show HEAD~:skills/wayfinder/SKILL.md):
 #   FAIL: wayfinder: offers a phase with parts: no 'with parts' option naming `fwx subphase new` in skills/wayfinder/SKILL.md

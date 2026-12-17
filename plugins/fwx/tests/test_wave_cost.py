@@ -10,6 +10,8 @@ Seen red on the code before it (`wave cost` was no verb, and the close printed n
   FAIL: wave cost: exit and the block: got (2, []), want (0, [...])   (stderr: usage: fwx wave --run R [--part-dir D] [--json] | ...)
   FAIL: close 0: cost lines: a 'cost: total' line, at most 8, all after the close's own lines: got []
   FAIL: wave cost, nothing readable: exit: got 2, want 77
+DTC-362 (a minute boundary between the close's block and `wave cost`'s, forced by a sitecustomize that starts each python process 61 s after the last), red before plant() closed the phase:
+  FAIL: wave cost: exit and the block: got (0, ['cost: total $0.40 (...), wall -26688h12m; not read: reviewer', ...]), want (0, ['cost: total $0.40 (...), wall -26689h39m; not read: reviewer', ...])
 """
 import datetime
 import json
@@ -35,10 +37,13 @@ def line(mid, at, **tok):
         "id": mid, "model": "claude-opus-5-5", "usage": usage, "content": [{"type": "text", "text": SECRET}]}})
 
 
-def plant(w):
-    """The phase's audit.tsv, and the orchestrator's transcript in the world's Claude config."""
+def plant(w, closed=False):
+    """The phase's audit.tsv, and the orchestrator's transcript in the world's Claude config. With `closed` the audit ends with a `closed` stage row, so the
+    wall of the phase is the 30 minutes between its two rows, not the time until now (DTC-362: with the phase open, the close's block and the later
+    `wave cost` one read two clocks and showed a different `wall NhMMm` whenever a minute boundary fell between them)."""
     with open(os.path.join(w.part, "audit.tsv"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("date\tkind\tsha\tdetail\trc\n" + DAY + "T10:00:00Z\tstage\tabc\texecuting\t\n")
+        f.write("date\tkind\tsha\tdetail\trc\n" + DAY + "T10:00:00Z\tstage\tabc\texecuting\t\n"
+                + (DAY + "T10:30:00Z\tstage\tabc\tclosed\t\n" if closed else ""))
     folder = os.path.join(w.scene.conf, "projects", "toy-orchestrator")
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, SID + ".jsonl"), "w", encoding="utf-8") as f:
@@ -69,8 +74,9 @@ def check_block(label, r, w, code):
 def case_close(wr):
     w = cr.two_part(wr)
     try:
-        plant(w)
+        plant(w, closed=True)
         lines = check_block("close 0", cr.close(w, CLAUDE_CODE_SESSION_ID=SID), w, 0)
+        s.ok("close 0: the wall is the 30 minutes between the planted rows, whatever the clock says", "wall 0h30m" in lines[0], "got %r" % lines[:1])
         s.ok("close 0: the workers line names the roles it looked for", any(x.startswith("cost: workers ") for x in lines), "got %r" % lines)
         # `wave cost` of the same phase prints the same block, and --json the saved figures
         r = helpers.fwx(w.cwd, "wave", "cost", "--phase", w.part, env=w.env(CLAUDE_CODE_SESSION_ID=SID))

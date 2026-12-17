@@ -14,9 +14,12 @@ Cases (a project made by `forge project add --plugin fwx --apply`, then committe
 Seen failing first, on the code before the row existed:
   FAIL real: a: want a PASS naming fwx's default catalogue ...: no `framework tags` row in forge doctor demo
   FAIL real: c: want a FAIL ...: no `framework tags` row in forge doctor demo (a planted catalogue with floor huge does not FAIL)
+DTC-382 (the strict exit-1 rule of make() with no `claude` on PATH, GitHub's Linux runner; run here with PATH holding no claude), red before world() gave the world a stub claude:
+  AssertionError: forge project add demo --plugin fwx --apply: exit 1, and not the one tolerated (a failed row that is not fwx's setup: sync   forge sync --apply demo exited 1: == forge: agent config ==)
 Controls (one line of forge/plugins.py tags_row changed in the world), seen when written, not run since the purge of inline mutants: the
 FAIL branch taken out is caught by c; a row that PASSes with nothing looked at is caught by e."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +35,10 @@ looked = [0]
 def world(tag, real=True, mutate=()):
     """A toy world whose framework plugin, the one with a `catalogue` command, is the real plugins/fwx or (not real) a toy one without bin/fwx."""
     w = tn.World(tag, mutate=mutate)
+    # A `claude` on PATH that registers the plugin's marketplace in the toy HOME and nothing else: the sync's framework step runs
+    # `claude plugin marketplace add`, and with none on PATH (GitHub's Linux runner) it prints a `!` line and the sync exits 1 (DTC-382);
+    # with the real one on PATH (a developer's machine) the real claude would run.
+    w.env["PATH"] = sandbox.stub_claude(os.path.join(w.top, "fake-bin"), os.path.join(w.logs, "claude.log")) + os.pathsep + w.env["PATH"]
     if real:
         shutil.copytree(REAL_FWX, w.path("plugins", "fwx"), ignore=shutil.ignore_patterns("__pycache__", "tests"))  # the installed plugin, in ~/.forge
         w.fw = "fwx"
@@ -52,15 +59,36 @@ def git(path, *args):
         raise AssertionError("git %s: %s" % (" ".join(args), r.stderr.strip()))
 
 
+BEYOND = "fails beyond `instruction files`"  # the line `forge project add` prints for a doctor FAIL it did not expect
+
+
+def exit_1_cause(real, out):
+    """None when the 1 of `forge project add --plugin <framework> --apply` has the cause this toy world gives it, else what is missing. Not
+    the handoff sentence about the `instruction files` row: `project add` prints it whenever the project has a handoff, whatever else failed.
+    Real fwx: its setup command runs with no LINEAR_API_KEY (a failed `missing` row) and doctor fails on nothing but `instruction files` (the check).
+    Toy plugin (no marketplace.json): the sync dry-run fails, so doctor's `generated` row fails too, and no other row."""
+    beyond = [l for l in out.splitlines() if l.startswith("! forge project add:") and BEYOND in l]
+    if real:
+        if beyond:
+            return "doctor fails on something besides `instruction files`: %s" % beyond[0]
+        # fwx's setup (`fwx linear project ensure`) fails with no LINEAR_API_KEY. Its stderr wording reaches `out` on one platform
+        # and not another, so the cause is held by the rows: no failed row but fwx's setup. (A runner with no `claude` also fails the sync row: world() gives the world a stub claude, DTC-382.)
+        failed = [l for l in out.splitlines() if re.match(r"^  \S.* exited \d+", l)]
+        other = [l for l in failed if not l.lstrip().startswith("fwx setup")]
+        return "a failed row that is not fwx's setup: %s" % other[0].strip() if other else None
+    if len(beyond) != 1 or "FAIL  generated" not in beyond[0] or " | FAIL" in beyond[0]:
+        return "doctor does not fail on `generated` alone: %s" % (beyond or "no `fails beyond` line")
+    return None
+
+
 def make(w):
-    """forge project add demo --team --plugin <the framework plugin> --apply (a team project: a plugin Claude Code loads turns on through plugins_keep only there) (exit 0, or the 1 it gives while the project has no CLAUDE.md yet: the
-    setup prints its interview and the `instruction files` row fails until the owner's block is pasted; any other exit raises), then the
+    """forge project add demo --team --plugin <the framework plugin> --apply (a team project: a plugin Claude Code loads turns on through plugins_keep only there) (exit 0, or the 1 that exit_1_cause names for this world; any other exit, or a 1 without that cause, raises), then the
     project's first commit on `master`, the default branch fwx.json names (fwx reads the catalogue of a commit)."""
     code, out = w.forge("project", "add", "demo", "--template", "generic", "--team", "--plugin", w.fw, "--no-guard", "--no-guard-reason", "toy world", "--apply")
     p = w.project("demo")
-    if code not in (0, 1) or (code == 1 and "`instruction files` row of `forge doctor demo` fails" not in out):
-        raise AssertionError("forge project add demo --plugin %s --apply: exit %d, and not the one tolerated (1 with the interview for the project's "
-                             "CLAUDE.md, whose `instruction files` row fails until it is written): %s" % (w.fw, code, tn.tail(out, 5)))
+    why = exit_1_cause(w.fw == "fwx", out) if code == 1 else None
+    if code not in (0, 1) or why:
+        raise AssertionError("forge project add demo --plugin %s --apply: exit %d, and not the one tolerated (%s): %s" % (w.fw, code, why or "exit %d" % code, tn.tail(out, 5)))
     if not os.path.isfile(w.path("config", "projects", "demo.claude.json")):
         raise AssertionError("forge project add demo --plugin %s --apply: exit %d: %s" % (w.fw, code, tn.tail(out, 5)))
     os.makedirs(os.path.join(p, ".github"), exist_ok=True)  # the project's own copy of fwx's default catalogue (nothing in forge writes it now)
@@ -181,6 +209,27 @@ def case_unit():
     return bad
 
 
+def case_exit_1():
+    """The rule of make() on outputs written here: each refusal is the case the handoff sentence alone used to let through.
+    Red on 410d3a76 (the rule was `1 with the handoff sentence`): the first three cases below were all tolerated, "FAIL exit 1: ... want a
+    refusal, got None"."""
+    hand = "the `instruction files` row of `forge doctor demo` fails until the project has one\n"
+    setup = "  fwx setup      python exited 2: LINEAR_API_KEY is not set\n"
+    beyond = "! forge project add: demo is registered, but forge doctor demo fails beyond `instruction files`: "
+    bad = []
+    for label, real, out, want in (
+            ("real, doctor fails on `project` too", True, hand + setup + beyond + "FAIL  project   unreadable\n", True),
+            ("real, a failed row that is not the setup", True, hand + "  sync           forge sync --apply demo exited 1\n", True),
+            ("toy, `generated` and another row fail", False, hand + beyond + "FAIL  generated   x | FAIL  project   y\n", True),
+            ("real, the setup's LINEAR_API_KEY (control)", True, hand + setup, False),
+            ("toy, `generated` alone (control)", False, hand + beyond + "FAIL  generated   the dry-run exits 1\n", False)):
+        looked[0] += 1
+        got = exit_1_cause(real, out)
+        if bool(got) != want:
+            bad.append("exit 1: %s: want a %s, got %s" % (label, "refusal" if want else "pass", got))
+    return bad
+
+
 def run_case(tag, fn, **kw):
     w = world(tag, **kw)
     try:
@@ -190,11 +239,11 @@ def run_case(tag, fn, **kw):
 
 
 def main():
-    failures = ["real: " + f for f in case_unit()]
+    failures = ["real: " + f for f in case_unit() + case_exit_1()]
     for tag, fn, kw in (("tgabc", case_abc, {}), ("tgd", case_d, {}), ("tge", case_e, {"real": False})):
         failures += ["real: " + f for f in run_case(tag, fn, **kw)]
-    if looked[0] < 8:
-        failures.append("looked at %d cases, want at least 8" % looked[0])
+    if looked[0] < 13:
+        failures.append("looked at %d cases, want at least 13" % looked[0])
     for f in failures:
         print("FAIL " + f)
     print("%d case(s), %d failure(s)" % (looked[0], len(failures)))
