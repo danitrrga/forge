@@ -24,6 +24,10 @@ Delivery per harness (14.3 T1), seen red before the change:
   FAIL: bin/fwx phase list with a planted lib/argparse.py: it was not imported: got ['lib-argparse'], want []   (and lib/json.py)
   FAIL: the shim runs bin/fwx with -P under a python3 that accepts it: [['.../bin/fwx', '--help']]
 Not red on the head, kept as a guard: a shadowing `fwx` on PYTHONPATH (the head's insert(0, LIB) wins over it; an append would not).
+Orchestrating from any harness (14.3 T2), seen red before the change (the worker checks sit under `if agent_cmd:` and ran only after it):
+  FAIL: agent is a known object: fwx.commands.agent loads: No module named 'fwx.commands.agent'
+  FAIL: agent is a row of routes
+  FAIL: head's launch line in Claude Code names the Agent tool and the agent type: got ''   (and Codex, agy, agy inside Claude Code, no variable: got '')
 Controls in this file: every planted module runs when its folder is on sys.path; the variable scan and the `/fwx:` scan flag a fixture;
 the renderer refuses an unknown harness and a source with no description; `fwx path` refuses a missing file, an escape, an absolute path.
 """
@@ -320,6 +324,158 @@ else:
     r, runs = shim_run(True)
     s.ok("the shim runs bin/fwx without -P under a python3 that rejects it: %s (rc %d, stderr %r)" % (runs, r.returncode, r.stderr[-120:]),
          r.returncode == 0 and runs and runs[-1] == [entry, "--help"])
+
+# ---- fwx agent start|wait: an orchestrator on any harness launches a role's agent as an Orca worker (14.3 T2) -------------------------------
+import contextlib  # noqa: E402
+import io  # noqa: E402
+
+try:
+    agent_cmd = importlib.import_module("fwx.commands.agent")
+except ImportError as e:
+    agent_cmd = None
+    s.ok("agent is a known object: fwx.commands.agent loads", False, "%s" % e)
+s.ok("agent is a row of routes", any(r[0] in ("agent start", "agent wait") for r in __import__("fwx.routes", fromlist=["ROWS"]).ROWS))
+
+
+class FakeOrca:
+    """`orca.call` as the real `orca ... --json` answers it: the argv is recorded, the spec file read before the command returns (the
+    caller deletes it), and worker-show answers `running` until `settle` calls have been made."""
+
+    def __init__(self, final="succeeded", reply="done /w/.fwx-agent/r/T1/report.json commits=1", settle=2):
+        self.calls, self.specs, self.shows, self.final, self.reply, self.settle = [], [], 0, final, reply, settle
+
+    def __call__(self, *args, timeout=120):
+        args = list(args)
+        self.calls.append(args)
+        a = args[:2]
+        result = {}
+        if a == ["terminal", "show"]:
+            result = {"terminal": {"connected": True}}
+        elif a == ["terminal", "create"]:
+            result = {"terminal": {"handle": "term-made"}}
+        elif a == ["orchestration", "run-create"]:
+            result = {"runId": "run_1"}
+        elif a == ["orchestration", "worker-start"]:
+            with open(args[args.index("--spec-file") + 1], encoding="utf-8") as f:
+                self.specs.append(f.read())
+            result = {"dispatchId": "d-1"}
+        elif a == ["orchestration", "worker-show"]:
+            self.shows += 1
+            result = {"state": "running" if self.shows < self.settle else self.final}
+        elif a == ["orchestration", "worker-read"]:
+            result = {"transcript": {"messages": [{"role": "assistant", "blocks": [{"type": "text", "text": self.reply}]}], "limited": False}}
+        return subprocess.CompletedProcess(["orca"] + args, 0, json.dumps({"ok": True, "result": result}), "")
+
+    def of(self, *head):
+        return [c for c in self.calls if c[:len(head)] == list(head)]
+
+
+def agent_run(fake, cfg, *argv, term="term-own"):
+    """(exit code, stdout) of `fwx agent <argv>` in a toy repo holding `cfg`, with Orca faked and `term` as the terminal handle ('' for none)."""
+    repo = with_file(cfg)
+    helpers.write(repo, "brief.md", "# Brief: do the thing\n")
+    out, saved, cwd = io.StringIO(), dict(os.environ), os.getcwd()
+    os.environ["FWX_AGENT_POLL_S"] = "0"
+    os.environ.pop("ORCA_TERMINAL_HANDLE", None)
+    if term:
+        os.environ["ORCA_TERMINAL_HANDLE"] = term
+    real = orca.call
+    orca.call = fake
+    os.chdir(repo)
+    try:
+        with contextlib.redirect_stdout(out):
+            code = agent_cmd.main([w.replace("<brief>", os.path.join(repo, "brief.md")) for w in argv])
+    finally:
+        os.chdir(cwd)
+        orca.call = real
+        os.environ.clear()
+        os.environ.update(saved)
+    return code, out.getvalue()
+
+
+if agent_cmd:
+    exec_body = orca.agent_body("executor")
+    fake = FakeOrca()
+    code, out = agent_run(fake, {"schema": 1, "models": {"executor": sizes("opus")}}, "start", "executor", "--size", "big", "--brief", "<brief>")
+    s.eq("agent start executor: exit code", code, 0)
+    start = (fake.of("orchestration", "worker-start") or [[]])[0]
+    s.eq("agent start executor: the configured agent and model reach worker-start", start[start.index("--agent"):start.index("--agent") + 4] if "--agent" in start else start,
+         ["--agent", "claude", "--model", "opus"])
+    s.ok("agent start: the worker is started in the caller's worktree", any(w.startswith("path:") for w in start), "%s" % start)
+    s.ok("agent start: the spec holds the body of agents/executor.md", fake.specs and exec_body in fake.specs[0])
+    s.ok("agent start: the spec names the brief", fake.specs and "brief.md" in fake.specs[0])
+    s.ok("agent start: the spec carries no front matter of the agent file", fake.specs and "color:" not in fake.specs[0])
+    try:
+        info = json.loads(out)
+    except ValueError:
+        info = {}
+    s.eq("agent start prints the dispatch and the run", [info.get("dispatch"), info.get("run")], ["d-1", "run_1"])
+    s.ok("agent start from the caller's own terminal makes none", not fake.of("terminal", "create"))
+    s.ok("the spec file is gone once the worker started", fake.calls and not os.path.exists(start[start.index("--spec-file") + 1]))
+
+    fake = FakeOrca()
+    agent_run(fake, {"schema": 1, "agents": {"reviewer": "antigravity"}, "models": {"reviewer": sizes("gemini-4-neon-high")}}, "start", "reviewer", "--brief", "<brief>")
+    start = (fake.of("orchestration", "worker-start") or [[]])[0]
+    s.eq("agent start reviewer: the role's agent is antigravity, its model the configured one",
+         start[start.index("--agent"):start.index("--agent") + 4] if "--agent" in start else start, ["--agent", "antigravity", "--model", "gemini-4-neon-high"])
+
+    fake = FakeOrca()
+    code, out = agent_run(fake, {"schema": 1}, "start", "executor", "--brief", "<brief>", term="")
+    s.eq("agent start with no terminal of its own: a terminal is made and named as the sender", [len(fake.of("terminal", "create")), json.loads(out).get("terminal") if out.strip() else None], [1, "term-made"])
+
+    fake = FakeOrca()
+    code, out = agent_run(fake, {"schema": 1}, "wait", "d-1")
+    s.eq("agent wait: returns 0 once the worker succeeded", code, 0)
+    s.eq("agent wait: asked until the worker settled", len(fake.of("orchestration", "worker-show")), 2)
+    s.ok("agent wait prints the worker's reply line", "report.json commits=1" in out, out)
+    fake = FakeOrca(final="failed")
+    code, out = agent_run(fake, {"schema": 1}, "wait", "d-1")
+    s.eq("agent wait: a worker that failed exits 1", code, 1)
+    fake = FakeOrca()
+    code, out = agent_run(fake, {"schema": 1}, "wait", "d-1", "--close", "term-made")
+    s.eq("agent wait --close closes the terminal start made", fake.of("terminal", "close"), [["terminal", "close", "--terminal", "term-made", "--json"]])
+    # controls: what the command refuses
+    for label, argv in (("an unknown role", ["start", "boss", "--brief", "<brief>"]), ("no brief", ["start", "executor"]), ("a brief that is no file", ["start", "executor", "--brief", "/no/such/brief.md"]),
+                        ("an unknown size", ["start", "executor", "--size", "huge", "--brief", "<brief>"]), ("no verb", []), ("wait with no dispatch", ["wait"])):
+        fake = FakeOrca()
+        code, out = agent_run(fake, {"schema": 1}, *argv)
+        s.eq("control: agent %s is refused with exit 2" % label, code, 2)
+        s.ok("control: agent %s starts no worker" % label, not fake.of("orchestration", "worker-start"))
+
+# `fwx plan brief --head` names the launch for the harness: the Agent tool in Claude Code, `fwx agent start` anywhere else
+from fwx import plan_step  # noqa: E402
+
+phase_repo = with_file({"schema": 1})
+phase = os.path.join(phase_repo, ".fwx", "milestones", "v1", "phases", "01-thing")
+helpers.write(phase, "context.md", "# context\n")
+helpers.write(phase_repo, ".fwx/PROJECT.md", "# project\n")
+state.append_audit(phase, "stage", detail="premortem", cwd=phase_repo)
+
+
+def head_of(*vars):
+    saved = dict(os.environ)
+    for k in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"):
+        os.environ.pop(k, None)
+    for v in vars:
+        os.environ[v] = "x-1"
+    try:
+        return plan_step.head(phase, "premortem")
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+for vars_, harness in ((("CLAUDE_CODE_SESSION_ID",), "Claude Code"), (("CODEX_THREAD_ID",), "Codex"), (("ANTIGRAVITY_CONVERSATION_ID",), "agy"), ((), "no harness variable"),
+                       # agy started from a Claude Code terminal inherits CLAUDE_CODE_SESSION_ID: the innermost harness decides, as for the session id
+                       (("CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"), "agy inside Claude Code")):
+    got = head_of(*vars_)
+    launch = got.get("launch") or ""
+    if harness == "Claude Code":
+        s.ok("head's launch line in %s names the Agent tool and the agent type" % harness, "Agent tool" in launch and "fwx:pre-mortem" in launch and "fwx agent start" not in launch, "got %r" % launch)
+    else:
+        s.ok("head's launch line in %s names `fwx agent start` and the role" % harness, "fwx agent start pre-mortem" in launch and "Agent tool" not in launch, "got %r" % launch)
+    s.ok("head in %s keeps agent, model and round" % harness, {"agent", "model", "round"} <= set(got), "got %s" % sorted(got))
+s.ok("control: the Agent launch line is not the worker line", head_of("CLAUDE_CODE_SESSION_ID").get("launch") != head_of("CODEX_THREAD_ID").get("launch"))
 
 helpers.cleanup()
 s.done()
