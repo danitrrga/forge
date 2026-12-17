@@ -19,5 +19,11 @@
     "tags",
     "list",
     "--json"
-  ]
+  ],
+  "gate": {
+    "workflow": ".github/workflows/review-gate.yml",
+    "script": "gate/review_gate.py",
+    "catalogue": "data/tags.default.json",
+    "lib": "lib"
+  }
 }

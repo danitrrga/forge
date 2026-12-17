@@ -1276,8 +1276,6 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
                           % (len(found.repos), len(found.looked), ", ".join(found.unreadable)))
     if not found.repos:
         return lib.Result("SKIP", "pr guard", NOT_ARMED + "looked at 0 repositories%s" % note)
-    if eng.slug is None:
-        return lib.Result("SKIP", "pr guard", NOT_ARMED + "forge's own checkout has no github.com origin, so the gate's caller cannot be judged")
     bad, good = [], []
     for r in found.repos:
         try:
@@ -1286,7 +1284,7 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
             if guard.WAITS in notes:  # stage 1 only: no gate status was ever seen, so Review gate is not required and fwx tags arm skips
                 problems.append("Review gate is not required: the gate has not posted on a recent PR (startup_failure, no Actions minutes or a "
                                 "broken call?)")
-            if r.slug != eng.slug:
+            if r.slug not in eng.own():
                 problems += _guard_pr_problems(guard, r, ask, eng)
         except (guard.GhError, guard.GuardError, ValueError) as e:
             problems = ["cannot be read: %s" % e]
