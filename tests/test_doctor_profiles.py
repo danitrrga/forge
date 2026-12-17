@@ -221,7 +221,7 @@ def main():
         lvl, det, out = row(b, "good", False, claude=False)
         check("7: ... in the project form too", lvl == "FAIL" and "claude" in det, "got %s %r" % (lvl, det))
 
-        # 8: the claude floor of `instructions` (DTC-327): asked only when a profile carries them.
+        # 8: the claude floor of `--system-prompt-snapshot off` (DTC-327): asked for every project that declares profiles.
         # Written first, against the row without the floor: "FAIL 8: claude 2.1.282 with a profile that carries instructions is a
         # FAIL naming the floor and the upgrade -- want FAIL naming 2.1.283 for claude 2.1.282, got PASS '...claude is at ...'".
         # Negative controls: floor compared as a string ("2.1.1000" < "2.1.283") -> case 8 "2.1.1000" FAIL; the version asked for
@@ -231,12 +231,16 @@ def main():
             good = lvl == "PASS" if ok else (lvl == "FAIL" and "2.1.283" in det and "claude" in det and ("upgrade" in det or "update" in det))
             check("8: claude %s with a profile that carries instructions is %s" % (ver, "a PASS" if ok else "a FAIL naming the floor and the upgrade"),
                   good, "want %s for claude %s, got %s %r" % ("PASS" if ok else "FAIL naming 2.1.283", ver, lvl, det))
+        # Every resume, continue and switch of a profile session adds --system-prompt-snapshot off (the session may have run under a profile
+        # that carried instructions), so the floor holds for any project that declares profiles, instructions or none.
+        # Red before: "8: no profile carries instructions: an old claude is a FAIL naming the floor -- got PASS '...'" (the row asked
+        # claude's version only when a profile carried them, while every `forge start @X --resume` failed on that claude).
         log = os.path.join(a.root, "claude-asked")
         lvl, det, out = row(a, "good", False, version="2.1.1", log=log)
-        check("8: no profile carries instructions: claude's version is not asked and an old claude passes",
-              lvl == "PASS" and not os.path.exists(log), "got %s %r, asked=%s" % (lvl, det, os.path.exists(log)))
-        lvl, det, out = row(a, "notesp", False, version="2.1.283", log=log)
-        check("8: ... and it is asked when one does", os.path.exists(log), "claude --version never ran")
+        check("8: no profile carries instructions: an old claude is a FAIL naming the floor",
+              lvl == "FAIL" and "2.1.283" in det and ("upgrade" in det or "update" in det), "got %s %r" % (lvl, det))
+        lvl, det, out = row(a, "good", False, version="2.1.283", log=log)
+        check("8: ... and claude 2.1.283 passes it", lvl == "PASS" and os.path.exists(log), "got %s %r, asked=%s" % (lvl, det, os.path.exists(log)))
 
         # World C: nothing declares profiles (a frozen project declares them and receives none).
         c = world(["none", "frozen-p"])
