@@ -402,6 +402,38 @@ w8.run(H8)
 d = deny_of(fwxp) or []
 check("a project at <engine>/plugins/fwx: the engine's forge/ is denied, its own folder is not",
       bool(denied(d, os.path.join(H8.engine, "forge", "x.py"))) and not denied(d, os.path.join(fwxp, "lib", "x.py")), d)
+# A name that is not there when sync runs is writable unless a rule names it: the files an agent session loads or runs (the memory
+# and instruction files, .mcp.json, .claude/, the toolchain's own files) and the credentials folder are denied at every level
+# from the home to the project even when absent, so an agent of <engine>/plugins/fwx cannot plant <engine>/CLAUDE.md.
+# (A one-level wildcard `Edit(//<level>/*)` is not the way: measured on Claude Code 2.1.348 it refused the project's own folder
+# too, a rule `Edit(//<level>/sib.txt)` named only that file, and with no matching rule the project's folder was edited.)
+# Seen failing: 'absent CLAUDE.md at the engine root is denied -- [Edit rules for forge/, a sibling...]'.
+H8c = Homes()
+fwxc = os.path.join(H8c.engine, "plugins", "fwx")
+os.makedirs(fwxc)
+os.makedirs(os.path.join(H8c.engine, "forge"))
+clonec = os.path.join(H8c.machine, "plugins", "toyplug")
+os.makedirs(clonec)
+for proj_c, homes_c in ((fwxc, H8c), (clonec, H8c)):
+    wc = World()
+    wc.put(project_file(proj_c, "absent%d" % _w[0]))
+    wc.run(homes_c)
+d = deny_of(fwxc) or []
+for label, path in (("CLAUDE.md at the engine root", os.path.join(H8c.engine, "CLAUDE.md")),
+                    (".mcp.json at the engine root", os.path.join(H8c.engine, ".mcp.json")),
+                    ("a .claude/ file at the engine root", os.path.join(H8c.engine, ".claude", "settings.json")),
+                    ("AGENTS.md in the engine's plugins folder", os.path.join(H8c.engine, "plugins", "AGENTS.md")),
+                    ("CLAUDE.md in the engine's plugins folder", os.path.join(H8c.engine, "plugins", "CLAUDE.md")),
+                    ("mise.toml at the engine root", os.path.join(H8c.engine, "mise.toml")),
+                    (".envrc at the engine root", os.path.join(H8c.engine, ".envrc"))):
+    check("absent %s is denied -- %s" % (label, d), bool(denied(d, path)), d)
+check("control: the project's own CLAUDE.md and folder stay writable", not denied(d, os.path.join(fwxc, "CLAUDE.md")) and not denied(d, os.path.join(fwxc, "x", "y.py")), d)
+dm = deny_of(clonec) or []
+check("absent .mcp.json and CLAUDE.md in the machine folder and in its plugins/ are denied for a clone under it -- %s" % dm,
+      all(denied(dm, os.path.join(H8c.machine, *rel)) for rel in ((".mcp.json",), ("plugins", "CLAUDE.md"), (".claude", "settings.json"))), dm)
+check("a clone under the machine folder: its own CLAUDE.md stays writable", not denied(dm, os.path.join(clonec, "CLAUDE.md")), dm)
+# a project of that name or an existing one is not listed twice
+check("no rule twice -- %s" % d, len(d) == len(set(d)), d)
 # a frozen project gets nothing
 ppz = project()
 wz = World()

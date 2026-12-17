@@ -45,15 +45,20 @@ from forge import adapters, lib, mcp, memory, plugins, skills, sysutil, world as
 CFG = os.path.join(lib.STACK, "config")
 
 # The agents of a project do not write in forge's homes: the stack `~/forge` (lib.STACK), the machine folder `~/.forge` (lib.MACHINE) and
-# the engine checkout, three fixed `Edit` rules per project, never read from git (a new folder is covered at once). A deny beats any allow
-# and the permission pattern cannot leave a folder out of itself (measured, tests/test_forge_write_deny.py), so an exception is a project
-# that does not get the rule: forge's own project gets none; a project that is the stack (d-stack registered as a project) none for the
-# stack; one inside the machine folder or the engine (a plugin's own clone) none for that folder, so its own folder stays writable.
+# the engine checkout, one `Edit` rule per home, never read from git (a new folder is covered at once). A deny beats any allow and the
+# permission pattern cannot leave a folder out of itself (measured, tests/test_forge_write_deny.py), so a project inside a home gets no rule
+# for that home but one for each sibling along the way down to it, plus the names an agent session loads or runs (SENSITIVE_NAMES) even
+# when absent: a one-level wildcard would refuse the project's own folder too (measured). Forge's own project gets none; a project that is
+# the stack (d-stack registered as a project) none for the stack.
 FORGE_PROJECT = "forge"
 # `Edit` alone: an Edit rule covers every built-in file-writing tool, and Claude Code 2.1.308 prints a warning at each session start for a
 # `Write` rule ("never matches, use Edit"); with the Edit rules alone Write was denied too (tests/test_forge_write_deny.py).
 FORGE_DENY_TOOLS = ("Edit",)
 FORGE_DENY_WHY = "agents of a project do not write in forge"
+# (name, is a folder): what a session started in or below a folder loads or runs, and the secrets folder. Denied at each level from a
+# home down to a project inside it whether or not it exists yet, since a name no rule names is writable.
+SENSITIVE_NAMES = (("CLAUDE.md", False), ("CLAUDE.local.md", False), ("AGENTS.md", False), (".mcp.json", False), (".claude", True),
+                   ("mise.toml", False), (".envrc", False), ("credentials", True))
 
 
 def _within(path, folder):
@@ -64,8 +69,8 @@ def _within(path, folder):
 
 def _denied_paths(home, ppath):
     """[(path, is a folder)] a rule names for one home: the home itself when the project lies outside it; when the project lies
-    inside it, every sibling along the way from the home down to the project, so the project's own folder (and what is below it)
-    stays writable and the rest of the home does not."""
+    inside it, at every level from the home down to the project each sibling there is (and each of SENSITIVE_NAMES that is not),
+    so the project's own folder (and what is below it) stays writable and the rest of the home does not."""
     root = os.path.realpath(home)
     if not _within(ppath, root):
         return [(home, True)]
@@ -73,10 +78,11 @@ def _denied_paths(home, ppath):
     out, cur, named = [], root, home  # `cur` is read, `named` is the spelling the rule carries (the link's when `home` is one)
     for part in parts:
         try:
-            names = sorted(os.listdir(cur))
+            have = {n: os.path.isdir(os.path.join(cur, n)) for n in os.listdir(cur)}
         except OSError:
             break
-        out += [(os.path.join(named, n), os.path.isdir(os.path.join(cur, n))) for n in names if n != part]
+        names = dict(have, **{n: d for n, d in SENSITIVE_NAMES if n not in have})
+        out += [(os.path.join(named, n), names[n]) for n in sorted(names) if n != part]
         cur, named = os.path.join(cur, part), os.path.join(named, part)
     return out
 
