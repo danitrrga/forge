@@ -198,8 +198,17 @@ def source_world():
     Red on 8bc97dbf: "FAIL a URL with a secret in it is refused (example.test/r?private_token=tok)" (the query token was cloned from and recorded).
     Red on 23b4453b: "FAIL a URL with userinfo is refused -- (1, \\"! forge import: git clone https://u:tok@example.test/r failed: ...\\")"
     (the token was printed), and "FAIL a local source under HOME is recorded relative to ~ -- ... '<home>/src-home' ...".
-    Control: a URL with no userinfo and an scp-like git@host:path pass the check (they fail later, on the missing host, not as userinfo)."""
+    Control: a URL with no userinfo and an scp-like git@host:path pass the check, asked of has_userinfo directly: importing them would run
+    a real git clone (DNS, ssh) from the suite.
+    Red on 211608a7 (controls still imported): \"FAIL no case of this world ran git clone (no network, no ssh) -- [['git', 'clone', '-q', '--depth', '1', '--', 'https://example.test/r', ...\" (the three controls)."""
     stack = fresh_stack("forge-source")
+    clones, real_run = [], subprocess.run
+
+    def counting_run(cmd, *a, **k):
+        if "clone" in cmd:
+            clones.append(cmd)
+        return real_run(cmd, *a, **k)
+    stack_io.subprocess.run = counting_run
     for url in ("https://u:tok@example.test/r", "https://tok@example.test/r", "ssh://git:tok@example.test/r",
                 "https://example.test/r?private_token=tok", "https://example.test/r?x=1#tok"):
         code, out = forge("import", url, "--group", "web", "--apply")
@@ -207,8 +216,9 @@ def source_world():
               (code, out))
         check("nothing is written after it", all_text(stack).count("tok@") == 0 and not os.path.exists(os.path.join(stack, "config", "imports.json")), all_text(stack))
     for url in ("https://example.test/r", "git@example.test:o/r.git", "ssh://git@example.test/r"):
-        code, out = forge("import", url, "--group", "web", "--apply")
-        check("a URL without a secret is not refused for userinfo (%s)" % url, "credential helper" not in out, (code, out))
+        check("a URL without a secret is not refused for userinfo (%s)" % url, stack_io.URL.match(url) and not stack_io.has_userinfo(url), url)
+    check("no case of this world ran git clone (no network, no ssh)", not clones, clones)
+    stack_io.subprocess.run = real_run
 
     home_src = os.path.join(HOME, "src-home")
     put(home_src, "skills/web/a/SKILL.md", "a\n")
