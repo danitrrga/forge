@@ -5,7 +5,8 @@
 - the keystones carry the owner's classes: forge/lib.py critical (area:keystone), fwx's state.py and plan.py high
   (area:fwx-engine), forge/cli.py high (area:core);
 - area:gate is critical and holds the gate's own files: the rules it imports from fwx (core/tags, record, globs, trusted), the
-  check runners (bin/forge, forge/testgroup.py), .coderabbit.yaml and .github/**;
+  check runners (bin/forge, forge/testgroup.py), .coderabbit.yaml and .github/**, and the two scripts checks.yml runs from the PR's own
+  checkout (scripts/dev/dryrun_cmp.py, scripts/dev/newcomer.py: one edited to `return 0` would pass the job on one reviewer; PR 433 review);
 - a path no tag names is medium, prose is low, the hooks critical, what steers the agents (CLAUDE.md, AGENTS.md, .claude/)
   at least medium (area:agent-config, as fwx's default has), the modules that load secret values (mcp, launch, memory) critical;
 - everything the gate executes is area:gate: fwx's package __init__ files, a top-level module of plugins/fwx/lib (it would sit
@@ -15,6 +16,8 @@
 
 The agent-config, gate-import and secrets rows were seen failing first against the catalogue without them:
   "FAIL CLAUDE.md steers the agents: want at least medium [area:agent-config], got low [area:docs]: CLAUDE.md is area:docs"
+Seen failing first, the two scripts of checks.yml (PR 433 review) against the catalogue without them:
+  "FAIL scripts/dev/dryrun_cmp.py: want critical, got medium" (and the same for scripts/dev/newcomer.py, and "want tag area:gate, got []")
 Seen failing first, with section 3 of the design (proposal-tags-v2.md) copied as written:
   "FAIL forge/lib.py: want critical, got medium"
 """
@@ -76,7 +79,7 @@ def main():
     want("forge/sync.py", "high", "area:core")
     for p in ("plugins/fwx/lib/fwx/core/tags.py", "plugins/fwx/lib/fwx/core/record.py", "plugins/fwx/lib/fwx/core/globs.py",
               "plugins/fwx/lib/fwx/core/trusted.py", "bin/forge", "forge/testgroup.py", ".coderabbit.yaml",
-              ".github/scripts/review_gate.py", ".github/tags.json"):
+              ".github/scripts/review_gate.py", ".github/tags.json", "scripts/dev/dryrun_cmp.py", "scripts/dev/newcomer.py"):
         want(p, "critical", "area:gate")
     want("hooks/guard_tool_use.py", "critical", "area:hooks")
     want("forge/hooks.py", "critical", "area:hooks")
