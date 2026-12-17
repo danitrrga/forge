@@ -113,6 +113,44 @@ def fresh_stack(name):
     return stack
 
 
+def links_world(src):
+    """A group folder, or skills/, that is a link leading out of the source is refused and nothing is written: the files behind it
+    would be copied into the stack and pushed. A linked subfolder or file inside a group is skipped.
+    Red on 23b4453b: "FAIL a group folder that links outside the source is refused -- (0, 'added: skills/leak/id_rsa ...')" and
+    "FAIL ... nothing from behind the link is in the stack -- ['skills/leak/id_rsa']"."""
+    outside = os.path.join(TOY, "outside-secrets")
+    put(outside, "id_rsa", "PRIVATE-KEY-BODY\n")
+    put(outside, "web/SKILL.md", "from behind the skills link\n")
+    bad = make_source("src-links")
+    try:
+        os.symlink(outside, os.path.join(bad, "skills", "leak"), target_is_directory=True)
+        os.symlink(outside, os.path.join(bad, "skills", "web", "ext"), target_is_directory=True)
+    except (OSError, NotImplementedError) as e:
+        print("NOT RUN, NOT ARMED: links_world: this process may not make symbolic links (%s)" % e)
+        return
+    stack = fresh_stack("forge-links")
+    code, out = forge("import", bad, "--group", "leak", "--apply")
+    check("a group folder that links outside the source is refused", code == 1 and "link" in out, (code, out))
+    check("nothing from behind the link is in the stack", digest(stack, "") == {} and "PRIVATE-KEY-BODY" not in json.dumps(digest(stack, "")),
+          digest(stack, ""))
+    code, out = forge("import", bad, "--group", "web", "--apply")
+    check("a group that holds a linked subfolder still imports (control: the link is the refusal's cause)", code == 0 and
+          read(stack, "skills/web/defuddle/SKILL.md") == "defuddle v1\n", (code, out))
+    check("a linked subfolder of a group is skipped", sorted(digest(stack, "skills/web")) ==
+          ["skills/web/defuddle/SKILL.md", "skills/web/search/SKILL.md", "skills/web/search/refs/notes.md"], digest(stack, ""))
+    whole = os.path.join(TOY, "src-skills-link")
+    put(whole, "config/mcp-registry.json", registry({}))
+    os.symlink(outside, os.path.join(whole, "skills"), target_is_directory=True)
+    stack = fresh_stack("forge-links2")
+    code, out = forge("import", whole, "--group", "web", "--apply")
+    check("a skills/ that is a link is refused", code == 1 and "link" in out and digest(stack, "") == {}, (code, out, digest(stack, "")))
+    stack = fresh_stack("forge-links3")
+    put(stack, "skills/web/own/SKILL.md", "mine\n")
+    os.symlink(outside, os.path.join(stack, "skills", "linked"), target_is_directory=True)
+    code, out = forge("export", "--group", "linked", os.path.join(TOY, "out-links"))
+    check("export refuses a group folder that is a link too", code == 1 and not os.path.exists(os.path.join(TOY, "out-links")), (code, out))
+
+
 def main():
     src = make_source("src-a")
     stack = fresh_stack("forge")
@@ -232,6 +270,8 @@ def main():
     check("a group that climbs out is refused", code != 0, (code, out))
     code, out = forge("import", src)
     check("import with neither group nor server asks for one", code != 0, (code, out))
+
+    links_world(src)
 
     sandbox.cleanup(failed=bool(failures))
 

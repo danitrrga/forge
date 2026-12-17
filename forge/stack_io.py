@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import tempfile
 
-from . import lib
+from . import lib, sysutil
 
 IMPORTS = "imports.json"
 REGISTRY = "mcp-registry.json"
@@ -55,8 +55,17 @@ def literal_secret(name, definition):
 
 
 def group_files(root, group):
-    """{path inside the group: absolute path} of the files of `root/skills/group`; a link is not followed."""
+    """{path inside the group: absolute path} of the files of `root/skills/group`; a link is not followed, and a group reached through
+    one (skills/ or a folder on the way) is Refused: the files behind it would be copied into the stack and pushed."""
     base = os.path.join(root, "skills", *group.split("/"))
+    skills = os.path.join(os.path.realpath(root), "skills")
+    here = root
+    for part in ["skills"] + group.split("/"):
+        here = os.path.join(here, part)
+        if os.path.islink(here):
+            raise Refused("skills/%s is behind a link (%s) -- a group is taken only from real folders inside the source" % (group, part))
+    if not sysutil.same(os.path.realpath(os.path.join(root, "skills")), skills) or not sysutil.is_inside(base, skills):
+        raise Refused("skills/%s leads outside %s/skills -- a group is taken only from real folders inside the source" % (group, root))
     found = {}
     for d, _, files in os.walk(base):
         for n in files:
