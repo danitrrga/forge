@@ -1,25 +1,101 @@
 # The engine's ignore file. The person's own setup is not in this folder: `~/forge` holds their config/ and skills/, `~/.forge`
-# their credentials, data, logs and state. What is listed first is what an old checkout may still hold here.
-/config/
-/skills/
-/credentials/
-/data/
-/logs/
-/design/
-/.fwx/
-/CLAUDE.md
-/CLAUDE.local.md
-/AGENTS.local.md
-/.forge-data.git
+# their credentials, data, logs and state.
+#
+# An allowlist, until the private data history (.forge-data.git, which shares this work tree) ends: `/*` ignores every
+# top-level entry, each `!/dir/` lets one back in and a `/dir/*` pair narrows a directory that is only partly the engine's.
+# Last match wins. A path this file ignores is private; a new file in an allowlisted directory is the engine's.
+/*
+
+# Root files the engine owns.
+!/.gitignore
+!/README.md
+!/LICENSE
+!/NOTICE
+!/.gitleaksignore
+!/AGENTS.md
+!/.coderabbit.yaml
+!/.gitattributes
+
+# Whole directories.
+!/bin/
+!/forge/
+!/githooks/
+!/examples/
+!/.github/
+!/.claude-plugin/
+!/repo-kit/
+!/tests/
 /tests/test_gate.py
-/scripts/dev/gate.py
-# docs/: the README's images and the two harness documents are public; the rest is the checkout owner's.
+
+# hooks/: the guards, the read scanner, Ponytail's scoping, and their tests.
+!/hooks/
+/hooks/*
+!/hooks/guard_tool_use.py
+!/hooks/consent_guard.py
+!/hooks/worktree_guard.py
+!/hooks/read-injection-scanner.js
+!/hooks/ponytail_subagent.py
+!/hooks/test_ponytail_subagent.py
+!/hooks/test_guard_tool_use.py
+!/hooks/test_guard_mutants.py
+!/hooks/test_guard_windows_spellings.py
+!/hooks/test_consent_guard.py
+!/hooks/test_consent_mutants.py
+!/hooks/test_worktree_guard.py
+!/hooks/test_read_injection_scanner.py
+!/hooks/test_read_injection_scanner.mjs
+
+# scripts/: the metrics, the maintenance scripts, the dev tools and the sync generators with their tests.
+!/scripts/
+/scripts/*
+!/scripts/metrics/
+!/scripts/bench/
+!/scripts/sync/
+!/scripts/consent/
+!/scripts/maintenance/
+!/scripts/dev/
+/scripts/sync/*
+/scripts/dev/*
+!/scripts/dev/review_clone.py
+!/scripts/dev/newcomer.py
+!/scripts/dev/dryrun_cmp.py
+!/scripts/dev/posix_calls.py
+!/scripts/dev/posix_baseline.txt
+!/scripts/dev/support_table.py
+!/scripts/dev/live_check.py
+!/scripts/sync/relink_skills.py
+!/scripts/sync/materialise_skills.py
+!/scripts/sync/verify_skill_refs.py
+!/scripts/sync/sync_skill_keep.py
+!/scripts/sync/sync_agent_config.py
+!/scripts/sync/sync_system_doc.py
+!/scripts/sync/memory_doctor.py
+!/scripts/sync/test_relink_skills.py
+!/scripts/sync/test_sync_skill_keep.py
+!/scripts/sync/test_sync_system_doc.py
+!/scripts/sync/test_memory_doctor.py
+
+# docs/: the README's images and the two harness documents; the rest of docs/ is the checkout owner's.
+!/docs/
 /docs/*
 !/docs/assets/
 !/docs/harness-facts.md
 !/docs/harness-support.md
-# fwx's local-only paths (its own .gitignore ignores .claude/ and __pycache__/).
+
+# benchmarks/: skill-bench is public (tasks, concepts, spec); its run artifacts are not.
+!/benchmarks/
+/benchmarks/*
+!/benchmarks/skill-bench/
+/benchmarks/skill-bench/runs/
+
+# plugins/: fwx is part of the engine; every other plugin is a repository of its own.
+!/plugins/
+/plugins/*
+!/plugins/fwx/
 /plugins/fwx/.fwx/
+
+# The private history lives here, in the same folder.
+/.forge-data.git
 
 # The credential store — app secrets, OAuth files. Never commit.
 credentials/
@@ -66,9 +142,3 @@ data/memory-lite/
 
 # Playwright MCP scratch output (screenshots, page snapshots) — never part of the repo.
 .playwright-mcp/
-
-# skill-bench: the benchmark is public (tasks, concepts, spec); its run artifacts are not.
-!/benchmarks/
-/benchmarks/*
-!/benchmarks/skill-bench/
-/benchmarks/skill-bench/runs/

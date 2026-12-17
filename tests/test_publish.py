@@ -1401,6 +1401,22 @@ def layout_cases():
     lacks("layout, nothing under .fwx/", out, "NOT ARMED", "layout")
 
 
+def data_tracked_cases():
+    """The data history tracks a file the engine's .gitignore does not ignore (the engine's ignore file is a short denylist
+    while both histories share one work tree): forge commit routes it to the data history, never the public one."""
+    root = toy("tracked", overlay=True)
+    write(root, ".gitignore", "/config/\n/.forge-data.git\n__pycache__/\n")
+    write(root, "scripts/backup/run.py", "A = 1\n")
+    git_out(root, "add", "-f", "scripts/backup/run.py", data=True)
+    git_out(root, "commit", "-q", "-m", "seed", data=True)
+    write(root, "scripts/backup/run.py", "A = 2\n")
+    e0, d0 = head(root), head(root, data=True)
+    code, out = forge(root, "commit", "-m", "tracked private", "scripts/backup/run.py")
+    want("a data-tracked path the engine does not ignore = exit", code, 0)
+    want("a data-tracked path the engine does not ignore: the data history moved", head(root, data=True) != d0, True)
+    want("a data-tracked path the engine does not ignore: the engine did not move", head(root), e0)
+
+
 def main():
     public_cases()
     pinned_asset_cases()
@@ -1413,6 +1429,7 @@ def main():
     range_cases()
     root_cases()
     commit_cases()
+    data_tracked_cases()
     commit_edge_cases()
     commit_long_cases()
     layout_cases()
