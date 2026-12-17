@@ -443,6 +443,24 @@ check("an untrimmed project (plugins_keep []) stays untrimmed: merge adds no ent
 check("a trimmed project gets the plugin in plugins_keep", out["trimmed"]["plugins_keep"] == ["keep@toy", "wt@wt"], out["trimmed"]["plugins_keep"])
 check("worktrees adds the project's main checkout to additionalDirectories",
       os.path.realpath(out["untrimmed"]["project_path"]) in out["untrimmed"]["permissions"]["additionalDirectories"], out["untrimmed"].get("permissions"))
+# A project file that writes project_path as `~/...` (as config/ does): the directory worktrees adds is its real folder under HOME, whatever the
+# current folder is. Seen failing before the fix (merge ran realpath on the unexpanded `~/proj-tilde`, so it resolved under the current folder):
+# "FAIL worktrees from a ~ project_path: the real folder, not one under the current folder -- ['<cwd>/~/proj-tilde']"
+os.makedirs(os.path.join(HOME, "proj-tilde"))
+_elsewhere = os.path.join(TOY, "elsewhere")
+os.makedirs(_elsewhere)
+_cwd = os.getcwd()
+os.chdir(_elsewhere)
+try:
+    for fn in os.listdir(lib.PROJECTS):
+        os.remove(os.path.join(lib.PROJECTS, fn))
+    write(os.path.join(lib.PROJECTS, "tilde.claude.json"), json.dumps({"project": "tilde", "project_path": "~/proj-tilde", "plugins": ["wt"]}))
+    _tilde = lib.projects().get("tilde", {})
+finally:
+    os.chdir(_cwd)
+check("worktrees from a ~ project_path: the real folder, not one under the current folder",
+      _tilde.get("permissions", {}).get("additionalDirectories") == [os.path.realpath(os.path.join(HOME, "proj-tilde"))],
+      _tilde.get("permissions", {}).get("additionalDirectories"))
 plan = plugins.plans(out["untrimmed"])
 check("plans: one Plan with the plugin, its marketplace name, a directory source and worktrees", [(x.plugin, x.name, x.source["source"], x.worktrees) for x in plan]
       == [("wt@wt", "wt", "directory", True)], plan)
