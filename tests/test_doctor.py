@@ -476,9 +476,14 @@ def drift_world(tmp, name, projects, registry=DRIFT_REGISTRY, forge_deny=True):
         json.dump({"integrations": {}}, fh)
     sandbox.git(root, "init", "-q")
     sandbox.git(root, "add", "-A")
+    for proj in projects:
+        os.makedirs(os.path.join(root, "projects", proj, ".claude"))
+    # Every project folder is there before any rule is computed: a project lies inside the toy home, so its siblings are
+    # denied by name (sync._denied_paths) and a sibling made later would be a rule the file lacks. Seen failing on 710e58c9:
+    # "an unfrozen project is not compared = ('WARN', 'frozen drift', 'fz: enabledMcpjsonServers (1 on disk, 0 from forge),
+    # permissions (1 on disk, 1 from forge); compared 1 frozen project(s)')".
     for proj, (extra, settings) in projects.items():
         path = os.path.join(root, "projects", proj)
-        os.makedirs(os.path.join(path, ".claude"))
         if settings is not None and forge_deny:
             with toy(root):
                 rules, _ = sync.forge_deny(proj, {"project_path": path})
