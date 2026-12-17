@@ -75,12 +75,14 @@ def literal_secret(name, definition):
     """The field (`servers.NAME.env.KEY`, `.args[N]`, `.url?KEY`, `.url#KEY`) holding a secret value written out, or None: a `${VAR}`
     names a secret, a literal is one. Looked at: env and headers values (under a secret-looking key, a cookie is one; or holding a URL with a secret in it), args (the value
     after a secret-looking flag, a `key=value` word whose key looks secret, an `Authorization: value` or `Cookie: value` header word,
-    and each word that is a URL or holds one after `=`, as the url is) and the url (url_secret)."""
+    and each word that is a URL or holds one, as the url is) and the url (url_secret)."""
     def literal(v):
         return isinstance(v, str) and bool(v) and "${" not in v
 
     def secret_value(flag, v):  # a secret-looking flag and a literal that is not a URL, a path, a port or a switch-off flag
-        if not ((SECRET_KEY.search(flag) or PASSWORD_FLAG.search(flag)) and literal(v)) or NOT_SECRET_FLAG.search(flag) or URL_IN_WORD.match(v):
+        if not ((SECRET_KEY.search(flag) or PASSWORD_FLAG.search(flag)) and literal(v)) or NOT_SECRET_FLAG.search(flag):
+            return False
+        if URL_IN_WORD.match(v) and not PASSWORD_FLAG.search(flag):  # `--auth-url=https://h`: the url check judges it; a password is a value even if it looks like a URL
             return False
         if PORT_FLAG.search(flag) and v.isdigit():
             return False
@@ -102,10 +104,11 @@ def literal_secret(name, definition):
         if header(word) or (eq and header(value)):
             return "servers.%s.args[%d]" % (name, i)
         found = URL_IN_WORD.search(word)
-        if found:  # a URL, bare or after `--url=`: its own secrets are url_secret's, not a key=value word's
+        if found:  # a URL in the word, bare, after `--url=` or later: its own secrets are url_secret's
             if url_secret(found.group(0)) is not None:
                 return "servers.%s.args[%d]" % (name, i)
-            continue
+            if found.start() == 0:  # the word is the URL: `https://h/key/x?a=b` is no `key=value`; any other word still gets the test below
+                continue
         if eq and secret_value(flag, value):
             return "servers.%s.args[%d]" % (name, i)
         if word.startswith("-") and not eq and i + 1 < len(args) and secret_value(flag, args[i + 1]) and not args[i + 1].startswith("-"):

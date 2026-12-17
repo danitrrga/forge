@@ -316,7 +316,12 @@ def secrets_world():
            "git+https user": (stdio(["--from", "git+https://ghp_tok123@h.example.test/o/r", "srv"]), "servers.leaky.args[1]"),
            # review round 1, S2: an env or header value is read as a URL whatever its key is called
            "env url password": ({"type": "stdio", "command": "x", "env": {"DATABASE_URL": "postgresql://u:pw123@h.example.test/db"}}, "servers.leaky.env.DATABASE_URL"),
-           "header url query": ({"type": "http", "url": "https://h.example.test/mcp", "headers": {"X-Callback": "https://h.example.test/cb?token=sk-live-123"}}, "servers.leaky.headers.X-Callback")}
+           "header url query": ({"type": "http", "url": "https://h.example.test/mcp", "headers": {"X-Callback": "https://h.example.test/cb?token=sk-live-123"}}, "servers.leaky.headers.X-Callback"),
+           # review round 1, S3: a URL somewhere in a word does not excuse the rest of the word; a password flag's value is a value even when it looks like a URL
+           "key= then a url": (stdio(["token=sk-live-123,https://h.example.test"]), "servers.leaky.args[0]"),
+           "flag= json with a url": (stdio(['--api-key={"key":"sk-live-123","base":"https://h.example.test"}']), "servers.leaky.args[0]"),
+           "password= url-like": (stdio(["--password=ab://cd"]), "servers.leaky.args[0]"),
+           "password url-like word": (stdio(["--password", "x://y"]), "servers.leaky.args[1]")}
     good = {"${VAR} after a flag": stdio(["--api-key", "${EXA_API_KEY}"]), "${VAR} in key=": stdio(["token=${T}"]),
             "plain args": stdio(["-y", "@scope/pkg", "--port", "3000"]), "${VAR} in the query": {"type": "http", "url": "https://h.example.test/mcp?apiKey=${EXA_API_KEY}"},
             "plain query": {"type": "http", "url": "https://h.example.test/mcp?page=2"},
@@ -344,6 +349,8 @@ def secrets_world():
             "a git+ssh user": stdio(["--from", "git+ssh://git@h.example.test/o/r", "srv"]),
             "an env plain url": {"type": "stdio", "command": "x", "env": {"API_BASE": "https://h.example.test/v1"}},
             "an env ${VAR} url": {"type": "stdio", "command": "x", "env": {"DATABASE_URL": "postgresql://u:${DB_PW}@h.example.test/db"}},
+            "a url with key in its path": stdio(["https://h.example.test/key/x?a=b"]),
+            "a url after a secret-looking flag=": stdio(["--auth-url=https://h.example.test/auth"]),
             "a Referer header word": stdio(["--header", "Referer: https://h.example.test/"])}
     for label, (definition, field) in bad.items():
         src = os.path.join(TOY, "src-secret-" + label.replace(" ", "").replace("=", "eq"))
