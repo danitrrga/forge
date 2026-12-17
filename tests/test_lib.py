@@ -118,6 +118,12 @@ def checker():
     return want, failures
 
 
+def file_with_common_env(doc):
+    """What projects() returns for a project file `doc` that sets no env: the file plus the fixture's common_env (tests/fixtures/config/
+    forge.json), its `~` this toy HOME. Written from the fixture, not from a run of the code."""
+    return dict(doc, env={"TOY_ENV": "1", "MCPORTER_CONFIG": os.path.join(lib.HOME, ".config", "mcporter", "mcporter.json")})
+
+
 def raised(fn, *a, **k):
     """fn's result, or ('raised', the exception type's name, its text)."""
     try:
@@ -298,8 +304,8 @@ def project_type_cases(tmp):
     skipped = []
     got = raised(lib.projects, skipped)
     # the common layers (the fixture's common_env) are computed at load, so `ok` carries them: the file itself stays {"project_path": "/x"}
-    want("projects() beside a project_path 5", ({n: p.get("project_path") for n, p in got.items()}, skipped),
-         ({"ok": "/x"}, [("pp5.claude.json", "project_path is not a string")]))
+    want("projects() beside a project_path 5", (got, skipped),
+         ({"ok": file_with_common_env({"project_path": "/x"})}, [("pp5.claude.json", "project_path is not a string")]))
     want("resolve_project beside a project_path 5", raised(lib.resolve_project, "/x/sub"), "ok")
     lib.PROJECTS = real_projects
     return failures, want.count()
@@ -1424,8 +1430,8 @@ def main():
         open(os.path.join(bad, n + ".claude.json"), "w").write(text)
     real_projects, lib.PROJECTS = lib.PROJECTS, bad
     got = raised(lib.projects)
-    if {n: p.get("project_path") for n, p in got.items()} != {"ok": "/x"}:
-        failures.append("projects() over bad projects = %r, want only 'ok'" % (got,))
+    if got != {"ok": file_with_common_env({"project_path": "/x"})}:
+        failures.append("projects() over bad projects = %r, want only 'ok', its file with the common layers" % (got,))
     os.remove(os.path.join(bad, "broken.claude.json"))
     got = raised(lib.resolve_project, "/x/sub")
     if got != "ok":
