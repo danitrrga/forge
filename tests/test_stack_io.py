@@ -154,6 +154,16 @@ def links_world(src):
     check("export refuses a group folder that is a link too", code == 1 and not os.path.exists(os.path.join(TOY, "out-links")), (code, out))
 
 
+def make_dirlink(link, target):
+    """A Windows junction on nt (no privilege needed), else a symbolic link; OSError when neither can be made."""
+    if os.name == "nt":
+        r = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True)
+        if r.returncode:
+            raise OSError(r.stdout + r.stderr)
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
 def junction_world():
     """A folder inside a group that is a Windows junction (a symlink elsewhere) is not entered: os.walk and os.path.islink both
     treat a junction as a plain folder, so the files behind it would be copied into the stack and pushed.
@@ -165,12 +175,7 @@ def junction_world():
     put(src, "skills/web/a/SKILL.md", "a\n")
     link = os.path.join(src, "skills", "web", "ext")
     try:
-        if os.name == "nt":
-            r = subprocess.run(["cmd", "/c", "mklink", "/J", link, outside], capture_output=True, text=True)
-            if r.returncode:
-                raise OSError(r.stdout + r.stderr)
-        else:
-            os.symlink(outside, link, target_is_directory=True)
+        make_dirlink(link, outside)
     except (OSError, NotImplementedError) as e:
         print("NOT RUN, NOT ARMED: junction_world: cannot make a junction or a symbolic link (%s)" % e)
         return
@@ -242,6 +247,19 @@ def source_world():
     codes = [forge("import", os.path.join(TOY, parent, "same"), "--group", "web", "--apply")[0] for parent in ("one", "two")]
     records = json.loads(read(stack, "config/imports.json") or "{}").get("imports", {})
     check("two local sources of the same folder name keep two records", codes == [0, 0] and len(records) == 2, (codes, sorted(records)))
+    # DTC-383 U4: a link to a folder and the folder are one source (lib.portable already names the real path).
+    # Red on 87ba498a: "FAIL a link to a source and the source get one label -- ('src-real@<hash>', 'src-link@<hash>')" (hash of abspath).
+    real = os.path.join(TOY, "src-real")
+    put(real, "skills/web/x/SKILL.md", "x\n")
+    link = os.path.join(TOY, "src-link")
+    try:
+        make_dirlink(link, real)
+    except (OSError, NotImplementedError) as e:
+        print("NOT RUN, NOT ARMED: source_world: a link to a source: cannot make a junction or a symbolic link (%s)" % e)
+        return
+    labels = (stack_io.local_label(real), stack_io.local_label(link))
+    check("a link to a source and the source get one label", labels[0] == labels[1] and re.fullmatch(r"src-real@[0-9a-f]{8}", labels[0]), labels)
+    check("control: two different folders get two labels", stack_io.local_label(real) != stack_io.local_label(far), (real, far))
 
 
 def secrets_world():

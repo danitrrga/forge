@@ -172,12 +172,14 @@ def gather(root, groups, servers):
 
 def local_label(folder):
     """What imports.json (tracked, pushed) records for a local source: `~/...` under HOME, else the folder's name and a short hash of its
-    path (two folders of one name are two sources); never an absolute path."""
+    real path (two folders of one name are two sources, a link to a folder and the folder are one, as lib.portable has it); never an
+    absolute path."""
     shown = lib.portable(folder)
     if shown.startswith("~"):
         return shown
-    tag = hashlib.sha256(os.path.normcase(os.path.abspath(folder)).encode()).hexdigest()[:8]
-    return "%s@%s" % (os.path.basename(folder.rstrip("/\\")) or "source", tag)
+    real = os.path.realpath(folder)
+    tag = hashlib.sha256(os.path.normcase(real).encode()).hexdigest()[:8]
+    return "%s@%s" % (os.path.basename(real.rstrip("/\\")) or "source", tag)
 
 
 def has_userinfo(src):
