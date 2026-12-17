@@ -229,12 +229,14 @@ def tilde(p):
 
 
 def project_value(p):
-    """A project value as forge's lib.expand reads it: `<ROOT>` and `<ROOT>/...` are this forge checkout, `~` and
-    `~/...` the home (tilde), and an expanded path is normalised, keeping a trailing slash (`prefix: "~/.cache/"` must
+    """A project value as forge's lib.expand reads it: `<ROOT>` and `<ROOT>/...` are this forge checkout, `<STACK>` and
+    `<STACK>/...` the stack ~/forge, `~` and `~/...` the home (tilde), and an expanded path is normalised, keeping a trailing slash (`prefix: "~/.cache/"` must
     still be refused as a prefix with no name). Any other spelling is returned as written, so an absolute path is
     unchanged and a value that cannot be expanded stays non-absolute, which the callers refuse."""
     if p == "<ROOT>" or p.startswith(("<ROOT>/", "<ROOT>\\")):
         q = FORGE_ROOT + p[len("<ROOT>"):]
+    elif p == "<STACK>" or p.startswith(("<STACK>/", "<STACK>\\")):
+        q = os.path.join(HOME, "forge") + p[len("<STACK>"):]
     else:  # `~name/...` is no path in config/, which every machine shares: left as written, so it is refused (lib.expand)
         q = tilde(p) if p == "~" or p.startswith(("~/", "~\\")) else p
         if q == p:

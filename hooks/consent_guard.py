@@ -607,12 +607,14 @@ def consent_adapter(root, value):
     return real
 
 
-def expand_project_path(p, root):
-    """A project_path as forge's lib.expand reads it: `<ROOT>` and `<ROOT>/...` are the forge checkout `root`, `~` and
-    `~/...` this HOME, an expanded path is normalised. Anything else is returned as written (an absolute path unchanged;
-    a value that cannot be expanded stays non-absolute, which consent_config refuses)."""
+def expand_project_path(p, root, stack=None):
+    """A project_path as forge's lib.expand reads it: `<ROOT>` and `<ROOT>/...` are the forge checkout `root`, `<STACK>` and
+    `<STACK>/...` the stack `stack` (default ~/forge), `~` and `~/...` this HOME, an expanded path is normalised.
+    Anything else is returned as written (an absolute path unchanged; a value that cannot be expanded stays non-absolute, which consent_config refuses)."""
     if p == "<ROOT>" or p.startswith(("<ROOT>/", "<ROOT>\\")):
         return os.path.normpath(root + p[len("<ROOT>"):])
+    if p == "<STACK>" or p.startswith(("<STACK>/", "<STACK>\\")):
+        return os.path.normpath((stack or os.path.join(HOME, "forge")) + p[len("<STACK>"):])
     if p == "~" or p.startswith("~/") or (os.name == "nt" and p.startswith("~\\")):
         return os.path.normpath(HOME + p[1:])
     return p
@@ -686,7 +688,7 @@ def consent_config(forge_root, stack=None):
         if not (isinstance(prof, dict) and isinstance(prof.get("project_path"), str) and prof["project_path"]):
             raise ValueError("%s has no project_path string, so the guard cannot tell which project it covers or which "
                              "production rules apply" % f)
-        pp = expand_project_path(prof["project_path"], root)
+        pp = expand_project_path(prof["project_path"], root, stack)
         if not os.path.isabs(pp):
             raise ValueError("%s: project_path %r is neither absolute, ~/... nor <ROOT>/..., so the guard cannot tell which "
                              "project it covers or which production rules apply" % (f, prof["project_path"]))

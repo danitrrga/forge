@@ -111,6 +111,8 @@ PROJECTS = {
     # E7: project_path and a path entry spelled `<ROOT>/...` (the toy forge, normalised: <TOY>/../main is MAIN) and `~/...`.
     "rootproj": {"project_path": "<ROOT>/../main", "worktree_guard": {"write_roots": [{"path": "<ROOT>/../rootnotes", "why": "w"}]}},
     "homeproj": {"project_path": "~/main", "worktree_guard": True},
+    # <STACK> is ~/forge, which project_error accepts in project_path; red before: "SHOULD ALLOW but rc=2 (... has no absolute project_path ...)"
+    "stackproj": {"project_path": "<STACK>/../main", "worktree_guard": True},
     "rootx": {"project_path": "<ROOT>main", "worktree_guard": True},
     "elsewhere": {"project_path": OTHER, "worktree_guard": True},
     # Guard off, its parameters declared (forge's own project): the hook reads them alike.
@@ -590,7 +592,7 @@ def expansion_cases():
     Controls: the same writes under `toy` (an absolute project_path) give the same verdicts, and `rootx` (`<ROOT>main`,
     not expandable) is refused with the unusable project, never read as allowing."""
     out = []
-    for name, env in (("rootproj", None), ("homeproj", HOME_BASE), ("toy", None)):
+    for name, env in (("rootproj", None), ("homeproj", HOME_BASE), ("stackproj", HOME_BASE), ("toy", None)):
         args = ("--project", name)
         out.append(("block", "Write", {"file_path": J(MAIN, "apps", "x.ts"), "content": "x"}, WT, "outside this worktree", env, args))
         out.append(("allow", "Write", {"file_path": J(WT, "apps", "x.ts"), "content": "x"}, WT, None, env, args))
