@@ -852,8 +852,12 @@ def move_pin(name, apply):
             print("plugin %s: plugins/%s is a folder of its own, left alone" % (name, name))
         return 0
     if os.path.isdir(link) and os.path.islink(link):  # a pin kept after `add --edit`: its link is the person's clone, not the install
-        code, out, _ = _run(["mise", "where", "%s@%s" % (entry["name"], entry["version"])], CALL_TIMEOUT)
-        if not (code == 0 and out.strip() and os.path.realpath(out.strip().splitlines()[-1]) == os.path.realpath(link)):
+        code, out, err = _run(["mise", "where", "%s@%s" % (entry["name"], entry["version"])], CALL_TIMEOUT)
+        if code != 0 or not out.strip():
+            print("! plugin %s: mise could not say where %s@%s is installed, so the link was not checked and nothing moved (%s)"
+                  % (name, entry["name"], entry["version"], err or "no answer"))
+            return 1
+        if os.path.realpath(out.strip().splitlines()[-1]) != os.path.realpath(link):
             print("plugin %s: linked to %s (forge plugin add --edit), left alone" % (name, lib.short(os.path.realpath(link))))
             return 0
     code, out, err = _run(["git", "ls-remote", "https://github.com/%s.git" % entry["repo"], "HEAD"], CALL_TIMEOUT)

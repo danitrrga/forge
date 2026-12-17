@@ -476,7 +476,7 @@ fakebin.script(BIN, "mise", RECORD % "mise" + (
     '        sys.exit(1)\n'
     '    d = os.path.join(root, "installs", n, sha)\n    os.makedirs(d, exist_ok=True)\n'
     '    open(os.path.join(d, "forge-plugin.json"), "w").write(\'{"instructions": "pinned"}\')\n'
-    'if a[:1] == ["where"]:\n    n, sha = a[1].split("@")\n    print(os.path.join(root, "installs", n.split(":")[1], sha))\n'
+    'if a[:1] == ["where"]:\n    if os.path.exists(os.path.join(root, "where-fails")):\n        sys.stderr.write("mise ERROR where blew up\\n")\n        sys.exit(1)\n    n, sha = a[1].split("@")\n    print(os.path.join(root, "installs", n.split(":")[1], sha))\n'
     'if a[:2] == ["ls", "--json"]:\n    print("{}")\n') % (TOY, KEY))
 OLD_PATH = os.environ["PATH"]
 os.environ["PATH"] = fakebin.path_with(BIN)
@@ -564,6 +564,15 @@ try:
         code = plugins.move_pin("pinned2", True)
     check("a pinned plugin switched to --edit keeps its clone link on update",
           code == 0 and os.path.realpath(link2) == os.path.realpath(mine) and "left alone" in out.getvalue(), (code, out.getvalue(), os.path.realpath(link2)))
+    # `mise where` failing is no foreign link: the update could not look, and says so with mise's words instead of 'left alone'.
+    # Seen failing: "FAIL a failing mise where is told apart from a foreign link" -- the line was 'plugin pinned2: linked to ... (forge plugin add --edit), left alone', exit 0.
+    open(os.path.join(TOY, "where-fails"), "w").close()
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = plugins.move_pin("pinned2", True)
+    check("a failing mise where is told apart from a foreign link",
+          code == 1 and "mise ERROR where blew up" in out.getvalue() and "left alone" not in out.getvalue(), (code, out.getvalue()))
+    os.remove(os.path.join(TOY, "where-fails"))
     run_cli("plugin", "remove", "pinned2")
 
     # a private pin that GitHub answers 404: the plugins row names the repository and the two key classes
