@@ -16,7 +16,7 @@ from fwx import config, state
 BRANCH = "fwx-docs"
 LOCK_REASON = "fwx documents"
 NET_TIMEOUT_S = 60
-SECTION = 'the README\'s "Moving the documents"'
+SECTION = 'the "Moving the documents" section of docs/agent-guide.md'
 
 
 class FetchError(state.StateError):

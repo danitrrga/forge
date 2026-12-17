@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`fwx docs branch`: setting a team clone up to keep `.fwx/` on origin's `fwx-docs` branch, and the README's two procedures for a live
+"""`fwx docs branch`: setting a team clone up to keep `.fwx/` on origin's `fwx-docs` branch, and the agent guide's two procedures for a live
 team that moves its documents. Toy worlds only: a bare remote in a temp folder, clones of it, each clone running the real `bin/fwx`.
 
 Seen red first, before `fwx docs branch` existed (the first FAIL lines):
@@ -32,7 +32,7 @@ from fwx import sysutil  # noqa: E402
 s = helpers.Suite()
 A, B = "a@example.test", "b@example.test"
 WINDOWS = os.name == "nt"
-README = os.path.join(helpers.ROOT, "README.md")
+README = os.path.join(helpers.ROOT, "docs", "agent-guide.md")  # the procedures live in the agent guide
 # git's own `maintenance run --auto --detach` would outlive a command and keep its pipes open (helpers.git switches it off for the test's
 # calls; the commands under test run git themselves)
 NO_SESSION = dict({k: "" for k in helpers.SESSION_VARS}, GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false",
@@ -349,7 +349,7 @@ os.rmdir(os.path.join(c, ".fwx-new"))
 before = {k: v for k, v in folder_files(os.path.join(c, ".fwx")).items() if k != ".git"}
 finished("stop between add and repair", bare_h, c, before)
 
-# ---- the README's two procedures, run as written -------------------------------------------------------------------------------
+# ---- the agent guide's two procedures, run as written -------------------------------------------------------------------------------
 STUBS = helpers.mkdtemp("fwx-stubs-")
 helpers.stub(STUBS, "fwx", "import subprocess, sys\nsys.exit(subprocess.call([%r, %r] + sys.argv[1:]))\n"
              % (sys.executable, os.path.join(helpers.ROOT, "bin", "fwx")))
@@ -367,24 +367,24 @@ open(".claude/fwx.json", "w").write(json.dumps(d))
 
 
 def readme_blocks(*path):
-    """The fenced `sh` blocks, in order, of the README's subsection `path` (headings, outermost first, under "Moving the documents")."""
+    """The fenced `sh` blocks, in order, of the agent guide's subsection `path` (headings, outermost first, under "Moving the documents")."""
     text = read(README).replace("\r\n", "\n")
     sec = re.search(r"^### Moving the documents\n(.*?)(?=^### |^## |\Z)", text, re.S | re.M)
     if not sec:
-        s.ok("README has a section 'Moving the documents'", False)
+        s.ok("the agent guide has a section 'Moving the documents'", False)
         return []
     body = sec.group(1)
     for depth, name in enumerate(path, start=4):
         m = re.search(r"^%s %s\n(.*?)(?=^#{1,%d} |\Z)" % ("#" * depth, re.escape(name), depth), body, re.S | re.M)
         if not m:
-            s.ok("README: Moving the documents has '%s'" % name, False)
+            s.ok("agent guide: Moving the documents has '%s'" % name, False)
             return []
         body = m.group(1)
     return re.findall(r"^```sh\n(.*?)^```", body, re.S | re.M)
 
 
 def procedure(repo, block, default="master"):
-    """One README block run in `repo` as written (`<default>` the default branch's name), with fwx and forge on PATH."""
+    """One block of the guide run in `repo` as written (`<default>` the default branch's name), with fwx and forge on PATH."""
     script = "set -e\n" + block.replace("<default>", default)
     r = subprocess.run([sysutil.posix_shell(), "-c", script], cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        env=helpers.clean_env(PATH=STUBS + os.pathsep + os.environ.get("PATH", ""), **NO_SESSION))
@@ -408,7 +408,7 @@ def team_clone(bare_t, email, name, on):
 
 def edit_shared(repo, on):
     helpers.write(repo, ".claude/forge-project.json", json.dumps(dict({"team": True}, **({"docs_branch": True} if on else {}))) + "\n")
-    helpers.git(repo, "add", ".claude/forge-project.json")  # the README says to stage it
+    helpers.git(repo, "add", ".claude/forge-project.json")  # the guide says to stage it
 
 
 def team_seed(on, docs_on_default=None, docs_on_origin=None):
@@ -425,13 +425,13 @@ ON_OTHERS = readme_blocks("Turning it on", "Everyone else")
 bare_on = team_seed(False, docs_on_default=PHASES)
 am, bm = team_clone(bare_on, A, "Ann Ay", False), team_clone(bare_on, B, "Bea Bee", False)
 former = rev(bare_on, "master:.fwx")
-s.eq("on: README has one publish block, three for the mover and two for the others", (len(PUBLISH), len(ON_MOVER), len(ON_OTHERS)), (1, 3, 2))
+s.eq("on: the guide has one publish block, three for the mover and two for the others", (len(PUBLISH), len(ON_MOVER), len(ON_OTHERS)), (1, 3, 2))
 if (len(PUBLISH), len(ON_MOVER), len(ON_OTHERS)) == (1, 3, 2):
     for who_, c in (("A", am), ("B", bm)):
         r = run_block("on: %s publishes" % who_, c, PUBLISH[0])
         s.ok("on: %s publishes until it says nothing to commit" % who_, "nothing to commit" in r.stdout, r.stdout)
     run_block("on: mover pulls and takes .fwx out of the index", am, ON_MOVER[0])
-    edit_shared(am, True)  # the README's prose step: the setting goes in the shared file, in the same commit
+    edit_shared(am, True)  # the guide's prose step: the setting goes in the shared file, in the same commit
     run_block("on: mover commits and pushes", am, ON_MOVER[1])
     s.eq("on: origin's fwx-docs tree is the former .fwx tree", rev(bare_on, "fwx-docs^{tree}"), former)
     s.eq("on: origin's default branch has no .fwx/", helpers.git(bare_on, "ls-tree", "--name-only", "master", "--", ".fwx"), "")
@@ -454,13 +454,13 @@ for rel, text in PHASES.items():
     helpers.write(ao, ".fwx/" + rel, text)
 s.eq("off world: A publishes the phases", fwx(ao, "docs", "commit", "-m", "phases").returncode, 0)
 s.eq("off world: B set up", docs_branch(bo).returncode, 0)
-s.eq("off: README has two blocks for the mover and one for the others", (len(OFF_MOVER), len(OFF_OTHERS)), (2, 1))
+s.eq("off: the guide has two blocks for the mover and one for the others", (len(OFF_MOVER), len(OFF_OTHERS)), (2, 1))
 if (len(OFF_MOVER), len(OFF_OTHERS)) == (2, 1):
     for who_, c in (("A", ao), ("B", bo)):
         r = run_block("off: %s publishes" % who_, c, PUBLISH[0] if PUBLISH else "fwx docs commit -m x")
     held = tree_files(bare_off, "fwx-docs")
     run_block("off: mover unlocks and takes .fwx/ out of its worktree", ao, OFF_MOVER[0])
-    edit_shared(ao, False)  # the README's prose step: the setting is cleared in the shared file
+    edit_shared(ao, False)  # the guide's prose step: the setting is cleared in the shared file
     run_block("off: mover commits and pushes", ao, OFF_MOVER[1])
     s.eq("off: origin's default branch holds every document of the former fwx-docs",
          {k[5:]: v for k, v in tree_files(bare_off, "master").items() if k.startswith(".fwx/")}, held)

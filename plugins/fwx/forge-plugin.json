@@ -5,6 +5,7 @@
     "agy"
   ],
   "permissions_file": "permissions.json",
+  "guide": "docs/agent-guide.md",
   "ignore": true,
   "settings": true,
   "setup": [
