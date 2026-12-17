@@ -572,11 +572,11 @@ repo6, ph6 = world({"premortem.md": premortem("ok")})
 rows(repo6, ph6, "premortem", "planning")
 s.ok("brief plan with no plan yet: no amend line", REPLAN not in brief("first plan", repo6, ph6, "plan").stdout)
 
-# --head: the three keys, and no brief
+# --head: its keys, and no brief
 for step, agent in (("premortem", "fwx:pre-mortem"), ("plan", "fwx:planner"), ("postmortem", "fwx:post-mortem")):
     r = brief("head %s" % step, repo, ph, step, "--head")
     d = jline(r)
-    s.eq("head %s: keys" % step, sorted(d), ["agent", "model", "round"])
+    s.eq("head %s: keys" % step, sorted(d), ["agent", "launch", "model", "round"])  # `launch`: how the harness starts the agent (test_harness_neutral.py)
     s.ok("head %s: stdout is the three keys only" % step, len(r.stdout.strip().splitlines()) == 1 and "phase folder" not in r.stdout.lower(), r.stdout)
     s.eq("head %s: agent" % step, d.get("agent"), agent)
     s.eq("head %s: round" % step, d.get("round"), 1)

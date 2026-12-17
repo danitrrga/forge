@@ -137,10 +137,26 @@ def _facts(d, step):
     return {"dir": d, "paths": paths, "premortem": premortem, "round": n, "size": size, "model": model, "cfg": cfg}
 
 
+def _agent_tool(role, cfg):
+    """Whether the step's agent starts through Claude Code's `Agent` tool: the session is Claude Code (the innermost harness variable that is set, as
+    `state.session_id` reads them: agy started from a Claude Code terminal inherits its variable) and the role's agent is claude."""
+    for name, var in state.SESSION_VARS:
+        if os.environ.get(var):
+            return name == "Claude Code" and config.agent(cfg, role) == "claude"
+    return False
+
+
 def head(dir, step):
-    """{agent, model, round}: what a skill needs to launch the step's agent."""
-    f = _facts(resolve(dir), _step(step))
-    return {"agent": AGENT[step], "model": f["model"], "round": f["round"]}
+    """{agent, model, round, launch}: what a skill needs to launch the step's agent. `launch` says how, for the session's harness: the `Agent`
+    tool in Claude Code, `fwx agent start` (an Orca worker) in any other."""
+    d = resolve(dir)
+    f = _facts(d, _step(step))
+    if _agent_tool(ROLE[step], f["cfg"]):
+        launch = "the Agent tool, subagent_type %s, model %s" % (AGENT[step], f["model"])
+    else:
+        launch = ("fwx agent start %s --size %s --brief FILE, FILE being the output of `fwx plan brief %s %s`; then fwx agent wait DISPATCH"
+                  % (ROLE[step], f["size"], d, step))
+    return {"agent": AGENT[step], "model": f["model"], "round": f["round"], "launch": launch}
 
 
 def _step(step):

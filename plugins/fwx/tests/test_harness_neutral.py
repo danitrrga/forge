@@ -383,7 +383,7 @@ def agent_run(fake, cfg, *argv, term="term-own"):
     orca.call = fake
     os.chdir(repo)
     try:
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             code = agent_cmd.main([w.replace("<brief>", os.path.join(repo, "brief.md")) for w in argv])
     finally:
         os.chdir(cwd)
@@ -475,6 +475,18 @@ for vars_, harness in ((("CLAUDE_CODE_SESSION_ID",), "Claude Code"), (("CODEX_TH
     else:
         s.ok("head's launch line in %s names `fwx agent start` and the role" % harness, "fwx agent start pre-mortem" in launch and "Agent tool" not in launch, "got %r" % launch)
     s.ok("head in %s keeps agent, model and round" % harness, {"agent", "model", "round"} <= set(got), "got %s" % sorted(got))
+# a role whose configured agent is not claude is never the `Agent` tool's, even in Claude Code
+other_repo = with_file({"schema": 1, "agents": {"pre-mortem": "antigravity"}, "models": {"pre-mortem": sizes("gemini-4-neon-high")}})
+other_phase = os.path.join(other_repo, ".fwx", "milestones", "v1", "phases", "01-thing")
+helpers.write(other_phase, "context.md", "# context\n")
+helpers.write(other_repo, ".fwx/PROJECT.md", "# project\n")
+state.append_audit(other_phase, "stage", detail="premortem", cwd=other_repo)
+os.environ["CLAUDE_CODE_SESSION_ID"] = "cc-1"
+try:
+    other = plan_step.head(other_phase, "premortem")
+finally:
+    os.environ.pop("CLAUDE_CODE_SESSION_ID")
+s.ok("head in Claude Code for a role configured antigravity names `fwx agent start`", "fwx agent start pre-mortem" in other["launch"] and other["model"] == "gemini-4-neon-high", "got %r" % other)
 s.ok("control: the Agent launch line is not the worker line", head_of("CLAUDE_CODE_SESSION_ID").get("launch") != head_of("CODEX_THREAD_ID").get("launch"))
 
 helpers.cleanup()
