@@ -62,6 +62,7 @@
 !/scripts/dev/posix_calls.py
 !/scripts/dev/posix_baseline.txt
 !/scripts/dev/support_table.py
+!/scripts/dev/live_check.py
 !/scripts/sync/relink_skills.py
 !/scripts/sync/materialise_skills.py
 !/scripts/sync/verify_skill_refs.py
