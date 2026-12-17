@@ -1,0 +1,8 @@
+{
+ "_doc": "A toy plugin's permissions list in the shape forge reads (schema 1): only `allow` reaches a project's settings.local.json.",
+ "schema": 1,
+ "allow": [
+  {"rule": "Bash(fwx:*)", "roles": ["orchestrator"], "why": "the toy plugin's own command", "measured": "toy"},
+  {"rule": "Bash(git worktree remove:*)", "roles": ["orchestrator"], "why": "cleaning up a worktree of its own", "measured": "toy"}
+ ]
+}

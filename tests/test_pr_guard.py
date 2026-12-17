@@ -29,6 +29,7 @@ import ast
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -918,7 +919,29 @@ def case_bad_catalogue():
     check(res.level == "FAIL" and "o/a" in res.detail and "schema" in res.detail, "a schema-invalid catalogue: row want FAIL naming o/a, got %s %s" % (res.level, res.detail))
 
 
-for case in (case_find, case_stages, case_pr, case_provider, case_writes, case_sync_calls, case_row, case_unreadable, case_stage2_late, case_bad_catalogue):
+PROVEN_PIN = "91f74660b4b7650869d5b94eb42fb2ce2351c1e9"  # the commit of fwx's repository whose gate posted `Review gate` on a throwaway pull request
+
+
+def case_own_gate():
+    """forge's own repository calls the gate like every guarded one: its `.github/workflows/review-gate.yml` is a caller of the provider's
+    reusable workflow at the pin a throwaway pull request proved (one value in `uses:` and in the input), and forge holds no gate script.
+    Red before 14.3/T5: `forge's own review-gate.yml still runs .github/scripts/review_gate.py`."""
+    wf = os.path.join(sandbox.FORGE, ".github", "workflows", "review-gate.yml")
+    text = open(wf, encoding="utf-8").read()
+    check("review_gate.py" not in text, "forge's own review-gate.yml still runs .github/scripts/review_gate.py")
+    check(not os.path.exists(os.path.join(sandbox.FORGE, ".github", "scripts", "review_gate.py")), ".github/scripts/review_gate.py is still in forge")
+    m = re.search(r"uses: ([\w.-]+/[\w.-]+)/\.github/workflows/review-gate\.yml@([0-9a-f]{40})\b", text)
+    check(m is not None and m.group(2) == PROVEN_PIN, "forge's own review-gate.yml does not call the gate at the proven pin %s: %s" % (PROVEN_PIN, m and m.group(0)))
+    if m:
+        check("engine_sha: " + PROVEN_PIN in text and "engine_repo: " + m.group(1) in text, "the caller's input does not repeat the provider and the pin")
+    check("workflow_call:" not in text, "forge's own review-gate.yml still declares workflow_call: it is a caller now, not the provider")
+    # control: the caller the guard writes for another repository passes the same checks
+    top, e, _ = toy()
+    caller = guard.CALLER_TEXT % {"branch": "master", "provider": PROVIDER_SLUG, "workflow": GATE["workflow"], "pin": PIN}
+    check(re.search(r"uses: [\w.-]+/[\w.-]+/\.github/workflows/review-gate\.yml@[0-9a-f]{40}\b", caller) is not None, "control: the guard's own caller is not matched by the check's pattern")
+
+
+for case in (case_find, case_stages, case_pr, case_provider, case_own_gate, case_writes, case_sync_calls, case_row, case_unreadable, case_stage2_late, case_bad_catalogue):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where
