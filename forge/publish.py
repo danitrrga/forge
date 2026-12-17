@@ -488,10 +488,13 @@ def published_now(paths):
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(r.stdout)
-        r = run(history(False) + ["ls-files", "-o", "-i", "-z", "--exclude-from=" + rules, "--"] + paths)
+        # no pathspec: the paths on the command line ended in WinError 206 (DTC-175) and ls-files has no --pathspec-from-file
+        r = run(history(False) + ["ls-files", "-o", "-i", "-z", "--exclude-from=" + rules])
     finally:
         os.unlink(rules)
-    return set(nul_list(r.stdout)) if r.returncode == 0 else set()
+    if r.returncode:
+        raise CheckError("git ls-files failed: %s" % r.stderr.strip())
+    return set(nul_list(r.stdout)) & set(paths)
 
 
 def layout_lines(paths):

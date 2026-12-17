@@ -464,13 +464,16 @@ def main():
             w.close()
     for label, fn, mutation in CONTROLS:
         w = World("c", mutate=[mutation])
-        was = len(failures)
+        was, skipped = len(failures), len(NOT_RUN)
         try:
             fn(w)
         finally:
             w.close()
         broke = failures[was:]
         del failures[was:]
+        if len(NOT_RUN) > skipped:  # its case could not run here (said once, by the case's own run): there is nothing for the control to break
+            del NOT_RUN[skipped:]
+            continue
         check("control %s: the case fails on a broken copy" % label, not w.anchors_missing and broke, "; ".join(w.anchors_missing) or "it passed")
     sandbox.cleanup()
     for n in NOT_RUN:

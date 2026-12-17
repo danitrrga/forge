@@ -45,7 +45,7 @@ def sync_project(p):
     if isinstance(inputs, str):
         from forge.adapters.base import Stopped
         return Stopped([inputs])
-    out = []
+    out = list(inputs.notes)
     denied = inputs.denied
     deny_lines = sync._deny_lines(prof, denied)
 

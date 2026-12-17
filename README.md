@@ -152,8 +152,8 @@ python3 bin/forge test fwx                      # fwx's own suite, a group of fo
 ### Linux and macOS
 
 ```sh
-git clone https://github.com/danitrrga/forge ~/forge
-cd ~/forge
+git clone https://github.com/danitrrga/forge ~/.forge/engine
+cd ~/.forge/engine
 python3 bin/forge init                  # checks your tools, writes your data, syncs, runs doctor
 python3 bin/forge project add ~/code/myproject --apply   # adopts an existing project: registers it, syncs it
 python3 bin/forge project add myproject --template generic --apply   # or makes one in projects_dir, then syncs it
@@ -162,7 +162,7 @@ python3 bin/forge sync                  # dry-run: what would change
 python3 bin/forge sync --apply --all    # write it
 ```
 
-To type `forge` instead, link it onto your PATH: `ln -s ~/forge/bin/forge ~/.local/bin/forge`.
+To type `forge` instead, link it onto your PATH: `ln -s ~/.forge/engine/bin/forge ~/.local/bin/forge`.
 
 ### Windows 11
 
@@ -173,8 +173,8 @@ To type `forge` instead, link it onto your PATH: `ln -s ~/forge/bin/forge ~/.loc
 3. In a terminal (cmd or PowerShell), `bin\forge.cmd` runs forge through `python` or the `py` launcher:
 
 ```bat
-git clone https://github.com/danitrrga/forge %USERPROFILE%\forge
-cd %USERPROFILE%\forge
+git clone https://github.com/danitrrga/forge %USERPROFILE%\.forge\engine
+cd %USERPROFILE%\.forge\engine
 bin\forge.cmd init
 git clone <the team's project repository> %USERPROFILE%\code\myproject
 bin\forge.cmd project add %USERPROFILE%\code\myproject --apply
@@ -185,7 +185,7 @@ bin\forge.cmd doctor
 project with `shared` pointing at it), so a `git pull` brings later changes of the team's setup to you; the file is the team's,
 not yours to edit through forge.
 
-4. Put your Linear key in `credentials/secrets.json` of the forge checkout, as `LINEAR_API_KEY` (never paste it into a chat or a
+4. Put your Linear key in `~/.forge/credentials/secrets.json`, as `LINEAR_API_KEY` (never paste it into a chat or a
    project file). A project that reaches a second Linear workspace names its own secret in its project file with `linear_key`
    (`"linear_key": "LINEAR_API_KEY_TEAM"`, a name of letters, digits and `_`) and the value goes under that name in the same file;
    `forge sync` prints `NOT RUN, NOT ARMED` naming the secret while it is missing.
@@ -197,10 +197,10 @@ stay Linux-only for now, and `forge doctor` says so. What each harness gets is i
 
 ### Your first skill and server
 
-A skill is a folder in the checkout's `skills/` with a `SKILL.md`; forge links it where Claude Code finds it:
+A skill is a folder in your stack's `skills/` (`~/forge/skills/`) with a `SKILL.md`; forge links it where Claude Code finds it:
 
 ```sh
-mkdir -p skills/hello && printf -- '---\nname: hello\ndescription: Say hello.\n---\nSay hello.\n' > skills/hello/SKILL.md
+mkdir -p ~/forge/skills/hello && printf -- '---\nname: hello\ndescription: Say hello.\n---\nSay hello.\n' > ~/forge/skills/hello/SKILL.md
 python3 bin/forge skills --apply        # links skills/hello into ~/.claude/skills (Windows: bin\forge.cmd skills --apply)
 ```
 
@@ -211,7 +211,7 @@ project, and `forge doctor NAME` checks it.
 ### Updating forge
 
 ```sh
-cd ~/forge && git pull                  # Windows: cd %USERPROFILE%\forge && git pull
+cd ~/.forge/engine && git pull           # Windows: cd %USERPROFILE%\.forge\engine && git pull
 python3 bin/forge skills --apply        # Windows: bin\forge.cmd skills --apply
 python3 bin/forge sync --apply --all    # Windows: bin\forge.cmd sync --apply --all
 python3 bin/forge doctor
@@ -321,10 +321,10 @@ installed another way.
 
 ## Bring your own skills
 
-forge ships **no skills**. Put yours in `skills/<name>/SKILL.md` inside the checkout and run
+forge ships **no skills**. Put yours in `~/forge/skills/<name>/SKILL.md` and run
 `forge skills --apply`. forge links each one into `~/.claude/skills`, and each project's `skills_keep` decides
-which of them a project loads (`["*"]` for all). The engine's git ignores `skills/`, so `git pull` never
-conflicts with them. They live in `~/forge`, which you can put under a git history of your own.
+which of them a project loads (`["*"]` for all). They live in `~/forge`, outside the engine's checkout, so `git pull` never
+touches them, and you can put `~/forge` under a git history of your own.
 
 Third-party skills come from their own repositories, for example Anthropic's `skill-creator`,
 `kepano/obsidian-skills` and `Panniantong/Agent-Reach`.

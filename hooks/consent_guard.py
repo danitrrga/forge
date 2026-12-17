@@ -690,7 +690,7 @@ def consent_config(forge_root, stack=None):
                              "production rules apply" % f)
         pp = expand_project_path(prof["project_path"], root, stack)
         if not os.path.isabs(pp):
-            raise ValueError("%s: project_path %r is neither absolute, ~/... nor <ROOT>/..., so the guard cannot tell which "
+            raise ValueError("%s: project_path %r is neither absolute, ~/..., <ROOT>/... nor <STACK>/..., so the guard cannot tell which "
                              "project it covers or which production rules apply" % (f, prof["project_path"]))
         entry = {"file": f, "project_path": os.path.realpath(pp)}
         if "production" in prof:

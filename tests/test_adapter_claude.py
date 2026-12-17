@@ -132,7 +132,7 @@ def rendering():
     lib.ROOT = odd
     try:
         try:
-            rules, err = sync.forge_deny("p", {"project_path": proj})
+            rules, err, _ = sync.forge_deny("p", {"project_path": proj})
         except ValueError as e:
             rules, err = None, "raised %s" % e
     finally:

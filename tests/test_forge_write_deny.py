@@ -307,6 +307,34 @@ if linked:
     check("symlinked stack: a write through either path is denied",
           bool(denied(d, os.path.join(real_stack, "config", "forge.json"))) and any(r == own for r in d), d)
 
+# A project inside a home reached through a link: each spelling of the home gets the rules for the siblings along the way (the
+# siblings are read from the real path, and joined onto the link's spelling too, or a tool that reaches them by the link is let in).
+# Seen failing: 'linked machine folder, project inside it: the link's spelling denies the credentials -- ... [real spelling only]'.
+H3b = Homes()
+real_machine = os.path.join(H3b.base, "elsewhere", "machine")
+os.makedirs(os.path.join(real_machine, "credentials"))
+os.makedirs(os.path.join(real_machine, "plugins", "other"))
+os.makedirs(os.path.join(real_machine, "plugins", "toyplug"))
+os.rmdir(H3b.machine)
+linked_b = True
+try:
+    os.symlink(real_machine, H3b.machine, target_is_directory=True)
+except (OSError, NotImplementedError) as e:
+    linked_b = False
+    print("NOT RUN, NOT ARMED: symlinks (%s)" % e)
+if linked_b:
+    pp3b = os.path.join(H3b.machine, "plugins", "toyplug")
+    w3b = World()
+    w3b.put(project_file(pp3b, "toyplug3b"))
+    w3b.run(H3b)
+    d = deny_of(pp3b) or []
+    for what, rel in (("the credentials", "credentials"), ("a sibling plugin", os.path.join("plugins", "other"))):
+        for spelling, base in (("link", H3b.machine), ("real", real_machine)):
+            want = "Edit(/%s/**)" % posix_form(os.path.join(base, rel))
+            check("linked machine folder, project inside it: the %s spelling denies %s -- %s" % (spelling, what, d), want in d, d)
+    check("linked machine folder, project inside it: its own folder is writable by either spelling",
+          not denied(d, os.path.join(pp3b, "x.py")) and not denied(d, os.path.join(real_machine, "plugins", "toyplug", "x.py")), d)
+
 # ------------------------------------------------------------------------------------------ 4. exemptions
 H4 = Homes()
 w4 = World()
@@ -374,6 +402,38 @@ w8.run(H8)
 d = deny_of(fwxp) or []
 check("a project at <engine>/plugins/fwx: the engine's forge/ is denied, its own folder is not",
       bool(denied(d, os.path.join(H8.engine, "forge", "x.py"))) and not denied(d, os.path.join(fwxp, "lib", "x.py")), d)
+# A name that is not there when sync runs is writable unless a rule names it: the files an agent session loads or runs (the memory
+# and instruction files, .mcp.json, .claude/, the toolchain's own files) and the credentials folder are denied at every level
+# from the home to the project even when absent, so an agent of <engine>/plugins/fwx cannot plant <engine>/CLAUDE.md.
+# (A one-level wildcard `Edit(//<level>/*)` is not the way: measured on Claude Code 2.1.348 it refused the project's own folder
+# too, a rule `Edit(//<level>/sib.txt)` named only that file, and with no matching rule the project's folder was edited.)
+# Seen failing: 'absent CLAUDE.md at the engine root is denied -- [Edit rules for forge/, a sibling...]'.
+H8c = Homes()
+fwxc = os.path.join(H8c.engine, "plugins", "fwx")
+os.makedirs(fwxc)
+os.makedirs(os.path.join(H8c.engine, "forge"))
+clonec = os.path.join(H8c.machine, "plugins", "toyplug")
+os.makedirs(clonec)
+for proj_c, homes_c in ((fwxc, H8c), (clonec, H8c)):
+    wc = World()
+    wc.put(project_file(proj_c, "absent%d" % _w[0]))
+    wc.run(homes_c)
+d = deny_of(fwxc) or []
+for label, path in (("CLAUDE.md at the engine root", os.path.join(H8c.engine, "CLAUDE.md")),
+                    (".mcp.json at the engine root", os.path.join(H8c.engine, ".mcp.json")),
+                    ("a .claude/ file at the engine root", os.path.join(H8c.engine, ".claude", "settings.json")),
+                    ("AGENTS.md in the engine's plugins folder", os.path.join(H8c.engine, "plugins", "AGENTS.md")),
+                    ("CLAUDE.md in the engine's plugins folder", os.path.join(H8c.engine, "plugins", "CLAUDE.md")),
+                    ("mise.toml at the engine root", os.path.join(H8c.engine, "mise.toml")),
+                    (".envrc at the engine root", os.path.join(H8c.engine, ".envrc"))):
+    check("absent %s is denied -- %s" % (label, d), bool(denied(d, path)), d)
+check("control: the project's own CLAUDE.md and folder stay writable", not denied(d, os.path.join(fwxc, "CLAUDE.md")) and not denied(d, os.path.join(fwxc, "x", "y.py")), d)
+dm = deny_of(clonec) or []
+check("absent .mcp.json and CLAUDE.md in the machine folder and in its plugins/ are denied for a clone under it -- %s" % dm,
+      all(denied(dm, os.path.join(H8c.machine, *rel)) for rel in ((".mcp.json",), ("plugins", "CLAUDE.md"), (".claude", "settings.json"))), dm)
+check("a clone under the machine folder: its own CLAUDE.md stays writable", not denied(dm, os.path.join(clonec, "CLAUDE.md")), dm)
+# a project of that name or an existing one is not listed twice
+check("no rule twice -- %s" % d, len(d) == len(set(d)), d)
 # a frozen project gets nothing
 ppz = project()
 wz = World()
@@ -418,6 +478,25 @@ w8.put(project_file(pp8, "app8"))
 code, out = w8.run(H8)
 check("a ')' in a home's path: one `!` line naming the deny step, exit 1, nothing written -- %s" % bang(out),
       code == 1 and any("forge write deny" in l for l in bang(out)) and not os.path.exists(slp(pp8)), out)
+
+# a sibling whose name holds ')' (common on Windows: `notes (1).md`) cannot be named in a rule: one `!` line names it, exit 1, and
+# every other rule is still written (a rule for one file is not worth the project's whole deny list).
+# Seen failing: 'a sibling with a ')' ...: the other rules are written -- [] (code 1, a `!` line naming the whole step, nothing written)'.
+H10 = Homes()
+fwx10 = os.path.join(H10.engine, "plugins", "fwx")
+os.makedirs(fwx10)
+os.makedirs(os.path.join(H10.engine, "forge"))
+with open(os.path.join(H10.engine, "notes (1).md"), "w") as fh:
+    fh.write("x\n")
+w10 = World()
+w10.put(project_file(fwx10, "fwx10"))
+code, out = w10.run(H10)
+d = deny_of(fwx10) or []
+check("a sibling with a ')': one `!` line naming it, exit 1 -- %s" % bang(out),
+      code == 1 and len([l for l in bang(out) if "notes (1).md" in l and "forge write deny" in l]) == 1, (code, out))
+check("a sibling with a ')': the other rules are written -- %s" % d,
+      rule(H10.stack) in d and rule(H10.machine) in d and bool(denied(d, os.path.join(H10.engine, "forge", "x.py")))
+      and bool(denied(d, os.path.join(H10.engine, "CLAUDE.md"))) and not denied(d, os.path.join(fwx10, "x.py")), d)
 
 # ------------------------------------------------------------------------------------------ 6. beside the framework step
 sandbox_cfg = World()
