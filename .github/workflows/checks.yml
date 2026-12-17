@@ -105,10 +105,12 @@ jobs:
   # A test that exits 77 is a WARN `NOT RUN, NOT ARMED`: it does not fail the run, so the list is kept here, and a new
   # one is to be read in the log. Three tests run `unshare -rn` (test_write_guard, test_sync_fixture, test_relink_skills): Ubuntu 24.04
   # runners refuse that to an unprivileged user, so the first step lifts the restriction for this job's VM (only).
-  # The WARN lines left, things this runner lacks:
-  #   tests/test_shim.py: the fish and zsh cases need those shells, which the runner does not have; the bash cases run.
-  #   repo-kit/test_kit.py: runs (PyYAML is installed below) but ends in 77: the add-on cases need the design plugin's folder and the
-  #   SKILL.md check the owner's own skill, both the user's data and not in this tree; each says so in a NOT RUN, NOT ARMED line.
+  # The WARN lines left, each a thing this runner lacks (read from the logs of the 4 shards):
+  #   tests/test_shim.py, tests/test_discover.py: the fish and zsh cases need those shells; the bash cases run.
+  #   tests/test_skeleton.py: uv and pnpm are not on PATH.
+  #   tests/test_design_tokens.py and repo-kit/test_kit.py: the add-on cases need the design plugin's folder (~/.forge/plugins/design), the
+  #   user's own data and not in this tree. test_kit.py does run (PyYAML is installed below) and reports 0 failures; its exit 77 is only
+  #   those cases, and the SKILL.md check, which needs the owner's own skill; each says so in a NOT RUN, NOT ARMED line.
   suite:
     name: Engine suite (${{ matrix.shard }})
     needs: changes
