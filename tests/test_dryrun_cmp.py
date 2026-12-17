@@ -2,9 +2,10 @@
 """scripts/dev/dryrun_cmp.py, when the dry-run changed and the pull request does not quote the changed lines: the failure says how to fix it.
 
 CI's "Linux dry-run unchanged" job used to print one `NOT NAMED in the pull request: <line>` per line and stop, so a part that changed the
-dry-run on purpose went through a code round to learn that the fix is the pull request's body. Now the output says the fix is the body, names
-the label (`dryrun-change`), prints the exact lines between two markers ready to copy, and says to push again (the job reads the
-label and body from the event, a re-run sees the old ones).
+dry-run on purpose went through a code round to learn that the fix is the pull request's body. Now the output first asks whether the change is
+on purpose (not on purpose: the fix is the code that changed the lines; on purpose: the pull request body), names the label
+(`dryrun-change`, not asked again of a labelled pull request), prints the exact lines between two markers ready to copy, and says to push
+again (the job reads the label and body from the event, a re-run sees the old ones).
 
 The revisions are stood in for by two fake dry-run outputs (dryrun_cmp.outputs replaced), so the check runs in well under a second; the real
 build of the toy world is dryrun_cmp.py --self-test. Red first, against the code before the change:
@@ -30,6 +31,9 @@ Round 1 review (G2): the copy block is exactly the changed lines, and a partly q
 on the code at hand; their negative control is the mutation `how_to_fix(missing)` -> `how_to_fix(changed_lines(a, b))`, seen failing:
   FAIL partly quoted (the added line is in the body): exit 1, copy block [<both lines>], want 1 and only [<the old line>]
   FAIL partly quoted (the removed line is in the body): exit 1, copy block [<both lines>], want 1 and only [<the new line>]
+Round 1 review (R1): the diff keeps its direction (the base's line is `-`, the head's `+`). Its negative control is the mutation that swaps
+the two sides of the unified diff in `compare`, seen failing:
+  FAIL the diff does not show the base's line as removed and the head's as added
 Controls (must stay green: the help appears only when there is something to fix): a body that quotes every changed line exits 0 and prints no copy block.
 """
 import contextlib
