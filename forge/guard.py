@@ -8,9 +8,10 @@ admin. Everything goes through the GitHub API, so no working tree is touched, an
 Stage 1: `allow_auto_merge`, the branch ruleset (the active `~DEFAULT_BRANCH` one with a `pull_request` rule, updated in place and
 keeping its checks, or one built here) with the admin bypass in `pull_request` mode, and a PR on `forge/pr-guard` carrying the caller
 of the gate workflow and the catalogue. The gate is provided by an installed plugin (the one whose forge-plugin.json has a `gate`
-section: never found by a name) and pinned at the plugin's recorded pin (`forge plugin add`), the same sha in `uses:` and in the input. Stage 2, once a `Review gate` status by github-actions[bot] has been seen on one of the
-newest PRs, which proves the cross-repository call: `Review gate` (and `All checks` where a check run of that name reported on the
-default branch's head) become required. A second run finds nothing to change.
+section: never found by a name) and pinned at the plugin's recorded pin (`forge plugin add`), the same sha in `uses:` and in the input.
+Stage 2, once a `Review gate` status by github-actions[bot] has been seen on one of the newest PRs, which proves the cross-repository
+call: `Review gate` (and `All checks` where a check run of that name reported on the default branch's head) become required. A second
+run finds nothing to change.
 
 `plan` reads only; its steps write. `gh` is a callable `(method, path, body=None) -> parsed JSON`, raising GhError."""
 import ast
@@ -114,8 +115,9 @@ def gate_files(home, gate):
     lib_dir = os.path.join(home, *gate["lib"].split("/"))
     seen, todo = {gate["script"]}, [gate["script"]]
     while todo:
-        with open(os.path.join(home, *todo.pop().split("/")), encoding="utf-8") as f:
-            tree = ast.parse(f.read())
+        rel = todo.pop()
+        with open(os.path.join(home, *rel.split("/")), encoding="utf-8") as f:
+            tree = ast.parse(f.read(), filename=rel)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 names = [a.name for a in node.names]
@@ -128,10 +130,10 @@ def gate_files(home, gate):
                 for i in range(1, len(parts) + 1):
                     base = os.path.join(lib_dir, *parts[:i])
                     for cand in (base + ".py", os.path.join(base, "__init__.py")):
-                        rel = os.path.relpath(cand, home).replace(os.sep, "/")
-                        if os.path.isfile(cand) and rel not in seen:
-                            seen.add(rel)
-                            todo.append(rel)
+                        found = os.path.relpath(cand, home).replace(os.sep, "/")
+                        if os.path.isfile(cand) and found not in seen:
+                            seen.add(found)
+                            todo.append(found)
     return sorted(seen | {gate["workflow"], gate["catalogue"]})
 
 
@@ -180,7 +182,10 @@ def find_provider(plugins_root):
     with open(os.path.join(home, *gate["workflow"].split("/")), encoding="utf-8") as f:
         if "workflow_call" not in f.read():
             raise GuardError("the gate workflow of plugin %s (%s) does not declare workflow_call, so a caller of it would fail every run" % (name, gate["workflow"]))
-    return Provider(name, home, gate, slug, sha)
+    try:
+        return Provider(name, home, gate, slug, sha)
+    except (OSError, SyntaxError) as e:  # a gate file that cannot be read or parsed, so its imports cannot be followed
+        raise GuardError("plugin %s: the gate's files cannot be read (%s)" % (name, e))
 
 
 class Engine:
@@ -188,12 +193,14 @@ class Engine:
     found among the installed plugins (`plugins_root`, the machine's by default). The pin is the provider's recorded pin."""
 
     def __init__(self, root, plugins_root=None):
-        self.root = root
         self.slug = slug_of(root)
         self.plugins_root = plugins_root
+        self._provider = None
 
     def provider(self):
-        return find_provider(self.plugins_root or os.path.join(lib.MACHINE, "plugins"))
+        if self._provider is None:
+            self._provider = find_provider(self.plugins_root or os.path.join(lib.MACHINE, "plugins"))
+        return self._provider
 
     def pin(self):
         return self.provider().sha
@@ -464,8 +471,8 @@ def _pr_steps(repo, gh, base, default, eng, steps):
             gh("PUT", "%s/contents/%s" % (base, p), body)
         if not open_pr:
             gh("POST", base + "/pulls", {"title": "chore(guard): the PR guard", "head": BRANCH, "base": default,
-                                         "body": "Written by `forge guard`: the caller of the gate workflow, pinned to %s of %s (the commit that holds the gate's %d files), and the catalogue.\n"
-                                                % (pin, provider.slug, len(provider.files))})
+                                         "body": "Written by `forge guard`: the caller of the gate workflow, pinned to %s of %s "
+                                                "(the commit that holds the gate's %d files), and the catalogue.\n" % (pin, provider.slug, len(provider.files))})
 
     steps.append(Step("%s the guard PR on %s (%s, pin %s)" % ("update" if open_pr else "open", BRANCH, ", ".join(todo), pin[:10]), go))
 

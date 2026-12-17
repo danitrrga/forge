@@ -607,31 +607,34 @@ def standalone_gate_judges(paths):
             return "error", (r.stderr or r.stdout)[-300:]
 
 
-# (name, file, old text, new text): each is a hole the suite must catch.
-MUTANTS = [
+# (name, file, old text, new text): each is a hole the suite must catch. A mutant of the file SCRIPT is applied to each copy of the gate
+# script in turn (LIBARG is where that copy names fwx's lib folder), since the suite judges both.
+SCRIPT = "SCRIPT"
+SCRIPTS = {".github/scripts/review_gate.py": '"plugins", "fwx", "lib"', "plugins/fwx/gate/review_gate.py": '"lib"'}
+RAW_MUTANTS = [
     ("forged record accepted", "plugins/fwx/lib/fwx/core/record.py",
      'if MARKER not in body or c.get("author_association") not in HUMAN:', "if MARKER not in body:"),
     ("stale head accepted", "plugins/fwx/lib/fwx/core/record.py",
      'if not isinstance(rec.get("head"), str) or rec["head"] != head:', 'if not isinstance(rec.get("head"), str):'),
-    ("critical passing", ".github/scripts/review_gate.py",
+    ("critical passing", SCRIPT,
      "owner = reaches or OWNER_LABEL in [x.lower() for x in labels]", "owner = OWNER_LABEL in [x.lower() for x in labels]"),
-    ("owner_merges ignored", ".github/scripts/review_gate.py",
+    ("owner_merges ignored", SCRIPT,
      'tags.rank(tags.owner_merges(catalogue))', 'tags.rank("critical")'),
     ("Haiku fallback accepted", "plugins/fwx/lib/fwx/core/record.py",
      'NEVER_SEAT = (("anthropic", "haiku"),)', "NEVER_SEAT = ()"),
     ("a label lowering severity", "plugins/fwx/lib/fwx/core/tags.py",
      "if best[0] is None or rank(severity) > rank(best[0]):", "if best[0] is None or name_lowers(severity):"),
-    ("review label ignored", ".github/scripts/review_gate.py",
+    ("review label ignored", SCRIPT,
      "owner = reaches or OWNER_LABEL in [x.lower() for x in labels]", "owner = reaches"),
-    ("a PR into another branch judged", ".github/scripts/review_gate.py",
+    ("a PR into another branch judged", SCRIPT,
      ' and (m.get("base") or {}).get("ref") == default', ""),
-    ("fwx's folder prepended to the import path", ".github/scripts/review_gate.py",
-     'sys.path.append(os.path.join(ROOT, "plugins", "fwx", "lib"))', 'sys.path.insert(0, os.path.join(ROOT, "plugins", "fwx", "lib"))'),
-    ("the owner label read with its case", ".github/scripts/review_gate.py",
+    ("fwx's folder prepended to the import path", SCRIPT,
+     'sys.path.append(os.path.join(ROOT, LIBARG))', 'sys.path.insert(0, os.path.join(ROOT, LIBARG))'),
+    ("the owner label read with its case", SCRIPT,
      "OWNER_LABEL in [x.lower() for x in labels]", "OWNER_LABEL in labels"),
-    ("the other PRs at the head ignored", ".github/scripts/review_gate.py",
+    ("the other PRs at the head ignored", SCRIPT,
      'group = [m for m in open_prs if m["head"]["sha"] == head and str(m["number"]) != str(pr)]', "group = []"),
-    ("the PR not re-checked before the post", ".github/scripts/review_gate.py",
+    ("the PR not re-checked before the post", SCRIPT,
      "if not still(now):", "if now['head']['sha'] != head:"),
     ("recheck requirement dropped", "plugins/fwx/lib/fwx/core/record.py",
      "if stale and not rechecks:", "if False:"),
@@ -648,6 +651,9 @@ MUTANTS = [
      "_, rec, err = next((x for x in reversed(at_head) if x[2] is None and not record_problems(x[1], severity, head, files)), "
      "at_head[-1] if at_head else recs[-1])"),
 ]
+MUTANTS = [(name + (" [%s]" % path if rel == SCRIPT else ""), path if rel == SCRIPT else rel,
+            old.replace("LIBARG", SCRIPTS.get(path, "")), new.replace("LIBARG", SCRIPTS.get(path, "")))
+           for name, rel, old, new in RAW_MUTANTS for path in (SCRIPTS if rel == SCRIPT else [rel])]
 # The label mutant: a later raise_to always replaces, so a `sev:low` label read last lowers a critical path.
 LOWER = "\n\ndef name_lowers(severity):\n    return True\n"
 
@@ -656,8 +662,10 @@ def mutants():
     holes = []
     for name, rel, old, new in MUTANTS:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-            for part in (".github", os.path.join("plugins", "fwx", "lib"), os.path.join("plugins", "fwx", "data")):
+            for part in (".github", os.path.join("plugins", "fwx", "lib"), os.path.join("plugins", "fwx", "data"),
+                         os.path.join("plugins", "fwx", "gate"), os.path.join("plugins", "fwx", ".github")):
                 shutil.copytree(os.path.join(ROOT, part), os.path.join(tmp, part), ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copy(os.path.join(ROOT, "plugins", "fwx", "forge-plugin.json"), os.path.join(tmp, "plugins", "fwx"))
             os.makedirs(os.path.join(tmp, "tests"))
             shutil.copy(os.path.join(ROOT, "tests", "test_review_gate.py"), os.path.join(tmp, "tests"))
             target = os.path.join(tmp, rel)

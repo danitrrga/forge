@@ -667,6 +667,7 @@ def case_provider():
     # a gate file the plugin's tree lacks, and a workflow with no workflow_call: a caller of either would fail every run
     for what, mutate, word in (("the default catalogue", lambda h: os.remove(os.path.join(h, "data", "tags.default.json")), "tags.default.json"),
                                ("the gate script", lambda h: os.remove(os.path.join(h, "gate", "review_gate.py")), "review_gate.py"),
+                               ("a gate script that does not parse", lambda h: write(os.path.join(h, "gate", "review_gate.py"), "def (:\n"), "review_gate.py"),
                                ("workflow_call in the workflow", lambda h: write(os.path.join(h, ".github", "workflows", "review-gate.yml"),
                                                                                  "on: workflow_dispatch\n"), "workflow_call")):
         w, _, _ = toy()
