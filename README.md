@@ -155,8 +155,8 @@ python3 bin/forge test fwx                      # fwx's own suite, a group of fo
 git clone https://github.com/danitrrga/forge ~/forge
 cd ~/forge
 python3 bin/forge init                  # checks your tools, writes your data, syncs, runs doctor
-python3 bin/forge new ~/code/myproject  # registers an existing project and syncs it
-python3 bin/forge new myproject --stack generic --apply   # or makes one in projects_dir, then syncs it
+python3 bin/forge project add ~/code/myproject --apply   # adopts an existing project: registers it, syncs it
+python3 bin/forge project add myproject --template generic --apply   # or makes one in projects_dir, then syncs it
 python3 bin/forge doctor                # what is broken, and how to fix it
 python3 bin/forge sync                  # dry-run: what would change
 python3 bin/forge sync --apply --all    # write it
@@ -177,11 +177,11 @@ git clone https://github.com/danitrrga/forge %USERPROFILE%\forge
 cd %USERPROFILE%\forge
 bin\forge.cmd init
 git clone <the team's project repository> %USERPROFILE%\code\myproject
-bin\forge.cmd new %USERPROFILE%\code\myproject
+bin\forge.cmd project add %USERPROFILE%\code\myproject --apply
 bin\forge.cmd doctor
 ```
 
-`forge new` on a clone that holds `.claude/forge-project.json` reads the team's setup from that file (it says so and registers the
+`forge project add` on a clone that holds `.claude/forge-project.json` reads the team's setup from that file (it says so and registers the
 project with `shared` pointing at it), so a `git pull` brings later changes of the team's setup to you; the file is the team's,
 not yours to edit through forge.
 
@@ -217,39 +217,39 @@ python3 bin/forge sync --apply --all    # Windows: bin\forge.cmd sync --apply --
 python3 bin/forge doctor
 ```
 
-Your data (`config/`, `skills/`, `credentials/`) is ignored by the engine's git, so a pull never touches it.
+Your setup is in two homes, outside the engine's checkout, so a pull never touches it: the stack `~/forge` holds your `config/`
+(`forge.json`, the project files, the registry) and `skills/`; the machine folder `~/.forge` holds `credentials/`, `data/`, `logs/`,
+`state/` and the forge plugins you installed (`plugins/`). Both are yours; the engine's own git never sees either.
 
 `forge init` checks python, git, `claude`, `pnpm` and `codex`, one line each. It asks at most one question,
 and only for a tool it found: manage Codex's config too. `--yes` takes every detected default,
-`--with a,b` and `--without a,b` switch integrations, and `--track` gives your data its own local git history.
-It then writes your data into the checkout: `config/forge.json` (your switches), a project file for the checkout
+`--with a,b` and `--without a,b` switch integrations, and `--from REPO` clones a repository into `~/forge` as your stack.
+It then writes your data into the two homes: `config/forge.json` (your switches), a project file for the checkout
 itself, an empty MCP registry, `credentials/secrets.json` (mode 600), `config/AGENT-SYSTEM.md` and an empty
 `skills/`. Then it runs `forge skills --apply`, then `forge sync --apply --all`, which installs the SessionStart hook, and
 exits with `forge doctor`'s status.
 
-`forge new PATH [--name NAME] [--writes-tracked-files]` registers the existing directory PATH: it writes
-`config/projects/NAME.claude.json` and runs `forge sync --apply NAME`. It refuses a path that is not a directory, a name already
-registered and a name that is not kebab-case. By default forge writes no file git tracks in the project: no pointer in its
-`CLAUDE.md`, no `.gitignore` line. The flag allows it.
+`forge project add DIR|NAME [--template T] [--path DIR] [--name NAME] [--writes-tracked-files] [--team] [--plugin P] [--no-guard
+--no-guard-reason WHY] [--no-git] [--apply]` sets a project up to the whole system, new or already there. Without `--apply` it prints
+the plan (the sections project file, instructions, plugins, `.fwx/`, hooks and guards, repository, Linear, missing and doctor) and
+writes nothing. A step another program refuses (GitHub, a plugin's setup command) is listed under `missing` with its words and the
+rest goes on.
 
-`forge new NAME [--path DIR] [--stack generic] [--framework] [--yes] [--apply]` makes the project in `projects_dir` of
-`config/forge.json` (or in `DIR`, which must exist): its folder, `git init`, a `.gitignore` written first, a one-line `README.md`, the
-project file, its `skill_keep.extras` row and `forge sync --apply NAME`. Without `--apply` it prints the plan and writes nothing.
-A missing answer (today only `--stack` and the folder) is named in one error before the first write, with or without `--yes`, so no
-half-made project is left; a failure, TERM or INT after that removes what the run made. A name is kebab-case (so never `@x` or `-x`).
-Name or path: an argument written as a path (a `/`, or a leading `.` or `~`) is always a directory to register; a bare word that is no
-directory in the current folder is always a name to make; a bare word that is a directory there is registered, and the first line says so
-(with `--stack`, `--path`, `--framework` or `--apply` it is refused instead, naming both ways out). The folder is never inside the checkout,
-and in a toy HOME never outside its world; two runs at once take turns. `--framework` writes `plugins: ["fwx"]`, `factory: "off"`, the stack's `checks` and `plugins_keep` (the fwx plugin is turned on
-through it, and a project that names `plugins_keep` has no other plugin on). So that turning the framework on turns nothing off, `plugins_keep`
-holds every plugin the plain project would have: the ones on in `~/.claude/settings.json`, the stack's, and `skill_keep.common_plugins`
-(`--plugin` still chooses, as it does without `--framework`). It is refused in one line, before the first write, when the plugin fwx
-is not installed (no `plugins/fwx`: `forge plugin add`). `protected_paths` and `checks_quick` need a look at
-the project, so they are left out and `forge doctor NAME` says `NOT RUN, NOT ARMED` for them (the `framework fields` row, a PASS once
-they are set). Only with `--framework`, after the sync `forge new` runs `forge doctor NAME` and prints its report, then prints (and writes nowhere)
-the handover `examples/new-handoff.md` for an agent in the project's folder to propose those values (its `checks` are the ones the project file
-holds), and ends with how to open a session: `cd FOLDER && claude`. A fresh project always fails doctor's `instruction files` row (no `CLAUDE.md`
-yet; forge writes none) and that is tolerated; any other FAIL row ends the run with exit 1, after saying the project was made.
+- `forge project add DIR` adopts the folder DIR as it is: it writes `config/projects/NAME.claude.json` in the stack and runs
+  `forge sync --apply NAME`. It refuses a name already registered and a name that is not kebab-case (`--name` gives one). By default
+  forge writes no file git tracks in the project: no pointer in its `CLAUDE.md`, no `.gitignore` line; `--writes-tracked-files` allows it.
+- `forge project add NAME --template T` makes the project in `projects_dir` of `config/forge.json` (or in `--path DIR`, which must
+  exist) from the template T, one folder of `examples/templates/`: its folder, `git init` (`--no-git` leaves it out), the template's
+  `.gitignore` written first, a one-line `README.md`, the project file and the sync. The folder must be new or empty and not a link, is never
+  inside the checkout, and in a toy HOME never outside its world; two runs at once take turns, and a failure, TERM or INT after the first
+  write removes what the run made.
+- `--team` records the team's fields in the checkout's `.claude/forge-project.json`, which the project file points at; on a clone that
+  holds that file, `forge project add` reads them from it. `--plugin P` (repeat) lists a forge plugin of `plugins/`, and each one's setup
+  commands run with `--apply`.
+- The repository's guard (the repo kit, the ruleset and the review gate's caller) is set up with the project; `--no-guard
+  --no-guard-reason WHY` leaves it out and says why under `missing`.
+
+`forge new @NAME` (profiles only, below) makes a session profile; `forge new NAME` and `forge new PATH` exit 2 naming `forge project add`.
 
 ## Profiles
 
@@ -258,7 +258,8 @@ no file of the project is written and two windows can run two profiles at once. 
 and in its `--help`.
 
 ```sh
-forge new myapp --stack generic --profiles code,docs --apply   # once: a project with two profiles (asks what no flag answers, in a terminal)
+forge project add myapp --template generic --apply   # once: the project
+cd ~/code/myapp && forge new @code --apply            # then a profile (asks what no flag answers, in a terminal)
 cd ~/code/myapp
 forge list @                         # the profiles this project offers; `forge list @docs` is one, with its difference from the default
 claude @docs                         # a session with profile docs; plain `claude` starts the default as before
@@ -323,7 +324,7 @@ installed another way.
 forge ships **no skills**. Put yours in `skills/<name>/SKILL.md` inside the checkout and run
 `forge skills --apply`. forge links each one into `~/.claude/skills`, and each project's `skills_keep` decides
 which of them a project loads (`["*"]` for all). The engine's git ignores `skills/`, so `git pull` never
-conflicts with them. `forge init --track` gives your data a second, local history when you want it versioned.
+conflicts with them. They live in `~/forge`, which you can put under a git history of your own.
 
 Third-party skills come from their own repositories, for example Anthropic's `skill-creator`,
 `kepano/obsidian-skills` and `Panniantong/Agent-Reach`.
@@ -359,7 +360,7 @@ licences in `SOURCES.md`.
 
 - **Never writes outside its scope.** Only the installed checkout writes: a linked worktree or a plain copy of
   it writes nothing, and a toy HOME may only write its own toy world. Your own `CLAUDE.md`, `AGENTS.md` and
-  `.gitignore` in a project are never written by `forge new` (a project it makes gets its own, new, `.gitignore`).
+  `.gitignore` in a project are never written by `forge project add` (a project it makes gets its own, new, `.gitignore`).
 - **Dry-run by default.** `forge sync` without `--apply` lists every file it would write and writes none.
 - **Secrets stay in one place.** The registry refers to a secret as `${VAR}`, resolved from the git-ignored
   `credentials/secrets.json`. A server whose secret is missing is not written.
@@ -401,8 +402,9 @@ macOS the deny rules and the guard are the protection, so keep the deny rules on
 ## Commands
 
 ```
-forge init [--yes] [--with a,b] [--without a,b] [--track]   first run for a new checkout
-forge new PATH|NAME|@NAME [--stack S] [--profiles A,B] [--sets S] [--skills a,b] [--server N] [--account-server SERVICE[=PIN]] [--memory lite|none] [--worktree-guard] [--no-baseline] [--no-git] [--apply]  register a directory, make a project (asks what no flag answers, in a terminal; `--sets @code:A` replaces the unscoped `--sets` for profile code), or make profile @NAME here
+forge init [--yes] [--with a,b] [--without a,b] [--from REPO]   first run for a new checkout
+forge project add DIR|NAME [--template T] [--path DIR] [--name NAME] [--writes-tracked-files] [--team] [--plugin P] [--no-guard --no-guard-reason WHY] [--no-git] [--apply]  adopt a folder or make a project, set up to the whole system
+forge new @NAME [--groups [@P:]G,G] [--skills [@P:]a,b] [--server [@P:]N] [--yes] [--apply]  make profile @NAME for the project of this folder (asks what no flag answers, in a terminal)
 forge sync [NAME | --all] [--apply]                         what would change (or change it), per project
 forge skills [--apply]                                      online skills from the manifest, the skill links in ~/.claude/skills
 forge doctor [NAME]                                         one line per check; exit 1 on a FAIL
@@ -442,7 +444,7 @@ variable and the others do not. It replaces itself with `claude`, passes every a
 table exits 2; no `claude` on PATH exits 127.
 
 `forge commit` stages each changed path in the history that owns it: a path the engine's `.gitignore` does not
-ignore goes to the engine history, every other path to your data history when you have one (`--track`). `--all`
+ignore goes to the engine history, every other path to your data history when you keep one. `--all`
 takes what the two statuses show: a new engine file goes in, a new file of the data history only when you name it or a
 folder holding it.
 
