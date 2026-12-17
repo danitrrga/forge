@@ -168,6 +168,29 @@ check("every worker-show fails: the teardown fails naming the unreadable workers
 check("no worker to read at all: nothing is unreadable", teardown_failures({}, rc=1, keyword="unreadable", dispatches=()), [])
 check("a readable worker: no unreadable report", teardown_failures({"state": "succeeded", "liveness": "exited"}, keyword="unreadable"), [])
 
+# The agy harness points forge.lib at its toy world; the stack and the machine folder are two homes of their own (14.2), so a toy that
+# leaves lib.STACK or lib.MACHINE alone reads the real ~/forge and ~/.forge. Seen failing first:
+#   AttributeError: module 'live_check' has no attribute 'point_lib_at_toy'
+# (run_harness_agy set HOME, ROOT, STATE, LOCK, PROJECTS and SETTINGS inline and never STACK or MACHINE).
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+from forge import lib  # noqa: E402
+
+toy = os.path.realpath(tempfile.mkdtemp(prefix="lc-lib-"))
+names = ("HOME", "ROOT", "STACK", "MACHINE", "STATE", "LOCK", "PROJECTS", "SETTINGS", "may_write")
+before = {n: getattr(lib, n) for n in names}
+try:
+    restore = live_check.point_lib_at_toy(os.path.join(toy, "home"), os.path.join(toy, "forge"), os.path.join(toy, "machine"))
+    inside = {n: os.path.realpath(getattr(lib, n)).startswith(toy + os.sep) for n in names if n != "may_write"}
+    check("every path of forge.lib lies in the toy world while it is pointed there", inside, {n: True for n in inside})
+    check("the machine folder is not the toy home itself (a folder of its own)", lib.MACHINE != lib.HOME, True)
+    check("lib.may_write allows the toy checkout", lib.may_write(), (True, ""))
+    restore()
+    check("restore puts every value back", {n: getattr(lib, n) for n in names}, before)
+finally:
+    for n, v in before.items():
+        setattr(lib, n, v)
+    live_check._rmtree(toy)
+
 for f in failures:
     print("FAIL:", f)
 sys.exit(1 if failures else 0)
