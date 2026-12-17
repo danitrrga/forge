@@ -351,6 +351,10 @@ def secrets_world():
             "an env ${VAR} url": {"type": "stdio", "command": "x", "env": {"DATABASE_URL": "postgresql://u:${DB_PW}@h.example.test/db"}},
             "a url with key in its path": stdio(["https://h.example.test/key/x?a=b"]),
             "a url after a secret-looking flag=": stdio(["--auth-url=https://h.example.test/auth"]),
+            # review round 1, S4: refused by the first DTC-383 commit, accepted at 0048b572
+            "a -dir flag": stdio(["--secrets-dir", "/run/secrets"]), "a pin-version flag": stdio(["--pin-version", "3"]),
+            "a pin-memory flag": stdio(["--pin-memory", "true"]), "a -domain flag": stdio(["--cookie-domain", "example.test"]),
+            "a -jar flag": stdio(["--cookie-jar", "cookies.txt"]), "a -id flag": stdio(["--secret-id", "123"]),
             "a Referer header word": stdio(["--header", "Referer: https://h.example.test/"])}
     for label, (definition, field) in bad.items():
         src = os.path.join(TOY, "src-secret-" + label.replace(" ", "").replace("=", "eq"))
