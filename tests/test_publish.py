@@ -533,7 +533,7 @@ def private_cases():
 #   FAIL ignored by .gitignore, of the phase's public paths = ['.gitattributes', 'docs/harness-facts.md', ...], want []
 HARNESS_DOCS = ("docs/harness-facts.md", "docs/harness-support.md")
 PHASE_PUBLIC = (".gitattributes", "AGENTS.md") + HARNESS_DOCS + tuple(
-    "scripts/dev/" + f for f in ("dryrun_cmp.py", "posix_calls.py", "posix_baseline.txt", "support_table.py"))
+    "scripts/dev/" + f for f in ("dryrun_cmp.py", "posix_calls.py", "posix_baseline.txt", "support_table.py", "live_check.py"))
 PHASE_PRIVATE = ("scripts/dev/gate.py", "CLAUDE.md")
 
 

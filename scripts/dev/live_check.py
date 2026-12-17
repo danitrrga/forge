@@ -307,8 +307,7 @@ def run_harness_agy(keep=False):
         _git(toy_repo, "add", "-A")
         _git(toy_repo, "commit", "-q", "-m", "initial toy repo")
 
-        for plugins_home in (toy_forge, toy_machine):  # the plugin is a folder of plugins/ of the checkout and of the machine folder
-            shutil.copytree(TOY_FWX, os.path.join(plugins_home, "plugins", "fwx"))
+        shutil.copytree(TOY_FWX, os.path.join(toy_machine, "plugins", "fwx"))  # a plugin is a folder of the machine folder's plugins/
         restore_lib = point_lib_at_toy(toy_home, toy_forge, toy_machine)
 
         forge_cfg = {
