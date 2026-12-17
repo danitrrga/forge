@@ -13,7 +13,9 @@ The other keys: `harness` (the systems it is loaded in: `claude` makes the folde
 machine and turned on as `<name>@<name>` where the project trims plugins), `permissions_file` (a file of the plugin in the schema of
 permission_errors), `ignore` and `settings` (true: forge writes `.claude/<name>.json` from a fixed context,
 and the managed ignore block that keeps it out of git status), `setup` (commands `forge project add` runs with `<PROJECT>` the project's
-name) and `guide` (the plugin's agent guide, a path in the plugin). `<PLUGIN>` in a string is this plugin's folder, `<PLUGIN:other>`
+name) and `guide` (the plugin's agent guide, a path in the plugin) and `gate` (a plugin that provides the review gate every guarded repository calls:
+a table of `workflow` (the reusable workflow), `script` (the gate script it runs), `catalogue` (the default tag catalogue) and `lib` (the
+folder holding the packages the script imports), each a path in the plugin; `forge guard` finds the provider by this section, never by a name). `<PLUGIN>` in a string is this plugin's folder, `<PLUGIN:other>`
 another plugin's.
 
 A plugin's folder is a link to what `forge plugin add` made: with REPO a pin of REPO's archive (an `http:<name>` tool of
@@ -36,7 +38,8 @@ from forge import lib, sysutil
 FILE = "forge-plugin.json"
 TOKEN = "<PLUGIN>"
 CROSS = re.compile(r"<PLUGIN:([a-z0-9][a-z0-9._-]*)>")
-KEYS = ("skills", "scripts", "instructions", "harness", "permissions_file", "ignore", "settings", "setup", "guide", "worktrees", "env", "catalogue")
+KEYS = ("skills", "scripts", "instructions", "harness", "permissions_file", "ignore", "settings", "setup", "guide", "worktrees", "env", "catalogue", "gate")
+GATE_KEYS = ("workflow", "script", "catalogue", "lib")
 HARNESSES = ("claude", "codex", "agy")
 REPO = re.compile(r"^(?:https://github\.com/)?([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9._-]+?)(?:\.git)?(?:@([0-9a-f]{40}))?$")
 DEFAULT_KEY = "GITHUB_TOKEN"
@@ -93,12 +96,30 @@ def installed():
 
 def _script_error(name, rel):
     """None when `rel` is a relative path to a file inside the plugin's real folder, else why not."""
+    return _path_error(os.path.realpath(folder(name)), rel, os.path.isfile, "the script %r is not a file inside the plugin's folder")
+
+
+def _path_error(home, rel, exists, missing):
+    """None when `rel` is a relative path (no glob, no `..`) to what `exists` accepts inside the real folder `home`, else why not."""
     if not isinstance(rel, str) or not SCRIPT.match(rel) or rel.startswith("/") or ".." in rel.split("/"):
-        return "the script %r is not a relative path to a file of the plugin (no *, no .., no absolute path)" % (rel,)
-    home = os.path.realpath(folder(name))
+        return "%r is not a relative path inside the plugin (no *, no .., no absolute path)" % (rel,)
     real = os.path.realpath(os.path.join(home, rel))
-    if not sysutil.is_inside(real, home) or not os.path.isfile(real):
-        return "the script %r is not a file inside the plugin's folder" % rel
+    if not sysutil.is_inside(real, home) or not exists(real):
+        return missing % rel
+    return None
+
+
+def gate_error(gate, home):
+    """None when `gate` is a valid `gate` section of the plugin whose real folder is `home`, else why not: a table of exactly GATE_KEYS,
+    the workflow, the script and the catalogue each a file of the plugin, `lib` a folder of it."""
+    if not isinstance(gate, dict) or sorted(gate) != sorted(GATE_KEYS):
+        return "gate is not a table of %s" % ", ".join(GATE_KEYS)
+    for key in GATE_KEYS:
+        folder_key = key == "lib"
+        why = _path_error(home, gate[key], os.path.isdir if folder_key else os.path.isfile,
+                          "gate.%s %%r is not a %s inside the plugin's folder" % (key, "folder" if folder_key else "file"))
+        if why:
+            return "gate.%s: %s" % (key, why)
     return None
 
 
@@ -159,12 +180,16 @@ def load(name):
     rules, why = _permission_rules(name, doc.get("permissions_file"))
     if why:
         return None, "plugins/%s/%s: %s" % (name, FILE, why)
+    gate = doc.get("gate")
+    why = gate_error(gate, os.path.realpath(folder(name))) if gate is not None else None
+    if why:
+        return None, "plugins/%s/%s: %s" % (name, FILE, why)
     return {"skills": list(skills),
             "allow": ["Bash(%s %s/%s:*)" % (py, TOKEN, r) for r in scripts for py in ("python3", "python")] + rules,
             "additionalDirectories": [TOKEN] if scripts else [],
             "instructions": doc.get("instructions", ""), "harness": list(harness), "ignore": doc.get("ignore", False),
             "settings": doc.get("settings", False), "worktrees": doc.get("worktrees", False), "env": dict(env),
-            "catalogue": list(catalogue), "permissions_file": doc.get("permissions_file"), "setup": [cross(c, lambda n: lib.portable(folder(n))) for c in setup], "guide": guide}, None
+            "catalogue": list(catalogue), "gate": dict(gate) if gate else None, "permissions_file": doc.get("permissions_file"), "setup": [cross(c, lambda n: lib.portable(folder(n))) for c in setup], "guide": guide}, None
 
 
 def cross(text, where):

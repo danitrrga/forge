@@ -562,11 +562,12 @@ def case_pr():
     for tool, args in (("actionlint", []), ("zizmor", ["--offline"])):
         d = sandbox.mkdtemp("guard-lint-")
         write(os.path.join(d, ".github", "workflows", "review-gate.yml"), caller or "")
-        if shutil.which(tool):
+        # a mise shim with no version set is on PATH and runs nothing: only a tool that answers --version is armed
+        if shutil.which(tool) and subprocess.run([tool, "--version"], capture_output=True).returncode == 0:
             res = subprocess.run([tool] + args + [os.path.join(d, ".github", "workflows", "review-gate.yml")], capture_output=True, text=True)
             check(res.returncode == 0, "the rendered caller fails %s: %s" % (tool, (res.stdout + res.stderr)[-400:]))
         else:
-            print("NOT RUN, NOT ARMED: %s is not on PATH, so the rendered caller was not checked with it" % tool)
+            print("NOT RUN, NOT ARMED: %s is not on PATH or does not run, so the rendered caller was not checked with it" % tool)
 
 
 # ------------------------------------------------------------------------------------------------------------------ pin, writes, sync
@@ -651,6 +652,10 @@ def case_provider():
         check(False, "no plugin with a gate section, and the guard found a provider")
     except guard.GuardError as exc:
         check("gate" in str(exc) and "forge plugin add" in str(exc), "the refusal without a provider does not name the gate section and forge plugin add: %s" % exc)
+    hub0, _r0, projects0 = stage_world(none)
+    code, out = run(none, hub0, projects0, apply=True)
+    check(code == 1 and "no installed plugin provides the gate" in out and not hub0.calls,
+          "forge guard with no gate provider: exit %s, want 1 naming it before any GitHub call (%d made): %s" % (code, len(hub0.calls), out))
     # a provider with no recorded pin (a folder linked with --edit and never pinned) cannot be called: no pin to write into the caller
     nopin, _, _ = toy()
     PINS.clear()
@@ -660,8 +665,8 @@ def case_provider():
     except guard.GuardError as exc:
         check("pin" in str(exc) and "forge plugin add" in str(exc), "the refusal without a recorded pin does not name it and forge plugin add: %s" % exc)
     # a gate file the plugin's tree lacks, and a workflow with no workflow_call: a caller of either would fail every run
-    for what, mutate, word in (("a library module the gate imports", lambda h: os.remove(os.path.join(h, "lib", "fwx", "core", "globs.py")), "globs.py"),
-                               ("the default catalogue", lambda h: os.remove(os.path.join(h, "data", "tags.default.json")), "tags.default.json"),
+    for what, mutate, word in (("the default catalogue", lambda h: os.remove(os.path.join(h, "data", "tags.default.json")), "tags.default.json"),
+                               ("the gate script", lambda h: os.remove(os.path.join(h, "gate", "review_gate.py")), "review_gate.py"),
                                ("workflow_call in the workflow", lambda h: write(os.path.join(h, ".github", "workflows", "review-gate.yml"),
                                                                                  "on: workflow_dispatch\n"), "workflow_call")):
         w, _, _ = toy()
@@ -675,6 +680,13 @@ def case_provider():
     for bad in ({"workflow": "../x.yml", "script": "gate/review_gate.py", "catalogue": "data/tags.default.json", "lib": "lib"},
                 {"workflow": GATE["workflow"], "script": GATE["script"], "catalogue": GATE["catalogue"]}, {"workflow": 1}):
         check(plugins.gate_error(bad, os.path.join(top, "plugins", PROVIDER)) is not None, "an invalid gate section was accepted: %s" % bad)
+    # forge's own reader of the manifest holds the same section: valid, it loads; invalid, the whole file is refused
+    lib.MACHINE = top  # the toy machines above each took it over
+    spec, why = plugins.load(PROVIDER)
+    check(why is None and spec["gate"] == GATE, "plugins.load did not return the gate section of a valid manifest: %s %s" % (spec and spec["gate"], why))
+    write(os.path.join(top, "plugins", PROVIDER, "forge-plugin.json"), json.dumps({"gate": dict(GATE, lib="nope")}) + "\n")
+    spec, why = plugins.load(PROVIDER)
+    check(spec is None and "gate.lib" in (why or ""), "plugins.load accepted a gate section whose lib is not a folder: %s %s" % (spec, why))
     # control: the valid one is accepted
     check(plugins.gate_error(GATE, os.path.join(top, "plugins", PROVIDER)) is None, "control: the valid gate section was refused: %s" %
           plugins.gate_error(GATE, os.path.join(top, "plugins", PROVIDER)))

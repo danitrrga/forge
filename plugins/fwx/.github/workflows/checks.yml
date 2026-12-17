@@ -1,0 +1,130 @@
+name: Project checks
+
+# fwx's own checks, called by ci.yml's `project` job (the repository's CI workflow, from forge's repo kit, which also holds the secrets
+# scan, the workflow audit and the `All checks` aggregate). They run on a bare runner: no credentials, no forge, and each test builds
+# its own toy world. Add jobs here, not in ci.yml: every job in this file is already inside "All checks". No trigger but
+# workflow_call and workflow_dispatch, and no top-level `concurrency` (ci.yml owns both).
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # tests/test_*.py are plain scripts that print their FAILs and exit 1 on any; 77 is "NOT RUN, NOT ARMED" (a tool this runner lacks):
+  # it is named in the log and is neither a pass nor a failure. The files are dealt to 3 runners by their position in the shell's
+  # sorted glob; a shard that got no file fails, so an empty suite is red and not falsely green.
+  tests:
+    name: fwx tests (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false # one run shows every shard's failures, not the first one's
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: run this shard's test files
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          rc=0
+          ran=0
+          i=0
+          for t in tests/test_*.py; do
+            i=$((i + 1))
+            [ $(( (i - 1) % 3 + 1 )) -eq "$SHARD" ] || continue
+            ran=$((ran + 1))
+            echo "== $t"
+            code=0
+            python3 "$t" || code=$?
+            if [ "$code" -eq 77 ]; then
+              echo "NOT RUN, NOT ARMED: $t exited 77"
+            elif [ "$code" -ne 0 ]; then
+              echo "FAILED: $t exited $code"
+              rc=1
+            fi
+          done
+          echo "shard $SHARD/3: $ran test file(s) of $i"
+          if [ "$ran" -eq 0 ]; then
+            echo "no test file ran in this shard" >&2
+            exit 1
+          fi
+          exit $rc
+
+  # The portability suites on Windows and macOS: its sysutil, LF state files, the fwx.cmd entry and the check shell, process
+  # groups and jobs, the harness-neutral CLI, the worker settings copy. A case one system cannot run prints NOT RUN, NOT ARMED
+  # and the file goes on.
+  portable:
+    name: Portable (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: portability suites
+        shell: bash
+        run: |
+          rc=0
+          for t in test_sysutil test_state test_entry test_spawn_cleanup test_harness_neutral test_worker_settings_link; do
+            echo "== tests/$t.py"
+            python "tests/$t.py" || rc=1
+          done
+          exit $rc
+
+  # The documented Python floor (3.11): every module of the package imports on it.
+  python_floor:
+    name: Python 3.11 floor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: import every fwx module on Python 3.11
+        env:
+          PYTHONPATH: lib
+        run: |
+          python3 -c '
+          import importlib, os, sys
+          base = os.path.join("lib", "fwx")
+          mods = []
+          for d, dirs, files in os.walk(base):
+              dirs[:] = [x for x in sorted(dirs) if x != "__pycache__"]
+              for f in sorted(files):
+                  if not f.endswith(".py"):
+                      continue
+                  rel = os.path.relpath(os.path.join(d, f), "lib")[:-3]
+                  parts = rel.split(os.sep)
+                  if parts[-1] == "__init__":
+                      parts = parts[:-1]
+                  mods.append(".".join(parts))
+          assert mods, "no fwx modules found to import"
+          for m in mods:
+              importlib.import_module(m)
+          print("imported %d fwx module(s) cleanly on %s" % (len(mods), sys.version.split()[0]))
+          '

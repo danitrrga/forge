@@ -516,7 +516,7 @@ def suite_of(v):
         for path, state, tag in (("gate/review_gate.py", "pending", "area:gate"), ("lib/fwx/core/record.py", "pending", "area:gate"),
                                  ("forge-plugin.json", "pending", "area:gate"), ("README.md", "success", "area:docs")):
             got = standalone_gate_judges([path])
-            check(got[0] == state and "[%s]" % tag in got[1], "fwx's own repository, a PR changing %s: want %s [%s], got %s" % (path, state, tag, got))
+            check(got[0] == state and tag in got[1].split("]: ")[0], "fwx's own repository, a PR changing %s: want %s %s, got %s" % (path, state, tag, got))
         got = standalone_gate_judges(["lib/fwx/commands/agent.py"])
         check(got[0] == "pending" and got[1].startswith("medium []"), "fwx's own repository, an unmatched path: want pending medium [], got %s" % (got,))
     check(planted_module_not_imported(v), "a module planted in %s shadowed the standard library inside the gate" % v.lib_dir)
