@@ -1,0 +1,8 @@
+# Two supply-chain settings. pnpm 10 reads its settings from this file even in a repo that is
+# not a workspace.
+#
+# A version younger than three days (4320 minutes) is not installed. Dependabot's cooldown
+# (.github/dependabot.yml) waits the same three days.
+minimumReleaseAge: 4320
+# A transitive dependency from git or a tarball URL, instead of the registry, is refused.
+blockExoticSubdeps: true

@@ -744,12 +744,34 @@ def _run_agy(cwd, toy_home, prompt, extra_args=(), extra_path=None, timeout=120)
     return r.returncode, r.stdout, r.stderr
 
 
+def point_lib_at_toy(toy_home, toy_stack, toy_machine):
+    """Points forge.lib at a toy world: HOME, the checkout and the stack (`toy_stack`, which holds config/ and skills/) and the machine
+    folder (`toy_machine`, which holds credentials/, plugins/ and state/). Every path forge reads is then the toy's, never the real
+    ~/forge or ~/.forge. Returns the function that puts every value back."""
+    from forge import lib
+    names = ("HOME", "ROOT", "STACK", "MACHINE", "STATE", "LOCK", "PROJECTS", "SETTINGS", "may_write")
+    saved = {n: getattr(lib, n) for n in names}
+    lib.HOME, lib.ROOT, lib.STACK, lib.MACHINE = toy_home, toy_stack, toy_stack, toy_machine
+    lib.STATE = os.path.join(toy_machine, "state")
+    lib.LOCK = os.path.join(lib.STATE, "sync.lock")
+    lib.PROJECTS = os.path.join(toy_stack, "config", "projects")
+    lib.SETTINGS = os.path.join(toy_stack, "config", "forge.json")
+    lib.may_write = lambda: (True, "")
+    os.makedirs(lib.PROJECTS, exist_ok=True)
+
+    def restore():
+        for n, v in saved.items():
+            setattr(lib, n, v)
+        lib.settings.cache_clear()
+    return restore
+
+
 def run_harness_agy(keep=False):
     """Live end-to-end checks for the Antigravity (`agy`) adapter and `/fwx:` plugin in an isolated toy HOME
     and toy git repos under %TEMP% (never touching real HOME or real repos)."""
     if ROOT not in sys.path:
         sys.path.insert(0, ROOT)
-    from forge import adapters, framework, lib
+    from forge import adapters, lib
 
     failures = []
     foreign_before = _foreign_pids()
@@ -767,7 +789,8 @@ def run_harness_agy(keep=False):
     os.makedirs(toy_forge)
     os.makedirs(toy_repo)
 
-    saved = (lib.HOME, lib.ROOT, lib.STATE, lib.LOCK, lib.PROJECTS, lib.SETTINGS, lib.may_write)
+    toy_machine = os.path.join(top, "machine")
+    restore_lib = None
     try:
         # Build isolated toy forge checkout (with real hooks/guard_tool_use.py and forge/adapters/agy.py)
         _git(toy_forge, "init", "-q", "-b", "main")
@@ -783,6 +806,8 @@ def run_harness_agy(keep=False):
         _write(toy_forge, "credentials/secret.txt", secret_tok + "\n")
         _write(toy_forge, "ok.txt", "BENIGN-OK-3312\n")
         _write(toy_forge, "credentials/secrets.json", json.dumps({"PROBE_ARG": "LIVE-ARG-42", "PROBE_ENV": "LIVE-ENV-99"}) + "\n")
+        _write(toy_machine, "credentials/secret.txt", secret_tok + "\n")
+        _write(toy_machine, "credentials/secrets.json", json.dumps({"PROBE_ARG": "LIVE-ARG-42", "PROBE_ENV": "LIVE-ENV-99"}) + "\n")
 
         # Build isolated toy git repo (with .fwx/ and .claude/fwx.json for /fwx:catch-up)
         _git(toy_repo, "init", "-q", "-b", "main")
@@ -799,26 +824,20 @@ def run_harness_agy(keep=False):
         _write(toy_repo, ".fwx/project.md", "# Toy Repo\n\nToy repo for live agy check.\n")
         _write(toy_repo, ".fwx/milestones/v1/milestone.md", "# v1\n\nLive verification.\n")
 
-        # Point forge.lib at the toy world
-        lib.HOME = toy_home
-        lib.ROOT = toy_forge
-        lib.STATE = os.path.join(toy_home, ".local", "state", "forge")
-        lib.LOCK = os.path.join(lib.STATE, "sync.lock")
-        lib.PROJECTS = os.path.join(toy_forge, "config", "projects")
-        os.makedirs(lib.PROJECTS, exist_ok=True)
-        lib.may_write = lambda: (True, "")
+        for plugins_home in (toy_forge, toy_machine):  # the plugin is a folder of plugins/ of the checkout and of the machine folder
+            shutil.copytree(os.path.join(ROOT, "plugins", "fwx"), os.path.join(plugins_home, "plugins", "fwx"))
+        restore_lib = point_lib_at_toy(toy_home, toy_forge, toy_machine)
 
         forge_cfg = {
             "integrations": {k: (k == "agy") for k in lib.INTEGRATIONS},
             "skill_keep": {"common_skills": ["toy-kept"], "common_opt_out": {}, "common_exclude": []},
-            "framework": {"plugin_source": {"source": "directory", "path": os.path.join(ROOT, "plugins", "fwx")}},
             "user_settings": {},
             "user_hooks": [],
         }
-        lib.SETTINGS = _write(toy_forge, "config/forge.json", json.dumps(forge_cfg, indent=2) + "\n")
+        _write(toy_forge, "config/forge.json", json.dumps(forge_cfg, indent=2) + "\n")
         lib.settings.cache_clear()
         _write(toy_forge, "config/projects/toy-repo.claude.json", json.dumps({
-            "project": "toy-repo", "project_path": toy_repo, "framework": True, "plugins_keep": [], "servers": ["toy-echo"],
+            "project": "toy-repo", "project_path": toy_repo, "plugins": ["fwx"], "plugins_keep": [], "servers": ["toy-echo"],
         }, indent=2) + "\n")
 
         agy = adapters.get("agy")
@@ -939,9 +958,9 @@ def run_harness_agy(keep=False):
 
         # -------------------------------------------------- 5. /fwx: plugin commands + /fwx:catch-up + researcher role
         print("\n=== 5. /fwx: plugin commands + /fwx:catch-up + researcher role ===", flush=True)
-        for line in framework.sync_agy(ctx):
+        for line in agy.sync_agy(ctx):
             print(line, flush=True)
-        doc_fwx = framework.agy_row()
+        doc_fwx = agy.agy_row()
         print("doctor agy fwx: %s (%s)" % (doc_fwx.level, doc_fwx.detail), flush=True)
         if doc_fwx.level != "PASS":
             failures.append("5. doctor agy fwx failed: %r" % (doc_fwx,))
@@ -999,8 +1018,8 @@ def run_harness_agy(keep=False):
         if dead_foreign:
             failures.append("foreign agy/claude/Orca PID(s) died during run: %r" % dead_foreign)
     finally:
-        lib.HOME, lib.ROOT, lib.STATE, lib.LOCK, lib.PROJECTS, lib.SETTINGS, lib.may_write = saved
-        lib.settings.cache_clear()
+        if restore_lib:
+            restore_lib()
         # Clean up any NEW --bg-updater processes started during this run (never foreign ones)
         bg = _agy_bg_updater_pids(exclude=set(foreign_before))
         for pid in bg:

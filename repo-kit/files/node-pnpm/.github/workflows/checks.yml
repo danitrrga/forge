@@ -1,0 +1,42 @@
+name: Project checks
+
+# The project's own checks, called by ci.yml's `project` job. forge's repo kit wrote this file
+# once, as a starter; it is the project's from the first commit and the kit never updates it.
+# Add jobs here, not in ci.yml: every job in this file is already inside "All checks".
+#
+# Rules for this file: no trigger other than workflow_call and workflow_dispatch (a
+# pull_request or push trigger here would run every job twice), and no top-level
+# `concurrency` (ci.yml owns it). A job that needs a secret gets it named in ci.yml's `project`
+# job and declared under `workflow_call.secrets` here.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Lint, typecheck, build, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Reads the pnpm version from package.json's packageManager (or devEngines.packageManager)
+      # field; without one, its README says the `version` input is required.
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run --if-present lint
+      - run: pnpm run --if-present typecheck
+      - run: pnpm run --if-present build
+      # No --if-present: a repo with no test script is red, not falsely green.
+      - run: pnpm run test

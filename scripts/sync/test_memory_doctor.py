@@ -2,9 +2,7 @@
 """memory_doctor.py's checks, driven through main() in-process on a toy CODEX_HOME.
 
 main() runs with every path it reads pointed into a temp dir: the Codex config and hooks.json, the
-rendered hindsight config (by default one whose top-level server is a loopback stand-in answering
-/health, so nothing leaves the machine), the known-empty backlog (absent) and the project list
-(empty, or one toy project). Nothing under the real HOME is opened; the module is imported, never
+known-empty backlog (absent) and the project list (one toy project with no memory, or the cases' own). Nothing under the real HOME is opened; the module is imported, never
 run as a script, because the paths are module globals fixed at import time and setting HOME in a
 worktree is refused by the permission classifier (round 7, S2's own evidence).
 
@@ -24,72 +22,51 @@ worktree is refused by the permission classifier (round 7, S2's own evidence).
   string for an event's groups or a group's hooks enumerated characters.
 - lib.hook_entries keeps the ORIGINAL indexes (the trust key is built from them) and counts what
   it skipped.
-- A rendered hindsight config or known-empty file that is broken or not an object FAILs by name
-  instead of reading as "missing" or raising; a truncated settings.local.json FAILs by name.
-- The top-level server is probed too: apiUrl at a refusing port with `banks: {}` FAILs
-  hindsight-server and names the bank `personal`.
+- A known-empty file that is broken or not an object FAILs by name instead of reading as "missing" or
+  raising; a truncated settings.local.json FAILs by name.
+- Hindsight is gone from it (14.1/T1): no check reads a rendered config or asks a server, and a project that
+  grants only the claude-mem-lite plugin is the one backend.
 """
 import contextlib
-import http.server
 import importlib.util
 import io
 import json
 import os
 import sys
-import socket
-import threading
 import traceback
-import urllib.request
 
-if sys.platform == "win32":  # memory (Hindsight) stays Linux-only for now; its stand-in servers and trust records are not ported
-    print("NOT RUN, NOT ARMED: memory and Hindsight stay Linux-only for now, so their doctor rows are not looked at on Windows")
+if sys.platform == "win32":  # the memory doctor stays Linux-only for now; its trust records are not ported
+    print("NOT RUN, NOT ARMED: the memory doctor stays Linux-only for now, so its row is not looked at on Windows")
     sys.exit(77)
 
 sys.dont_write_bytecode = True
-# No proxy for any request of this suite, the fixtures' and the direct control's alike: a developer's http_proxy would receive them
-# (review of the pull request, finding on the stand-in servers). The opener is global, so memory_doctor's urlopen uses it too.
-urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({})))
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "tests"))
 import sandbox  # noqa: E402
 
-# memory_doctor.py is loaded from a throwaway copy of the engine seeded with the fixtures' forge.json (codex and
-# hindsight on, as the cases need), not from this checkout: the module reads config/forge.json at import, and
+# memory_doctor.py is loaded from a throwaway copy of the engine seeded with the fixtures' forge.json (codex on,
+# as the cases need), not from this checkout: the module reads config/forge.json at import, and
 # nothing here asserts anything about this machine's file. Red before, on a copy_engine copy in a toy HOME (M1):
-# "! config/forge.json missing -- run bin/forge init" at this load; and, with a seeded all-off forge.json,
-# 27 of 36 cases ("FAIL '{bad': exit 0, output ''": the doctor prints "NOT RUN, NOT ARMED: hindsight is off").
+# "! config/forge.json missing -- run bin/forge init" at this load (the file is the stack's, ~/forge/config, of a toy HOME).
 WORLD = sandbox.mkdtemp("memdoctor-world-")
 sandbox.copy_engine(WORLD)
-sandbox.seed(WORLD)
+STACK = os.path.join(WORLD, "home", "forge")  # lib.STACK of the toy HOME the module is loaded under: forge.json is read there
+sandbox.seed(WORLD, stack=STACK)
+_saved_env = {v: os.environ.get(v) for v in sandbox.PROFILE_VARS}
+sandbox.set_home(os.path.join(WORLD, "home"))  # before the load: lib.HOME, lib.STACK and the rest are computed there
 spec = importlib.util.spec_from_file_location("memory_doctor", os.path.join(WORLD, "scripts", "sync", "memory_doctor.py"))
 md = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(md)
-# Hindsight is Linux-only for now (lib.on is off on another OS, lib.LINUX_ONLY_INTEGRATIONS); the doctor's own checks, which this
-# file drives in-process, run on macOS too, so the OS gate is held open here. Red without it (macOS CI, and on Linux with the
-# gate forced shut): "rendered config [1]: exit 0, wanted exit 1 and FAIL hindsight-config 'unreadable'".
-md.lib.sysutil.LINUX = True
+try:
+    spec.loader.exec_module(md)
+finally:
+    for _v, _val in _saved_env.items():
+        if _val is None:
+            os.environ.pop(_v, None)
+        else:
+            os.environ[_v] = _val
 
 GOOD_HOOK = {"type": "command", "command": "echo toy"}
 HOOK = {"hooks": {"SessionStart": [{"hooks": [GOOD_HOOK]}]}}
-
-
-class _Health(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"ok")
-
-    def log_message(self, *a):
-        pass
-
-
-_srv = http.server.HTTPServer(("localhost", 0), _Health)
-threading.Thread(target=_srv.serve_forever, daemon=True).start()
-LIVE = "http://localhost:%d" % _srv.server_address[1]
-# A port this suite owns and never listens on: connecting is refused at once, and nothing a developer runs can answer there.
-_refused = socket.socket()
-_refused.bind(("localhost", 0))
-DEAD = "http://localhost:%d" % _refused.getsockname()[1]
 
 
 def write(p, text):
@@ -113,15 +90,11 @@ def _invoke(hook=False):
     return rc, out.getvalue().splitlines()
 
 
-def run_full(manifest, trusted=False, hind=None, known=None, hook=False, settings=None):
+def run_full(manifest, trusted=False, known=None, hook=False, settings=None):
     """main() against a fresh toy CODEX_HOME; manifest None means no hooks.json at all.
-    hind: raw text of the rendered hindsight config (default: the live stand-in as top-level
-    server, bank personal, no banks), or False for no file. known: raw text of the known-empty
-    file, or None for none. settings: raw text of a toy project's settings.local.json (the
-    project opts in to claude-mem-lite), or None for the one default project, which is
-    granted hindsight-coding-agents: memory-one-backend FAILs on a world with no project at all, so the cases that
-    were about something else would otherwise all fail on it. (Red before the row was written to that rule, with
-    the old zero-project harness: `memory-one-backend` FAIL "0 project(s) examined" in each of the 36 cases.)
+    known: raw text of the known-empty file, or None for none. settings: raw text of a toy project's
+    settings.local.json (the project opts in to claude-mem-lite), or None for the one default project,
+    which grants no memory at all (the row is then NOT RUN, NOT ARMED).
     Returns (exit code or the traceback's last line, every output line)."""
     home = sandbox.mkdtemp("memdoctor-test-")
     hooks = os.path.join(home, "hooks.json")
@@ -129,16 +102,12 @@ def run_full(manifest, trusted=False, hind=None, known=None, hook=False, setting
     write(config, '[hooks.state]\n"%s:session_start:0:0" = "x"\n' % hooks if trusted else "")
     if manifest is not None:
         write(hooks, manifest)
-    hindf = os.path.join(home, "hindsight.json")
-    if hind is not False:
-        write(hindf, hind if hind is not None
-              else json.dumps({"apiUrl": LIVE, "bankId": "personal", "banks": {}}))
     knownf = os.path.join(home, "known.json")
     if known is not None:
         write(knownf, known)
     md.CODEX_HOME, md.CODEX_USER_CONFIG = home, config
-    md.HINDSIGHT_RENDERED, md.KNOWN = hindf, knownf
-    profs = {"base": {"project_path": os.path.join(home, "base"), "servers": ["hindsight-coding-agents"]}}
+    md.KNOWN = knownf
+    profs = {"base": {"project_path": os.path.join(home, "base")}}
     if settings is not None:
         proj = os.path.join(home, "proj")
         os.makedirs(os.path.join(proj, ".claude"))
@@ -151,7 +120,7 @@ def run_full(manifest, trusted=False, hind=None, known=None, hook=False, setting
 
 def harness(value):
     """The toy world's config/forge.json with codex_harness set to `value` (a missing key when None)."""
-    path = os.path.join(WORLD, "config", "forge.json")
+    path = os.path.join(STACK, "config", "forge.json")
     with open(path, encoding="utf-8") as fh:
         doc = json.load(fh)
     if value is None:
@@ -171,7 +140,7 @@ def run(manifest, trusted=False):
 
 def integration(name, value):
     """The toy world's config/forge.json with integrations.<name> set."""
-    path = os.path.join(WORLD, "config", "forge.json")
+    path = os.path.join(STACK, "config", "forge.json")
     with open(path, encoding="utf-8") as fh:
         doc = json.load(fh)
     doc.setdefault("integrations", {})[name] = value
@@ -182,13 +151,10 @@ def integration(name, value):
 
 def mb_run(profs, skipped=()):
     """main() over a toy world whose project files are `profs` (as lib.projects() returns them) and `skipped` (files that could not
-    be read), with hindsight on (so the row is armed) over the live stand-in. Returns (rc, lines)."""
+    be read). Returns (rc, lines)."""
     root = sandbox.mkdtemp("memdoctor-mb-")
     md.CODEX_HOME = os.path.join(root, "codex")
     integration("codex", False)
-    md.HINDSIGHT_RENDERED = os.path.join(root, "hindsight.json")
-    integration("hindsight", True)
-    write(md.HINDSIGHT_RENDERED, json.dumps({"apiUrl": LIVE, "bankId": "personal", "banks": {}}))
     md.KNOWN, md.HOME = os.path.join(root, "known.json"), root
     profs = {n: dict(p, project_path=os.path.join(root, p["project_path"])) for n, p in profs.items()}
 
@@ -206,35 +172,36 @@ def has(lines, level, name, text=""):
 
 
 def backend_cases(failures, cases):
-    """memory-one-backend and memory-backend (check_one_backend): one backend per project; two, none looked at, or an unreadable
-    project file is a FAIL. Seen red with check_one_backend's machine row made `check("machine", "memory-one-backend", True, detail)`:
-      FAIL two backends: memory-backend FAIL and the row FAILs: exit 1; output [... '  PASS  memory-one-backend 1 project(s) examined, 0 with
-        exactly one backend, 1 failing (their lines are above)', ...]
-      FAIL zero projects: the row FAILs: exit 0; output ['  PASS  memory-one-backend 0 project(s) examined: a check that saw nothing is not a pass']
-      FAIL an unreadable project file: the row FAILs: exit 0; output ['  PASS  memory-one-backend 1 project(s) examined, 1 with exactly one
+    """memory-one-backend and memory-backend (check_one_backend): each project has the claude-mem-lite plugin; one without it, an
+    unreadable project file, or looking at none while a backend is granted is a FAIL; a checkout that grants no backend is NOT RUN,
+    NOT ARMED. The projects' folders are not there, so check_project says "not on this machine" and looks at nothing else.
+    Seen red with check_one_backend's machine row made `check("machine", "memory-one-backend", True, detail)`:
+      FAIL no backend beside one: memory-backend FAIL and the row FAILs: exit 1; output [... '  PASS  memory-one-backend 2 project(s) examined,
+        1 with a backend, 1 failing (their lines are above)', ...]
+      FAIL an unreadable project file: the row FAILs: exit 0; output ['  PASS  memory-one-backend 1 project(s) examined, 1 with a
         backend; 1 project file(s) could not be read: broken.claude.json']"""
-    real = (md.KNOWN, md.HINDSIGHT_RENDERED, md.CODEX_HOME, md.HOME, md.lib.projects)
-    HS, LITE = "hindsight-coding-agents", md.memory.LITE_PLUGIN
+    real = (md.KNOWN, md.CODEX_HOME, md.HOME, md.lib.projects)
+    LITE = md.memory.LITE_PLUGIN
 
     def expect(label, ok, rc, lines):
         cases[0] += 1
         if not ok:
             failures.append("%s: exit %r; output %r" % (label, rc, [ln for ln in lines if "memory-" in ln]))
     try:
-        rc, lines = mb_run({"toy": {"project_path": "toy", "servers": [HS]}})
-        expect("one backend (control): the row PASSes", has(lines, "PASS", "memory-one-backend", "1 project(s) examined, 1 with exactly one backend")
+        rc, lines = mb_run({"toy": {"project_path": "toy", "plugins_keep": [LITE]}})
+        expect("one backend (control): the row PASSes", has(lines, "PASS", "memory-one-backend", "1 project(s) examined, 1 with a backend")
                and not has(lines, "FAIL", "memory-"), rc, lines)
-        rc, lines = mb_run({"toy": {"project_path": "toy", "servers": [HS], "plugins_keep": [LITE]}})
-        expect("two backends: memory-backend FAIL and the row FAILs", rc == 1 and has(lines, "FAIL", "memory-backend", "toy has 2 memory backends")
+        rc, lines = mb_run({"toy": {"project_path": "toy", "plugins_keep": [LITE]}, "bare": {"project_path": "bare"}})
+        expect("no backend beside one: memory-backend FAIL and the row FAILs", rc == 1 and has(lines, "FAIL", "memory-backend", "bare has no memory backend")
                and has(lines, "FAIL", "memory-one-backend", "1 failing"), rc, lines)
-        rc, lines = mb_run({})
-        expect("zero projects: the row FAILs", rc == 1 and has(lines, "FAIL", "memory-one-backend", "0 project(s) examined"), rc, lines)
-        rc, lines = mb_run({"toy": {"project_path": "toy", "servers": [HS]}}, skipped=[("broken.claude.json", "invalid JSON")])
+        rc, lines = mb_run({"bare": {"project_path": "bare"}})
+        expect("no project grants a backend: the row is NOT RUN, NOT ARMED", rc == 0 and has(lines, "", "memory-one-backend", "NOT RUN, NOT ARMED")
+               and not has(lines, "FAIL", "memory-"), rc, lines)
+        rc, lines = mb_run({"toy": {"project_path": "toy", "plugins_keep": [LITE]}}, skipped=[("broken.claude.json", "invalid JSON")])
         expect("an unreadable project file: the row FAILs", rc == 1 and has(
             lines, "FAIL", "memory-one-backend", "1 project file(s) could not be read: broken.claude.json"), rc, lines)
     finally:
-        md.KNOWN, md.HINDSIGHT_RENDERED, md.CODEX_HOME, md.HOME, md.lib.projects = real
-        integration("hindsight", True)
+        md.KNOWN, md.CODEX_HOME, md.HOME, md.lib.projects = real
         integration("codex", True)
 
 
@@ -343,40 +310,10 @@ def main():
     except Exception as e:                                    # noqa: BLE001 - report it
         failures.append("hook_entries: %s: %s" % (type(e).__name__, e))
 
-    for raw in ("[1]", "{bad"):
-        both("rendered config " + raw, "hindsight-config", "unreadable", manifest=None, hind=raw)
-    # Hindsight switched on, on a system that is not Linux: the line names the OS, never "off in config/forge.json" (heal 04).
-    # Red on 4a1928f: "off by OS: the line names it: [..., 'hindsight checks -> NOT RUN, NOT ARMED: hindsight is off in
-    # config/forge.json', ...]".
-    cases[0] += 1
-    md.lib.sysutil.LINUX = False
-    try:
-        rc, lines = run_full(None)
-    finally:
-        md.lib.sysutil.LINUX = True
-    if not any("hindsight checks" in l and "Linux-only" in l and "config/forge.json" not in l for l in lines):
-        failures.append("off by OS: the line names it: %r" % lines)
-    cases[0] += 1
-    rc, lines = run_full(None, hind=False)
-    if rc != 1 or not any(l.lstrip().startswith("FAIL") and "hindsight-config" in l and "missing" in l
-                          for l in lines):
-        failures.append("rendered config missing: exit %r, output %r" % (rc, lines))
-    cases[0] += 1
-    rc, lines = run_full(None, hind=json.dumps({"apiUrl": LIVE, "bankId": "personal", "banks": [1]}))
-    if rc != 0 or not any("PASS" in l and "hindsight-server" in l for l in lines):
-        failures.append("banks is a list: exit %r, output %r" % (rc, lines))
-
     for raw in ("[1]", '{"known": [1]}'):
         both("known-empty " + raw, "known-empty", "unreadable", manifest=None, known=raw)
     both("truncated settings.local.json", "settings-local", "unreadable", manifest=None,
          settings='{"env": {')
-
-    both("top-level apiUrl dead, banks {}", "hindsight-server", "personal", manifest=None,
-         hind=json.dumps({"apiUrl": DEAD, "bankId": "personal", "banks": {}}))
-    cases[0] += 1
-    rc, lines = run_full(None)
-    if rc != 0 or not any("PASS" in l and "hindsight-server" in l and "serves personal" in l for l in lines):
-        failures.append("top-level apiUrl live: exit %r, output %r" % (rc, lines))
 
     # A store whose database exists with zero rows says "0 observations", and one with a row is the
     # control that says "1 observations" and PASSes. Seen failing on 29b885e, the

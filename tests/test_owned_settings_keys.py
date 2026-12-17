@@ -6,7 +6,6 @@ test_owned_settings_local.py, a run now also claims (forge/owned.py), owner the 
   kind key  ["skillOverrides"], ["enabledPlugins"], ["env"] (hash only: it holds resolved secrets),
             ["permissions", k] for each non-list key forge writes (defaultMode), and
             ["enableAllProjectMcpServers"], ["enabledMcpjsonServers"], ["disabledMcpjsonServers"]
-  kind hook ["hooks", event, command], owner "hindsight", for each per-project row forge keeps (project_hooks)
   kind item ["line", entry] on the .gitignore (or .git/info/exclude) forge added `.agents/` to, part "skills";
             a line that was already there is never claimed, and a claim stays while the line stays.
 Only what forge writes in that run is claimed (a key the project does not declare is not). A key claim is never
@@ -28,8 +27,8 @@ ones, one per claim:
 and the checks that read them after: owner, the digest of the value written, removable() of an unedited and an
 edited env, the claim kept on a second apply.
 The controls that pass there on purpose: no secret in the registry, a dry-run records nothing, a line that was
-already there is not claimed, a key the project does not declare is not claimed. A Hindsight row deleted from the
-code is now taken out through its claim (before: left firing), and one edited by hand is named; both are red there.
+already there is not claimed, a key the project does not declare is not claimed. A hook entry claimed by an earlier forge
+whose row no longer exists is taken out through its claim, and one edited by hand is named.
 Negative controls on the finished code (74 checks), each mutation put back from a copy of forge/skills.py, each
 seen red: skillOverrides, enabledPlugins, permissions key, each of the three mcpjson claims and the hook row's claim
 dropped (1 red each, 3 for the row); env claiming the unresolved project value (2: the sum is not the digest of what
@@ -58,15 +57,14 @@ os.environ.update(sandbox.GIT_ENV)
 from forge import lib, owned, skills  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 
 APPLY = lib.Ctx(True, None, False)
 DRY = lib.Ctx(False, None, False)
 FAKE_TOKEN = "fake-settings-keys-token-91c2-NOT-REAL"
 REGISTRY = owned.path()
-HS_CMD = "node /opt/toy/hs.js"
-HS_ROW = ("UserPromptSubmit", HS_CMD, 10, "hs.js", None, True, "hindsight")  # the 7th is the owner (hooks.project_hooks)
-HS_OFF = HS_ROW[:5] + (False,) + HS_ROW[6:]
+OLD_CMD = "node /opt/toy/hs.js"  # a per-project hook an earlier forge wrote and claimed, its row long gone from the code
 
 failures, n_checks, n_proj = [], [0], [0]
 
@@ -105,11 +103,11 @@ FULL = dict(skills_keep=["g1"], plugins_keep=["plug@toy"], env={"TOKEN": "${FAKE
             enableAllProjectMcpServers=False, mcpjson_approved=["srv"], mcpjson_disabled=["old"])
 
 
-def run(p, ctx=APPLY, rows=(HS_ROW,), **keys):
+def run(p, ctx=APPLY, **keys):
     """(the line, what the call printed) for a toy project of `keys`."""
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-        line = skills.write_settings_local(ctx, project_file(p, **keys), {"FAKE_TOKEN": FAKE_TOKEN}, [], rows)
+        line = skills.write_settings_local(ctx, project_file(p, **keys), {"FAKE_TOKEN": FAKE_TOKEN}, [])
     return line, out.getvalue()
 
 
@@ -137,7 +135,7 @@ def want(file, kind, at, label, owner="toy", value=None, part=None):
     return c
 
 
-# 1. A project that declares everything: each key claim, the Hindsight row, nothing else odd.
+# 1. A project that declares everything: each key claim, nothing else odd.
 drop_registry()
 p = project()
 line, _ = run(p, **FULL)
@@ -151,7 +149,6 @@ want(slp(p), "key", ["permissions", "defaultMode"], "", value="acceptEdits")
 want(slp(p), "key", ["enableAllProjectMcpServers"], "", value=False)
 want(slp(p), "key", ["enabledMcpjsonServers"], "", value=["srv"])
 want(slp(p), "key", ["disabledMcpjsonServers"], "", value=["old"])
-want(slp(p), "hook", ["hooks", "UserPromptSubmit", HS_CMD], "", owner="hindsight", value=skills.canonical_hook(HS_CMD, 10))
 check("the permission item is still claimed (the existing claim)", ("item", ("permissions", "allow", "Bash(a:*)")) in now, now)
 check("no claim for the list keys as keys", not any(k[0] == "key" and k[1][:2] in (("permissions", "allow"), ("permissions", "deny"))
                                                     for k in now), now)
@@ -171,7 +168,7 @@ check("removable: an env edited by hand is not removable", not owned.removable(e
 drop_registry()
 p = project()
 lib.write_json(slp(p), {"enabledMcpjsonServers": ["by-hand"], "permissions": {"defaultMode": "plan"}})
-run(p, rows=(), permissions={"allow": ["Bash(a:*)"]})
+run(p, permissions={"allow": ["Bash(a:*)"]})
 got = claimed(slp(p))
 check("a key the project does not declare is not claimed, though the file holds it",
       not any(k[0] == "key" for k in got) and doc(p)["enabledMcpjsonServers"] == ["by-hand"]
@@ -209,11 +206,11 @@ check("keys no longer declared: the keys that stay in the file keep theirs (defa
 # edited by hand since is the user's and loses the claim.
 drop_registry()
 p = project()
-run(p, rows=(), mcpjson_approved=["srv"], mcpjson_disabled=["old"], enableAllProjectMcpServers=False)
+run(p, mcpjson_approved=["srv"], mcpjson_disabled=["old"], enableAllProjectMcpServers=False)
 d = doc(p)
 d["disabledMcpjsonServers"] = ["old", "by-hand"]
 lib.write_json(slp(p), d)
-run(p, rows=(), permissions={"allow": ["Bash(a:*)"]})
+run(p, permissions={"allow": ["Bash(a:*)"]})
 got = claimed(slp(p))
 check("mcp keys no longer declared: still in the file", doc(p)["enabledMcpjsonServers"] == ["srv"]
       and doc(p)["enableAllProjectMcpServers"] is False, doc(p))
@@ -221,51 +218,34 @@ check("mcp keys no longer declared: the untouched ones keep their claim",
       ("key", ("enabledMcpjsonServers",)) in got
       and ("key", ("enableAllProjectMcpServers",)) in got, sorted(got))
 check("mcp keys no longer declared: the one edited by hand loses it", ("key", ("disabledMcpjsonServers",)) not in got, sorted(got))
-run(p, rows=(), permissions={"allow": ["Bash(a:*)"]})
+run(p, permissions={"allow": ["Bash(a:*)"]})
 check("a second run keeps the carried claims", claimed(slp(p)).keys() == got.keys(), sorted(set(got) ^ set(claimed(slp(p)))))
 
-# 6. The Hindsight row: claimed while wanted; when the row goes off, _own_hook takes it out and the prune loop
-# finds nothing more to do (they do not fight): one entry removed, no ', pruned', the claim gone. A row of
-# the project's own `hooks` with the same command keeps its (project) claim.
-drop_registry()
+# 6. A hook entry an earlier forge wrote for a row that is gone from the code is still claimed in the registry, and the claim is what
+# takes it out: the one place the prune loop acts on a hook claim of settings.local.json. Planted by hand (nothing writes such a row now).
+def plant_old_row(p):
+    drop_registry()
+    run(p, **FULL)
+    d = doc(p)
+    d["hooks"] = {"UserPromptSubmit": [{"hooks": [skills.canonical_hook(OLD_CMD, 10)]}]}
+    lib.write_json(slp(p), d)
+    old = owned.claim("hook", ["hooks", "UserPromptSubmit", OLD_CMD], skills.canonical_hook(OLD_CMD, 10), "old-memory")
+    owned.record(slp(p), owned.previous(slp(p))[0] + [old], True)
+
+
 p = project()
-run(p, **FULL)
-check("hindsight row: written", HS_CMD in json.dumps(doc(p)["hooks"]), doc(p))
-line, printed = run(p, rows=(HS_OFF,), **FULL)
-check("hindsight row off: the entry is gone", "hooks" not in doc(p), doc(p))
-check("hindsight row off: _own_hook counted it, the prune loop did not", "entries removed 1" in line and ", pruned" not in line, line)
-check("hindsight row off: its claim is gone", ("hook", ("hooks", "UserPromptSubmit", HS_CMD)) not in claimed(slp(p)), sorted(claimed(slp(p))))
-check("hindsight row off: nothing printed", printed == "", printed)
-# A row deleted from the code altogether (no table row, on or off) is no longer owned by _own_hook, so the
-# claim is what takes its entry out: the one place the prune loop acts on a hindsight claim.
-drop_registry()
+plant_old_row(p)
+line, _ = run(p, **FULL)
+check("a claimed entry of a row gone from the code: the claim prunes it", "hooks" not in doc(p) and ", pruned 1)" in line, (doc(p), line))
+check("... and its claim goes with it", ("hook", ("hooks", "UserPromptSubmit", OLD_CMD)) not in claimed(slp(p)), sorted(claimed(slp(p))))
 p = project()
-run(p, **FULL)
-line, _ = run(p, rows=(), **FULL)
-check("hindsight row deleted from the code: the claim prunes its entry", "hooks" not in doc(p) and ", pruned 1)" in line, (doc(p), line))
-drop_registry()
-p = project()
-run(p, **FULL)
+plant_old_row(p)
 d = doc(p)
 d["hooks"]["UserPromptSubmit"][0]["hooks"][0]["timeout"] = 99  # edited by hand
 lib.write_json(slp(p), d)
-line, printed = run(p, rows=(), **FULL)
-check("hindsight row deleted from the code, entry edited by hand: it stays and is named",
-      HS_CMD in json.dumps(doc(p)["hooks"]) and HS_CMD in printed and ", pruned" not in line, (printed, line))
-own = {"UserPromptSubmit": [{"hooks": [skills.canonical_hook(HS_CMD, 10)]}]}
-run(p, rows=(HS_ROW,), hooks=own, **FULL)
-run(p, rows=(HS_OFF,), hooks=own, **FULL)
-check("hindsight row off but the project declares the command: entry kept, claimed for the project",
-      HS_CMD in json.dumps(doc(p)["hooks"]) and claimed(slp(p)).get(("hook", ("hooks", "UserPromptSubmit", HS_CMD)), {}).get("owner") == "toy",
-      (doc(p), sorted(claimed(slp(p)))))
-
-# A per-project row that cannot be merged (the file's hooks is not an object) is not written, so not claimed.
-drop_registry()
-p = project()
-lib.write_json(slp(p), {"hooks": "by hand"})
-line, _ = run(p, **FULL)
-check("hindsight row not merged: left alone with its summary", doc(p)["hooks"] == "by hand" and "not merged" in line, (doc(p), line))
-check("hindsight row not merged: no claim for it", ("hook", ("hooks", "UserPromptSubmit", HS_CMD)) not in claimed(slp(p)), sorted(claimed(slp(p))))
+line, printed = run(p, **FULL)
+check("a claimed entry of a row gone from the code, edited by hand: it stays and is named",
+      OLD_CMD in json.dumps(doc(p)["hooks"]) and OLD_CMD in printed and ", pruned" not in line, (printed, line))
 
 # 7. The .agents/ line: claimed on the file forge added it to, part "skills"; never when it was already there.
 

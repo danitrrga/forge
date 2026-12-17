@@ -41,6 +41,7 @@ ROWS = [
     ("linear list", None, "linear", ["list"], "the issues of the project with a label, or in a phase: [--project NAME] --label L | --phase v2/14 [--json]"),
     ("linear list --waiting", "linear waiting", "linear", ["waiting"], "the issues waiting for the owner, and how many: [--json]"),
     ("linear list --open", None, "linear", ["open"], "the open issues of the project, labelled or not (state not completed, canceled or duplicate): [--json]"),
+    ("linear project", None, "linear", ["project"], "make the Linear project in the team linear.team of .claude/fwx.json when Linear has none, and say it exists when it has: ensure NAME"),
     ("linear new", "linear create", "linear", ["create"], "create issues from JSON on stdin: --template T [--phase v2/14|to-place]"),
     ("linear comment", None, "linear", ["comment"], "comment on an issue, the body on stdin: ISSUE --kind K"),
     ("linear label", None, "linear", ["label"], "add and remove neutral labels (one phase:v2-14 or phase:to-place at most): ISSUE +L -L ..."),

@@ -37,7 +37,6 @@ from forge import adapters, gitblock, hooks, lib, mcp, owned, skills, sysutil, s
 USER_SETTINGS = os.path.join(lib.HOME, ".claude", "settings.json")
 CLAUDE_JSON = os.path.join(lib.HOME, ".claude.json")
 CODEX_HOOKS = os.path.join(lib.CODEX_HOME, "hooks.json")
-HINDSIGHT = os.path.join(lib.HOME, ".hindsight", "coding-agent.json")
 CACHE = os.path.join(lib.HOME, ".cache", "forge")
 # Each harness's user-scope skill folder (forge/adapters/), off or on: an uninstall takes forge's links out of every one.
 SKILL_DIRS = adapters.skill_dirs(only_active=False)
@@ -362,7 +361,7 @@ def _agents_links(run, pp, forge_skills):
 def _by_construction(run, scope):
     """What forge made that needs no claim, in scope. Returns how many items it found."""
     n = 0
-    forge_skills = os.path.realpath(os.path.join(lib.ROOT, "skills"))
+    forge_skills = os.path.realpath(os.path.join(lib.STACK, "skills"))
     for agent, d in SKILL_DIRS.items():
         if not scope.has("whole", agent) or not os.path.isdir(d):
             continue
@@ -457,8 +456,6 @@ def _old_baks(scope, claims):
         bases += [CLAUDE_JSON, USER_SETTINGS]
     if scope.has("whole", "codex"):
         bases.append(CODEX_HOOKS)
-    if scope.has("whole", "hindsight"):
-        bases.append(HINDSIGHT)
     for pp in scope.ppaths:
         if scope.has("whole", "project"):
             bases.append(os.path.join(pp, SLP))

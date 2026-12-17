@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""`forge doctor` off Linux: the rows of the features that run on Linux only for now (cli.LINUX_ONLY: Hindsight memory, the
-toolchain and forge update, the consent window, profiles) are SKIP rows saying so, and their checks never run; on Linux they run.
+"""`forge doctor` off Linux: the rows of the features that run on Linux only for now (cli.LINUX_ONLY: the memory checks, the
+consent window, profiles) are SKIP rows saying so, and their checks never run; on Linux they run.
 Every other row runs everywhere.
 
 The rows are stubbed with checks that FAIL, so a row that runs shows; sysutil.LINUX is set either way in-process.
@@ -34,8 +34,9 @@ with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
 from forge import cli  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 failures, looked = [], [0]
-EXPECT = ("memory", "toolchain", "consent", "profiles")
+EXPECT = ("memory", "consent", "profiles")  # the toolchain runs everywhere: its pins say which OS they are for
 
 
 def want(label, got, expected):
@@ -52,7 +53,7 @@ def run(linux):
             ran.append(name)
             return lib.Result("FAIL", name, "the stub ran")
         return row
-    rows = [(name, failing(name), "") for name in EXPECT + ("owned",)]
+    rows = [(name, failing(name), "") for name in EXPECT + ("toolchain", "owned")]
     saved = cli.CHECKS, sysutil.LINUX
     cli.CHECKS, sysutil.LINUX = rows, linux
     out = io.StringIO()
@@ -71,6 +72,11 @@ def run(linux):
 
 def main():
     want("cli.LINUX_ONLY names the Linux-only rows", sorted(cli.LINUX_ONLY), sorted(EXPECT))
+    # Seen failing: "FAIL the newcomer run's Linux-only rows are cli.LINUX_ONLY -- got ['consent', 'memory', 'profiles', 'toolchain'], want ['consent', 'memory', 'profiles']"
+    # (CI Newcomer on macOS and Windows: "off Linux, doctor does not SKIP the Linux-only row(s) toolchain").
+    sys.path.insert(0, os.path.join(sandbox.FORGE, "scripts", "dev"))
+    import newcomer  # noqa: E402
+    want("the newcomer run's Linux-only rows are cli.LINUX_ONLY", sorted(newcomer.LINUX_ONLY_ROWS), sorted(cli.LINUX_ONLY))
     want("every Linux-only row is a row of the real doctor", sorted(n for n in cli.LINUX_ONLY if n not in [r[0] for r in cli.CHECKS]), [])
     levels, ran = run(linux=False)
     for name in EXPECT:
@@ -83,18 +89,20 @@ def main():
     levels, ran = run(linux=True)
     for name in EXPECT:
         want("on Linux, row %s runs (control)" % name, levels.get(name, ("missing",))[0], "FAIL")
+    levels, ran = run(linux=False)
+    want("off Linux, the toolchain row runs (it was a SKIP 'set up on Linux and macOS only')", levels.get("toolchain", ("missing",))[0], "FAIL")
     want("this host's sysutil.LINUX", sysutil.LINUX, sys.platform.startswith("linux"))
-    hindsight_rows()
+    consent_rows()
     long_paths()
 
 
-def hindsight_rows():
-    """Hindsight stays Linux-only: off Linux its integrations line and a doctor_extra row named after it (the owner's) are SKIPs saying
-    so, and the row's command never runs. Red before (Sonnet's review of 10.4): the integrations line read PASS and the doctor_extra
+def consent_rows():
+    """Consent stays Linux-only: off Linux its integrations line and a doctor_extra row named after it (the owner's) are SKIPs saying
+    so, and the row's command never runs. Red before (Sonnet's review of 10.4, when the case ran for the memory integration that has since been removed): the integrations line read PASS and the doctor_extra
     row FAIL, its command run."""
     marker = os.path.join(TOY, "extra-ran")
-    doc = {"integrations": dict({k: False for k in lib.INTEGRATIONS}, hindsight=True),
-           "doctor_extra": [["hindsight", ["-c", "open(%r, 'w').close(); raise SystemExit(1)" % marker], "fix it"]]}
+    doc = {"integrations": dict({k: False for k in lib.INTEGRATIONS}, consent=True),
+           "doctor_extra": [["consent", ["-c", "open(%r, 'w').close(); raise SystemExit(1)" % marker], "fix it"]]}
     with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
         json.dump(doc, fh)
     lib.settings.cache_clear()
@@ -104,16 +112,16 @@ def hindsight_rows():
             sysutil.LINUX = linux
             if os.path.exists(marker):
                 os.remove(marker)
-            lines = [r for r in cli.integrations_row() if "hindsight" in r.detail.split(" ", 6)[:6] or r.detail.startswith(cli.NOT_ARMED + "hindsight")]
+            lines = [r for r in cli.integrations_row() if "consent" in r.detail.split(" ", 6)[:6] or r.detail.startswith(cli.NOT_ARMED + "consent")]
             extra = cli.doctor_extra_row()
             if not linux:
-                want("off Linux, the hindsight integrations line", [(r.level, "Linux-only" in r.detail and r.detail.startswith(cli.NOT_ARMED))
+                want("off Linux, the consent integrations line", [(r.level, "Linux-only" in r.detail and r.detail.startswith(cli.NOT_ARMED))
                                                                       for r in lines], [("SKIP", True)])
-                want("off Linux, the doctor_extra row named hindsight", [(r.level, r.name, "Linux-only" in r.detail) for r in extra],
-                     [("SKIP", "hindsight", True)])
+                want("off Linux, the doctor_extra row named consent", [(r.level, r.name, "Linux-only" in r.detail) for r in extra],
+                     [("SKIP", "consent", True)])
                 want("off Linux, the doctor_extra command never ran", os.path.exists(marker), False)
             else:
-                want("on Linux, the doctor_extra row named hindsight runs (control)", ([r.level for r in extra], os.path.exists(marker)),
+                want("on Linux, the doctor_extra row named consent runs (control)", ([r.level for r in extra], os.path.exists(marker)),
                      (["FAIL"], True))
     finally:
         sysutil.LINUX = saved

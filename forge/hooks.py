@@ -19,7 +19,6 @@ USER_SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 CODEX_HOOKS = os.path.join(lib.CODEX_HOME, "hooks.json")
 HOOK_DIR = os.path.join(ROOT, "hooks")
 SYNC_DIR = os.path.join(ROOT, "scripts", "sync")
-HINDSIGHT_DIST = os.path.join(HOME, ".hindsight", "coding-agents", "dist")
 CLAUDE, CODEX = "claude", "codex"
 BOTH = (CLAUDE, CODEX)
 
@@ -92,54 +91,22 @@ _CODE_ROWS = [
      lib.SESSION_START_TIMEOUT,
      "forge session-start", "startup", (CLAUDE,)),
 
-    # Memory health gate. Sweeps configured projects quickly on SessionStart so a broken memory
-    # store surfaces in whichever project is opened, not only in forge. --hook: silent when
-    # healthy, always exits 0 so a broken store never blocks a session, and keeps the known
-    # backlog (config/memory-known-empty.json) quiet so recurring warnings do not become noise.
-    # Marker without the flag, so a changed flag is repaired.
+]
+
+# Rows forge wrote once and no longer does: reconcile() takes the entry holding exactly each command out, never by marker.
+# memory_doctor.py's SessionStart sweep was written only with a memory integration that has been removed.
+_RETIRED_ROWS = [
     ("SessionStart", lib.hook_command("python3", SYNC_DIR + "/memory_doctor.py", "--hook"), 15,
      "memory_doctor.py", None, (CLAUDE,)),
-
-    # Hindsight coding-agents: exactly two hooks, never the package's SessionStart one (see
-    # HOOK_WARDS). Asserted with their exact commands so a half-removed or relocated wiring
-    # self-heals. The two Claude rows are _PROJECT_CODE_ROWS below. The two Codex ones below are written
-    # only with `codex_harness` true; with it false they are what write_codex_hooks takes out of
-    # ~/.codex/hooks.json.
-    ("UserPromptSubmit", 'node "%s/codex-hook.js"' % HINDSIGHT_DIST, 30,
-     "coding-agents", None, (CODEX,)),
-    ("Stop", 'node "%s/codex-stop-hook.js"' % HINDSIGHT_DIST, 60,
-     "coding-agents", None, (CODEX,)),
 ]
 
-# Rows written per project, never at user scope: one project uses one memory system, so a memory
-# system's Claude hooks go only into the .claude/settings.local.json of a project that uses it (SCOPES),
-# through skills.write_settings_local, which owns them by exact command there. Hindsight's: its `servers`
-# holds hindsight-coding-agents. At user scope the Hindsight ones fired on every prompt of every project and
-# only Hindsight's own config made them inert outside its projects. config/forge.json's `user_hooks` rows
-# with `"scope": "hindsight"` join them (_config_rows). Every one of them is also an OFF_HOOKS row, so
-# reconcile() takes forge's old user-scope entry out by its exact command. Each item is (row, scope).
-_PROJECT_CODE_ROWS = [
-    (("UserPromptSubmit", 'node "%s/claude-hook.js"' % HINDSIGHT_DIST, 30,
-      "coding-agents", None, (CLAUDE,)), "hindsight"),
-    (("Stop", 'node "%s/claude-stop-hook.js"' % HINDSIGHT_DIST, 60,
-      "coding-agents", None, (CLAUDE,)), "hindsight"),
-]
-# A project scope's name (a `user_hooks` row's `scope`, and the integration that gates it) -> whether
-# a project is in it.
-SCOPES = {"hindsight": lambda prof: "hindsight-coding-agents" in (prof.get("servers") or [])}
-
-# Scopes that no longer exist (MemPalace's). A `user_hooks` row that still names one is refused while it is on, and does nothing
-# while it is `"on": false`: a machine's forge.json may hold such a row from when the scope was valid.
-RETIRED_SCOPES = ("mempalace",)
 
 # The integration (lib.INTEGRATIONS) each gated row belongs to, by marker. A row whose integration
 # is off is not written, and reconcile() takes out the entries whose command EQUALS the row's, never
-# by marker: `coding-agents` is also what Hindsight's own installer writes, and one a person
-# installed themselves stays. HOOK_WARDS, by marker, is for retired rows only.
+# by marker: an entry a person installed themselves under the same marker stays. HOOK_WARDS, by marker, is for retired rows only.
 #
 # A value is one integration, or a tuple of them when the row serves several: written while any is on.
-ROW_INTEGRATION = {"coding-agents": "hindsight", "memory_doctor.py": "hindsight",
-                   "guard_tool_use.py --consent": "consent"}
+ROW_INTEGRATION = {"guard_tool_use.py --consent": "consent"}
 # marker -> the `onFailure` value of the row's entries. reconcile() writes it and compares it, so an entry that is
 # right but for it is repaired and not kept for ever; a row not listed is compared as before (command, timeout, matcher).
 ROW_ON_FAILURE = {"guard_tool_use.py --consent": "block"}
@@ -193,7 +160,7 @@ def _row_on(marker):
 
 
 def _expand(command):
-    """A `user_hooks` command with `<ROOT>` expanded. On Windows a command naming `<ROOT>` becomes an exec form (lib.hook_command):
+    """A `user_hooks` command with `<ROOT>` and `<STACK>` expanded. On Windows a command naming `<ROOT>` becomes an exec form (lib.hook_command):
     the checkout's path may hold a space, and Claude Code lets a call through when it cannot start an unquoted shell line. On POSIX
     when ROOT itself holds whitespace or shell-special characters, each word is expanded and shell-quoted so paths stay one
     argument. A command that does not split as a plain word list (a shell operator, an open quote) is expanded in place, as
@@ -204,7 +171,7 @@ def _expand(command):
         # Never a bare name: Windows would start a program of that name from the current directory.
         program = shlex.split(command, posix=False)[0].strip("\"'")
         sys.exit("forge: a `user_hooks` command in config/forge.json starts `%s`, which no absolute PATH folder holds as an .exe or "
-                 ".com -- install it, or write its full path in the command" % program.replace("<ROOT>", ROOT))
+                 ".com -- install it, or write its full path in the command" % lib.replace_tokens(program, ROOT))
 
 
 def _split_codex_words(cmd):
@@ -260,16 +227,13 @@ def _agent_line(cmd, agent):
     return codex_hook_fields(cmd)["command"] if agent == CODEX else cmd
 
 
-def _config_rows(scopes=None, needs=None):
+def _config_rows(needs=None):
     """config/forge.json's `user_hooks` as (table row, on) pairs, `<ROOT>` expanded; `on` is False
     for "on": false, and for a row whose optional `needs` (a program, or a path, missing_need) this
     machine lacks: one shared file then keeps a row for the machine that has it, and another takes
     out only the entry forge wrote (by exact command). A row that is not an object with the five keys is an exit 1 with a "!"
-    line: a half-read row would write a hook that cannot start. `scopes`, a list, gets each row's
-    optional `scope`, in order: None for a user-scope row, or a SCOPES name for one written per
-    project instead (`"scope": "hindsight"`: only into the settings.local.json of the projects that
-    use Hindsight, see _PROJECT_CODE_ROWS). A scoped row is Claude's alone: forge writes no
-    per-project Codex hooks. `needs`, a list, gets for each row what it needs and lacks here, or None."""
+    line: a half-read row would write a hook that cannot start. A row's old `scope` (a memory system's per-project hook) is
+    refused while the row is on and ignored while it is "on": false. `needs`, a list, gets for each row what it needs and lacks here, or None."""
     rows = []
     for i, r in enumerate(lib.settings().get("user_hooks") or []):
         bad = None
@@ -284,15 +248,8 @@ def _config_rows(scopes=None, needs=None):
                 bad = "has a matcher that is neither a string nor null"
             if bad is None and not (isinstance(r.get("agents"), list) and r["agents"] and set(r["agents"]) <= set(BOTH)):
                 bad = "has agents that are not a non-empty list of %s" % " and ".join(BOTH)
-            retired = isinstance(r.get("scope"), str) and r["scope"] in RETIRED_SCOPES
-            if bad is None and retired and r.get("on") is not False:
-                bad = "has the scope %r, which was retired: remove the row from user_hooks" % r["scope"]
-            elif bad is None and retired:
-                r = dict(r, scope=None)        # disabled: it does nothing, and reconcile() takes its old entry out by command
-            if bad is None and r.get("scope") is not None and not (isinstance(r["scope"], str) and r["scope"] in SCOPES):
-                bad = "has a scope that is not one of %s" % ", ".join(SCOPES)
-            if bad is None and r.get("scope") is not None and r["agents"] != [CLAUDE]:
-                bad = 'has a scope and agents other than ["%s"]: codex has no per-project hooks' % CLAUDE
+            if bad is None and r.get("scope") is not None and r.get("on") is not False:
+                bad = "has the scope %r, which forge no longer writes: remove the row from user_hooks" % (r["scope"],)
             if bad is None and r.get("needs") is not None and not (isinstance(r["needs"], str) and r["needs"].strip()):
                 bad = "has a needs that is not a program name or a path"
         if bad:
@@ -303,66 +260,44 @@ def _config_rows(scopes=None, needs=None):
         except SystemExit:
             if not lacks:
                 raise
-            command = r["command"].replace("<ROOT>", ROOT)  # not written here: only its old entry is taken out, by this command
+            command = lib.replace_tokens(r["command"], ROOT)  # not written here: only its old entry is taken out, by this command
         rows.append(((r["event"], command, r["timeout"], r["marker"],
                       r["matcher"], tuple(r["agents"])), r.get("on") is not False and not lacks))
-        if scopes is not None:
-            scopes.append(r.get("scope"))
         if needs is not None:
             needs.append(lacks)
     return rows
 
 
 def _split():
-    """(rows to write, rows to take out, project rows): the code's rows, then config/forge.json's
-    `user_hooks`, each in its own order; the rows of an off integration and the `"on": false` ones go
-    to the second list. The third holds (row, scope, on) for every row written per project, on or
-    off; each of those is in the second list too."""
-    live, off, project = [], [], []
+    """(rows to write, rows to take out): the code's rows, then config/forge.json's `user_hooks`, each in its own order; the
+    rows of an off integration, the retired ones and the `"on": false` ones go to the second list."""
+    live, off = [], list(_RETIRED_ROWS)
+    for row in _RETIRED_ROWS:
+        OFF_WHY[row[1]] = "retired"
     for row in _CODE_ROWS:
         (live if _row_on(row[3]) else off).append(row)
         names = _integrations(row[3])
         if names and not any(lib.on(n) for n in names) and any(lib.switched_on(n) for n in names):
             OFF_WHY[row[1]] = "Linux-only for now, off on %s" % sys.platform
-    for row, scope in _PROJECT_CODE_ROWS:
-        project.append((row, scope, _row_on(row[3])))
-    scopes, needs = [], []
-    for (row, on), scope, lacks in zip(_config_rows(scopes, needs), scopes, needs):
+    needs = []
+    for (row, on), lacks in zip(_config_rows(needs), needs):
         if lacks:
             OFF_WHY[row[1]] = "needs %s, not on this machine" % lacks
-        if scope:
-            project.append((row, scope, on and lib.on(scope)))
-        else:
-            (live if on else off).append(row)
-    off += [row for row, _, _ in project]
+        (live if on else off).append(row)
     # An off row never takes out what a live row writes with the same command.
     written = {row[1] for row in live}
-    return live, [row for row in off if row[1] not in written], project
+    return live, [row for row in off if row[1] not in written]
 
 
-# Every row written at user scope, every row whose entries reconcile() takes out of the user-scope
-# files by exact command, and the rows written per project instead (project_hooks). OFF_WHY: command -> why an off row is off,
+# Every row written at user scope and every row whose entries reconcile() takes out of the user-scope
+# files by exact command. OFF_WHY: command -> why an off row is off,
 # for a reason other than config/forge.json (this OS, a missing `needs`); reconcile's note says it.
 OFF_WHY = {}
-USER_HOOKS, OFF_HOOKS, PROJECT_ROWS = _split()
-_PER_PROJECT = {row[1] for row, _, _ in PROJECT_ROWS}
+USER_HOOKS, OFF_HOOKS = _split()
 
-
-def project_hooks(prof):
-    """The rows skills.write_settings_local owns in this project's settings.local.json, as
-    (event, command, timeout, marker, matcher, wanted, owner): `wanted` when the row is on and the
-    project is in its scope, `owner` the integration the row's ownership claim belongs to (its scope: each
-    memory system's rows are its own, so `forge uninstall --integration N` takes N's and no other's). One
-    not wanted is taken out of the file by its exact command."""
-    return [(event, cmd, timeout, marker, matcher, on and SCOPES[scope](prof), scope)
-            for (event, cmd, timeout, marker, matcher, _), scope, on in PROJECT_ROWS]
-
-# Hooks removed from EVERY event on every run. The hindsight package installs a third hook,
-# SessionStart, which writes `deferInitialReflect` into the session cache whenever the bank has
-# no knowledge pages -- and an unseeded bank has none by design (manageBankConfig false). With it,
-# the first prompt of every session receives no memory injection, breaking single-exchange sessions.
-# It is warded rather than deleted once because `npx @vectorize-io/hindsight-coding-agents install
-# claude-code` is also how the package updates, and it re-merges all three hooks without a word.
+# Hooks removed from EVERY event on every run. claude-sessionstart-hook.js and codex-sessionstart-hook.js are the SessionStart
+# hook of a memory package that is no longer part of forge; they are warded rather than deleted once so that a package that
+# is still installed and re-merges its hooks without a word does not bring them back.
 #
 # reap_claude_mem_worker.py: the claude-mem schema audit fired on every SessionStart until claude-mem
 # was retired. Warded, not just dropped from USER_HOOKS,
@@ -381,13 +316,6 @@ HOOK_WARDS = {CLAUDE: ("claude-sessionstart-hook.js", "reap_claude_mem_worker.py
 # refuses Edit, Grep and `cat` of the same path too;
 # the generators are unaffected, they read these files as subprocesses. `//` is an absolute path,
 # `~/` is HOME, and `*` does not cross a slash.
-# ~/.hindsight/ is three rules and not Read(~/.hindsight/*): the single rule also refuses
-# files under subdirectories ("File is in a directory that is denied by your permission
-# settings."), which would block coding-agents/ and coding-agents-logs/. These three refuse the
-# top-level files (the .json and its .bak, the .token, the .env) and leave subdirectories readable.
-# ~/.hindsight/profiles/ holds the daemon's coding-agent.env and its .bak-* copies: a fourth rule takes
-# those, and its lock, log and metadata files stay readable.
-#
 # An absolute path is written the way each platform's Claude Code matches it. On Linux and macOS that is `/`
 # plus the path, which gives `//srv/a/forge/...`. On native Windows it is `//<drive letter, lower-case>/<rest,
 # forward slashes>` (`C:\src\a\forge` -> `//c/src/a/forge`, Claude Code's documented normalisation). Measured on
@@ -401,22 +329,26 @@ HOOK_WARDS = {CLAUDE: ("claude-sessionstart-hook.js", "reap_claude_mem_worker.py
 # reach it, being a sibling of the directory and not a file in it.
 
 
-def secret_deny(root, windows=False, agy=False):
-    """SECRET_DENY for the checkout at `root`, on Windows (`windows` true) or elsewhere. Pure: nothing is read from
-    the machine. The two rules derived from `root` are written in sysutil.rule_path's form for the platform, and Windows
-    adds WINDOWS_STORES after the rest, so the Linux and macOS list is what it always was. ValueError for a root that
-    form cannot name (a Windows path with no drive letter, a relative one): a rule that refuses nothing is worse than none.
+def secret_deny(root, windows=False, agy=False, stack=(), machine=()):
+    """SECRET_DENY for the checkout at `root` (None: no rule names it), on Windows (`windows` true) or elsewhere. Pure: nothing is
+    read from the machine. The rules derived from a path are written in sysutil.rule_path's form for the platform, and Windows
+    adds WINDOWS_STORES after the rest, so the Linux and macOS list is what it always was. `stack` and `machine` are the paths
+    of `~/forge` and `~/.forge` (several when one is reached through a link, lib.home_paths): the stack's `config/secrets*` and the
+    machine folder's `credentials/**` are denied as the checkout's are, which still hold secrets until the move is done. ValueError
+    for a path that form cannot name (a Windows path with no drive letter, a relative one): a rule that refuses nothing is worse than none.
     `agy` (the integration is on) adds agy's two MCP configs, which hold resolved secrets like `.mcp.json` does."""
-    base = sysutil.rule_path(root, windows).rstrip("/")
-    return [
-        "Read(%s/credentials/**)" % base,
-        "Read(%s/config/secrets*)" % base,
+    def one(path, tail):
+        return "Read(%s/%s)" % (sysutil.rule_path(path, windows).rstrip("/"), tail)
+
+    own = [one(root, "credentials/**"), one(root, "config/secrets*")] if root else []
+    machines = [machine] if isinstance(machine, str) else machine
+    homes = [one(m, "credentials/**") for m in machines]
+    # A profile session's servers file (launch.py) holds the MCP servers' resolved secrets, and is named `<profile>.mcp.json`, not `.mcp.json`.
+    homes += [one(m, "state/profile-settings/**") for m in machines]
+    homes += [one(st, "config/secrets*") for st in ([stack] if isinstance(stack, str) else stack)]
+    return list(dict.fromkeys(own + homes)) + [
         "Read(~/.claude.json*)",
         "Read(~/.claude/.credentials.json)",
-        "Read(~/.hindsight/*.json*)",
-        "Read(~/.hindsight/*.token)",
-        "Read(~/.hindsight/*.env)",
-        "Read(~/.hindsight/profiles/*.env*)",
         "Read(//**/.mcp.json)",
         "Read(//**/.codex/config.toml)",
         # Common user-level credential stores (npm, gh, git, Vercel, Supabase, AWS, kube, docker,
@@ -453,21 +385,23 @@ WINDOWS_STORES = [
 ]
 
 
-def _secret_deny_soft(root, windows, agy=False):
-    """(rules, error): secret_deny(root), or, for a root the rule form cannot name (a ')' in the path ends a rule early), the
-    list without its two root rules and a one-line `!` message naming the path and the fix. Import must never crash."""
+def _secret_deny_soft(root, windows, agy=False, stack=(), machine=()):
+    """(rules, error): secret_deny(root, ...), or, for a path the rule form cannot name (a ')' in it ends a rule early), the list
+    without the rules that name paths and a one-line `!` message naming the paths and the fix. Import must never crash."""
     try:
-        return secret_deny(root, windows, agy), None
+        return secret_deny(root, windows, agy, stack, machine), None
     except ValueError as e:
-        rest = secret_deny("/x", False)[2:]  # the rules that do not name the checkout
-        rest += (AGY_STORES if agy else []) + (WINDOWS_STORES if windows else [])
-        return rest, ("! secret deny: the checkout %s cannot be named in a deny rule (%s), so its credentials/ and config/secrets* "
-                      "are not denied to Read -- move the checkout to a path without it" % (root, e))
+        try:  # the homes may be fine when only the checkout's path is not
+            kept = secret_deny(None, windows, agy, stack, machine)
+        except ValueError:
+            kept = secret_deny(None, windows, agy)
+        return kept, ("! secret deny: a path of forge's (%s) cannot be named in a deny rule (%s), so its credentials/ and config/secrets* "
+                      "are not denied to Read -- move it to a path without it" % (", ".join(p for p in [root] + list(stack) + list(machine) if p), e))
 
 
-_soft = _secret_deny_soft(os.path.realpath(ROOT), os.name == "nt", lib.on("agy"))  # resolved, as sync.forge_deny resolves it
+_soft = _secret_deny_soft(os.path.realpath(ROOT), os.name == "nt", lib.on("agy"), lib.home_paths(lib.STACK), lib.home_paths(lib.MACHINE))
 SECRET_DENY = _soft[0]
-SECRET_DENY_ERROR = _soft[1]  # a `!` line when the checkout's path cannot be named in a rule, else None
+SECRET_DENY_ERROR = _soft[1]  # a `!` line when a path cannot be named in a rule, else None
 
 
 def deny_secret_files(s):
@@ -587,8 +521,7 @@ def reconcile(doc, agent):
                 continue
             removed = _strip(hooks, event, groups, lambda c, mc=match_cmds: c in mc)
             if removed:
-                notes.append("dropped %d %s (%s: %s)" % (removed, marker, event, "written per project"
-                                                         if cmd in _PER_PROJECT else OFF_WHY.get(cmd, "off in config/forge.json")))
+                notes.append("dropped %d %s (%s: %s)" % (removed, marker, event, OFF_WHY.get(cmd, "off in config/forge.json")))
 
     # A marker's entries belong to this agent's rows with that marker. One on an event where none of
     # those rows lives is a row that was deleted or moved: the pass below only visits events that

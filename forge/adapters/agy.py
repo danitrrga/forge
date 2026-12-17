@@ -15,7 +15,7 @@ When enabled in config/forge.json (`integrations.agy: true`), forge configures:
                                            first, realpath-checked against symlinks/junctions, and written
                                            with user-only permissions
   * ~/.gemini/config/plugins.json +        framework plugin registration and translated agent `.md` roles
-    ~/.gemini/config/agents/*.md           (delegated to forge/framework.py when any project has framework: true)
+    ~/.gemini/config/agents/*.md           (registered here when a project lists a plugin whose manifest says agy)
 
 When `integrations.agy` is off, forge writes nothing in a clean environment (keeping default Linux dry-runs
 byte-identical) and removes only forge-owned entries/files if previously written.
@@ -32,6 +32,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+try:
+    from forge import lib, owned
+except ModuleNotFoundError as e:  # run as `python agy.py --guard-hook`: the folder of this file is the path, `forge` is not on it, and the shim needs neither
+    if e.name != "forge":
+        raise
+    lib = owned = None
 
 TITLE = "Antigravity"
 OPTIONAL = True
@@ -116,12 +123,18 @@ def _common_skills():
     raw = sk.get("common_skills") if isinstance(sk, dict) else []
     if not isinstance(raw, list):
         return []
-    return list(dict.fromkeys(s for s in raw if isinstance(s, str) and s.strip()))
+    names = list(dict.fromkeys(s for s in raw if isinstance(s, str) and s.strip()))
+    # The entry's path is skills/, whose children are the groups: a grouped skill is matched by its relative path, never its bare name.
+    from forge import skills
+    where = {}
+    for rel, name, _ in skills._walk(os.path.join(lib.STACK, "skills")):
+        where.setdefault(name, "/".join(rel + (name,)))
+    return [where.get(n, n) for n in names]
 
 
 def _forge_skills_path():
     from forge import lib
-    return _norm_slash(os.path.realpath(os.path.join(lib.ROOT, "skills")))
+    return _norm_slash(os.path.realpath(os.path.join(lib.STACK, "skills")))
 
 
 def _claimed_entry_paths(path):
@@ -293,15 +306,23 @@ def _native_path(path, home_str, windows):
     return p.rstrip("/")
 
 
-def secret_deny_rules(root=None, home=None, windows=None):
+def _drive_upper(path, windows):
+    """`path` (forward slashes) with its Windows drive letter upper-case, the form agy's `read_file(C:/...)` rules use."""
+    return path[0].upper() + path[1:] if windows and len(path) >= 2 and path[1] == ":" else path
+
+
+def secret_deny_rules(root=None, home=None, windows=None, stack=None, machine=None):
     """Native `read_file(<path>)` deny rules for `~/.gemini/antigravity-cli/settings.json`.
     Pure when `root`, `home`, `windows` are supplied. NEVER emits trailing `/**` or `*` globs, and ALWAYS
     keeps the native drive letter on Windows (`read_file(C:/...)`, never `/Users/...` or `//c/...`)."""
     from forge import hooks, lib, sysutil
     win = sysutil.WINDOWS if windows is None else windows
     checkout = lib.ROOT if root is None else root
-    if root is None:
+    if root is None:  # this machine: the two homes too (a call with a root is a pure one and names only what it is given)
         checkout = os.path.realpath(checkout)
+        stack = lib.home_paths(lib.STACK) if stack is None else stack
+        machine = lib.home_paths(lib.MACHINE) if machine is None else machine
+    stack, machine = stack or [], machine or []
     home_str = lib.HOME if home is None else home
     home_norm = home_str.replace("\\", "/").rstrip("/")
     checkout_norm = checkout.replace("\\", "/").rstrip("/")
@@ -314,9 +335,6 @@ def secret_deny_rules(root=None, home=None, windows=None):
         checkout_norm + "/credentials",
         checkout_norm + "/config/secrets.json",
         home_norm + "/.claude.json",
-        home_norm + "/.hindsight/coding-agent.json",
-        home_norm + "/.hindsight/control.token",
-        home_norm + "/.hindsight/profiles/coding-agent.env",
         # The plaintext MCP configs agy reads: the global one, and (workspace-relative, as agy resolves them against the
         # workspace it runs in) the project's own, `.mcp.json` and `.codex/config.toml`.
         home_norm + "/.gemini/config/mcp_config.json",
@@ -324,7 +342,11 @@ def secret_deny_rules(root=None, home=None, windows=None):
         ".codex/config.toml",
         ".agents/mcp_config.json",
     ]
-    for rule in hooks.secret_deny(checkout, windows=win):
+    for m in machine:
+        paths.append(_drive_upper(m.replace("\\", "/").rstrip("/"), win) + "/credentials")
+    for st in stack:
+        paths.append(_drive_upper(st.replace("\\", "/").rstrip("/"), win) + "/config/secrets.json")
+    for rule in hooks.secret_deny(checkout, windows=win, stack=stack, machine=machine):
         if not (rule.startswith("Read(") and rule.endswith(")")):
             continue
         body = rule[5:-1]
@@ -665,20 +687,439 @@ def off_project(p):
 
 
 def sync_user(ctx):
-    from forge import framework
     out = [sync_skills(ctx), sync_hooks(ctx), sync_deny(ctx)]
-    out += list(framework.sync_agy(ctx))
+    out += list(sync_agy(ctx))
     return out
 
 
 def off_user(ctx):
-    from forge import framework
     out = []
     for line in (drop_skills(ctx), drop_hooks(ctx), drop_deny(ctx)):
         if line:
             out.append(line)
-    out += list(framework.drop_agy(ctx))
+    out += list(drop_agy(ctx))
     return out
+
+
+# -------------------------------------------------------------------------------------- 5b. Plugins loaded by agy (fwx)
+
+# -------------------------------------------------------------------------------------- Antigravity (agy) fwx support
+
+AGY_PART = "agy-fwx"
+AGY_AGENT_MARKER = "<!-- forge-managed: agy-fwx-agent"
+AGY_TOOL_MAP = {
+    "Read": "read_file",
+    "Write": "write_file",
+    "Edit": "edit_file",
+    "Bash": "run_command",
+    "WebSearch": "search_web",
+}
+AGY_UNMAPPABLE_TOOLS = ("Grep", "Glob", "WebFetch", "Skill")
+_CLAUDE_TOOL_NAMES = frozenset(AGY_TOOL_MAP) | frozenset(AGY_UNMAPPABLE_TOOLS)
+
+
+def agy_plugins_json():
+    return os.path.join(lib.HOME, ".gemini", "config", "plugins.json")
+
+
+def agy_agents_dir():
+    return os.path.join(lib.HOME, ".gemini", "config", "agents")
+
+
+def _agy_same_path(a, b):
+    from forge import sysutil
+    if not isinstance(a, str) or not isinstance(b, str) or not a or not b:
+        return False
+    try:
+        return sysutil.same(a, b)
+    except ValueError:
+        return a.replace("\\", "/").rstrip("/").lower() == b.replace("\\", "/").rstrip("/").lower()
+
+
+def _agy_agents_unsafe():
+    """None when `~/.gemini/config/agents` may be written and cleaned, else why not: neither it nor `~/.gemini/config` may be a symlink
+    or a Windows directory junction (a write or a delete through one lands in the folder it points at), and a folder that exists
+    must resolve to `agents` under the resolved `config`."""
+    from forge import skills, sysutil
+    dst = agy_agents_dir()
+    cfg = os.path.dirname(dst)
+    for where in (cfg, dst):
+        if os.path.lexists(where) and skills._is_link_or_junction(where):
+            return "%s is a symlink or junction" % lib.short(where)
+    if os.path.lexists(dst):
+        if not os.path.isdir(dst):
+            return "%s is not a directory" % lib.short(dst)
+        try:
+            if not sysutil.same(dst, os.path.join(os.path.realpath(cfg), "agents")):
+                return "%s resolves to %s" % (lib.short(dst), lib.short(os.path.realpath(dst)))
+        except (OSError, ValueError):
+            return "%s cannot be resolved" % lib.short(dst)
+    return None
+
+
+def agy_claim_edited(file, part, at=None, doc=None):
+    """True when the record holds a claim of `part` on `file` (at `at` when given) that is still found there but is no longer what
+    forge wrote: the user's now. `forge uninstall` names it and leaves it, so a by-construction removal must leave it too. `doc` is the
+    loaded file for a key or item claim. A file the claim cannot be read from counts as edited (the safe direction)."""
+    prev, _ = owned.previous(file, part=part)
+    for c in prev:
+        if at is not None and c.get("at") != at:
+            continue
+        try:
+            found, value = owned.current(file, c, doc)
+        except lib.Unreadable:
+            return True
+        if found and not owned.block_removable(c, value):
+            return True
+    return False
+def _parse_frontmatter(text):
+    """Split markdown YAML frontmatter into (dict of top-level scalar lines, body)."""
+    norm = text.replace("\r\n", "\n").replace("\r", "\n")
+    m = re.match(r"^---\n(.*?)\n---\n?", norm, re.S)
+    if not m:
+        return {}, norm
+    meta = {}
+    for line in m.group(1).splitlines():
+        if ":" in line and not line.startswith((" ", "\t", "-")):
+            k, v = line.split(":", 1)
+            meta[k.strip()] = v.strip()
+    return meta, norm[m.end():]
+
+
+def translate_agy_agent(src_path, rel_source=None):
+    """Translate a Claude Code agent markdown file (`plugins/fwx/agents/*.md`) into an Antigravity-compatible
+    agent markdown file with a YAML `[]string` `tools` list of agy tool names and `inheritCustomizations: true`."""
+    with open(src_path, encoding="utf-8", newline="") as fh:
+        raw = fh.read()
+    meta, body = _parse_frontmatter(raw)
+    name = meta.get("name") or os.path.splitext(os.path.basename(src_path))[0]
+    desc = meta.get("description") or ("fwx %s role" % name)
+    raw_tools = [t.strip() for t in (meta.get("tools") or "").split(",") if t.strip()]
+    mapped = list(dict.fromkeys(AGY_TOOL_MAP[t] for t in raw_tools if t in AGY_TOOL_MAP))
+
+    lines = [
+        "---",
+        "name: %s" % name,
+        "description: %s" % json.dumps(desc, ensure_ascii=False),
+    ]
+    if mapped:
+        lines.append("tools:")
+        for tool in mapped:
+            lines.append("  - %s" % tool)
+    lines.append("inheritCustomizations: true")
+    lines.append("---")
+    src_label = (rel_source or os.path.basename(src_path)).replace("\\", "/")
+    lines.append("%s source=%s -->" % (AGY_AGENT_MARKER, src_label))
+    body_clean = body.lstrip("\n")
+    if body_clean:
+        lines.append(body_clean.rstrip("\n"))
+    return "\n".join(lines) + "\n"
+
+
+def _is_managed_agy_agent(path):
+    """True when `path` is a regular file (not a link) whose first line after the closing frontmatter fence is the AGY_AGENT_MARKER
+    comment (a marker quoted anywhere else in a file is not forge's)."""
+    if os.path.islink(path) or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, encoding="utf-8", newline="") as fh:
+            text = fh.read(65536).replace("\r\n", "\n")
+    except (OSError, UnicodeDecodeError):
+        return False
+    m = re.match(r"^---\n.*?\n---\n", text, re.S)
+    return bool(m) and text[m.end():].startswith(AGY_AGENT_MARKER)
+
+
+def _agy_claimed_plugin_entries(path):
+    prev, _ = owned.previous(path, part=AGY_PART)
+    out = []
+    for c in prev:
+        if c.get("kind") == "item" and len(c.get("at", [])) == 2 and c["at"][0] == "entries":
+            item = c["at"][1]
+            if isinstance(item, dict) and isinstance(item.get("path"), str):
+                out.append((item["path"], list(item.get("include_only") or [])))
+    return out
+
+
+def _agy_entry_matches(entry, target_parent, plugin_name, claimed):
+    if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+        return False
+    inc = entry.get("include_only")
+    if target_parent and plugin_name and _agy_same_path(entry["path"], target_parent) and inc == [plugin_name]:
+        return True
+    return any(_agy_same_path(entry["path"], cp) and inc == cinc for cp, cinc in claimed)
+
+
+
+def _agy_listed():
+    """The names of the installed plugins whose manifest says `agy` that at least one non-frozen managed project lists."""
+    from forge import plugins
+    wanted = {n for p in lib.projects().values() if not p.get("frozen") for n in p.get("plugins") or []}
+    return [n for n in plugins.installed() if n in wanted and "agy" in (plugins.load(n)[0] or {}).get("harness", ())]
+
+
+def _plugin_parent(name):
+    """The folder Antigravity scans for plugin `name`: the one holding its link, never the parent of what the link points at (a pinned
+    plugin is `plugins/NAME -> .../<sha>`, and `include_only` NAME must be a child of the entry's path)."""
+    from forge import plugins
+    return os.path.dirname(os.path.abspath(plugins.folder(name))).replace("\\", "/")
+
+
+def _agy_targets():
+    """(name, the parent folder of its folder) of every installed plugin whose manifest says `agy`, listed by a project or not."""
+    from forge import plugins
+    return [(n, _plugin_parent(n)) for n in plugins.installed()
+            if "agy" in (plugins.load(n)[0] or {}).get("harness", ())]
+
+
+def _agy_entry_is_ours(entry, targets, claimed):
+    return any(_agy_entry_matches(entry, parent, name, claimed) for name, parent in targets) or _agy_entry_matches(entry, None, None, claimed)
+
+
+def sync_agy(ctx):
+    """Register each plugin whose manifest says `agy` in ~/.gemini/config/plugins.json and write its translated agent files into
+    ~/.gemini/config/agents/, when at least one non-frozen project lists it; otherwise remove them."""
+    from forge import plugins
+    active = _agy_listed()
+    if not active:
+        return drop_agy(ctx)
+    out = []
+    paths = {n: os.path.realpath(plugins.folder(n)) for n in active}
+    wants = [{"path": _plugin_parent(n), "include_only": [n]} for n in active]
+    pfile = agy_plugins_json()
+    pshort = lib.short(pfile)
+    pdoc = lib.read_owned(pfile)
+    entries = pdoc.get("entries")
+    if entries is not None and not isinstance(entries, list):
+        out.append("   ! agy fwx -> %s: entries is not a list, left alone" % pshort)
+    else:
+        entries = list(entries) if isinstance(entries, list) else []
+        claimed = _agy_claimed_plugin_entries(pfile)
+        new_entries, placed = [], set()
+        for e in entries:
+            hit = next((i for i, w in enumerate(wants) if _agy_entry_matches(e, w["path"], w["include_only"][0], ())), None)
+            if hit is None and not _agy_entry_matches(e, None, None, claimed):
+                new_entries.append(e)
+            elif hit is not None and hit not in placed:
+                new_entries.append(wants[hit])
+                placed.add(hit)
+            elif hit is None and not placed:  # a claimed entry (the plugin moved): the first of them is replaced in place
+                new_entries.append(wants[0])
+                placed.add(0)
+        new_entries += [w for i, w in enumerate(wants) if i not in placed]
+        new_pdoc = dict(pdoc, entries=new_entries)
+        ptext = lib.dumps(new_pdoc) + "\n"
+        existed = os.path.exists(pfile)
+        changed = not lib.holds(pfile, ptext)
+        if ctx.apply and changed:
+            lib.write_json(pfile, new_pdoc, newline=True)
+        owned.record(pfile, [owned.claim("item", ["entries", w], w, "agy") for w in wants], ctx.apply, part=AGY_PART)
+        state = ("already current" if not changed else
+                 (("updated" if existed else "created") if ctx.apply else ("would update" if existed else "would create")))
+        out.append("   agy fwx plugin -> %s (%s, %s)" % (pshort, ", ".join(active), state))
+
+    # Translate agents from <plugin path>/agents/*.md -> ~/.gemini/config/agents/<name>.md
+    dst_dir = agy_agents_dir()
+    unsafe = _agy_agents_unsafe()
+    if unsafe:
+        out.append("   ! agy fwx agents -> %s NOT written: %s" % (lib.short(dst_dir), unsafe))
+        return out
+    wanted_names = set()
+    wrote = current = removed = 0
+    for plugin_name in active:
+        src_dir = os.path.join(paths[plugin_name], "agents")
+        if not os.path.isdir(src_dir):
+            continue
+        for fn in sorted(os.listdir(src_dir)):
+            if not fn.endswith(".md"):
+                continue
+            wanted_names.add(fn)
+            src = os.path.join(src_dir, fn)
+            dst = os.path.join(dst_dir, fn)
+            rendered = translate_agy_agent(src, rel_source="plugins/%s/agents/%s" % (plugin_name, fn))
+            if os.path.lexists(dst) and not _is_managed_agy_agent(dst):
+                out.append("   ! agy fwx agent -> %s is not forge-managed, left in place" % lib.short(dst))
+                continue
+            if lib.holds(dst, rendered):
+                current += 1
+            else:
+                wrote += 1
+                if ctx.apply:
+                    from forge.lib import write_text  # as the baseline counts it: scripts/dev/posix_baseline.txt
+                    write_text(dst, rendered)
+            owned.record(dst, [owned.claim("file", [], rendered, "agy")], ctx.apply, part=AGY_PART)
+    if os.path.isdir(dst_dir):
+        for fn in sorted(os.listdir(dst_dir)):
+            if fn in wanted_names or not fn.endswith(".md"):
+                continue
+            dst = os.path.join(dst_dir, fn)
+            if _is_managed_agy_agent(dst):
+                removed += 1
+                if ctx.apply:
+                    lib.unlink(dst)
+                    owned.record(dst, [], True, part=AGY_PART)
+    if wrote or current or removed:
+        verb = "written" if ctx.apply else "would write"
+        parts = []
+        if wrote:
+            parts.append("%d %s" % (wrote, verb))
+        if current:
+            parts.append("%d already current" % current)
+        if removed:
+            parts.append("%d %s" % (removed, "removed" if ctx.apply else "would remove"))
+        out.append("   agy fwx agents -> %s (%s)" % (lib.short(dst_dir), ", ".join(parts)))
+    return out
+
+
+def drop_agy(ctx):
+    """Remove forge's plugin registrations from ~/.gemini/config/plugins.json and forge-generated agent files
+    from ~/.gemini/config/agents/, leaving foreign entries and foreign agent files untouched."""
+    out = []
+    targets = _agy_targets()
+    pfile = agy_plugins_json()
+    if os.path.exists(pfile):
+        pshort = lib.short(pfile)
+        pdoc = lib.read_owned(pfile)
+        entries = pdoc.get("entries")
+        if isinstance(entries, list):
+            claimed = _agy_claimed_plugin_entries(pfile)
+            kept = [e for e in entries if not _agy_entry_is_ours(e, targets, claimed)]
+            if len(kept) != len(entries):
+                new_pdoc = dict(pdoc)
+                if kept:
+                    new_pdoc["entries"] = kept
+                else:
+                    new_pdoc.pop("entries", None)
+                if ctx.apply:
+                    if new_pdoc:
+                        lib.write_json(pfile, new_pdoc, newline=True)
+                    elif not os.path.islink(pfile):
+                        lib.unlink(pfile)
+                    else:
+                        lib.write_json(pfile, {}, newline=True)
+                    owned.record(pfile, [], True, part=AGY_PART)
+                out.append("   agy fwx plugin -> %s (%s)" % (pshort, "removed" if ctx.apply else "would remove"))
+
+    dst_dir = agy_agents_dir()
+    unsafe = _agy_agents_unsafe()
+    if unsafe and os.path.lexists(dst_dir):
+        out.append("   ! agy fwx agents -> %s left alone: %s" % (lib.short(dst_dir), unsafe))
+    elif os.path.isdir(dst_dir):
+        managed = [os.path.join(dst_dir, fn) for fn in sorted(os.listdir(dst_dir))
+                   if fn.endswith(".md") and _is_managed_agy_agent(os.path.join(dst_dir, fn))]
+        for p in managed:
+            if ctx.apply:
+                lib.unlink(p)
+                owned.record(p, [], True, part=AGY_PART)
+        if managed:
+            out.append("   agy fwx agents -> %s (%s %d file(s))" % (
+                lib.short(dst_dir), "removed" if ctx.apply else "would remove", len(managed)))
+    return out
+
+
+def uninstall_agy(run, scope):
+    """Remove forge's agy plugin entries and forge-generated agent files during uninstall."""
+    n = 0
+    if not scope.has("whole", "agy"):
+        return n
+    targets = _agy_targets()
+    pfile = agy_plugins_json()
+    try:
+        pdoc = run.json(pfile)
+    except lib.Unreadable as e:
+        run.fail("%s could not be read (%s)" % (lib.short(pfile), e.reason))
+        pdoc = None
+    if isinstance(pdoc, dict) and isinstance(pdoc.get("entries"), list):
+        claimed = _agy_claimed_plugin_entries(pfile)
+        kept = [e for e in pdoc["entries"] if not _agy_entry_is_ours(e, targets, claimed)]
+        if len(kept) != len(pdoc["entries"]):
+            if kept:
+                pdoc["entries"] = kept
+            else:
+                pdoc.pop("entries", None)
+            run.say("   %s -> %s fwx plugin entry" % (lib.short(pfile), run.verb("remove")))
+            n += 1
+
+    dst_dir = agy_agents_dir()
+    unsafe = _agy_agents_unsafe()
+    if unsafe and os.path.lexists(dst_dir):
+        run.fail("%s left alone: %s" % (lib.short(dst_dir), unsafe))
+    elif os.path.isdir(dst_dir):
+        managed = [os.path.join(dst_dir, fn) for fn in sorted(os.listdir(dst_dir))
+                   if fn.endswith(".md") and _is_managed_agy_agent(os.path.join(dst_dir, fn))]
+        # A file the claims step already queued is counted there; one it named "was edited, left in place" is the user's now.
+        new = [p for p in managed if p not in run.files and not agy_claim_edited(p, AGY_PART)]
+        for p in new:
+            run.delete(p)
+            n += 1
+        if new:
+            run.say("   %s -> %s %d forge agent file(s)" % (lib.short(dst_dir), run.verb("remove"), len(new)))
+    return n
+
+
+def _valid_agy_agent_file(path):
+    """None when `path` has valid agy frontmatter (list `tools`, no Claude tool names), else reason."""
+    try:
+        with open(path, encoding="utf-8", newline="") as fh:
+            text = fh.read()
+    except (OSError, UnicodeDecodeError) as e:
+        return "unreadable (%s)" % e
+    m = re.match(r"^---\n(.*?)\n---\n", text.replace("\r\n", "\n"), re.S)
+    if not m:
+        return "missing YAML frontmatter"
+    fm = m.group(1)
+    if re.search(r"(?m)^tools:[ \t]+\S", fm):
+        return "tools is a string instead of a YAML list"
+    for bad in _CLAUDE_TOOL_NAMES:
+        if re.search(r"(?m)^\s*-\s+%s\s*$" % re.escape(bad), fm):
+            return "contains Claude tool name %r" % bad
+    return None
+
+
+def agy_row():
+    """Doctor `agy fwx` row: SKIP when agy off or no project lists a plugin that agy loads; PASS when each is registered in
+    plugins.json and all translated agents are valid (naming the tool-restriction gap); FAIL otherwise."""
+    from forge import plugins
+    if not lib.on("agy"):
+        return lib.Result("SKIP", "agy fwx", lib.NOT_ARMED + "agy is off in config/forge.json")
+    active = _agy_listed()
+    if not active:
+        return lib.Result("SKIP", "agy fwx", lib.NOT_ARMED + "no project lists a plugin that agy loads")
+    pfile = agy_plugins_json()
+    pdoc, pe = lib.json_or_error(pfile)
+    dst_dir = agy_agents_dir()
+    problems, roles_n = [], 0
+    for plugin_name in active:
+        plugin_path = os.path.realpath(plugins.folder(plugin_name))
+        manifest = os.path.join(plugin_path, ".antigravity-plugin", "plugin.json")
+        mdoc, me = lib.json_or_error(manifest)
+        if me is not None or not isinstance(mdoc, dict) or not mdoc.get("name"):
+            return lib.Result("FAIL", "agy fwx", "%s is missing or invalid" % lib.short(manifest))
+        if pe is not None or not isinstance(pdoc, dict) or not isinstance(pdoc.get("entries"), list):
+            return lib.Result("FAIL", "agy fwx", "%s does not register %s" % (lib.short(pfile), plugin_name))
+        parent_dir = _plugin_parent(plugin_name)
+        if not any(_agy_entry_matches(e, parent_dir, plugin_name, ()) for e in pdoc["entries"]):
+            return lib.Result("FAIL", "agy fwx", "%s lacks entry for %s (%s)" % (lib.short(pfile), plugin_name, parent_dir))
+        src_dir = os.path.join(plugin_path, "agents")
+        src_roles = sorted(fn[:-3] for fn in os.listdir(src_dir) if fn.endswith(".md")) if os.path.isdir(src_dir) else []
+        roles_n += len(src_roles)
+        for role in src_roles:
+            dst = os.path.join(dst_dir, role + ".md")
+            if not os.path.isfile(dst):
+                problems.append("%s missing" % role)
+            else:
+                err = _valid_agy_agent_file(dst)
+                if err:
+                    problems.append("%s %s" % (role, err))
+    if problems:
+        return lib.Result("FAIL", "agy fwx", "translated agy agents incomplete/invalid in %s: %s" % (
+            lib.short(dst_dir), "; ".join(problems)))
+    return lib.Result(
+        "PASS",
+        "agy fwx",
+        "%s registered in %s with %d translated agent role(s) (tool-restriction gap: %s cannot be individually restricted in agy)"
+        % (", ".join(active), lib.short(pfile), roles_n, ", ".join(AGY_UNMAPPABLE_TOOLS)),
+    )
 
 
 # -------------------------------------------------------------------------------------- 6. Doctor rows
@@ -793,11 +1234,10 @@ def skill_gaps_row():
 
 
 def doctor_rows():
-    from forge import framework
     return [
         ("agy hooks", hooks_row, "forge sync --apply --all"),
         ("agy deny", deny_row, "forge sync --apply --all"),
-        ("agy fwx", framework.agy_row, "forge sync --apply --all"),
+        ("agy fwx", agy_row, "forge sync --apply --all"),
         ("agy skill gaps", skill_gaps_row, ""),
     ]
 
@@ -807,7 +1247,7 @@ def doctor_rows():
 def uninstall(run, scope):
     """Take out forge's by-construction Antigravity items in `scope`: skills.json entry, hooks.json entry,
     settings.json deny rules, per-project .agents/mcp_config.json registry keys, and framework fwx entries."""
-    from forge import framework, lib, mcp, owned
+    from forge import lib, mcp, owned
     n = 0
     if scope.has("whole", "agy"):
         # 1. skills.json
@@ -835,7 +1275,7 @@ def uninstall(run, scope):
         except lib.Unreadable as e:
             run.fail("%s could not be read (%s)" % (lib.short(hp), e.reason))
             hdoc = None
-        if isinstance(hdoc, dict) and HOOK_NAME in hdoc and not framework.agy_claim_edited(hp, "agy", [HOOK_NAME], hdoc):
+        if isinstance(hdoc, dict) and HOOK_NAME in hdoc and not agy_claim_edited(hp, "agy", [HOOK_NAME], hdoc):
             del hdoc[HOOK_NAME]
             run.say("   %s -> %s %s" % (lib.short(hp), run.verb("remove"), HOOK_NAME))
             n += 1
@@ -865,11 +1305,11 @@ def uninstall(run, scope):
                 n += len(before) - len(kept)
 
         # 4. fwx plugins.json + translated agents
-        n += framework.uninstall_agy(run, scope)
+        n += uninstall_agy(run, scope)
 
     # 5. Per-project .agents/mcp_config.json
     if scope.has("whole", "agy", "project"):
-        reg_doc = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"), quiet=True)
+        reg_doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"), quiet=True)
         reg_keys = set(reg_doc.get("servers", {})) if isinstance(reg_doc, dict) and isinstance(reg_doc.get("servers"), dict) else set()
         for pp in scope.ppaths:
             mp = project_mcp_path(pp)
@@ -884,7 +1324,7 @@ def uninstall(run, scope):
                 managed = reg_keys | _claimed_mcp_keys(mp)
                 # A server the claims step named "was edited, left in place" is the user's now.
                 gone = [k for k in list(mdoc["mcpServers"]) if k in managed
-                        and not framework.agy_claim_edited(mp, "agy", ["mcpServers", k], mdoc)]
+                        and not agy_claim_edited(mp, "agy", ["mcpServers", k], mdoc)]
                 for k in gone:
                     del mdoc["mcpServers"][k]
                 if gone:

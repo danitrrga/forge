@@ -174,6 +174,15 @@ def set_home(home):
         os.environ[var] = env[var]
 
 
+def assert_toy_homes(lib, home):
+    """A suite that imported forge stops here when lib.HOME is not `home`, or lib.STACK (the stack ~/forge) or lib.MACHINE (the machine
+    folder ~/.forge, where credentials/ lives) lies outside it: a real home would be read, or written."""
+    for name in ("HOME", "STACK", "MACHINE"):
+        where = os.path.realpath(getattr(lib, name))
+        assert name == "HOME" and where == os.path.realpath(home) or name != "HOME" and where.startswith(os.path.realpath(home) + os.sep), \
+            "lib.%s = %s is not the toy HOME %s or under it: forge/lib.py saw the real HOME" % (name, getattr(lib, name), home)
+
+
 def bare_env(home, tmp, bin_dir=None, **extra):
     """An environment built from nothing: no CLAUDE_PROJECT_DIR, which scopes every generator to
     one project, and no DBUS_SESSION_BUS_ADDRESS or XDG_RUNTIME_DIR, since a network namespace
@@ -201,8 +210,8 @@ def bare_env(home, tmp, bin_dir=None, **extra):
 
 
 def stub_systemctl(bin_dir, log):
-    """A systemctl that only appends its argv to `log`: forge asks `systemctl --user` about the Hindsight
-    unit, and the real one would answer for this machine's session, not the toy world's."""
+    """A systemctl that only appends its argv to `log`: a run that asks `systemctl --user` about a
+    unit would get the real one's answer for this machine's session, not the toy world's."""
     os.makedirs(bin_dir, exist_ok=True)
     p = os.path.join(bin_dir, "systemctl")
     with open(p, "w") as f:
@@ -259,18 +268,26 @@ def unshare_ok(ns=UNSHARE):
     return r.stdout.strip() == "unreachable", (r.stdout + r.stderr).strip()
 
 
-def mini_root(root, *scripts):
+def mini_root(root, *scripts, stack=None):
     """A toy checkout at root: forge/__init__.py, forge/lib.py (every writer's guard) and forge/sysutil.py (which lib imports), forge/gitblock.py (which
-    forge/owned.py imports, and a toy that copies owned.py needs), forge/skills.py with forge/mcp.py and forge/owned.py, forge/plugins.py (relink_skills.py links the plugins' skills)
+    forge/owned.py imports, and a toy that copies owned.py needs), forge/skills.py with forge/mcp.py and forge/owned.py, forge/plugins.py with forge/marketplace.py (relink_skills.py links the plugins' skills unless plugins.plans() wires them)
     (sync_skill_keep.py reads the skills of ~/.claude/skills through skills.skill_dirs), the adapter registry forge/adapters/ (lib reads
-    lib.INTEGRATIONS from it) and each of `scripts`, a path relative to this checkout, at the same path."""
+    lib.INTEGRATIONS from it) and each of `scripts`, a path relative to this checkout, at the same path. The empty config/forge.json
+    is the stack's (`stack`, the toy `~/forge`: lib.settings() reads it there); root/config/ when none is given, which only a world
+    whose lib.STACK is that root reads."""
     adapters = [os.path.join("forge", "adapters", n) for n in sorted(os.listdir(os.path.join(FORGE, "forge", "adapters")))
                 if n.endswith(".py")]
     for rel in adapters + [os.path.join("forge", "__init__.py"), os.path.join("forge", "lib.py"), os.path.join("forge", "sysutil.py"),
                 os.path.join("forge", "gitblock.py"), os.path.join("forge", "owned.py"),
-                os.path.join("forge", "mcp.py"), os.path.join("forge", "skills.py"), os.path.join("forge", "plugins.py")] + list(scripts):
+                os.path.join("forge", "mcp.py"), os.path.join("forge", "skills.py"), os.path.join("forge", "plugins.py"),
+                os.path.join("forge", "marketplace.py")] + list(scripts):
         os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
         shutil.copy(os.path.join(FORGE, rel), os.path.join(root, rel))
+    cfg = os.path.join(stack or root, "config", "forge.json")  # lib.settings() exits without it, and plugins.cross reads it: an empty one, a test's own wins
+    if not os.path.exists(cfg):
+        os.makedirs(os.path.dirname(cfg), exist_ok=True)
+        with open(cfg, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("{}\n")
     return root
 
 
@@ -311,7 +328,6 @@ def data_history():
 
 
 _LS_CACHE = {}
-_ENGINE_FILES = None
 
 
 def ls_files(*args):
@@ -369,35 +385,23 @@ SPARE = {"benchmarks", "docs", "plugins", "tests"}
 
 
 def copy_engine(dst, trees=()):
-    """The engine files only, as they are on disk: what git tracks (`ls-files -c`) less what
-    publish/engine.gitignore leaves out (`ls-files -c -i --exclude-from=...`), which is what a
-    stranger's checkout holds (in the data history: docs/portable-design.md section 10), less the SPARE trees not named in
-    `trees`. No config/forge.json, no projects, no skills/. Not a git repo: a suite that needs one runs
-    `git init` itself. Where there is no publish/engine.gitignore (a checkout that is already an engine, after
-    the split, or a copy of one that a suite is running in) every tracked file is an engine file:
-    copy_checkout(untracked=False)."""
-    global _ENGINE_FILES
-    left_out = SPARE - set(trees)
-    if not os.path.exists(os.path.join(FORGE, "publish", "engine.gitignore")):
-        return copy_checkout(dst, untracked=False, skip=left_out)
-
-    if _ENGINE_FILES is None:
-        def listed(*args):
-            return {f for f in git(FORGE, "ls-files", "-z", "-c", *args).split("\0") if f}
-        _ENGINE_FILES = sorted(listed() - listed("-i", "--exclude-from=publish/engine.gitignore"))
-    _copy_files(_ENGINE_FILES, dst, NEVER_COPY | left_out)
+    """The engine files only, as they are on disk: what git tracks, less the SPARE trees not named in `trees`. No config/forge.json,
+    no projects, no skills/: those are the stack's (`seed(dst, stack=...)`). Not a git repo: a suite that needs one runs `git init`
+    itself."""
+    copy_checkout(dst, untracked=False, skip=SPARE - set(trees))
 
 
-def seed(dst):
+def seed(dst, stack=None):
     """Gives a copy a world to run in, from fixtures and never from this machine's data: examples/
-    into dst/examples/ and tests/fixtures/config/ into dst/config/ (AGENT-SYSTEM.md among them, where the
-    engine looks for it). Files already there are overwritten."""
-    for src, out in (("examples", "examples"), (os.path.join("tests", "fixtures", "config"), "config")):
+    into dst/examples/ and tests/fixtures/config/ into the stack's config/ (`stack`, the toy `~/forge`; dst/config/ when none is
+    given, the one-folder shape), AGENT-SYSTEM.md among them, where the engine looks for it. Files already there are overwritten."""
+    for src, out in (("examples", os.path.join(dst, "examples")),
+                     (os.path.join("tests", "fixtures", "config"), os.path.join(stack or dst, "config"))):
         base = os.path.join(FORGE, src)
         for d, _, files in os.walk(base):
             for n in files:
                 rel = os.path.relpath(os.path.join(d, n), base)
-                target = os.path.join(dst, out, rel)
+                target = os.path.join(out, rel)
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 shutil.copy2(os.path.join(d, n), target)
 
@@ -443,6 +447,20 @@ def masked(text, root, to):
     for f in forms:
         text = text.replace(f, to)
     return text
+
+
+def homes(root, home):
+    """The two homes of a toy world whose `root` (an engine copy) still holds config/, skills/, credentials/ and data/ as the one-folder
+    shape did: config/ and skills/ move to the stack `<home>/forge`, credentials/ and data/ to the machine folder `<home>/.forge`, which is
+    where lib.STACK and lib.MACHINE name them. What is not there is left out. Returns (stack, machine)."""
+    stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")
+    for homedir, names in ((stack, ("config", "skills")), (machine, ("credentials", "data"))):
+        for n in names:
+            src = os.path.join(root, n)
+            if os.path.lexists(src):
+                os.makedirs(homedir, exist_ok=True)
+                shutil.move(src, os.path.join(homedir, n))
+    return stack, machine
 
 
 def installed_settings(home, *roots, hooks=None, **top):

@@ -26,6 +26,7 @@ import ipaddress
 import os
 import re
 import subprocess
+import tempfile
 import sys
 
 from forge import lib, sysutil
@@ -51,9 +52,9 @@ PUBLIC_ASSETS = {
     "docs/assets/fig-bench-dark.png": "0c6552f887efd95af7b32aaa976ee805337eef27c9d1dc271a053fa51da0bee5",
     "plugins/fwx/docs/workflow-tree.svg": "692eb0f8fa1626135c1bd85e47f4f704c6ec3a593ef9fecde32d0176bd82a0d2",
 }
-# Where dates are data (a skill-bench task's calendar, its leap day), not the record of a decision: in these files a
+# Where dates are data (a skill-bench task's calendar, its leap day, the upload times of a lockfile), not the record of a decision: in these files a
 # private pattern that matches a bare ISO date is not applied. Every other private pattern still is.
-DATED_DATA = ("benchmarks/skill-bench/tasks/",)
+DATED_DATA = ("benchmarks/skill-bench/tasks/", "repo-kit/skeleton/python-uv/uv.lock")
 SAMPLE_DATE = "-".join(("2000", "01", "31"))  # joined, so this line holds no date
 # The one home name that is documentation, not a person.
 HOME_OK = {"user"}
@@ -172,11 +173,14 @@ def main_checkout(root):
 
 def load_deny(root):
     """The private list as [(line number, compiled pattern)], None when the file is not there. A linked
-    worktree has no private files of its own, so it reads the main checkout's."""
+    worktree has no private files of its own, so it reads the main checkout's; the engine has none at all (config/ is the
+    stack's): the last place is the stack's own `config/publish-deny.txt`."""
     p = os.path.join(root, DENY)
     if not os.path.exists(p):
         main = main_checkout(root)
         p = os.path.join(main, DENY) if main else p
+    if not os.path.exists(p):
+        p = os.path.join(lib.STACK, DENY)
     if not os.path.exists(p):
         return None
     pats = []
@@ -466,7 +470,31 @@ def route(paths, two):
     if r.returncode not in (0, 1):  # 1 is "none ignored"
         raise CheckError("git check-ignore failed: %s" % r.stderr.strip())
     ignored = set(nul_list(r.stdout)) | gone
+    # A path the data history tracks is private whatever the engine ignores, unless the engine tracks it too or the working
+    # .gitignore un-ignores what the committed one ignored (a publish in progress).
+    data_tracked = set(nul_list(run(history(True) + ["ls-files", "-z"]).stdout))
+    held = [p for p in ordered if p in data_tracked and p not in tracked and p not in ignored]
+    ignored |= set(held) - published_now(held)
     return {p for p in ordered if p not in ignored}, {p for p in ordered if p in ignored}, untracked & ignored, left
+
+
+def published_now(paths):
+    """The `paths` that the engine's committed .gitignore ignores and its working copy no longer does: a path the person is
+    publishing by un-ignoring it. With no committed .gitignore (or it ignores none of them) the set is empty."""
+    r = run(history(False) + ["show", "HEAD:.gitignore"])
+    if r.returncode or not paths:
+        return set()
+    fd, rules = tempfile.mkstemp(prefix="forge-ignore-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(r.stdout)
+        # no pathspec: the paths on the command line ended in WinError 206 (DTC-175) and ls-files has no --pathspec-from-file
+        r = run(history(False) + ["ls-files", "-o", "-i", "-z", "--exclude-from=" + rules])
+    finally:
+        os.unlink(rules)
+    if r.returncode:
+        raise CheckError("git ls-files failed: %s" % r.stderr.strip())
+    return set(nul_list(r.stdout)) & set(paths)
 
 
 def layout_lines(paths):

@@ -129,6 +129,18 @@ jobs:
           python-version: "3.12"
       - name: allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The real mise, at the version the plugin pin was measured on: tests/test_plugin_pin_mise.py reads forge's mise config with it
+      # (a fake cannot render a template); without it that file prints NOT RUN, NOT ARMED and exits 77.
+      - name: mise (pinned)
+        env:
+          MISE_VERSION: v2026.12.6
+          # The SHA-256 of that release's mise-<version>-linux-x64.tar.gz, from its SHASUMS256.txt and checked against a download.
+          MISE_SHA256: 073b574ef96a105ce36b0a7cfd714f5f2030b4da6639a5189e08cf95d32377a8
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/mise.tar.gz" "https://github.com/jdx/mise/releases/download/$MISE_VERSION/mise-$MISE_VERSION-linux-x64.tar.gz"
+          echo "$MISE_SHA256  $RUNNER_TEMP/mise.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/mise.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/mise/bin" >> "$GITHUB_PATH"
       - run: python3 bin/forge test --jobs 4 --shard ${{ matrix.shard }}
 
   # Every pull request, on Windows and macOS: the portability suites, run as plain scripts (the whole engine suite runs there on a
@@ -155,6 +167,32 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: mise (pinned)
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        env:
+          MISE_VERSION: v2026.12.6
+          # The SHA-256 of that release's mise-<version>-windows-x64.zip, from its SHASUMS256.txt and checked against a download.
+          MISE_SHA256: fb7f1e496c64343c94170e21a21a2d8ec944df98930c3b608d043ed4281a85b2
+        run: |
+          Invoke-WebRequest "https://github.com/jdx/mise/releases/download/$env:MISE_VERSION/mise-$env:MISE_VERSION-windows-x64.zip" -OutFile "$env:RUNNER_TEMP\mise.zip"
+          $got = (Get-FileHash "$env:RUNNER_TEMP\mise.zip" -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $env:MISE_SHA256) { throw "mise.zip: SHA-256 $got, want $env:MISE_SHA256" }
+          Expand-Archive "$env:RUNNER_TEMP\mise.zip" -DestinationPath "$env:RUNNER_TEMP\mise"
+          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\mise\mise\bin"
+      - name: a plugin's pin, against the real mise
+        if: ${{ runner.os == 'Windows' }}
+        run: python tests/test_plugin_pin_mise.py
+      # The suite's in-process Windows cases (the toolchain row, mise's file, the pip interpreter) run here; the part that drives a fake mise as
+      # a shell script is Linux-only and ends the file with NOT RUN, NOT ARMED (exit 77), which is neither a pass nor a fail.
+      - name: the toolchain's Windows cases
+        if: ${{ runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          rc=0
+          python tests/test_toolchain.py || rc=$?
+          if [ "$rc" -eq 77 ]; then rc=0; fi
+          exit $rc
       - name: line endings and links
         run: python tests/test_gitattributes.py
       - name: the toy world's home
@@ -215,7 +253,7 @@ jobs:
         if: ${{ runner.os == 'macOS' }}
         shell: bash
         run: |
-          # HOME beside the checkout and the project under HOME: forge new writes it `~/newcomer-app`, as on a real machine, and
+          # HOME beside the checkout and the project under HOME: forge project add writes it `~/newcomer-app`, as on a real machine, and
           # both stay inside the toy world lib.may_write allows. A project under the runner's real home but outside the toy HOME
           # was written absolute, and the `portable config` row failed on it.
           HOME="$(dirname "$GITHUB_WORKSPACE")/home"

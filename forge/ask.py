@@ -2,15 +2,15 @@
 
 The order, which `Asker.asked` records so a test can read it:
   1 profiles      "profiles in this project?" (names, by `input()`); naming one begins its questions
-  2 sets, skills  per profile (or once, for the project): the sets of skill_keep.sets (each with its skill_keep.set_docs line, else its
-                  members), then the final list of skills, which is the sets' members edited by adding and removing;
-                  `--sets` or `--skills` alone answers both, and so does the pair
+  2 groups, skills  per profile (or once, for the project): the group folders of skills/ (each with its members), then the final list
+                  of skills, which is the groups' members edited by adding and removing; `--groups` (`--sets` is the old name) or
+                  `--skills` alone answers both, and so does the pair
   3 servers       the MCP servers of config/mcp-registry.json (an account server is `<service>-<project>`)
   4 memory        among the memory integrations that are on (MEMORY), the claude-mem-lite plugin (LITE) and none; a project question, a
                   profile has no memory
   5 stack         what the stack asks: its checks, its plugins and the options ui, command_guard and worktree_guard
 
-Every question is a flag: --profiles, --sets, --skills (the final list, replacing what the sets give), --server, --memory, and for
+Every question is a flag: --profiles, --groups (--sets), --skills (the final list, replacing what the groups give), --server, --memory, and for
 5 --check, --plugin, --ui, --command-guard, --worktree-guard. `none` is the explicit empty answer of the first four. A flag asks nothing; a question
 whose flag is absent is asked only in a terminal and never with --yes, so the same data by flags or by answers writes the same
 files. Where nothing is asked (no terminal, or --yes), one question flag makes every other question need its flag (`none` is an answer),
@@ -26,15 +26,15 @@ import copy
 import os
 import sys
 
-from forge import configure, lib, memory, profiles, selector, suggest
+from forge import configure, lib, memory, profiles, selector, skills, suggest
 
 DEFAULT_LABEL = "default"  # the label of the project's own lists when a project offers profiles (profiles.default)
-# The memory integrations a project can be given (the project scopes of forge/hooks.py SCOPES, which read the project's `servers`), and
-# the registry servers each one means: a project is on one when its `servers` hold them. The others of lib.INTEGRATIONS are not memory.
+# The memory systems a project can be given, and the registry servers each one means: a project is on one when its `servers` hold
+# them. The others of lib.INTEGRATIONS are not memory.
 # `lite` is the claude-mem-lite plugin: no server, no integration switch; the answer adds the plugin to plugins_keep (with_memory_plugin),
 # and the generator derives its store from the project's name.
 LITE = "lite"
-MEMORY = {"hindsight": lib.INTEGRATION_SERVERS["hindsight"], LITE: ()}
+MEMORY = {LITE: ()}
 NONE = "none"
 
 
@@ -177,16 +177,9 @@ class Context:
         self.name, self.forge, self.proj, self.stack = name, forge, proj, stack
         self.draft = Draft(name, forge, proj)
         self.defs_read = {}  # {profile: its definition} for each existing definition the answers were checked against (apply fills it)
-        keep = forge.get("skill_keep") if isinstance(forge.get("skill_keep"), dict) else {}
-        self.sets, self.docs = keep.get("sets") or {}, keep.get("set_docs") or {}
+        self.sets = skills.groups(os.path.join(lib.STACK, "skills"))  # the folders of skills/ a project can name with `@group`
+        self.docs = {}
         self.error = None  # why the tables of config/forge.json cannot be asked about: gather() says it and nothing is asked
-        if not isinstance(self.sets, dict) or not all(isinstance(v, list) for v in self.sets.values()):
-            self.error = "config/forge.json skill_keep.sets must be an object of lists of skill names"
-        elif not isinstance(self.docs, dict):
-            self.error = "config/forge.json skill_keep.set_docs must be an object of texts (a line for each set), it is %s" % (
-                type(self.docs).__name__)
-        if self.error:
-            self.sets, self.docs = {}, {}
         self.installed = sorted(configure.installed_skills())
         self.registry = sorted(self.draft.registry())
         others = [n for n in lib.projects() if n != name]
@@ -216,7 +209,7 @@ class Context:
 
 def memory_on(m):
     """Whether memory answer `m` may be chosen: an integration only when it is switched on in config/forge.json; the plugin always."""
-    return m == LITE or lib.switched_on(m)  # the shared data's word: a project made here may run where Hindsight does
+    return m == LITE or lib.switched_on(m)  # the shared data's word
 
 
 def memory_label(m):
@@ -272,7 +265,7 @@ def ask_lists(ctx, asker, scope, flags, definition_kinds, interactive):
     if interactive and not lists_answered(flags, scope):  # the two questions, or none of them
         stack_sets = set(ctx.stack["skill_sets"]) if ctx.stack else set()
         rows = [(s, ctx.set_label(s) + (" (the stack's)" if s in stack_sets else ""), False) for s in ctx.sets]
-        sets = asker.pick("sets", label + "skills, by sets of similar ones", rows)
+        sets = asker.pick("sets", label + "skills, by groups (folders of skills/)", rows)
         members = {n for s in sets or [] for n in ctx.sets.get(s, [])}
         skills = asker.pick("skills", label + "the final list of skills (the sets' members are on; add and remove)",
                             [(n, n, n in members) for n in ctx.installed])
@@ -491,19 +484,6 @@ def check_memory(ctx, ans, problems):
                     problems.append(refusal_text(e))
 
 
-def check_one_backend(ctx, ans, problems):
-    """One project, one memory backend (the doctor's memory-one-backend row): the memory answer and the memory plugin are two. The memory
-    plugin is counted wherever it comes from: the stack's --plugin, and skill_keep.common_plugins, which sync adds to a project that keeps plugins."""
-    plugins = list((ans.stack or {}).get("plugins", []))
-    keep = ctx.forge.get("skill_keep") if isinstance(ctx.forge.get("skill_keep"), dict) else {}
-    common = list(keep.get("common_plugins") or []) if plugins else []
-    if ans.memory and ans.memory != LITE and memory.LITE_PLUGIN in plugins + common:  # `lite` is that plugin: the same backend, not a second
-        problems.append("--plugin %s is a memory backend and --memory %s is another: one per project, never both" % (
-            memory.LITE_PLUGIN, ans.memory) if memory.LITE_PLUGIN in plugins else
-            "%s is in skill_keep.common_plugins, which sync adds to a project that keeps plugins (--plugin), and --memory %s is another "
-            "memory backend: one per project, never both" % (memory.LITE_PLUGIN, ans.memory))
-
-
 def check_stack(ctx, ans, problems):
     st = ans.stack
     if not st or ctx.stack is None:  # no stack: --stack is missing, and that is already said
@@ -536,7 +516,6 @@ def apply(ctx, ans):
     rows, new_defs = {}, {}
     apply_project(ctx, ans, problems)
     check_memory(ctx, ans, problems)
-    check_one_backend(ctx, ans, problems)
     check_stack(ctx, ans, problems)
     if ans.memory == LITE:
         ctx.proj["plugins_keep"] = with_memory_plugin(ctx.proj.get("plugins_keep") or [], ans)

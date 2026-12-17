@@ -249,14 +249,13 @@ def loose_files(paths):
     """The `paths` that are regular files group or others can read: the secret-bearing files whose
     mode a run corrects even when their content is current. A symlink is never one -- os.chmod
     follows it to someone else's file -- and only the mode is looked at, never the content.
-    Shared by .codex/config.toml, its .bak, and, through loose_secrets, the .bak of ~/.claude.json
-    and of the Hindsight config."""
+    Shared by .codex/config.toml, its .bak, and, through loose_secrets, the .bak of ~/.claude.json."""
     return [p for p in paths if os.path.isfile(p) and not os.path.islink(p) and lib.readable_by_others(p)]
 
 
 def loose_secrets(path):
-    """`path` and its once-ever .bak, those whose mode a run must correct to 600: ~/.claude.json and
-    ~/.hindsight/coding-agent.json, both carrying resolved secrets.
+    """`path` and its once-ever .bak, those whose mode a run must correct to 600: ~/.claude.json,
+    which carries resolved secrets.
 
     The file itself must be exactly 600, and the check follows a link by design, so a 0400 file is
     corrected too. The .bak is checked where lib.write_text keeps it, beside the resolved file, and
@@ -553,7 +552,7 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
     # UnicodeDecodeError, which took every later project, ~/.claude.json and the user scope.
     existed = os.path.exists(path)
     changed = not lib.holds(path, content)
-    # Mode is part of the contract, as for the hindsight config: the file and its once-ever .bak
+    # Mode is part of the contract, as for ~/.claude.json: the file and its once-ever .bak
     # hold the resolved secrets, and round 2 found both 644 in every project (the writer
     # was called without a mode). A loose one is corrected even when the content is current.
     loose = [os.path.basename(p) for p in loose_files((path, path + ".bak"))]
@@ -857,11 +856,11 @@ def drop_codex_project_mcp(ctx, prof, registry, errors):
 
 
 def secrets_file(root=None):
-    """The secret store: credentials/secrets.json of `root` (lib.ROOT, read at call time, when None). Every reader opens it
+    """The secret store: credentials/secrets.json of `root` (the machine folder, lib.MACHINE read at call time, when None). Every reader opens it
     directly. config/secrets.json was once a symlink to it that every reader went through; it became a plain copy for ten
     days, so six secrets added since were invisible and nothing errored, and a file symlink cannot be made on Windows without
     Developer Mode. A config/secrets.json still on disk is read by nothing (forge doctor's `secret store` row names a copy)."""
-    return os.path.join(lib.ROOT if root is None else root, "credentials", "secrets.json")
+    return os.path.join(lib.MACHINE if root is None else root, "credentials", "secrets.json")
 
 
 def load_secrets(root=None, quiet=False):
@@ -877,16 +876,15 @@ def load_secrets(root=None, quiet=False):
 
 def load_inputs(cfg):
     """(the registry's servers, the secrets without their `_` keys): the registry read from `cfg`, the secrets from the
-    credentials/secrets.json beside it (secrets_file of cfg's parent, so a toy `cfg` never reaches the real store), after a
+    credentials/secrets.json of the machine folder (lib.MACHINE, read now: a toy world sets it, so a toy `cfg` never reaches the real store), after a
     '!!' line when that store is missing. The servers are None when the registry is unreadable, missing, or not an object
     holding a `servers` object: the caller refuses the run (a `[]` registry raised here, at the `.get`)."""
     doc = lib.read_json(os.path.join(cfg, "mcp-registry.json"))
     registry = doc.get("servers") if isinstance(doc, dict) else None
     registry = registry if isinstance(registry, dict) else None
-    root = os.path.dirname(cfg)
-    secrets = load_secrets(root)
-    if not os.path.exists(secrets_file(root)):
-        # A worktree has none (git ignores credentials/), so every ${VAR} there is unresolved.
+    secrets = load_secrets()
+    if not os.path.exists(secrets_file()):
+        # The store is lib.MACHINE/credentials (the machine folder ~/.forge, not the checkout), so without it every ${VAR} is unresolved.
         print("!! credentials/secrets.json is missing, so no secret resolves.")
         print("   Fix: create it as {} with mode 600 (forge init does) and name each secret there")
         print()
@@ -946,9 +944,9 @@ class ClaudeJson:
         # ~/.claude.json holds every MCP server's env with the secrets ALREADY RESOLVED -- that is
         # the point of it, and it is why the file must not be world-readable. Measured:
         # it was mode 644 and seven of the twenty-eight values in credentials/secrets.json appeared
-        # in it verbatim, while secrets.json, secrets.env and the rendered hindsight config were all
+        # in it verbatim, while secrets.json and secrets.env were both
         # 600. Writing it 0600 only fixes it on runs that change something, so the mode is asserted
-        # on every run, the same way the hindsight config's is.
+        # on every run.
         # Its once-ever .bak holds the same secrets. Only a write corrected it (lib.write_text), and
         # most runs write nothing: commit() returns "already current" first, so a 644 .bak beside
         # a current file stayed 644 for good (round 5). Asserted here, beside the file's own mode,

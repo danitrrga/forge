@@ -99,6 +99,7 @@ def link(target, path, what):
         return False
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")  # this checkout may be a linked worktree, which never writes
 
 failures, n_checks = [], [0]
@@ -118,8 +119,7 @@ FW = {"models": {"planner": {"small": "opus", "normal": "opus", "big": "opus"},
       "factory": {"watchdog_nudge_min": 7, "watchdog_fail_min": 30, "cost_warn_x_median": 3, "classifier": "apply"},
       "weekly": {"on": True, "min_sessions": 5},
       "paths": {"notify": "echo toy", "verdict": None},
-      "linear": {"labels": {"needs-owner": "toy-needs-help"}},
-      "plugin_source": {"source": "directory", "path": "~/plug/" + NAME}}
+      "linear": {"labels": {"needs-owner": "toy-needs-help"}}}
 _n = [0]
 
 
@@ -136,9 +136,21 @@ def forge_json(on=True):
     lib.settings.cache_clear()
 
 
+ROOT = os.path.join(TOY, "checkout")  # lib.ROOT: forge's write deny asks git for the tracked entries
+os.makedirs(ROOT)
+with open(os.path.join(ROOT, "README.md"), "w") as f:
+    f.write("toy\n")
+sandbox.git(ROOT, "init", "-q", "-b", "main")
+sandbox.git(ROOT, "add", "-A")
+sandbox.git(ROOT, "commit", "-q", "-m", "toy")
+lib.ROOT = ROOT
+
+
 def plugin_dir():
-    d = os.path.join(HOME, "plug", NAME)
-    os.makedirs(os.path.join(d, ".claude-plugin"))
+    d = os.path.join(lib.MACHINE, "plugins", NAME)  # the plugin is a folder of the machine's plugins/
+    os.makedirs(os.path.join(d, ".claude-plugin"), exist_ok=True)
+    with open(os.path.join(d, "forge-plugin.json"), "w") as f:
+        json.dump({"harness": ["claude"], "ignore": True, "settings": True}, f)
     with open(os.path.join(d, ".claude-plugin", "marketplace.json"), "w") as f:
         json.dump({"name": NAME, "owner": {"name": "toy"}, "plugins": [{"name": NAME, "source": "./"}]}, f)
     with open(os.path.join(d, ".claude-plugin", "plugin.json"), "w") as f:
@@ -179,7 +191,7 @@ def project(gitignore=None, commit=False, sub=None):
 
 
 def project_file(ppath, name="toyapp", **over):
-    p = {"project": name, "project_path": ppath, "servers": [], "plugins_keep": ["keep@toy"], "skills_keep": ["*"], "framework": True}
+    p = {"project": name, "project_path": ppath, "servers": [], "plugins_keep": ["keep@toy"], "skills_keep": ["*"], "plugins": [NAME]}
     p.update(over)
     return p
 
@@ -197,8 +209,8 @@ class World:
         os.makedirs(self.pdir)
         with open(os.path.join(self.cfg, "mcp-registry.json"), "w") as f:
             f.write('{"servers": {}}')
-        os.makedirs(os.path.join(self.base, "credentials"))
-        with open(os.path.join(self.base, "credentials", "secrets.json"), "w") as f:
+        os.makedirs(os.path.join(lib.MACHINE, "credentials"), exist_ok=True)  # the store is the toy HOME's ~/.forge, the same for every world
+        with open(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "w") as f:
             json.dump({"LINEAR_API_KEY": SECRET}, f)
         with open(os.path.join(self.cfg, "project-relocations.json"), "w") as f:
             f.write('{"relocations": []}')
@@ -469,7 +481,7 @@ orig = "*.md\n" + OWN + "node_modules/\n"
 p, w = fresh(orig)
 w.run()
 check("6: setup, the block is there after the project's own lines", text(gi(p)) == orig + btext(), text(gi(p)))
-w.put(project_file(p, name="toyapp", framework=False))
+w.put(project_file(p, name="toyapp", plugins=[]))
 code, out = w.run(apply=False)
 check("6: a dry-run of true -> false says it would remove the block", any("would remove" in l for l in blines(out)) and text(gi(p)) == orig + btext(), (blines(out), out))
 code, out = w.run()
@@ -480,7 +492,7 @@ check("6: no claim of the block is left", not owned.previous(gi(p), "framework")
 p, w = fresh(STAR)
 w.run()
 put(gi(p), text(gi(p)).replace("/.claude/worktrees/", "/.claude/worktrees/\n/.my-extra/"))
-w.put(project_file(p, name="toyapp", framework=False))
+w.put(project_file(p, name="toyapp", plugins=[]))
 code, out = w.run()
 check("6: an edited block is removed with the rest of it, like sync rewrites it -- %s" % bang(out),
       text(gi(p)) == STAR and code == 0 and not bang(out), (text(gi(p)), out))
@@ -529,7 +541,7 @@ make_worktree(p)
 check("7: a repo with no `*.md`: exit 0, the documents show, fwx.json and worktree do not -- %s" % status(p),
       code == 0 and seen(p) == (True, True, False, False, True), (code, out))
 # turned off: only the block of the exclude goes
-w.put(project_file(p, name="toyapp", framework=False, writes_tracked_files=False))
+w.put(project_file(p, name="toyapp", plugins=[], writes_tracked_files=False))
 w.run()
 check("7: true -> false takes the block out of info/exclude", "FORGE-FWX" not in (text(os.path.join(p, ".git", "info", "exclude")) or ""),
       text(os.path.join(p, ".git", "info", "exclude")))
@@ -559,7 +571,7 @@ check("8: a repo-owned project whose documents stay ignored: FAIL naming .gitign
       r.level == "FAIL" and ".gitignore:1:*.md" in r.detail, r)
 w2 = World()
 sync.CFG, lib.PROJECTS = w2.cfg, w2.pdir
-w2.put(project_file(project(), name="off", framework=False))
+w2.put(project_file(project(), name="off", plugins=[]))
 r = row()
 check("8: no project with the framework on: SKIP, NOT RUN, NOT ARMED -- %s %s" % (r.level, r.detail),
       r.level == "SKIP" and r.detail.startswith("NOT RUN, NOT ARMED: "), r)
@@ -624,7 +636,7 @@ for order in (wa, wb, wb, wa, wa, wb):
 check("D1: runs of each project alone, in any order, leave both blocks and the exclude as it was", raw(ex) == snapshot,
       (text(ex) or "").splitlines()[-14:])
 # one project is switched off: only its own lines go
-wa.put(project_file(pa, name="proja", framework=False, writes_tracked_files=False))
+wa.put(project_file(pa, name="proja", plugins=[], writes_tracked_files=False))
 code, out = wa.run()
 check("D1: proja with framework false takes out its own block and leaves projb's whole -- %s" % (text(ex) or "").splitlines()[-8:],
       code == 0 and ta not in text(ex) and tb in text(ex) and (text(ex) or "").count("# BEGIN FORGE-FWX") == 1, (code, out))
@@ -640,7 +652,7 @@ with contextlib.redirect_stdout(o):
 check("D1: forge uninstall projb (a directory of the repository) removes projb's block only, exit 0 -- %s"
       % sandbox.tail(o.getvalue(), 3), code == 0 and tb not in text(ex) and ta in text(ex), (code, o.getvalue(), text(ex)))
 w_off = World()
-w_off.put(project_file(pa, name="proja", framework=False, writes_tracked_files=False))
+w_off.put(project_file(pa, name="proja", plugins=[], writes_tracked_files=False))
 w_off.run()
 check("D1: the last one off leaves the exclude as git made it", text(ex) == ex0, text(ex))
 
@@ -665,7 +677,7 @@ before = (raw(gi(top)), raw(gi(tb_)), REG())
 for order in (w1, w2, both, w2, w1):
     order.run()
 check("D1 (tracked .gitignore): runs in any order change nothing", before == (raw(gi(top)), raw(gi(tb_)), REG()), "")
-w2.put(project_file(tb_, name="projsub", framework=False))
+w2.put(project_file(tb_, name="projsub", plugins=[]))
 w2.run()
 check("D1 (tracked .gitignore): the sub project off removes its block (its file is gone) and the root's stays whole",
       not os.path.exists(gi(tb_)) and text(gi(top)) == before[0].decode(), (text(gi(tb_)), text(gi(top))))
@@ -811,7 +823,7 @@ for why, orig_ in (("CRLF", b"*.md\r\nnode_modules/\r\n"), ("CRLF without a last
     w.run()
     check("D7: %s: the second run is byte-identical" % why, raw(gi(p)) == before, raw(gi(p)))
     if orig_.endswith(b"\r\n"):
-        w.put(project_file(p, name="toyapp", framework=False))
+        w.put(project_file(p, name="toyapp", plugins=[]))
         w.run()
         check("D7: %s: framework false gives the original bytes back" % why, raw(gi(p)) == orig_, raw(gi(p)))
 p, w = fresh(STAR)
@@ -1078,7 +1090,7 @@ q = mono("node_modules/\n", "a", "b")
 w7 = World()
 for nm, pp, on in (("proja", os.path.join(q, "a"), True), ("projb", os.path.join(q, "b"), False)):
     with open(os.path.join(w7.pdir, nm + ".claude.json"), "w") as fh:
-        json.dump(project_file(pp, name="shared", writes_tracked_files=False, framework=on), fh)
+        json.dump(project_file(pp, name="shared", writes_tracked_files=False, plugins=[NAME] if on else []), fh)
     w7.names.add(nm)
 exq = os.path.join(q, ".git", "info", "exclude")
 for i in range(3):
@@ -1201,7 +1213,7 @@ code, out = wn.run()
 check("18.11: a project inside another: both blocks, a second run already current for both -- %s" % blines(out),
       code == 0 and raw(exq) == before and len([l for l in blines(out) if "already current" in l]) == 2
       and (text(exq) or "").count("# BEGIN FORGE-FWX") == 2, (code, out))
-wo = only("outer", os.path.join(q, "app"), framework=False, writes_tracked_files=False)
+wo = only("outer", os.path.join(q, "app"), plugins=[], writes_tracked_files=False)
 wo.run()
 check("18.11: the outer one off takes out its block and leaves the inner one's whole",
       btext(prefix="app/sub/", tag="app/sub/") in (text(exq) or "") and "FORGE-FWX app/ " not in (text(exq) or ""), text(exq))
@@ -1288,7 +1300,7 @@ def finish():
 
 # ------------------------------------------------------------ 9. a project with no framework is never touched
 forge_json()
-p, w = fresh(STAR, framework=False)
+p, w = fresh(STAR, plugins=[])
 code, out = w.run()
 check("9: framework false: .gitignore byte-identical, no block line", text(gi(p)) == STAR and not blines(out) and code == 0, (text(gi(p)), out))
 

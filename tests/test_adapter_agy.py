@@ -52,6 +52,7 @@ with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as fh:
 from forge import adapters, owned, uninstall  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 lib.STATE = os.path.join(HOME, ".local", "state", "forge")
 lib.LOCK = os.path.join(lib.STATE, "sync.lock")
@@ -168,15 +169,19 @@ def test_skills_json(agy):
     foreign_entry = {"path": "/foreign/team/skills", "exclude": ["wip-.*"]}
     seed(skills_path, json.dumps({"entries": [foreign_entry], "inherits": [{"path": "/other/skills.json"}]}, indent=2) + "\n")
 
-    set_forge_json(agy_on=True, common_skills=["alpha-skill", "beta-skill"])
+    # Red (seen): include_only was ["alpha-skill", "beta-skill"] with alpha-skill under skills/grp/ -- the bare name is no child of the
+    # entry's path, so Antigravity loaded nothing; the grouped skill must be named by its relative path, a flat or missing one stays bare.
+    seed(os.path.join(lib.STACK, "skills", "grp", "alpha-skill", "SKILL.md"), "alpha\n")
+    seed(os.path.join(lib.STACK, "skills", "beta-skill", "SKILL.md"), "beta\n")
+    set_forge_json(agy_on=True, common_skills=["alpha-skill", "beta-skill", "missing-skill"])
     lines = agy.sync_user(lib.Ctx(True, None, True))
     doc = json.loads(read(skills_path))
     entries = doc.get("entries", [])
-    forge_skills = os.path.realpath(os.path.join(lib.ROOT, "skills")).replace("\\", "/")
+    forge_skills = os.path.realpath(os.path.join(lib.STACK, "skills")).replace("\\", "/")
     mine = [e for e in entries if isinstance(e, dict) and e.get("path", "").replace("\\", "/").lower() == forge_skills.lower()]
 
     check("skills.json: forge entry written with include_only from common_skills",
-          len(mine) == 1 and mine[0].get("include_only") == ["alpha-skill", "beta-skill"], (entries, lines))
+          len(mine) == 1 and mine[0].get("include_only") == ["grp/alpha-skill", "beta-skill", "missing-skill"], (entries, lines))
     check("skills.json: foreign entry and inherits preserved",
           foreign_entry in entries and doc.get("inherits") == [{"path": "/other/skills.json"}], doc)
 

@@ -41,6 +41,7 @@ sys.path.insert(0, sandbox.FORGE)
 from forge import lib, skills, sysutil  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 
 FIXTURE_JSON = os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "forge.json")
 RELINK = os.path.join("scripts", "sync", "relink_skills.py")
@@ -85,15 +86,16 @@ def build_relink_world(tag, codex=True, common=("common-a",)):
     tmp = os.path.join(base, "tmp")
     for d in (home, tmp):
         os.makedirs(d, exist_ok=True)
-    os.makedirs(os.path.join(root, "config", "projects"), exist_ok=True)
-    sandbox.mini_root(root, RELINK)
+    stack = os.path.join(home, "forge")  # the toy ~/forge: config/ and skills/ are the stack's
+    os.makedirs(os.path.join(stack, "config", "projects"), exist_ok=True)
+    sandbox.mini_root(root, RELINK, stack=stack)
     with open(FIXTURE_JSON, encoding="utf-8") as fh:
         cfg = json.load(fh)
     cfg["integrations"]["codex"] = codex
     cfg["skill_keep"]["common_skills"] = list(common)
-    write_json(os.path.join(root, "config", "forge.json"), cfg)
+    write_json(os.path.join(stack, "config", "forge.json"), cfg)
     for n in ALL_SKILLS:
-        make_skill(os.path.join(root, "skills"), n)
+        make_skill(os.path.join(stack, "skills"), n)
     return base, root, home, codex_home, tmp
 
 
@@ -120,19 +122,20 @@ def build_full_world(tag, common=("common-a",)):
     tmp = os.path.join(base, "tmp")
     for d in (home, app, extras_only, tmp):
         os.makedirs(d, exist_ok=True)
+    stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")  # the toy ~/forge and ~/.forge
     sandbox.copy_engine(root)
-    sandbox.seed(root)
+    sandbox.seed(root, stack=stack)
     for n in ALL_SKILLS:
-        make_skill(os.path.join(root, "skills"), n)
-    cfg_path = os.path.join(root, "config", "forge.json")
+        make_skill(os.path.join(stack, "skills"), n)
+    cfg_path = os.path.join(stack, "config", "forge.json")
     with open(cfg_path, encoding="utf-8") as fh:
         cfg = json.load(fh)
-    cfg["integrations"] = {"codex": True, "hindsight": False, "consent": False}
+    cfg["integrations"] = {"codex": True, "consent": False}
     cfg["codex_harness"] = False
     cfg["skill_keep"]["common_skills"] = list(common)
     cfg["skill_keep"]["extras"] = {}
     write_json(cfg_path, cfg)
-    pdir = os.path.join(root, "config", "projects")
+    pdir = os.path.join(stack, "config", "projects")
     for fn in os.listdir(pdir):
         os.remove(os.path.join(pdir, fn))
     write_json(os.path.join(pdir, "app.claude.json"), {
@@ -143,7 +146,7 @@ def build_full_world(tag, common=("common-a",)):
         "project": "extras-only", "project_path": extras_only, "servers": [],
         "skills_keep": ["common-a", "extra-b", "extra-c"], "plugins_keep": [],
     })
-    write_json(os.path.join(root, "credentials", "secrets.json"), {})
+    write_json(os.path.join(machine, "credentials", "secrets.json"), {})
     make_skill(os.path.join(app, ".claude", "skills"), "own-s")
     write(os.path.join(app, "CLAUDE.md"), "# app\n")
     write(os.path.join(extras_only, "CLAUDE.md"), "# extras-only\n")
@@ -221,14 +224,14 @@ def run_pure_and_dryrun():
           "rc=%d counts=%r codex_created=%s out=%r" % (rc, counts(out), os.path.exists(ch), out))
 
     # A4. mirror_for_codex dry-run (own + extras, extras-only, and unowned real dir/file named)
-    saved_root, saved_settings = lib.ROOT, lib.SETTINGS
+    saved_root, saved_stack, saved_settings = lib.ROOT, lib.STACK, lib.SETTINGS
     try:
         inproc_forge = os.path.join(TOP, "inproc-forge")
         for n in ALL_SKILLS:
             make_skill(os.path.join(inproc_forge, "skills"), n)
         cfg_file = os.path.join(inproc_forge, "config", "forge.json")
         write_json(cfg_file, {"integrations": {"codex": True}, "skill_keep": {"common_skills": ["common-a"]}})
-        lib.ROOT = inproc_forge
+        lib.ROOT = lib.STACK = inproc_forge  # the toy stack is the folder holding config/ and skills/
         lib.SETTINGS = cfg_file
         lib.settings.cache_clear()
 
@@ -287,7 +290,7 @@ def run_pure_and_dryrun():
         finally:
             sysutil.symlink = orig_symlink
     finally:
-        lib.ROOT = saved_root
+        lib.ROOT, lib.STACK = saved_root, saved_stack
         lib.SETTINGS = saved_settings
         lib.settings.cache_clear()
 
@@ -307,8 +310,8 @@ def run_symlink_cases():
     claude_skills = os.path.join(home, ".claude", "skills")
     os.makedirs(codex_skills, exist_ok=True)
     # Pre-seed stale forge links to non-common skills, an unowned real dir, and a foreign symlink
-    sandbox.link(os.path.join(root, "skills", "extra-b"), os.path.join(codex_skills, "extra-b"))
-    sandbox.link(os.path.join(root, "skills", "other-d"), os.path.join(codex_skills, "other-d"))
+    sandbox.link(os.path.join(home, "forge", "skills", "extra-b"), os.path.join(codex_skills, "extra-b"))
+    sandbox.link(os.path.join(home, "forge", "skills", "other-d"), os.path.join(codex_skills, "other-d"))
     write(os.path.join(codex_skills, "user-dir", "SKILL.md"), "user owned\n")
     foreign_src = os.path.join(base, "elsewhere", "foreign-skill")
     make_skill(os.path.join(base, "elsewhere"), "foreign-skill")
@@ -330,7 +333,7 @@ def run_symlink_cases():
     check("relink --apply: $CODEX_HOME/skills holds ONLY common-a (+ untouched user-dir & foreign-link), non-common absent",
           codex_entries == ["common-a", "foreign-link", "user-dir"]
           and os.path.islink(os.path.join(codex_skills, "common-a"))
-          and sysutil.same(os.path.join(codex_skills, "common-a"), os.path.join(root, "skills", "common-a"))
+          and sysutil.same(os.path.join(codex_skills, "common-a"), os.path.join(home, "forge", "skills", "common-a"))
           and not os.path.lexists(os.path.join(codex_skills, "extra-b"))
           and not os.path.lexists(os.path.join(codex_skills, "other-d")),
           repr(codex_entries))
@@ -358,13 +361,13 @@ def run_symlink_cases():
           and os.path.islink(os.path.join(app_agents, "own-s"))
           and os.path.islink(os.path.join(app_agents, "extra-b"))
           and sysutil.same(os.path.join(app_agents, "own-s"), os.path.join(app, ".claude", "skills", "own-s"))
-          and sysutil.same(os.path.join(app_agents, "extra-b"), os.path.join(root, "skills", "extra-b")),
+          and sysutil.same(os.path.join(app_agents, "extra-b"), os.path.join(home, "forge", "skills", "extra-b")),
           sorted(os.listdir(app_agents)) if os.path.isdir(app_agents) else "missing")
     check("extras-only/.agents/skills (no .claude/skills/) holds extra-b and extra-c as real symlinks",
           os.path.isdir(eo_agents) and sorted(os.listdir(eo_agents)) == ["extra-b", "extra-c"]
           and all(os.path.islink(os.path.join(eo_agents, n)) for n in ("extra-b", "extra-c"))
-          and sysutil.same(os.path.join(eo_agents, "extra-b"), os.path.join(root, "skills", "extra-b"))
-          and sysutil.same(os.path.join(eo_agents, "extra-c"), os.path.join(root, "skills", "extra-c")),
+          and sysutil.same(os.path.join(eo_agents, "extra-b"), os.path.join(home, "forge", "skills", "extra-b"))
+          and sysutil.same(os.path.join(eo_agents, "extra-c"), os.path.join(home, "forge", "skills", "extra-c")),
           sorted(os.listdir(eo_agents)) if os.path.isdir(eo_agents) else "missing")
 
     # B3. Unowned real directory and regular file in .agents/skills/ are NEVER replaced and ARE named
@@ -372,7 +375,7 @@ def run_symlink_cases():
     #     and also test collision when extra-c is added to app's skills_keep!
     write(os.path.join(app_agents, "extra-c", "SENTINEL.txt"), "do-not-replace-dir\n")
     write(os.path.join(app_agents, "other-d"), "do-not-replace-file\n")
-    app_cfg = os.path.join(root, "config", "projects", "app.claude.json")
+    app_cfg = os.path.join(home, "forge", "config", "projects", "app.claude.json")
     doc = json.loads(read(app_cfg))
     doc["skills_keep"] = ["common-a", "extra-b", "extra-c", "other-d"]
     write_json(app_cfg, doc)
@@ -395,7 +398,7 @@ def run_symlink_cases():
     sandbox.link(eo_foreign_src, os.path.join(eo_agents, "eo-foreign"))
     write(os.path.join(eo_agents, "eo-real-dir", "NOTE.txt"), "mine\n")
 
-    eo_cfg = os.path.join(root, "config", "projects", "extras-only.claude.json")
+    eo_cfg = os.path.join(home, "forge", "config", "projects", "extras-only.claude.json")
     eo_doc = json.loads(read(eo_cfg))
     eo_doc["skills_keep"] = ["common-a", "extra-c"]  # drop extra-b
     write_json(eo_cfg, eo_doc)
@@ -432,7 +435,7 @@ def run_symlink_cases():
           sorted(os.listdir(app_agents)))
     # Also ensure an extra-link into forge's skills/ exists before uninstall so uninstall itself is tested even on base
     if not os.path.lexists(os.path.join(app_agents, "extra-b")):
-        sandbox.link(os.path.join(root, "skills", "extra-b"), os.path.join(app_agents, "extra-b"))
+        sandbox.link(os.path.join(home, "forge", "skills", "extra-b"), os.path.join(app_agents, "extra-b"))
 
     rc_dry, out_dry = run_forge(root, env, "uninstall")
     check("uninstall dry-run: exits 0 and leaves both own-s and extra-b intact",
@@ -455,7 +458,7 @@ def run_symlink_cases():
           and read(os.path.join(app_agents, "other-d")) == "do-not-replace-file\n"
           and os.path.islink(os.path.join(app_agents, "app-foreign"))
           and sysutil.same(os.path.join(app_agents, "app-foreign"), app_foreign_src)
-          and os.path.isfile(os.path.join(root, "skills", "extra-b", "SKILL.md")),
+          and os.path.isfile(os.path.join(home, "forge", "skills", "extra-b", "SKILL.md")),
           sorted(os.listdir(app_agents)))
 
     # B6. Scoped `forge uninstall --integration codex --apply` removes own + extra links + $CODEX_HOME/skills,
@@ -463,14 +466,14 @@ def run_symlink_cases():
     base2, root2, home2, ch2, app2, _, env2 = build_full_world("sym-uninstall-codex")
     run_forge(root2, env2, "sync", "--all", "--apply")
     run_relink(root2, home2, ch2, os.path.join(base2, "tmp"), "--apply")
-    cfg2_path = os.path.join(root2, "config", "forge.json")
+    cfg2_path = os.path.join(home2, "forge", "config", "forge.json")
     cfg2 = json.loads(read(cfg2_path))
     cfg2["integrations"]["codex"] = False
     write_json(cfg2_path, cfg2)
     app2_agents = os.path.join(app2, ".agents", "skills")
     os.makedirs(app2_agents, exist_ok=True)
     if not os.path.lexists(os.path.join(app2_agents, "extra-b")):
-        sandbox.link(os.path.join(root2, "skills", "extra-b"), os.path.join(app2_agents, "extra-b"))
+        sandbox.link(os.path.join(home2, "forge", "skills", "extra-b"), os.path.join(app2_agents, "extra-b"))
     rc, out = run_forge(root2, env2, "uninstall", "--integration", "codex", "--apply")
     check("uninstall --integration codex --apply: removes own-s, extra-b, and $CODEX_HOME/skills/common-a; keeps ~/.claude/skills",
           rc == 0
@@ -484,14 +487,14 @@ def run_symlink_cases():
     # B7 (B3 security): symlink escape on .agents and .agents/skills is refused by both mirror_for_codex and codex.uninstall
     from forge import adapters
     codex = adapters.get("codex")
-    saved_root, saved_settings = lib.ROOT, lib.SETTINGS
+    saved_root, saved_stack, saved_settings = lib.ROOT, lib.STACK, lib.SETTINGS
     try:
         esc_forge = os.path.join(TOP, "esc-forge")
         for n in ALL_SKILLS:
             make_skill(os.path.join(esc_forge, "skills"), n)
         esc_cfg = os.path.join(esc_forge, "config", "forge.json")
         write_json(esc_cfg, {"integrations": {"codex": True}, "skill_keep": {"common_skills": ["common-a"]}})
-        lib.ROOT = esc_forge
+        lib.ROOT = lib.STACK = esc_forge
         lib.SETTINGS = esc_cfg
         lib.settings.cache_clear()
         from forge import uninstall
@@ -532,7 +535,7 @@ def run_symlink_cases():
                   removed == 0 and os.path.islink(sentinel_link),
                   (removed, os.path.islink(sentinel_link)))
     finally:
-        lib.ROOT = saved_root
+        lib.ROOT, lib.STACK = saved_root, saved_stack
         lib.SETTINGS = saved_settings
         lib.settings.cache_clear()
 

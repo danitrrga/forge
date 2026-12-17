@@ -30,7 +30,7 @@ itself being imported, so every other import goes inside the functions."""
 import collections
 
 # The integrations of config/forge.json that are not harnesses: no adapter may take their names.
-RESERVED = ("hindsight", "consent")
+RESERVED = ("consent",)
 REQUIRED = ("CAPABILITIES", "detect", "sync_project", "sync_user", "doctor_rows", "uninstall")
 FEATURES = ("skills", "mcp", "hooks", "deny", "instructions")
 # OPTIONAL defaults to True: a file dropped here writes nothing until config/forge.json switches it on.

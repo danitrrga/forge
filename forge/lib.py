@@ -20,28 +20,49 @@ from . import adapters, sysutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
-STATE = os.path.join(HOME, ".local", "state", "forge")
+STACK = os.path.join(HOME, "forge")  # the person's own setup: config/ and skills/
+MACHINE = os.path.join(HOME, ".forge")  # forge's engine, plugins, credentials, data, logs and state
+STATE = os.path.join(MACHINE, "state")
 LOCK = os.path.join(STATE, "sync.lock")
-PROJECTS = os.path.join(ROOT, "config", "projects")
+PROJECTS = os.path.join(STACK, "config", "projects")
 # Codex's own convention for relocating ~/.codex. memory_doctor.py honoured it while the generator
 # wrote ~/.codex/hooks.json regardless, so the two could read and write different files.
 CODEX_HOME = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
-SETTINGS = os.path.join(ROOT, "config", "forge.json")
+SETTINGS = os.path.join(STACK, "config", "forge.json")
 # The names `on()` accepts: what a stranger's forge may switch off (in the data history: docs/portable-design.md section 5): the optional harnesses of
-# the adapter registry (forge/adapters/), then the two that are not harnesses. `consent` is the consent window
+# the adapter registry (forge/adapters/), then the one that is not a harness. `consent` is the consent window
 # (hooks/guard_tool_use.py --consent): absent counts as off, so adding it leaves the generated output unchanged until
 # config/forge.json turns it on.
 try:
-    INTEGRATIONS = adapters.integrations() + ("hindsight", "consent")
+    INTEGRATIONS = adapters.integrations() + ("consent",)
 except adapters.base.Refused as _e:
     sys.exit("! %s -- fix or remove the adapter file" % _e)
 # The integrations the engine runs on Linux only for now (the README: they "stay Linux-only for now"): off Linux on() answers
 # False for each whatever config/forge.json says, so one shared file can keep them on for a Linux machine while another OS writes
 # none of their rows, servers or config, and takes out only what forge wrote (the off path of each). switched_on() is the file's word.
-LINUX_ONLY_INTEGRATIONS = ("hindsight", "consent")
-# The registry servers an integration means (forge/ask.py MEMORY reads it): a project's `servers` entry of one is left out while
-# the integration is off (mcp.runnable).
-INTEGRATION_SERVERS = {"hindsight": ("hindsight-coding-agents", "hindsight-recall")}
+LINUX_ONLY_INTEGRATIONS = ("consent",)
+# The registry servers an integration means: a project's `servers` entry of one is left out while the integration is off
+# (mcp.runnable). None today; the table stays for the next integration that brings a server.
+INTEGRATION_SERVERS = {}
+
+
+def stack_dir(*parts):
+    """A path inside the stack `~/forge` (config/, skills/), read from STACK at each call."""
+    return os.path.join(STACK, *parts)
+
+
+def world_dir():
+    """The folder a toy world lives in: the one holding the checkout, or, when the engine is cloned inside the machine folder
+    (`<home>/.forge/engine`, the shape the install script and plugin zero make), the one holding the HOME that carries it."""
+    engine = os.path.realpath(ROOT)
+    if sysutil.is_inside(engine, os.path.realpath(MACHINE)):
+        return os.path.dirname(os.path.realpath(HOME))
+    return os.path.dirname(engine)
+
+
+def machine_dir(*parts):
+    """A path inside the machine folder `~/.forge` (credentials/, data/, logs/, plugins/, state/), read from MACHINE at each call."""
+    return os.path.join(MACHINE, *parts)
 
 
 @functools.lru_cache(maxsize=None)
@@ -55,6 +76,13 @@ def _settings(path):
         sys.exit("! config/forge.json unreadable (%s)" % e)
     if not isinstance(doc, dict):
         sys.exit("! config/forge.json unreadable (top level is %s, not an object)" % type(doc).__name__)
+    table = doc.get("integrations")
+    if isinstance(table, dict) and "hindsight" in table:
+        sys.exit("! config/forge.json: integrations.hindsight was removed, claude-mem-lite is the memory -- delete the key")
+    keep = doc.get("skill_keep")
+    if isinstance(keep, dict) and "sets" in keep:
+        sys.exit("! config/forge.json: skill_keep.sets was removed, a set is a group folder of skills/ now (skills/<group>/<skill>/SKILL.md) "
+                 "and `@group` in a skills list names it -- move each set's skills into a folder named for the set and delete the key")
     return doc
 
 
@@ -137,12 +165,13 @@ def projects(skipped=None, raw=False):
                 why = project_error(prof)
                 merged = prof
                 if why is None:
-                    merged, why = with_shared(prof)
+                    from forge import skills  # here, not at the top: forge/skills.py imports this module
+                    merged, why = with_shared(prof if raw else skills.layered(prof, n))
                     why = why or project_error(merged)
             except Unreadable as e:
                 why = e.reason
             if why is None:
-                out[n[:-len(".claude.json")]] = prof if raw else resolved(_with_plugins(merged))
+                out[n[:-len(".claude.json")]] = prof if raw else skills.expand_keep(resolved(_with_plugins(merged)))
             elif skipped is not None:
                 skipped.append((n, why))
     return out
@@ -150,10 +179,30 @@ def projects(skipped=None, raw=False):
 
 # The data in config/ is shared by every machine, so it names a path under the home folder `~/...` and one under this checkout
 # `<ROOT>/...`, never as one machine spells it. expand() reads a value for this machine, portable() writes a path back in that form.
+def home_paths(path):
+    """`path` and, when it is a symlink or sits behind one, its real path: the names a rule has to cover, since a tool may reach the
+    folder by either (`~/forge` a link to a stack kept elsewhere)."""
+    own = os.path.abspath(path)
+    return list(dict.fromkeys([own, os.path.realpath(own)]))
+
+
 ROOT_TOKEN = "<ROOT>"
-# `<ROOT>` names the checkout only where the end of the value or a separator follows it: `<ROOT>xyz` would be a sibling folder of
+STACK_TOKEN = "<STACK>"  # the person's own setup, ~/forge (config/, skills/): where a user hook or a rule names a file of it
+TOKENS = (ROOT_TOKEN, STACK_TOKEN)
+# A token names its folder only where the end of the value or a separator follows it: `<ROOT>xyz` would be a sibling folder of
 # the checkout, so a value holding one is left as written (and refused where a path must be absolute, as the guards refuse it).
-_ROOT_SIBLING = re.compile(re.escape(ROOT_TOKEN) + r"[^/\\\s)'\":*;&|<>]")  # a shell operator ends the word too
+_ROOT_SIBLING = re.compile("(?:%s)" % "|".join(map(re.escape, TOKENS)) + r"[^/\\\s)'\":*;&|<>]")  # a shell operator ends the word too
+
+
+def has_token(text):
+    """Whether `text` names a path token (`<ROOT>` or `<STACK>`)."""
+    return any(t in text for t in TOKENS)
+
+
+def replace_tokens(text, root=None, stack=None):
+    """`text` with each token replaced by its folder (`root`, None the checkout; `stack`, None ~/forge), as it is written. No guard: expand()
+    and expand_command() decide whether a token is one."""
+    return text.replace(ROOT_TOKEN, ROOT if root is None else root).replace(STACK_TOKEN, STACK if stack is None else stack)
 # The permission rules whose body is a path: Claude Code reads `/x` there relative to the settings file and wants `//x` for an
 # absolute one (sysutil.rule_path), so `<ROOT>` is never expanded into one; project_error refuses it, naming the absolute form.
 PATH_RULE = re.compile(r"^(Read|Edit|Write|MultiEdit|NotebookEdit)\(")
@@ -174,14 +223,15 @@ def expand(value):
         return value
     if _home_word(value):
         return os.path.normpath(HOME + value[1:])
-    if ROOT_TOKEN not in value or _ROOT_SIBLING.search(value):
+    if not has_token(value) or _ROOT_SIBLING.search(value):
         return value
-    if value.startswith(ROOT_TOKEN):
-        rest = value[len(ROOT_TOKEN):]
-        if rest and rest[0] not in "/\\":  # `<ROOT>;x`: a sibling folder, left as written as the guards leave it (S1)
-            return value
-        return os.path.normpath(ROOT + rest)
-    return value.replace(ROOT_TOKEN, ROOT.replace("\\", "/"))
+    for token, folder in ((ROOT_TOKEN, ROOT), (STACK_TOKEN, STACK)):
+        if value.startswith(token):
+            rest = value[len(token):]
+            if rest and rest[0] not in "/\\":  # `<ROOT>;x`: a sibling folder, left as written as the guards leave it (S1)
+                return value
+            return os.path.normpath(folder + replace_tokens(rest, ROOT.replace("\\", "/"), STACK.replace("\\", "/")))
+    return replace_tokens(value, ROOT.replace("\\", "/"), STACK.replace("\\", "/"))
 
 
 def portable(path):
@@ -201,25 +251,26 @@ def portable(path):
     return path
 
 
-def expand_command(command, root=None):
-    """A hook command with `<ROOT>` expanded (`root`, None is this checkout). On Windows a command naming `<ROOT>` becomes an exec
+def expand_command(command, root=None, stack=None):
+    """A hook command with `<ROOT>` and `<STACK>` expanded (`root`, None is this checkout; `stack`, None is ~/forge). On Windows a command naming `<ROOT>` becomes an exec
     form (hook_command): the checkout's path may hold a space, and Claude Code lets a call through when it cannot start an unquoted
     shell line; FileNotFoundError when its program is on no absolute PATH folder. On POSIX, when the root holds whitespace or
     shell-special characters, each word is expanded and shell-quoted so paths stay one argument. A command that does not split as a
     plain word list (a shell operator, an open quote) is expanded in place, as everywhere else. Once split, a `~` or `~/...` word is
     HOME too: no shell reads it any more (an exec form, a quoted word)."""
     root = ROOT if root is None else root
-    if ROOT_TOKEN not in command or _ROOT_SIBLING.search(command):  # `<ROOT>-evil/x.py` is no checkout path: as written (expand)
+    stack = STACK if stack is None else stack
+    if not has_token(command) or _ROOT_SIBLING.search(command):  # `<ROOT>-evil/x.py` is no checkout path: as written (expand)
         return command
-    if not sysutil.WINDOWS and not any(c.isspace() or c in "'\"$" for c in root):
-        return command.replace(ROOT_TOKEN, root)
+    if not sysutil.WINDOWS and not any(c.isspace() or c in "'\"$" for f in (root, stack) for c in f):
+        return replace_tokens(command, root, stack)
     try:  # split as Windows quotes, so `<ROOT>\\hooks\\x.py` keeps its backslashes, then the quotes taken off
         words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in shlex.split(command, posix=False)]
     except ValueError:
         words = None
     if not words or any(w in ("||", "&&", "|", ";", ">", "<", "&") for w in words):
-        return command.replace(ROOT_TOKEN, root)
-    expanded = [HOME + w[1:] if _home_word(w) else w.replace(ROOT_TOKEN, root) for w in words]
+        return replace_tokens(command, root, stack)
+    expanded = [HOME + w[1:] if _home_word(w) else replace_tokens(w, root, stack) for w in words]
     if sysutil.WINDOWS:
         return hook_command(*expanded)
     return " ".join(shlex.quote(w.replace("\\", "/")) for w in expanded)
@@ -228,7 +279,7 @@ def expand_command(command, root=None):
 def _hook_words(h):
     """(program, words) of a project hook entry that names `<ROOT>`, else None: its exec form's command and args, or its shell
     line's words (None too for a line that does not split)."""
-    if not (isinstance(h, dict) and isinstance(h.get("command"), str) and ROOT_TOKEN in h["command"] + str(h.get("args"))):
+    if not (isinstance(h, dict) and isinstance(h.get("command"), str) and has_token(h["command"] + str(h.get("args")))):
         return None
     if isinstance(h.get("args"), list):
         return [h["command"]] + [a for a in h["args"] if isinstance(a, str)]
@@ -250,7 +301,7 @@ def _hook_program_error(hooks):
             for h in g.get("hooks") if isinstance(g, dict) and isinstance(g.get("hooks"), list) else []:
                 words = _hook_words(h)
                 prog = words[0] if words else None
-                if prog and prog != "python3" and sysutil.find_program(prog.replace(ROOT_TOKEN, ROOT)) is None:
+                if prog and prog != "python3" and sysutil.find_program(replace_tokens(prog)) is None:
                     return ("hooks: `%s` is on no absolute PATH folder, and Windows would start a bare name from the current folder -- "
                             "install it, or write its full path in the command" % prog)
     return None
@@ -273,7 +324,7 @@ def _resolved_hooks(hooks):
                 continue
             entries = []
             for h in g["hooks"]:
-                if isinstance(h, dict) and isinstance(h.get("command"), str) and ROOT_TOKEN in h["command"] + str(h.get("args")):
+                if isinstance(h, dict) and isinstance(h.get("command"), str) and has_token(h["command"] + str(h.get("args"))):
                     try:
                         if isinstance(h.get("args"), list):
                             words = [expand(w) for w in [h["command"]] + h["args"]]
@@ -330,9 +381,10 @@ def _rule_error(perms):
         return None
     for key in ("allow", "deny", "ask"):
         for rule in perms.get(key) if isinstance(perms.get(key), list) else []:
-            if isinstance(rule, str) and ROOT_TOKEN in rule and (key != "allow" or PATH_RULE.match(rule)):
-                return ("permissions.%s rule %r names <ROOT>: a deny or ask rule, and a Read/Edit/Write rule anywhere, is written with "
-                        "the absolute path (//abs/... in a path rule), never <ROOT>" % (key, rule))
+            if isinstance(rule, str) and has_token(rule) and (key != "allow" or PATH_RULE.match(rule)):
+                token = ROOT_TOKEN if ROOT_TOKEN in rule else STACK_TOKEN
+                return ("permissions.%s rule %r names %s: a deny or ask rule, and a Read/Edit/Write rule anywhere, is written with "
+                        "the absolute path (//abs/... in a path rule), never %s" % (key, rule, token, token))
     return None
 
 
@@ -376,7 +428,7 @@ PROJECT_FIELDS = {
     "linear_key": str,
     # A path inside the project's checkout (relative, no ..) of a JSON file the team commits: its SHARED_FIELDS are the project's too.
     "shared": str,
-    # Fields the framework's plugin reads from .claude/fwx.json (forge/framework.py writes them): `checks_quick` the
+    # Fields the fwx plugin reads from .claude/fwx.json (forge/plugins.py writes them): `checks_quick` the
     # build commands `fwx wave` runs, `default_branch_protected` where `.fwx/` lives, `ui_image` the factory's UI image,
     # `app_run` how the UI walk starts and stops the app. The shapes of the two objects are in APP_RUN_FIELDS and UI_IMAGE_KEYS,
     # checked by _object_error.
@@ -404,10 +456,11 @@ PROJECT_FIELDS = {
 REPO_LISTS = ("checks", "checks_quick", "worktree_setup", "protected_paths")
 # What a shared file (a project's `shared` field) may set: the project's shape and its checks, never a hook, a permission, an
 # environment variable, a plugin or an MCP server, which run or allow something on every member's machine (each member lists their own
-# servers in their own project file). A `_` key is a note. The one thing a shared `framework: true` brings besides is what fwx's
-# own sync gives any framework project: LINEAR_API_KEY from the member's own secret and fwx's permission rules.
+# servers in their own project file). A `_` key is a note. `plugins` is honoured only for a plugin installed on this machine (forge/plugins.py
+# reads nothing of one that is not, and installs nothing). `framework` stays here only so that a shared `framework: true` is read and refused
+# with the line that replaces it (project_error), as in a project file.
 SHARED_FIELDS = ("framework", "factory", "factory_ui_bugs", "checks", "checks_quick", "worktree_setup", "protected_paths",
-                 "linear_project", "check_timeout_s", "default_branch_protected", "skills_keep", "team", "docs_branch")
+                 "linear_project", "check_timeout_s", "default_branch_protected", "skills_keep", "team", "docs_branch", "plugins")
 # The names of the secrets that `linear_key` may point at: it is written into a `${NAME}` that settings.local.json resolves.
 SECRET_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # The keys of the `app_run` object field: (key, type, required, may be empty). The type `float` stands for a positive finite number, int or
@@ -527,7 +580,7 @@ def shared_fields(prof):
                           "file (config/projects/NAME.claude.json), never in a file the team commits" % rel)
         if key not in SHARED_FIELDS:
             return None, "the shared file %s sets %s, which it may not (it may set: %s)" % (rel, key, ", ".join(SHARED_FIELDS))
-        if key in prof:
+        if key in prof and key != "plugins":  # the one field that adds up: a member lists plugins of their own beside the team's
             return None, "%s is set in the project file and in the shared file %s: it has one home, the shared file" % (key, rel)
         fields[key] = value
     return fields, None
@@ -541,7 +594,11 @@ def with_shared(prof):
     if "shared" not in prof or not os.path.isdir(expand(prof.get("project_path") or "")):
         return prof, None
     fields, why = shared_fields(prof)
-    return (prof, why) if why else ({**prof, **fields}, None)
+    if why:
+        return prof, why
+    if isinstance(fields.get("plugins"), list) and all(isinstance(p, str) for p in fields["plugins"]):  # else project_error names it
+        fields["plugins"] = list(dict.fromkeys(list(prof.get("plugins") or []) + fields["plugins"]))
+    return {**prof, **fields}, None
 
 
 def project_error(prof):
@@ -563,6 +620,8 @@ def project_error(prof):
             return "%s is not a %s%s" % (field, _TYPE_NAMES[kind], " of %ss" % _TYPE_NAMES[item] if item else "")
         if field in PROJECT_CHOICES and v not in PROJECT_CHOICES[field]:
             return "%s is not %s" % (field, " or ".join('"%s"' % c for c in PROJECT_CHOICES[field]))
+    if prof.get("framework") is True:  # a project file or a shared file
+        return 'framework: true is not read any more: list the plugin instead, plugins: ["fwx"]'
     if "plugins" in prof:
         from forge import plugins  # here, not at the top: forge/plugins.py imports this module
         why = plugins.list_error(prof["plugins"])
@@ -896,8 +955,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
 
     `mode` is applied to the temp file BEFORE the swap, never to the live file afterwards:
     chmod-ing after os.replace() leaves a window, however short, where a file holding real
-    tokens is readable by anyone on the machine. The rendered hindsight config has been written
-    0600 since it was introduced; ~/.claude.json carries resolved secrets for every MCP server and
+    tokens is readable by anyone on the machine. ~/.claude.json carries resolved secrets for every MCP server and
     was once 644 -- seven of the twenty-eight values in credentials/secrets.json
     appear in it in plain text. None is the umask default. "keep" is the target's own mode, 0600
     when there is no target (rotate_secret.py's rule for credentials/, which has no .bak).
@@ -926,8 +984,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     bak_ours = backup and not os.path.islink(bak)
     if mode is not None and bak_ours and os.path.exists(bak) and (
             (mode == 0o600 and readable_by_others(bak)) if sysutil.WINDOWS else os.stat(bak).st_mode & 0o777 & ~mode):
-        # A .bak made before its file was written with a mode (~/.hindsight/coding-agent.json.bak
-        # was 644, holding the bearer). Checked before the unchanged-content return:
+        # A .bak made before its file was written with a mode (one was 644, holding a bearer). Checked before the unchanged-content return:
         # so was every project's .codex/config.toml.bak was 644 beside a current file.
         try:
             chmod(bak, mode)
@@ -1445,7 +1502,7 @@ def may_write():
     # The account's own profile (real_home() reads it from the system, never from USERPROFILE) is written on Windows as elsewhere:
     # the Claude adapter renders it in a form Windows runs (exec-form hooks, //c/ deny rules, docs/harness-facts.md).
     if sysutil.canonical(os.path.realpath(HOME)) != sysutil.canonical(os.path.realpath(real_home)):
-        world_dir = os.path.dirname(os.path.realpath(ROOT))
+        world = world_dir()
         try:
             real_installed = installed_root(real_home)
         except PermissionError:
@@ -1460,28 +1517,28 @@ def may_write():
             return False, ("forge: HOME is a sandbox (%s) and cannot tell which checkout %s runs: %s "
                            "-- nothing written" % (HOME, real_home, e))
         # Every comparison through sysutil: case-blind on Windows and macOS, whole components, False across drives.
-        if real_installed and (sysutil.is_inside(real_installed, world_dir) or sysutil.is_inside(world_dir, real_installed)):
+        if real_installed and (sysutil.is_inside(real_installed, world) or sysutil.is_inside(world, real_installed)):
             return False, ("forge: HOME is a sandbox (%s) but its world (%s) holds the checkout this machine "
-                           "runs (%s) -- nothing written" % (HOME, world_dir, real_installed))
-        if sysutil.is_inside(real_home, world_dir):
+                           "runs (%s) -- nothing written" % (HOME, world, real_installed))
+        if sysutil.is_inside(real_home, world):
             return False, ("forge: HOME is a sandbox (%s) but its world (%s) holds this account's home (%s) -- nothing written"
-                           % (HOME, world_dir, real_home))
-        if sysutil.WINDOWS and not sysutil.is_inside(HOME, world_dir):
+                           % (HOME, world, real_home))
+        if sysutil.WINDOWS and not sysutil.is_inside(HOME, world):
             # A toy HOME on Windows lies in its world: a toy USERPROFILE elsewhere could name folders of the real profile
             # (C:\\Users\\<account>\\AppData\\...), which a toy run must never write.
             return False, ("forge: HOME is a sandbox (%s) outside its world (%s) -- nothing written on Windows"
-                           % (HOME, world_dir))
+                           % (HOME, world))
         # Whole path components, in sysutil's one spelling (case and separators on Windows), False across drives.
         out = [n for n, p in projects().items()
-               if p.get("project_path") and (sysutil.canonical(os.path.realpath(p["project_path"])) == sysutil.canonical(world_dir)
-                                             or not sysutil.is_inside(p["project_path"], world_dir))]
+               if p.get("project_path") and (sysutil.canonical(os.path.realpath(p["project_path"])) == sysutil.canonical(world)
+                                             or not sysutil.is_inside(p["project_path"], world))]
         if out:
             return False, ("forge: HOME is a sandbox (%s) but projects point outside it (%s) -- nothing written"
                            % (HOME, ", ".join(out[:3])))
         # The environment can point a write outside the world too: a toy HOME that kept the real
         # XDG_CONFIG_HOME had `forge toolchain --fix` replace the real mise file. Whole path components:
         # /a/b is not inside /a/bc.
-        inside = (os.path.realpath(HOME), world_dir)
+        inside = (os.path.realpath(HOME), world)
         for var in WRITE_ENV:
             val = os.environ.get(var)
             if val and not any(sysutil.is_inside(val, d) for d in inside):
@@ -1655,7 +1712,7 @@ def run(args, capture=False, env=None, low=False):
 # The exit code of a test that could not run (automake's "skipped"): shown as a WARN.
 NOT_RUN = 77
 # The `forge session-start` hook's timeout in seconds: forge.hooks writes it into the hook row and
-# cli.memory_budget fits Hindsight's wait inside it, so the two cannot drift apart.
+# the session start's waits fit inside it, so the two cannot drift apart.
 SESSION_START_TIMEOUT = 60
 
 

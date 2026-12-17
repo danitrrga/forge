@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """relink_skills.py — keep global skill dirs synced to the single source of truth.
 
-Source of truth:  forge/skills/    (every global skill is FULLY written here)
+Source of truth:  forge/skills/    (every global skill is FULLY written here; a folder without a SKILL.md is a
+                  group (skills/web/defuddle) and its skills are linked flat, by their own name)
 Mirrors (links):  ~/.claude/skills   (Claude Code — every skill in skills/, then each installed forge
                   plugin's plugins/<name>/skills/<skill>; skills/ wins a name both hold)
                   $CODEX_HOME/skills (Codex CLI, ~/.codex/skills by default — ONLY
@@ -23,25 +24,30 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
-from forge import adapters, lib, plugins, sysutil  # noqa: E402
+from forge import adapters, lib, marketplace, plugins, skills, sysutil  # noqa: E402
 HOME = lib.HOME
-SRC = os.path.join(ROOT, "skills")
+SRC = os.path.join(lib.STACK, "skills")
+
+
+def skill_sources():
+    """({leaf name: its folder}, [(name, first path, second path)] of each name two folders hold): the skills of skills/ with their group
+    folders flattened, so skills/web/defuddle is linked as `defuddle` and `web` is never a skill. The first path in sorted order keeps the name."""
+    return skills.leaves(SRC)
 
 
 def skill_names():
-    return [
-        d for d in os.listdir(SRC)
-        if os.path.isdir(os.path.join(SRC, d))
-        and not d.startswith("_") and not d.startswith(".")
-    ]
+    return list(skill_sources()[0])
 
 
 def plugin_skills():
     """({skill: its folder} over the installed plugins (forge/plugins.py), [one line per name two holders have]). A plugin's skills are
-    the folders of its skills/; skills/ of the checkout wins a name, and of two plugins the first by name does."""
+    the folders of its skills/ (a plugin that plugins.plans() wires into Claude Code has none linked); skills/ of the checkout wins a name, and of two plugins the first by name does."""
     found, clashes = {}, []
     own = set(skill_names()) if os.path.isdir(SRC) else set()
     for plugin in plugins.installed():
+        spec = plugins.load(plugin)[0]
+        if spec and "claude" in spec["harness"] and marketplace.plugin_name(plugins.folder(plugin))[0]:
+            continue  # plugins.plans() wires it into Claude Code as <plugin>:<skill>; flat as well it would show twice
         base = os.path.join(plugins.folder(plugin), "skills")
         for n in sorted(os.listdir(base)) if os.path.isdir(base) else []:
             path = os.path.join(base, n)
@@ -56,10 +62,10 @@ def plugin_skills():
     return {n: path for n, (_, path) in found.items()}, clashes
 
 
-def common_skills():
+def common_skills(world=None):
     """The skill names Codex's global dir ($CODEX_HOME/skills) keeps: skill_keep.common_skills
     from config/forge.json. Non-common skills reach Codex per project via <project>/.agents/skills/."""
-    sk = lib.settings().get("skill_keep") or {}
+    sk = (world.settings() if world else lib.settings()).get("skill_keep") or {}
     vals = sk.get("common_skills") or []
     return set(vals) if isinstance(vals, list) else set()
 
@@ -74,14 +80,16 @@ def _points_into_src(p):
         return False
 
 
-def main():
+def main(argv=None, world=None):
     # A dry-run until --apply, like every generator.
-    ctx = lib.context(sys.argv[1:])
+    ctx = lib.context(sys.argv[1:] if argv is None else argv)
     if not ctx.globals:
         return 0  # user-scope files; a SessionStart outside forge leaves them alone
     dry = not ctx.apply
-    names = skill_names() if os.path.isdir(SRC) else []
+    own, dups = skill_sources() if os.path.isdir(SRC) else ({}, [])
+    names = list(own)
     extra, clashes = plugin_skills()
+    clashes = ["relink_skills: skill %s is in %s and in %s, only the first is linked" % (n, a, b) for n, a, b in dups] + clashes
     if not names and not extra:
         # A checkout with no skills/ (a stranger's, before it has any) or none in it: no mirror is
         # made and no link is touched. Said, so a run that did nothing is not mistaken for one that
@@ -109,10 +117,10 @@ def main():
         trim_to_common = agent == "codex"
         if trim_to_common:
             if common is None:
-                common = common_skills()
-            sources = {n: os.path.join(SRC, n) for n in names if n in common}
+                common = common_skills(world)
+            sources = {n: own[n] for n in names if n in common}
         else:
-            sources = {**extra, **{n: os.path.join(SRC, n) for n in names}}
+            sources = {**extra, **own}
         target_names = list(sources)
         target_set = set(target_names)
         if os.path.islink(t):

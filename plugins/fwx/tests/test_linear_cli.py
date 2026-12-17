@@ -45,6 +45,7 @@ class Fake:
         self.projects = {"toy-project": {"id": "p1", "teams": [{"id": "t1", "key": "TOY"}]},
                          "other-project": {"id": "p2", "teams": [{"id": "t2", "key": "OTH"}]}}
         names = ["factory", "review", "factory-review", "factory-failed", "toy-needs-help", "mini-plan", "full-plan"]
+        self.teams = {"TOY": "t1", "OTH": "t2"}
         self.labels = [{"id": "lab-" + n, "name": n, "team": None} for n in names]
         fake = self
 
@@ -101,6 +102,17 @@ class Fake:
             self.comment_ids.add(i["id"])
             self.find(i["issueId"])["comments"].append(i["body"])
             return {"data": {"commentCreate": {"success": True}}}
+        if "teams(" in query:
+            nodes = [{"id": tid, "key": key} for key, tid in self.teams.items() if key == v["key"]]
+            return {"data": {"teams": {"nodes": nodes}}}
+        if "projectCreate" in query:
+            i = v["input"]
+            if i["id"] in self.created or i["name"] in self.projects:
+                return conflict
+            self.created[i["id"]] = i["name"]
+            team = next(k for k, tid in self.teams.items() if tid in i["teamIds"])
+            self.projects[i["name"]] = {"id": i["id"], "teams": [{"id": self.teams[team], "key": team}]}
+            return {"data": {"projectCreate": {"success": True, "project": {"id": i["id"], "name": i["name"]}}}}
         if "issueCreate" in query:
             i = v["input"]
             if i["id"] in self.created:
@@ -456,6 +468,33 @@ def case_project(s, root, repo, bare):
     f.close()
 
 
+def case_project_ensure(s, root, repo, bare):
+    # `fwx linear project ensure NAME` makes the Linear project in the configured team (linear.team of .claude/fwx.json) when
+    # Linear has none by that name, and says it exists when it has; a second run changes nothing. Seen red before the code:
+    #   FAIL: project ensure: exit 0: got 2, want 0   (stderr: `fwx linear: unknown subcommand 'project'`)
+    sited = helpers.toy_repo({".claude/fwx.json": json.dumps(dict(CFG, linear={"labels": {}, "team": "TOY"})), "README": "toy\n"})
+    f = Fake()
+    r = cli(root, sited, f, "project", "ensure", "new-project")
+    s.eq("project ensure: exit 0", r.returncode, 0)
+    s.ok("project ensure: made in the configured team", f.projects.get("new-project", {}).get("teams") == [{"id": "t1", "key": "TOY"}],
+         "projects %r" % f.projects.get("new-project"))
+    s.ok("project ensure: says created", "created" in r.stdout and "new-project" in r.stdout, "stdout %r" % r.stdout)
+    f.requests.clear()
+    r = cli(root, sited, f, "project", "ensure", "new-project")
+    s.eq("project ensure, again: exit 0", r.returncode, 0)
+    s.ok("project ensure, again: says it exists", "exists" in r.stdout, "stdout %r" % r.stdout)
+    s.eq("project ensure, again: nothing written", len(f.mutations()), 0)
+    r = cli(root, sited, f, "project", "ensure", "toy-project")
+    s.ok("project ensure of a project that is there: exists, nothing written", r.returncode == 0 and "exists" in r.stdout and not f.mutations(),
+         "exit %d stdout %r" % (r.returncode, r.stdout))
+    r = cli(root, repo, f, "project", "ensure", "another")
+    s.ok("project ensure without linear.team: exit 2 naming linear.team, nothing written",
+         r.returncode == 2 and "linear.team" in r.stderr and "another" not in f.projects, "exit %d stderr %r" % (r.returncode, r.stderr))
+    for args in (["project"], ["project", "ensure"], ["project", "drop", "x"], ["project", "ensure", "a", "b"]):
+        s.eq("usage %r: exit 2" % (args,), cli(root, sited, f, *args).returncode, 2)
+    f.close()
+
+
 def case_failures(s, root, repo, bare):
     port = helpers.free_port()
     e = env(None, FWX_LINEAR_ENDPOINT="http://127.0.0.1:%d/graphql" % port)
@@ -674,7 +713,7 @@ def case_phase(s, root, repo, bare):
     f.close()
 
 
-CASES = [case_list, case_waiting, case_open, case_comment, case_create, case_label, case_no_key, case_endpoint, case_project,
+CASES = [case_list, case_waiting, case_open, case_comment, case_create, case_label, case_no_key, case_endpoint, case_project, case_project_ensure,
          case_failures, case_close, case_close_duplicate_type, case_phase]
 
 

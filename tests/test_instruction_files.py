@@ -83,16 +83,17 @@ def make_world(tag):
     for d in (home, dev, tmp):
         os.makedirs(d)
     sandbox.copy_engine(root)
-    sandbox.seed(root)
-    cfg_path = os.path.join(root, "config", "forge.json")
+    stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")  # lib.STACK and lib.MACHINE of the toy HOME
+    sandbox.seed(root, stack=stack)
+    cfg_path = os.path.join(stack, "config", "forge.json")
     cfg = json.loads(read(cfg_path))
     cfg["integrations"] = {k: False for k in cfg.get("integrations", {})}
     cfg["codex_harness"] = False
     write_json(cfg_path, cfg)
-    pdir = os.path.join(root, "config", "projects")
+    pdir = os.path.join(stack, "config", "projects")
     for f in os.listdir(pdir):
         os.remove(os.path.join(pdir, f))
-    write_json(os.path.join(root, "credentials", "secrets.json"), {})
+    write_json(os.path.join(machine, "credentials", "secrets.json"), {})
     sandbox.git(root, "init", "-q")
     sandbox.git(root, "add", "-A")
     sandbox.git(root, "commit", "-q", "-m", "world")
@@ -103,7 +104,8 @@ def make_world(tag):
 
 def add_project(root, name, path, **extra):
     os.makedirs(path, exist_ok=True)
-    write_json(os.path.join(root, "config", "projects", name + ".claude.json"),
+    stack = os.path.join(os.path.dirname(root), "home", "forge")  # make_world's toy ~/forge
+    write_json(os.path.join(stack, "config", "projects", name + ".claude.json"),
                dict({"project": name, "project_path": path}, **extra))
 
 

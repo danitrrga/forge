@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
-"""12.5 T2: the `framework tags` row of `forge doctor` (forge/framework.py tags_row, wired into both row tables of forge/cli.py).
+"""12.5 T2: the `framework tags` row of `forge doctor` (forge/plugins.py tags_row, wired into both row tables of forge/cli.py).
 For each framework project it asks the project's fwx (`fwx tags list --json`, forge never imports fwx) which catalogue is in force and says
 how many tags and globs it looked at and how many protected_paths globs fwx still counts as area:protected. Runs in a toy world of
 tests/test_new.py (World), once with the real plugins/fwx as the framework plugin (so the answer is the real fwx's) and once with World's
 toy plugin, which has no bin/fwx.
 
-Cases (a project made by `forge new --framework --apply`, then committed on branch master):
+Cases (a project made by `forge project add --plugin fwx --apply`, then committed on branch master):
   a  no catalogue committed: PASS naming fwx's default catalogue, the counts and the protected_paths globs.
-  b  its own `.github/tags.json` committed (the copy `forge new` wrote): PASS naming it as the project's own.
+  b  its own `.github/tags.json` committed (a copy of fwx's default catalogue): PASS naming it as the project's own.
   c  a catalogue with floor `huge`: FAIL naming the field, the value and the file to edit; `forge doctor` (no name) FAILs too, exit 1.
   d  no framework project, or the project's framework off: SKIP, NOT RUN, NOT ARMED, saying nothing was looked at.
   e  fwx missing from the plugin: SKIP, NOT RUN, NOT ARMED (neither a PASS nor a FAIL), the project named as not looked at.
 Seen failing first, on the code before the row existed:
   FAIL real: a: want a PASS naming fwx's default catalogue ...: no `framework tags` row in forge doctor demo
   FAIL real: c: want a FAIL ...: no `framework tags` row in forge doctor demo (a planted catalogue with floor huge does not FAIL)
-Controls (one line of forge/framework.py changed in the world), seen when written, not run since the purge of inline mutants: the
+Controls (one line of forge/plugins.py tags_row changed in the world), seen when written, not run since the purge of inline mutants: the
 FAIL branch taken out is caught by c; a row that PASSes with nothing looked at is caught by e."""
 import os
+import shutil
 import subprocess
 import sys
 
@@ -29,12 +30,14 @@ looked = [0]
 
 
 def world(tag, real=True, mutate=()):
-    w = tn.World(tag, mutate=mutate, framework=True)
+    """A toy world whose framework plugin, the one with a `catalogue` command, is the real plugins/fwx or (not real) a toy one without bin/fwx."""
+    w = tn.World(tag, mutate=mutate)
     if real:
-        cfg = os.path.join(w.root, "config", "forge.json")
-        doc = tn.read_json(cfg)
-        doc["framework"]["plugin_source"] = {"source": "directory", "path": REAL_FWX}
-        tn.write_json(cfg, doc)
+        shutil.copytree(REAL_FWX, w.path("plugins", "fwx"), ignore=shutil.ignore_patterns("__pycache__", "tests"))  # the installed plugin, in ~/.forge
+        w.fw = "fwx"
+    else:
+        tn.write(os.path.join(w.plugin, "forge-plugin.json"), '{"harness": ["claude"], "catalogue": ["bin/fwx", "tags", "list", "--json"]}\n')
+        w.fw = "toyplug"
     return w
 
 
@@ -50,11 +53,18 @@ def git(path, *args):
 
 
 def make(w):
-    """forge new demo --framework --apply, then the project's first commit on `master`, the default branch fwx.json names (fwx reads the catalogue of a commit)."""
-    code, out = w.forge("new", "demo", "--stack", "node", "--framework", "--apply")
-    if code != 0:
-        raise AssertionError("forge new demo --framework --apply: exit %d: %s" % (code, tn.tail(out, 5)))
+    """forge project add demo --team --plugin <the framework plugin> --apply (a team project: a plugin Claude Code loads turns on through plugins_keep only there) (exit 0, or the 1 it gives while the project has no CLAUDE.md yet: the
+    setup prints its interview and the `instruction files` row fails until the owner's block is pasted; any other exit raises), then the
+    project's first commit on `master`, the default branch fwx.json names (fwx reads the catalogue of a commit)."""
+    code, out = w.forge("project", "add", "demo", "--template", "generic", "--team", "--plugin", w.fw, "--no-guard", "--no-guard-reason", "toy world", "--apply")
     p = w.project("demo")
+    if code not in (0, 1) or (code == 1 and "`instruction files` row of `forge doctor demo` fails" not in out):
+        raise AssertionError("forge project add demo --plugin %s --apply: exit %d, and not the one tolerated (1 with the interview for the project's "
+                             "CLAUDE.md, whose `instruction files` row fails until it is written): %s" % (w.fw, code, tn.tail(out, 5)))
+    if not os.path.isfile(w.path("config", "projects", "demo.claude.json")):
+        raise AssertionError("forge project add demo --plugin %s --apply: exit %d: %s" % (w.fw, code, tn.tail(out, 5)))
+    os.makedirs(os.path.join(p, ".github"), exist_ok=True)  # the project's own copy of fwx's default catalogue (nothing in forge writes it now)
+    shutil.copy(os.path.join(REAL_FWX, "data", "tags.default.json"), os.path.join(p, ".github", "tags.json"))
     git(p, "checkout", "-q", "-B", "master")
     git(p, "add", "-A")
     git(p, "commit", "-q", "-m", "first")
@@ -119,7 +129,7 @@ def case_d(w):
     r, _ = row(w)
     if not r or not r.startswith("SKIP") or "NOT RUN, NOT ARMED" not in r or "no catalogue was looked at" not in r:
         bad.append("d: no framework project: want SKIP, NOT RUN, NOT ARMED, nothing looked at: %s" % r)
-    code, out = w.forge("new", "plain", "--stack", "node", "--apply")
+    code, out = w.forge("project", "add", "plain", "--template", "generic", "--no-guard", "--no-guard-reason", "toy world", "--apply")
     looked[0] += 1
     r, _ = row(w, "plain")
     if code != 0 or not r or not r.startswith("SKIP") or "plain has framework off" not in r:
@@ -140,22 +150,28 @@ def case_unit():
     """The process fwx runs in: NoDefaultCurrentDirectoryInExePath=1 in its environment (a git.exe planted in a project's root is not run
     from there on Windows), and the reason shown is fwx's own `fwx tags:` line, not the usage tail under it."""
     sys.path.insert(0, sandbox.FORGE)
-    from forge import framework
+    from forge import plugins
     bad, seen = [], {}
     top = sandbox.mkdtemp("tgu-")
-    plug = os.path.join(top, "plug-unit")
+    root = os.path.join(top, "root")
+    plug = os.path.join(root, "plugins", "unitfw")
     os.makedirs(os.path.join(plug, "bin"))
     open(os.path.join(plug, "bin", "fwx"), "w").close()
+    with open(os.path.join(plug, "forge-plugin.json"), "w") as fh:
+        fh.write('{"catalogue": ["bin/fwx", "tags", "list", "--json"]}')
+    saved_machine = plugins.lib.MACHINE
+    plugins.lib.MACHINE = root  # the plugins are the machine folder's
 
     def fake(argv, **kw):
         seen.update(kw)
         return subprocess.CompletedProcess(argv, 2, "", "fwx tags: no project.default_branch configured: say which ref\nusage: fwx tags list [--base REF]\n")
-    real = framework.subprocess.run
-    framework.subprocess.run = fake
+    real, real_root = plugins.subprocess.run, saved_machine
+    plugins.subprocess.run = fake
     try:
-        res = framework._fwx_tags(plug, top)
+        res = plugins._catalogue("unitfw", top)
     finally:
-        framework.subprocess.run = real
+        plugins.subprocess.run = real
+        plugins.lib.MACHINE = real_root
         sys.path.remove(sandbox.FORGE)
     looked[0] += 1
     if (seen.get("env") or {}).get("NoDefaultCurrentDirectoryInExePath") != "1":

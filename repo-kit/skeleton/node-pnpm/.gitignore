@@ -1,0 +1,2 @@
+# Installed dependencies: a first `pnpm install` must not reach `git add -A`.
+node_modules/

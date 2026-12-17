@@ -1,0 +1,11 @@
+# The smallest project that CI's `uv sync --locked` and `uv run pytest` accept, written once by
+# kit.py init so the first run on the default branch tests something. It is the project's from the
+# first commit: rename it, add dependencies, then run `uv lock` (a renamed project fails
+# `uv sync --locked` until the lock is rewritten).
+[project]
+name = "project"
+version = "0.0.0"
+requires-python = ">=3.12"
+
+[dependency-groups]
+dev = ["pytest"]

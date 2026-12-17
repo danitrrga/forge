@@ -25,6 +25,7 @@ toolchain.mise_file(), and asserts where the file resolves before the run that c
 """
 import contextlib
 import io
+import json
 import os
 import sys
 
@@ -112,6 +113,40 @@ def refusal_cases(world, home, outside):
         lib.sysutil.real_home = saved_real_home
 
 
+def project_file(stack, name, path):
+    with open(os.path.join(stack, "config", "projects", name + ".claude.json"), "w") as fh:
+        json.dump({"project_path": path}, fh)
+
+
+def geometry_cases(world, home, stack, outside):
+    """The toy world of an engine cloned in <home>/.forge: it writes, and every refusal it had still holds."""
+    app = os.path.join(world, "projects", "app")
+    project_file(stack, "app", app)
+    with with_env(**toy_env(home)):
+        want("may_write, engine at <home>/.forge/engine, its project inside the world", lib.may_write(), (True, ""))
+        # `forge project add` asks the same world of a folder that does not exist yet. Red (seen): "world_error, a new project inside the world of an
+        # engine at <home>/.forge/engine = 'HOME is a sandbox (<home>) and <world>/projects/demo is outside its world (<home>/.forge)', want None".
+        from forge import new
+        want("world_error, a new project inside the world of an engine at <home>/.forge/engine", new.world_error(os.path.join(world, "projects", "demo")), None)
+        want("world_error, a new project outside that world is refused", bool(new.world_error(os.path.join(outside, "demo"))), True)
+        project_file(stack, "app", outside)
+        ok, why = lib.may_write()
+        want("may_write, the same toy world with a project outside it", (ok, "projects point outside it (app)" in why), (False, True))
+        project_file(stack, "app", app)
+        real = (lib.sysutil.real_home, lib.installed_root)
+        try:  # the world holds the account's home
+            lib.sysutil.real_home = lambda: os.path.join(world, "real-home")
+            ok, why = lib.may_write()
+            want("may_write, the world holds this account's home", (ok, "holds this account's home" in why), (False, True))
+            lib.sysutil.real_home = real[0]
+            # the world holds the checkout the machine runs
+            lib.installed_root = lambda home=None: os.path.join(world, "elsewhere") if home else None
+            ok, why = lib.may_write()
+            want("may_write, the world holds the checkout this machine runs", (ok, "holds the checkout this machine runs" in why), (False, True))
+        finally:
+            lib.sysutil.real_home, lib.installed_root = real
+
+
 def toolchain_run(w, argv, xdg_config_home, home):
     """(exit code, output lines) of cli.main(argv) in this process with the REAL lib.may_write, on the fake machine's PATH.
     The environment is the toy world's (toy_env), XDG_CONFIG_HOME as given and MISE_CONFIG_DIR unset (it would win over
@@ -176,6 +211,28 @@ def env_cases(tmp):
          "/srv/real-config")
 
 
+def toy_homes_cases(home, outside):
+    """sandbox.assert_toy_homes(lib, home): the suites call it right after they import forge, so a lib.STACK or lib.MACHINE that is not
+    under the toy HOME (the real ~/forge, ~/.forge) stops the suite before it runs. Seen failing first:
+    "AttributeError: module 'sandbox' has no attribute 'assert_toy_homes'"."""
+    def verdict(**override):
+        saved = {k: getattr(lib, k) for k in ("HOME", "STACK", "MACHINE")}
+        try:
+            for k, v in override.items():
+                setattr(lib, k, v)
+            sandbox.assert_toy_homes(lib, home)
+            return "ok"
+        except AssertionError as e:
+            return str(e)
+        finally:
+            for k, v in saved.items():
+                setattr(lib, k, v)
+    want("toy homes: the toy stack and machine folder pass", verdict(), "ok")
+    for name in ("MACHINE", "STACK", "HOME"):
+        got = verdict(**{name: os.path.join(outside, "real")})
+        want("toy homes: a lib.%s outside the toy HOME stops the suite, naming it" % name, ("lib.%s" % name in got, got == "ok"), (True, False))
+
+
 def main():
     # lib.SETTINGS and the settings cache: the toolchain run reads a toy forge.json, never this checkout's
     restore = tt.toy_settings(sandbox.mkdtemp("toy-home-env-settings-"))
@@ -183,17 +240,27 @@ def main():
     outside = sandbox.mkdtemp("toy-home-env-outside-")  # not under the world: this is "somewhere real"
     world = os.path.join(tmp, "world")
     home = os.path.join(world, "home")
-    root = os.path.join(world, "forge")
-    for d in (home, os.path.join(root, "config", "projects")):
+    # The two homes: the engine is cloned at <home>/.forge/engine, the shape the install script and plugin zero make, so its
+    # world is the folder above the HOME, not the one above the checkout (<home>/.forge). Seen failing before lib.world_dir:
+    #   Windows: "may_write, toy HOME with the engine in ~/.forge = (False, 'forge: HOME is a sandbox (<home>) outside its world
+    #   (<home>/.forge) -- nothing written on Windows'), want (True, '')"; Linux: "... but projects point outside it (<name>)".
+    root = os.path.join(home, ".forge", "engine")
+    stack = os.path.join(home, "forge")
+    for d in (home, root, os.path.join(stack, "config", "projects"), os.path.join(world, "projects", "app")):
         os.makedirs(d)
-    real = (lib.ROOT, lib.HOME, lib.PROJECTS)
-    lib.ROOT, lib.HOME, lib.PROJECTS = root, home, os.path.join(root, "config", "projects")
+    saved = (lib.ROOT, lib.HOME, lib.PROJECTS, lib.STACK, lib.MACHINE, lib.STATE, lib.LOCK)
+    lib.ROOT, lib.HOME, lib.PROJECTS = root, home, os.path.join(stack, "config", "projects")
+    lib.STACK, lib.MACHINE = stack, os.path.join(home, ".forge")
+    lib.STATE = os.path.join(lib.MACHINE, "state")
+    lib.LOCK = os.path.join(lib.STATE, "sync.lock")
     try:
+        toy_homes_cases(home, outside)
+        geometry_cases(world, home, stack, outside)
         refusal_cases(world, home, outside)
         incident_cases(tmp, home, outside)
         env_cases(tmp)
     finally:
-        lib.ROOT, lib.HOME, lib.PROJECTS = real
+        lib.ROOT, lib.HOME, lib.PROJECTS, lib.STACK, lib.MACHINE, lib.STATE, lib.LOCK = saved
         restore()
     for msg in failures:
         print("FAIL", msg)

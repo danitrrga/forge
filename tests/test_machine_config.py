@@ -45,6 +45,7 @@ with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
 from forge import cli, hooks, sysutil  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 failures, looked = [], [0]
 # An absolute home path of no one, built from parts so no engine file holds one.
 POSIX_HOME = "/" + "home" + "/" + "toy-user"
@@ -70,12 +71,13 @@ def settings(doc):
 
 
 def with_root(root, fn):
-    saved = lib.ROOT, lib.PROJECTS, hooks.ROOT
-    lib.ROOT, lib.PROJECTS, hooks.ROOT = root, os.path.join(root, "config", "projects"), root
+    """fn run with `root` as the checkout and as the stack (`~/forge`, which holds config/ and skills/ and which the rows read)."""
+    saved = lib.ROOT, lib.STACK, lib.PROJECTS, hooks.ROOT
+    lib.ROOT, lib.STACK, lib.PROJECTS, hooks.ROOT = root, root, os.path.join(root, "config", "projects"), root
     try:
         return fn()
     finally:
-        lib.ROOT, lib.PROJECTS, hooks.ROOT = saved
+        lib.ROOT, lib.STACK, lib.PROJECTS, hooks.ROOT = saved
 
 
 def portable_config():

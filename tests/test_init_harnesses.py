@@ -32,6 +32,7 @@ sys.path.insert(0, sandbox.FORGE)
 from forge import adapters, cli, lib, system_doc  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 failures, looked = [], [0]
 
 
@@ -44,7 +45,6 @@ def check(label, ok, detail=""):
 def fresh_root(name):
     """A minimal toy checkout root for `init_write` (examples/ copied, no config/forge.json yet)."""
     root = os.path.join(TOY, name)
-    os.makedirs(os.path.join(root, "config", "projects"), exist_ok=True)
     os.makedirs(os.path.join(root, "examples"), exist_ok=True)
     for fn in os.listdir(os.path.join(sandbox.FORGE, "examples")):
         src = os.path.join(sandbox.FORGE, "examples", fn)
@@ -65,6 +65,8 @@ def run_init_flow(name, path_tools, yes=True, with_names=(), without_names=(), e
 
     saved_env_path = os.environ.get("PATH", "")
     saved_root = lib.ROOT
+    saved_homes = (lib.HOME, lib.STACK, lib.MACHINE)
+    home = os.path.join(TOY, name + "-home")
     saved_settings = lib.SETTINGS
     saved_projects = lib.PROJECTS
     saved_examples = cli.EXAMPLES
@@ -75,31 +77,33 @@ def run_init_flow(name, path_tools, yes=True, with_names=(), without_names=(), e
     try:
         os.environ["PATH"] = bin_dir
         lib.ROOT = root
-        lib.SETTINGS = os.path.join(root, "config", "forge.json")
-        lib.PROJECTS = os.path.join(root, "config", "projects")
+        lib.HOME, lib.STACK, lib.MACHINE = home, os.path.join(home, "forge"), os.path.join(home, ".forge")
+        lib.SETTINGS = os.path.join(lib.STACK, "config", "forge.json")
+        lib.PROJECTS = os.path.join(lib.STACK, "config", "projects")
         cli.EXAMPLES = os.path.join(root, "examples")
-        system_doc.CANON = os.path.join(root, "config", "AGENT-SYSTEM.md")
+        system_doc.CANON = os.path.join(lib.STACK, "config", "AGENT-SYSTEM.md")
         lib.may_write = lambda: (True, "")
         lib.settings.cache_clear()
         if extra_adapters:
             base_mods = tuple(saved_registry()) + tuple(extra_adapters)
             adapters.registry = lambda: base_mods
-            lib.INTEGRATIONS = tuple(m.NAME for m in base_mods if m.OPTIONAL) + ("hindsight", "consent")
+            lib.INTEGRATIONS = tuple(m.NAME for m in base_mods if m.OPTIONAL) + ("consent",)
 
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             if direct_integrations is not None:
-                cli.init_write(direct_integrations, track=False)
+                cli.init_write(direct_integrations)
             else:
                 have, _ = cli.init_preflight()
                 chosen, why = cli.init_choices(yes, list(with_names), list(without_names), have, lambda q: True)
                 assert why is None, "init_choices failed: %s" % why
-                cli.init_write(chosen, track=False)
+                cli.init_write(chosen)
         with open(lib.SETTINGS, encoding="utf-8") as fh:
             return json.load(fh), buf.getvalue()
     finally:
         os.environ["PATH"] = saved_env_path
         lib.ROOT = saved_root
+        lib.HOME, lib.STACK, lib.MACHINE = saved_homes
         lib.SETTINGS = saved_settings
         lib.PROJECTS = saved_projects
         cli.EXAMPLES = saved_examples
@@ -140,9 +144,9 @@ def main():
     check("codex on PATH: init writes codex_harness: true",
           fj.get("codex_harness") is True, fj.get("codex_harness"))
 
-    # 2. init_write({}, False) directly with codex on PATH -> detects from adapters.registry()
+    # 2. init_write({}) directly with codex on PATH -> detects from adapters.registry()
     fj_direct, _ = run_init_flow("direct-codex", path_tools=("codex",), direct_integrations={})
-    check("init_write({}, False) with codex on PATH sets integrations.codex and codex_harness true",
+    check("init_write({}) with codex on PATH sets integrations.codex and codex_harness true",
           fj_direct.get("integrations", {}).get("codex") is True and fj_direct.get("codex_harness") is True,
           (fj_direct.get("integrations"), fj_direct.get("codex_harness")))
 

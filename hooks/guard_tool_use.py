@@ -4,7 +4,7 @@
 
 Reads the PreToolUse payload on stdin as UTF-8: Claude Code's and Codex's (tool_name, tool_input, cwd), or agy's
 (toolCall: {name, args}, cwd), which it answers on stdout ({"decision": "deny"}); a payload it cannot read, and a crash,
-are refused. PROJECT is CLAUDE_PROJECT_DIR, which Claude Code sets for hooks; alerts land in forge's logs/, where
+are refused. PROJECT is CLAUDE_PROJECT_DIR, which Claude Code sets for hooks; alerts land in ~/.forge/logs, where
 security_audit.py reads them. Handles the Claude tool names (Bash, PowerShell, Read, Write, Edit, ...), Codex's
 apply_patch, agy's (run_command, view_file, write_to_file, ...) and the Gemini equivalents.
 
@@ -44,13 +44,23 @@ def _crashed(kind, err, tb):
 if __name__ == "__main__":
     sys.excepthook = _crashed
 
-# forge: this file lives in <forge>/hooks/, and its alert log in <forge>/logs/.
+# The engine: this file lives in <engine>/hooks/. The person's setup is the stack (~/forge) and the machine's
+# data the machine folder (~/.forge), whose logs/ holds the alert log.
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FORGE = os.path.realpath(ROOT)
 # The repository this guard protects: CLAUDE_PROJECT_DIR, which Claude Code sets for hooks,
 # else the directory the hook was started in. Never this file's location, which is forge.
 PROJECT = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
 HOME = os.path.realpath(os.path.expanduser("~"))
+
+
+def home_names(name):
+    """~/NAME and, when it is a link or sits behind one, its real path: a tool may reach the folder by either."""
+    own = os.path.join(HOME, name)
+    return list(dict.fromkeys([own, os.path.realpath(own)]))
+
+
+STACKS, MACHINES = home_names("forge"), home_names(".forge")
 # The directory the tool call runs in; set from the payload in main().
 CWD = [PROJECT]
 
@@ -204,16 +214,28 @@ ENV_TEMPLATE = r"(?:example|sample|template|dist)"
 # relative `forge/credentials` are seen as well as the absolute path.
 _FORGE_BASE = os.path.basename(FORGE).lower()
 _FORGE_NAME = re.escape(_FORGE_BASE)
-# ~/.hindsight/'s top level as forge/hooks.py SECRET_DENY names it (`*.json*`, `*.token`, `*.env`,
-# `profiles/*.env*`); its subdirectories stay readable, so `[^/]*` and not `.*` (a rule on the whole
-# directory also shut coding-agents/ and coding-agents-logs/, forge/hooks.py T0).
-HINDSIGHT_STORE = r"/\.hindsight/(?:profiles/[^/\s'\"]*\.env|[^/\s'\"]*\.(?:json|token|env))"
 FORGE_CREDENTIALS_PATH = r"/" + _FORGE_NAME + r"/credentials(?:/|$)"
 FORGE_CREDENTIALS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/credentials\b"
 # forge's config/secrets*, which SECRET_DENY names with a `*`: secrets.json is a symlink into
 # credentials/, but a `secrets.yaml` or a `secrets.json.bak` beside it is the same kind of file.
 FORGE_CONFIG_SECRETS_PATH = r"/" + _FORGE_NAME + r"/config/secrets"
 FORGE_CONFIG_SECRETS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/config/secrets"
+# The same two stores in their homes: ~/.forge/credentials (the machine folder) and ~/forge/config/secrets* (the
+# stack), by their names and, behind a link, by the real path. The engine's own patterns above stay for a checkout
+# that still holds them.
+_WORD_START = r"(?:^|[\s/'\"=])"
+MACHINE_CREDENTIALS_PATH = "|".join([r"/\.forge/credentials(?:/|$)"] + [
+    re.escape(norm(m)) + r"/credentials(?:/|$)" for m in MACHINES[1:]])
+MACHINE_CREDENTIALS = "|".join([_WORD_START + r"\.forge/credentials\b"] + [
+    r"(?:^|[\s'\"=])" + re.escape(norm(m)) + r"/credentials\b" for m in MACHINES[1:]])
+# The profile sessions' servers files (`<project>/<profile>.mcp.json`, resolved secrets) under the machine folder's state/.
+MACHINE_PROFILE_SETTINGS_PATH = "|".join([r"/\.forge/state/profile-settings(?:/|$)"] + [
+    re.escape(norm(m)) + r"/state/profile-settings(?:/|$)" for m in MACHINES[1:]])
+MACHINE_PROFILE_SETTINGS = "|".join([_WORD_START + r"\.forge/state/profile-settings\b"] + [
+    r"(?:^|[\s'\"=])" + re.escape(norm(m)) + r"/state/profile-settings\b" for m in MACHINES[1:]])
+STACK_CONFIG_SECRETS_PATH = "|".join([r"/forge/config/secrets"] + [re.escape(norm(m)) + r"/config/secrets" for m in STACKS[1:]])
+STACK_CONFIG_SECRETS = "|".join([_WORD_START + r"forge/config/secrets"] + [
+    r"(?:^|[\s'\"=])" + re.escape(norm(m)) + r"/config/secrets" for m in STACKS[1:]])
 # The folders that hold agy's and Codex's MCP configs (the files are named above; `.codex/` itself is protected for the file tools, but
 # not as the bare folder a Grep `path` names), and a glob over them (`.agents`, `.agents/*`, `.gemini/config/*`),
 # which a recursive search reads through. `.agents/skills` stays readable.
@@ -243,15 +265,13 @@ PROTECTED_FILES = [
     r"/\.(?:aws|kube)$",
     r"/\.git-credentials\b", r"/\.supabase/access-token\b", r"/\.vercel/auth\.json\b",
     r"supabase/\.temp/", r"/\.aws/credentials\b", r"/\.kube/config\b", r"/\.docker/config\.json\b",
-    # Hindsight's live client config (its `apiToken`) and its local control panel's token.
-    # A `.bak` copy may sit beside coding-agent.json.
-    r"/coding-agent\.json", r"/control\.token",
     # Local test/dev credential files (e.g. `.dev-credentials.local`, `e2e-credentials.local`).
     r"credentials[^/]*\.local\b", r"/\.dev-credentials[^/]*$",
     # Additional stores forge/hooks.py SECRET_DENY denies to Read:
     # ~/.claude.json carries every MCP server's resolved secrets, and its backups beside it.
     r"/\.claude\.json", r"/\.aws/config\b", r"/id_ecdsa", r"/id_dsa", FORGE_CREDENTIALS_PATH,
-    HINDSIGHT_STORE, FORGE_CONFIG_SECRETS_PATH,
+    FORGE_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH, STACK_CONFIG_SECRETS_PATH,
+    MACHINE_PROFILE_SETTINGS_PATH,
     # agy's config folders as a Grep reaches them (`path`, `glob`).
     AGY_STORES,
 ]
@@ -269,16 +289,12 @@ STORE_DIRS = r"(?:^|/)\.(?:ssh|aws)(?:/|$)"
 HOME_STORE_DIRS = HOME_WORD + r"/\.(?:kube|docker|config/gh|supabase|vercel)(?:/|$)"
 # The same CLIs' stores on Windows, under %APPDATA% as a command writes it.
 APPDATA_STORE_DIRS = r"(?:/appdata/roaming|%appdata%|\$env:appdata|\$\{env:appdata\}|\$\{?appdata\}?)/(?:github cli|com\.vercel\.cli)(?:/|$)"
-# ~/.hindsight itself and its profiles/ as bare words (a `cd` into them, a recursive read), not what is under them.
-HINDSIGHT_DIRS = HOME_WORD + r"/\.hindsight(?:/profiles)?/?$"
 # The same, as a word of a shell command: relative (`.agents`, `.agents/mcp_config.json`) or not.
 AGY_STORES_WORD = r"(?:^|[\s/'\"=])\.(?:agents|codex)/?$|(?:^|[\s/'\"=])\.(?:agents|codex)/\*|\.gemini/config/?$|\.gemini/config/\*"
 SECRET_FILES = [
-    # OpenViking's client config and Hindsight's server/client configs carrying bearer tokens.
+    # OpenViking's client config and other server/client configs carrying bearer tokens.
     r"ovcli\.conf", r"claude-code\.json", r"gate\.token", r"cp\.env", r"api\.env",
     r"secrets\.json", r"secrets\.env",
-    # Hindsight's live client config (its `apiToken`) and local control panel token.
-    r"coding-agent\.json", r"control\.token",
     # `process.env` and `import.meta.env` are JavaScript, not files, and searching source
     # for them is ordinary work. An env template carries placeholder names only and is tracked.
     # A backslash before it is the regex's escape (`process\.env\.X` in a sed or grep pattern), a `/` in the
@@ -303,8 +319,8 @@ SECRET_FILES = [
     # `.claude.json` starts a path segment so project files named `<project>.claude.json` stay
     # readable. A quote before it does not count so code quoting the suffix (`.replace('.claude.json', '')`)
     # is not refused.
-    r"(?:^|[\s/=])\.claude\.json", r"\.aws/config\b", FORGE_CREDENTIALS, HINDSIGHT_STORE,
-    FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS, AGY_STORES_WORD,
+    r"(?:^|[\s/=])\.claude\.json", r"\.aws/config\b", FORGE_CREDENTIALS,
+    FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, MACHINE_PROFILE_SETTINGS, STACK_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, AGY_STORES_WORD,
 ]
 STORE_ANY = re.compile("|".join("(?:%s)" % p for p in SECRET_FILES))
 # In forge itself, its stores written relatively: `cat credentials/x`, `cd credentials`, `jq . config/secrets.json`.
@@ -639,9 +655,19 @@ HARNESS = re.compile(
     r"|(?:^|/)\.gemini/config/hooks\.json$|(?:^|/)\.gemini/antigravity-cli/settings\.json$")
 FORGE_HARNESS = r"(?:hooks|config/guard|scripts/consent)(?:/|$)|config/gateway\.json$"
 FORGE_RELATIVE = re.compile(r"^(?:\./)?(?:" + FORGE_HARNESS + ")")
-FORGE_ABSOLUTE = re.compile("|".join(re.escape(p) + "/(?:" + FORGE_HARNESS + ")" for p in dict.fromkeys(
-    [norm(FORGE)] + ([pre + norm(FORGE)[len(norm(HOME)):] for pre in ("~", "$home", "${home}")]
-                     if norm(FORGE).startswith(norm(HOME) + "/") else []))))
+# The stack's gateway and guard files: the engine's own copies of them count too (FORGE_HARNESS) until they are moved.
+STACK_HARNESS = r"config/guard(?:/|$)|config/gateway\.json$"
+
+
+def spellings(path):
+    """A folder as a command writes it: its path, and `~`, `$HOME` and `${HOME}` for one under HOME."""
+    n = norm(path)
+    return [n] + ([pre + n[len(norm(HOME)):] for pre in ("~", "$home", "${home}")] if n.startswith(norm(HOME) + "/") else [])
+
+
+FORGE_ABSOLUTE = re.compile("|".join(
+    [re.escape(p) + "/(?:" + FORGE_HARNESS + ")" for p in spellings(FORGE)]
+    + [re.escape(p) + "/(?:" + STACK_HARNESS + ")" for st in STACKS for p in spellings(st)]))
 # `/tmp/` as written too: on Windows its realpath is C:\tmp, while Git Bash's /tmp is the user's temp directory.
 TEMP_DIRS = list(dict.fromkeys(["/tmp/"] + [norm(os.path.realpath(d)).rstrip("/") + "/" for d in
                                             ("/tmp", os.environ.get("TMPDIR") or "/tmp", tempfile.gettempdir())]))
@@ -971,14 +997,14 @@ def evaluate(tool, tool_input, cwd, config):
 
 # ------------------------------------------------------------------ per-project config
 #
-# `--project NAME` (the project's `command_guard` line) reads <forge>/config/guard/NAME.json
+# `--project NAME` (the project's `command_guard` line) reads ~/forge/config/guard/NAME.json
 # on each call; a project with no file runs the core alone. secret_paths join the Bash store
 # check and the protected-file check; harness_paths join the paths a Bash call may not write
 # (relative to the project root, or ~/...). Each entry carries its reason, which the next
 # reader cannot derive. A file that does not parse, or carries an unknown key, refuses every
 # call with its path in the message: a guard that silently drops its parameters looks
 # exactly like one that applied them. docs/command-guard-design.md (in the data history), "Parameters".
-CONFIG_DIR = os.path.join(FORGE, "config", "guard")
+CONFIG_DIR = os.path.join(HOME, "forge", "config", "guard")
 CONFIG_KEYS = {"_doc", "secret_paths", "harness_paths"}
 ENTRY_KEYS = {"secret_paths": ("pattern", "why"), "harness_paths": ("path", "why")}
 
@@ -1148,7 +1174,7 @@ def log_alert(severity, reason, detail):
     # not a block. The suite overrides the dir so its test artefacts
     # stay out of the real alert log.
     try:
-        log_dir = os.environ.get("FORGE_GUARD_LOG_DIR") or os.path.join(ROOT, "logs")
+        log_dir = os.environ.get("FORGE_GUARD_LOG_DIR") or os.path.join(HOME, ".forge", "logs")
         os.makedirs(log_dir, exist_ok=True)
         with open(os.path.join(log_dir, "alerts.jsonl"), "a", encoding="utf-8") as fh:
             fh.write(json.dumps(alert, separators=(",", ":")) + "\n")

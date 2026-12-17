@@ -1,41 +1,25 @@
 #!/usr/bin/env python3
-"""The framework's permissions step of the generator (forge/framework.py `permissions`, `permission_errors`,
-`with_permissions`, called from forge/sync.py), 3.6 U2a.
+"""A plugin's permissions file (forge/plugins.py `permission_errors`, `load`, `merge`, called through forge/sync.py), 3.6 U2a and 14.1/T6.
 
-For a project with `framework: true`, `forge sync` reads config/framework-permissions.json (schema 1: `allow` rows with
-`rule` and `roles`, `not_allowed`, `owner_only` prefixes; the old key of that list is refused), lints it, and writes its `allow` rules into the project's
-settings.local.json `permissions.allow` by the path the project's own permissions take (so the owned claims of
-forge/skills.py write them and take them out). It also writes `permissions.additionalDirectories` = the main checkout, so a
-session in a linked worktree may reach it (3.6 Appendix B).
-  * true: exactly the union of the project's own allow rules and the list's, a `+ allow <rule>  (framework: <roles>)` line
-    per rule not in the file yet, `+ additionalDirectories <path>` for the main checkout; false or no field: nothing.
-  * true -> false: only what the list wrote goes (owned item claims); a rule put by hand stays.
-  * no list file: one line `framework permissions -> NOT RUN, NOT ARMED: config/framework-permissions.json missing`, exit 0,
-    no `!`; the main checkout is still written.
-  * lint, each class a `!` line, exit 1 and nothing written for that project (a settings.local.json that was there stays
-    byte for byte): a tool without specifier (`Edit`), `Bash(*)`, `Bash(python3:*)`, `Agent`, `Workflow`; a rule that overlaps an
-    `owner_only` prefix or a `production.commands` of the project (one is a prefix of the other); a role that is not a key of
-    `framework.models`; malformed JSON; a schema other than 1.
+A plugin's manifest names a `permissions_file` (schema 1: `allow` rows with `rule` and `roles`, `not_allowed`, `owner_only` prefixes; an
+unknown key is refused). forge lints it when it reads the manifest, and writes its `allow` rules into the settings.local.json
+`permissions.allow` of every project that lists the plugin by the path the project's own permissions take (so the owned claims of
+forge/skills.py write them and take them out); with `worktrees` the main checkout goes to `permissions.additionalDirectories` too, so a session in a linked
+worktree may reach it (3.6 Appendix B).
+  * listed: exactly the union of the project's own allow rules and the list's, then the main checkout; not listed: nothing.
+  * delisted: only what the list wrote goes (owned item claims); a rule put by hand stays.
+  * a list that fails the lint (a tool without specifier, `Bash(*)`, `Bash(python3:*)`, `Agent`, `Workflow`, a rule that overlaps an `owner_only`
+    prefix, a schema other than 1, malformed JSON, a missing file) refuses the plugin whole: the project still syncs and gets none of its
+    rules, and the `plugins` row of the doctor FAILs naming the plugin and the error.
 
-Everything runs in-process against a toy HOME, a toy forge.json, toy projects and a toy config/. `claude` is a fake
-directory alone on PATH (order 10); no real project, config or HOME is read.
+Everything runs in-process against a toy HOME, a toy checkout holding the plugin, toy projects and a toy config/. `claude` is a fake
+directory alone on PATH; no real project, config or HOME is read.
 
-Seen failing on b28e24c (master, this file as it is, run before the step existed): 77 of 101 checks red, the other 24 are
-controls that pass there (a false project gets nothing, a dry-run writes nothing, the lint-less cases that need no list). First messages:
-  union: "union: the apply writes exactly the project's rule and the list's -- ['Bash(git status:*)']"
-  dry-run line: "dry-run: `+ allow Bash(fwx linear comment:*)  (framework: orchestrator)` is printed -- []"
-  additionalDirectories: "dirs: a true project gets the main checkout -- None"
-  NOT RUN: "no list: one NOT RUN, NOT ARMED line -- []"
-  lint: "lint Bash(*): a `!` line naming the list, exit 1 -- []" (exit 0: the broad rule is written)
-  unit table: "permission_errors exists -- AttributeError: module 'forge.framework' has no attribute 'permission_errors'"
-permissions.additionalDirectories is a union in forge/skills.py (was an overwrite): against the overwrite, 4 of 104 checks red
-("dirs union: a hand-added dir survives the framework turning on -- ['<main checkout>']"; the design dirs of the project stayed).
-Negative controls on the finished code, each mutation put back from a copy, the checks that went red (17 mutations, each red):
-no lint at all (crash: the file did not finish); a lint error that does not stop the project (20: "nothing written for the project");
-rules not passed to settings.local.json (11); main checkout not passed (5); no `+` lines (3); no NOT RUN line (1); no production
-overlap (4); no owner_only overlap (6) or only one direction of it (2); no role check (2); no runner check (13: `python3:*` and the
-rest); no bare-tool check (11: `Edit`, `Agent`, `Workflow`); no `*`-only check (6: `Bash(*)`, `Monitor(*)`); a false project served
-(9); schema not checked (2); roles not required (crash); malformed JSON ignored (2).
+Seen failing before the plugin's list was read through its manifest (the head of 14.1/T5, `framework: true` and config/framework-permissions.json
+only): the first checks red, "listed: exactly the union of the project's own allow rules and the list's -- ['Bash(git status:*)']" and
+"lint Bash(*): the plugin is refused, the project syncs without its rules -- ...". Negative controls on the finished code, each mutation put
+back, the checks that went red: no lint at all (the lint cases); rules not passed to settings.local.json (the union); the main checkout not passed
+(the directory case); an edited rule removed with the plugin (the hand rule); no runner check (`python3:*` and the rest of the table).
 """
 import contextlib
 import io
@@ -55,6 +39,7 @@ os.makedirs(HOME)
 os.makedirs(BIN)
 sandbox.set_home(HOME)
 os.environ["PATH"] = fakebin.path_with(BIN)  # order 10: only the fake directory on PATH
+fakebin.script(BIN, "claude", "import sys\nsys.exit(0)\n")  # the marketplace registration of the toy plugin
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
@@ -66,9 +51,10 @@ BASE_SETTINGS = os.path.join(TOY, "forge-base.json")
 with open(BASE_SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
 lib.SETTINGS = BASE_SETTINGS
-from forge import framework, owned, sync  # noqa: E402
+from forge import plugins, sync  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")  # this checkout may be a linked worktree, which never writes
 
 failures, n_checks = [], [0]
@@ -81,30 +67,20 @@ def check(label, ok, detail=""):
 
 
 NAME = "toyfw"
-ROLES = ("orchestrator", "executor", "reviewer")
-FW = {"models": {r: {"small": "sonnet", "normal": "sonnet", "big": "sonnet"} for r in ROLES},
-      "limits": {"on": False, "per_project": {}, "ram_min_free_gb": 0}, "rounds": 4, "critique_rounds_unattended": 2,
-      "factory": {}, "weekly": {"on": True, "min_sessions": 5}, "paths": {}, "linear": {"labels": {}},
-      "plugin_source": {"source": "directory", "path": "~/plug/" + NAME}}
-_n = [0]
-
-
-def forge_json(fw=FW):
-    _n[0] += 1
-    doc = {"integrations": {k: False for k in lib.INTEGRATIONS}, "framework": fw}
-    path = os.path.join(TOY, "forge-%d.json" % _n[0])
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh)
-    lib.SETTINGS = path
-    lib.settings.cache_clear()
-
-
-def plugin_dir():
-    d = os.path.join(HOME, "plug", NAME)
-    os.makedirs(os.path.join(d, ".claude-plugin"), exist_ok=True)
-    with open(os.path.join(d, ".claude-plugin", "marketplace.json"), "w") as f:
-        json.dump({"name": NAME, "owner": {"name": "toy"}, "plugins": [{"name": NAME, "source": "./"}]}, f)
-
+ROOT = os.path.join(TOY, "checkout")  # lib.ROOT: forge's write deny asks git for its tracked entries
+PLUGIN = os.path.join(HOME, ".forge", "plugins", NAME)  # a folder of the machine's plugins/ (lib.MACHINE)
+os.makedirs(os.path.join(PLUGIN, ".claude-plugin"))
+with open(os.path.join(PLUGIN, ".claude-plugin", "marketplace.json"), "w") as f:
+    json.dump({"name": NAME, "owner": {"name": "toy"}, "plugins": [{"name": NAME, "source": "./"}]}, f)
+with open(os.path.join(PLUGIN, "forge-plugin.json"), "w") as f:
+    json.dump({"harness": ["claude"], "permissions_file": "permissions.json", "worktrees": True}, f)
+os.makedirs(ROOT)  # the plugin folder no longer creates it
+with open(os.path.join(ROOT, "README.md"), "w") as f:
+    f.write("toy\n")
+sandbox.git(ROOT, "init", "-q", "-b", "main")
+sandbox.git(ROOT, "add", "-A")
+sandbox.git(ROOT, "commit", "-q", "-m", "toy")
+lib.ROOT = ROOT
 
 _p = [0]
 
@@ -119,7 +95,7 @@ def project():
 
 def project_file(ppath, name, **over):
     p = {"project": name, "project_path": ppath, "servers": [], "plugins_keep": ["keep@toy"], "skills_keep": ["*"],
-         "framework": True, "checks": ["make test"]}
+         "plugins": [NAME], "checks": ["make test"]}
     p.update(over)
     return {k: v for k, v in p.items() if v != "DROP"}
 
@@ -128,7 +104,7 @@ _w = [0]
 
 
 class World:
-    """A toy config/ (registry, secrets link, projects, and the permissions list when `perms` is given)."""
+    """A toy config/ (registry, projects) and the plugin's permissions file when `perms` is given."""
 
     def __init__(self, perms=None):
         _w[0] += 1
@@ -138,18 +114,17 @@ class World:
         os.makedirs(self.pdir)
         with open(os.path.join(self.cfg, "mcp-registry.json"), "w") as f:
             f.write('{"servers": {}}')
-        os.makedirs(os.path.join(self.base, "credentials"))
-        with open(os.path.join(self.base, "credentials", "secrets.json"), "w") as f:
+        os.makedirs(os.path.join(lib.MACHINE, "credentials"), exist_ok=True)  # the store is the toy HOME's ~/.forge
+        with open(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "w") as f:
             f.write("{}")
         with open(os.path.join(self.cfg, "project-relocations.json"), "w") as f:
             f.write('{"relocations": []}')
         self.names = set()
-        if perms is not None:
-            self.perms(perms)
+        self.perms(perms)
 
     def perms(self, doc):
-        """The list file: a dict is written as JSON, a str as it is, None takes the file away."""
-        path = os.path.join(self.cfg, "framework-permissions.json")
+        """The plugin's list file: a dict is written as JSON, a str as it is, None takes the file away."""
+        path = os.path.join(PLUGIN, "permissions.json")
         if doc is None:
             if os.path.exists(path):
                 os.remove(path)
@@ -191,28 +166,13 @@ def load(f):
         return None
 
 
-def raw(f):
-    try:
-        with open(f, "rb") as fh:
-            return fh.read()
-    except OSError:
-        return None
-
-
 def perms_of(p):
-    return (load(slp(p)) or {}).get("permissions")
+    d = load(slp(p))
+    return d.get("permissions") if isinstance(d, dict) else None
 
 
 def allow_of(p):
-    return (perms_of(p) or {}).get("allow")
-
-
-def bang(text):
-    return [l for l in text.splitlines() if l.lstrip().startswith("!")]
-
-
-def claims_of(p):
-    return owned.previous(slp(p))[0]
+    return (perms_of(p) or {}).get("allow") or []
 
 
 def row(rule, roles=("orchestrator",), **extra):
@@ -225,144 +185,40 @@ LIST = {"_doc": "toy", "schema": 1,
         "not_allowed": [{"action": "C2", "lever": "classifier", "owner": "3.x", "why": "toy", "measured": "toy-run/C2"}],
         "owner_only": [{"prefix": "Bash(git push", "why": "toy"}, {"prefix": "Edit(hooks/", "why": "toy"}]}
 
-# A fake `claude` that does nothing and exits 0: the marketplace registration the framework step runs on --apply (the
-# real one is unreachable, PATH being this directory alone), so no `!` line comes from it.
-fakebin.script(BIN, "claude", "import sys\nsys.exit(0)\n")
-forge_json()
-plugin_dir()
-
-# ------------------------------------------------------------------------------------------ 1. union and removal
+# ------------------------------------------------------------------------------------------ 1. listed, and delisted
 pp = project()
 w = World(LIST)
-w.put(project_file(pp, "union", permissions={"allow": ["Bash(git status:*)"]}))
-code, out = w.run(apply=False)
-check("dry-run: exit 0 and no `!` -- %s" % bang(out), code == 0 and not bang(out), out)
-check("dry-run: `+ allow %s  (framework: orchestrator)` is printed -- %s" % (R1, [l for l in out.splitlines() if "+ allow" in l]),
-      "  + allow %s  (framework: orchestrator)" % R1 in out.splitlines(), out)
-check("dry-run: the rule of two roles names both -- %s" % [l for l in out.splitlines() if R2 in l],
-      "  + allow %s  (framework: orchestrator, executor)" % R2 in out.splitlines(), out)
-check("dry-run: writes nothing", not os.path.exists(slp(pp)), os.listdir(pp))
+w.put(project_file(pp, "listed", permissions={"allow": ["Bash(git status:*)"]}))
 code, out = w.run()
-check("union: the apply writes exactly the project's rule and the list's -- %s" % allow_of(pp),
-      allow_of(pp) == ["Bash(git status:*)", R1, R2], allow_of(pp))
-check("union: exit 0", code == 0, out)
-check("union: each list rule is an owned item claim", {c["at"][2] for c in claims_of(pp) if c["kind"] == "item" and c["at"][:2] == ["permissions", "allow"]}
-      >= {R1, R2}, claims_of(pp))
-before = raw(slp(pp))
+check("listed: exactly the union of the project's own allow rules and the list's -- %s" % allow_of(pp),
+      code == 0 and allow_of(pp) == ["Bash(git status:*)", R1, R2], (code, out))
+check("listed: the main checkout is in additionalDirectories -- %s" % perms_of(pp),
+      (perms_of(pp) or {}).get("additionalDirectories") == [os.path.realpath(pp)], perms_of(pp))
+check("listed: no `!` line", not [l for l in out.splitlines() if l.lstrip().startswith("!")], out)
+# a rule put by hand beside the plugin's stays when the plugin is delisted; the project's own rule stays too
+d = load(slp(pp))
+d["permissions"]["allow"].append("Bash(echo hand:*)")
+with open(slp(pp), "w") as f:
+    json.dump(d, f)
+w.put(project_file(pp, "listed", permissions={"allow": ["Bash(git status:*)"]}, plugins=[]))
 code, out = w.run()
-check("union: a second apply is byte-identical and prints no `+ allow` -- %s" % [l for l in out.splitlines() if "+ allow" in l],
-      raw(slp(pp)) == before and "+ allow" not in out and code == 0, out)
-check("union: the list's other sections (not_allowed, owner_only) write nothing", not any(
-    r in (allow_of(pp) or []) for r in ("Bash(git push", "Edit(hooks/")) and "C2" not in str(perms_of(pp)), perms_of(pp))
-
-# the same list on a project that is false, and on one without the field: nothing, and the list is not even read.
-for label, over in (("false", {"framework": False}), ("no field", {"framework": "DROP"})):
-    ppo = project()
-    wo = World(LIST)
-    wo.put(project_file(ppo, "off" + label.replace(" ", ""), **over))
-    code, out = wo.run()
-    # 3.6 U2c: the `deny` rules on forge (forge/sync.py forge_deny) go into every project's file; nothing of the framework does.
-    check("%s project: no framework permissions written -- %s" % (label, sorted(perms_of(ppo) or {})), sorted(perms_of(ppo) or {}) == ["deny"]
-          and "+ allow" not in out and "permissions ->" not in out and "additionalDirectories" not in out, (perms_of(ppo), out))
-
-# true -> false: only the list's rules go; a rule put by hand stays.
-ppt = project()
-wt = World(LIST)
-wt.put(project_file(ppt, "flip"))
-wt.run()
-s = load(slp(ppt))
-s.setdefault("permissions", {}).setdefault("allow", []).append("Bash(ls:*)")
-lib.write_json(slp(ppt), s)
-wt.put(project_file(ppt, "flip", framework=False))
-code, out = wt.run()
-check("true -> false: the list's rules go and the hand-set one stays -- %s" % allow_of(ppt), allow_of(ppt) == ["Bash(ls:*)"], (allow_of(ppt), out))
-check("true -> false: the main checkout goes too -- %s" % perms_of(ppt), "additionalDirectories" not in (perms_of(ppt) or {}), perms_of(ppt))
-wt.put(project_file(ppt, "flip"))
-wt.run()
-check("false -> true: the rules are back, the hand-set one kept once -- %s" % allow_of(ppt), allow_of(ppt) == ["Bash(ls:*)", R1, R2], allow_of(ppt))
-
-# a rule the list adds and a later edit of the list: a rule dropped from the list goes, the others stay.
-wt.perms(dict(LIST, allow=[row(R1)]))
-wt.run()
-check("list shrinks: the dropped rule goes, the kept one stays -- %s" % allow_of(ppt), allow_of(ppt) == ["Bash(ls:*)", R1], allow_of(ppt))
-
-# ------------------------------------------------------------------------------------------ 2. additionalDirectories
-ppd = project()
+check("delisted: only what the list wrote goes; the project's own rule and the hand one stay -- %s" % allow_of(pp),
+      code == 0 and allow_of(pp) == ["Bash(git status:*)", "Bash(echo hand:*)"], (code, out))
+check("delisted: the main checkout goes -- %s" % perms_of(pp), os.path.realpath(pp) not in (perms_of(pp) or {}).get("additionalDirectories", []), perms_of(pp))
+# a dry-run writes nothing
+pd = project()
 wd = World(LIST)
-wd.put(project_file(ppd, "dirs"))
+wd.put(project_file(pd, "dry"))
 code, out = wd.run(apply=False)
-check("dirs: the dry-run prints `+ additionalDirectories <main checkout>` -- %s" % [l for l in out.splitlines() if "additionalDirectories" in l],
-      any(l.startswith("  + additionalDirectories ") and os.path.realpath(ppd) in l for l in out.splitlines()), out)
-wd.run()
-check("dirs: a true project gets the main checkout -- %s" % (perms_of(ppd) or {}).get("additionalDirectories"),
-      (perms_of(ppd) or {}).get("additionalDirectories") == [os.path.realpath(ppd)], perms_of(ppd))
-check("dirs: it is an owned item claim", any(c["kind"] == "item" and c["at"] == ["permissions", "additionalDirectories", os.path.realpath(ppd)]
-                                              for c in claims_of(ppd)), claims_of(ppd))
-pdl = project()
-wl = World(LIST)
-wl.put(project_file(pdl, "dirsown", permissions={"additionalDirectories": ["/tmp/own-dir"]}))
-wl.run()
-check("dirs: the project's own directory stays beside the main checkout -- %s" % (perms_of(pdl) or {}).get("additionalDirectories"),
-      (perms_of(pdl) or {}).get("additionalDirectories") == ["/tmp/own-dir", os.path.realpath(pdl)], perms_of(pdl))
-code, out = wl.run()
-check("dirs: a second apply prints no `+ additionalDirectories`", "+ additionalDirectories" not in out and code == 0, out)
-pds = project()
-ws = World(LIST)
-ws.put(project_file(pds, "dirsoff", framework=False, permissions={"additionalDirectories": ["/tmp/own-dir"]}))
-ws.run()
-check("dirs: a false project keeps only its own -- %s" % perms_of(pds), (perms_of(pds) or {}).get("additionalDirectories") == ["/tmp/own-dir"], perms_of(pds))
+check("dry-run: nothing is written", code == 0 and not os.path.exists(slp(pd)), (code, out))
+# a project that does not list the plugin gets nothing
+pn = project()
+wn = World(LIST)
+wn.put(project_file(pn, "notlisted", plugins=[]))
+wn.run()
+check("not listed: no rule from the list -- %s" % allow_of(pn), R1 not in allow_of(pn) and R2 not in allow_of(pn), allow_of(pn))
 
-# The design set's directories are in the project's own list (another forge step), a hand-added one is in the file: the
-# main checkout is added to both, nothing is wiped, and framework off takes out only the main checkout.
-DESIGN = ["/tmp/forge-toy/design", "/tmp/forge-toy/skills/design-taste"]
-pdu = project()
-wu = World(LIST)
-wu.put(project_file(pdu, "dirsunion", permissions={"additionalDirectories": DESIGN}))
-wu.run()
-s = load(slp(pdu))
-s["permissions"]["additionalDirectories"].append("/tmp/hand-added")
-lib.write_json(slp(pdu), s)
-code, out = wu.run()
-want = DESIGN + [os.path.realpath(pdu)]
-got = (perms_of(pdu) or {}).get("additionalDirectories") or []
-check("dirs union: the design dirs, the main checkout and the hand-added dir all stay after --apply -- %s" % got,
-      code == 0 and set(got) == set(want + ["/tmp/hand-added"]) and len(got) == 4, (code, got))
-wu.put(project_file(pdu, "dirsunion", permissions={"additionalDirectories": DESIGN}, framework=False))
-code, out = wu.run()
-got = (perms_of(pdu) or {}).get("additionalDirectories") or []
-check("dirs union: framework off removes only the main checkout -- %s" % got, set(got) == set(DESIGN + ["/tmp/hand-added"]) and len(got) == 3, (code, got))
-# a hand-added dir in a file whose project declares none, then the framework turns on
-pdh = project()
-wh2 = World(LIST)
-wh2.put(project_file(pdh, "dirshand", framework=False))
-wh2.run()
-lib.write_json(slp(pdh), {"permissions": {"additionalDirectories": ["/tmp/hand-added"]}})
-wh2.put(project_file(pdh, "dirshand"))
-wh2.run()
-got = (perms_of(pdh) or {}).get("additionalDirectories") or []
-check("dirs union: a hand-added dir survives the framework turning on -- %s" % got, got == ["/tmp/hand-added", os.path.realpath(pdh)], got)
-wh2.put(project_file(pdh, "dirshand", framework=False))
-wh2.run()
-check("dirs union: and off again leaves only it -- %s" % (perms_of(pdh) or {}), (perms_of(pdh) or {}).get("additionalDirectories") == ["/tmp/hand-added"], perms_of(pdh))
-
-# ------------------------------------------------------------------------------------------ 3. no list file
-ppn = project()
-wn = World(None)
-wn.put(project_file(ppn, "nolist"))
-code, out = wn.run()
-NR = "   framework permissions -> NOT RUN, NOT ARMED: config/framework-permissions.json missing"
-check("no list: one NOT RUN, NOT ARMED line -- %s" % [l for l in out.splitlines() if "permissions ->" in l],
-      [l for l in out.splitlines() if "permissions ->" in l] == [NR], out)
-check("no list: exit 0 and no `!` -- %s" % bang(out), code == 0 and not bang(out), out)
-check("no list: no allow rule, the main checkout still written -- %s" % perms_of(ppn),
-      "allow" not in (perms_of(ppn) or {}) and (perms_of(ppn) or {}).get("additionalDirectories") == [os.path.realpath(ppn)], perms_of(ppn))
-ppf = project()
-wf = World(None)
-wf.put(project_file(ppf, "nolistoff", framework=False))
-code, out = wf.run()
-check("no list: a false project prints no such line", "permissions ->" not in out and code == 0, out)
-
-# ------------------------------------------------------------------------------------------ 4. lint, through the generator
+# ------------------------------------------------------------------------------------------ 2. lint: the plugin is refused whole
 BAD = [
     ("Bash(*)", dict(LIST, allow=[row("Bash(*)")])),
     ("Bash(python3:*)", dict(LIST, allow=[row("Bash(python3:*)")])),
@@ -375,60 +231,48 @@ BAD = [
     ("Bash(git:*) against owner_only Bash(git push", dict(LIST, allow=[row("Bash(git:*)")])),
     ("Bash(git push origin fwx/*) inside owner_only", dict(LIST, allow=[row("Bash(git push origin fwx/*)")])),
     ("Edit(hooks/guard.py) inside owner_only Edit(hooks/", dict(LIST, allow=[row("Edit(hooks/guard.py)")])),
-    ("a role that is not a key of framework.models", dict(LIST, allow=[row(R1, ("orchestrator", "nobody"))])),
     ("a row without roles", dict(LIST, allow=[{"rule": R1, "why": "toy"}])),
     ("a rule that is not a string", dict(LIST, allow=[row(42)])),
     ("schema 2", dict(LIST, schema=2)),
     ("allow is not a list", dict(LIST, allow={"rule": R1})),
     ("malformed JSON", '{"schema": 1, "allow": ['),
     ("not an object", "[1, 2]"),
+    ("no file", None),
 ]
 for label, bad in BAD:
     pb = project()
     wb = World(bad)
-    wb.put(project_file(pb, "lint", production={"branches": [], "commands": []}))
+    wb.put(project_file(pb, "lint", permissions={"allow": ["Bash(git status:*)"]}))
     code, out = wb.run()
-    lines = [l for l in bang(out) if "permissions" in l]
-    check("lint %s: a `!` line naming the list, exit 1 -- %s" % (label, lines), len(lines) == 1 and code == 1, (code, out))
-    check("lint %s: nothing written for the project" % label, not os.path.exists(slp(pb)) and not os.path.exists(os.path.join(pb, ".claude", NAME + ".json")),
-          os.listdir(pb))
-
-# production.commands of the project: the overlap is per project, so the other project of the same list is served.
+    check("lint %s: the project syncs without the plugin's rules -- %s" % (label, allow_of(pb)),
+          code == 0 and allow_of(pb) == ["Bash(git status:*)"], (code, out))
+    spec, why = plugins.load(NAME)
+    check("lint %s: the plugin is refused, naming the file" % label, spec is None and "permissions" in (why or ""), why)
+# production.commands of the project: the overlap is per project, so the plugin is refused for the project that has the command and the
+# project beside it is served. Red (seen, before the fix): 'production overlap: the project syncs without the plugin's rules -- ["Bash(git status:*)",
+# "Bash(fwx linear comment:*)", "Bash(fwx linear new:*)"]' and the plugins row said PASS: merge passed an empty production list to the lint.
 pa, pc = project(), project()
-wp = World(dict(LIST, allow=[row("Bash(deploy staging:*)"), row(R1)]))
-wp.put(project_file(pa, "prodhit", production={"branches": ["release"], "commands": ["deploy "]}))
+os.makedirs(os.path.join(ROOT, "hooks"), exist_ok=True)  # a project with `production` has its commands read by the consent guard of the checkout
+shutil.copy(os.path.join(sandbox.FORGE, "hooks", "consent_guard.py"), os.path.join(ROOT, "hooks", "consent_guard.py"))
+wp = World(LIST)
+wp.put(project_file(pa, "prodhit", permissions={"allow": ["Bash(git status:*)"]}, production={"branches": ["release"], "commands": ["fwx linear new"]}))
 wp.put(project_file(pc, "prodmiss", production={"branches": ["release"], "commands": ["ship "]}))
 code, out = wp.run()
-check("lint production.commands: the project that has `deploy ` gets a `!` line and nothing -- %s" % bang(out),
-      any("deploy" in l and "permissions" in l for l in bang(out)) and not os.path.exists(slp(pa)) and code == 1, (code, out))
-check("lint production.commands: the other project still gets the list -- %s" % allow_of(pc),
-      allow_of(pc) == ["Bash(deploy staging:*)", R1], allow_of(pc))
-
-# a settings.local.json that was there stays byte for byte when the list turns bad; the list file is only read for true projects.
-pk = project()
-wk = World(LIST)
-wk.put(project_file(pk, "keep"))
-wk.run()
-good = raw(slp(pk))
-wk.perms(dict(LIST, allow=[row(R1), row("Bash(*)")]))
-code, out = wk.run()
-check("lint: the file that was there stays byte for byte -- exit %d" % code, raw(slp(pk)) == good and code == 1, (code, out))
-pz = project()
-wz = World('{"broken')
-wz.put(project_file(pz, "falselint", framework=False))
-code, out = wz.run()
-check("lint: a false project never reads the list -- %s" % bang(out), code == 0 and not bang(out), out)
-
+check("production overlap: the project syncs without the plugin's rules -- %s" % allow_of(pa), code == 0 and allow_of(pa) == ["Bash(git status:*)"], (code, out))
+check("production overlap: the project beside it, with another production command, still gets them -- %s" % allow_of(pc),
+      R1 in allow_of(pc) and R2 in allow_of(pc), allow_of(pc))
+from forge import cli  # noqa: E402
+row_ = cli.plugins_row()
+check("production overlap: the plugins row is FAIL naming the project and the command -- %s" % (row_,),
+      row_.level == "FAIL" and "prodhit" in row_.detail and "fwx linear new" in row_.detail, row_)
 # ------------------------------------------------------------------------------------------ 5. permission_errors, the table
+ROLES = ("orchestrator", "executor", "reviewer")
 MODELS = set(ROLES)
 
 
 def perr(*args):
-    """framework.permission_errors, or a failure and [] where the function does not exist yet."""
-    fn = getattr(framework, "permission_errors", None)
-    if fn is None and not any(f.startswith("permission_errors exists") for f in failures):
-        check("permission_errors exists", False, "AttributeError: module 'forge.framework' has no attribute 'permission_errors'")
-    return fn(*args) if fn else []
+    """plugins.permission_errors."""
+    return plugins.permission_errors(*args)
 
 
 GOOD_RULES = ["Bash(fwx linear comment:*)", "Bash(git status:*)", "Workflow(fwx:execute)", "Agent(reviewer)", "Edit(src/app.py)",

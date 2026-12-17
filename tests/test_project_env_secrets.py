@@ -53,6 +53,7 @@ lib.SETTINGS = os.path.join(FIXTURES, "forge.json")
 from forge import skills, sync  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
 
 APPLY = lib.Ctx(True, None, False)
 DRY = lib.Ctx(False, None, False)
@@ -180,8 +181,8 @@ def sync_run(name, secrets_doc, apply=True):
     os.makedirs(proj)
     with open(os.path.join(cfg, "mcp-registry.json"), "w") as f:
         f.write('{"servers": {}}')
-    os.makedirs(os.path.join(base, "credentials"))
-    with open(os.path.join(base, "credentials", "secrets.json"), "w") as f:
+    os.makedirs(lib.machine_dir("credentials"), exist_ok=True)  # the store every reader opens: the toy HOME's ~/.forge/credentials
+    with open(lib.machine_dir("credentials", "secrets.json"), "w") as f:
         json.dump(secrets_doc, f)
     with open(os.path.join(cfg, "project-relocations.json"), "w") as f:
         f.write('{"relocations": []}')
@@ -209,8 +210,10 @@ code, out, proj = sync_run("sync-ok", SECRETS)
 check("resolved: sync exits 0, no '!' line", code == 0 and not BANG.search(out), "exit %r" % code)
 check("resolved: sync wrote the secrets, 0600", json.load(open(slp(proj))).get("env", {}).get("BASELINE_TEST_PASSWORD") == PASSWORD
       and private(proj), "env %r, mode %s" % (sorted(json.load(open(slp(proj))).get("env", {})), mode_of(proj)))
-check("resolved: sync prints no resolved value, and counts them", not leaks(out) and "env 3 (2 from secrets)" in out,
-      "leaked %r, counted %s" % (leaks(out), "env 3 (2 from secrets)" in out))
+# the project's env: its own 1 + the 2 values from secrets + the fixture's 2 common_env keys, which every project carries since the layers are computed at load
+COUNTED = "env 5 (2 from secrets)"
+check("resolved: sync prints no resolved value, and counts them", not leaks(out) and COUNTED in out,
+      "leaked %r, counted %s" % (leaks(out), COUNTED in out))
 # Codex reads the same project `env`: its config.toml (already 0600, git-ignored, holding resolved MCP
 # secrets) must hold the value, never the literal ${NAME} text, and the missing key is left out.
 cx = os.path.join(proj, ".codex", "config.toml")
@@ -225,7 +228,7 @@ check("missing: codex config.toml has no literal ${NAME} and no password key",
 check("missing: the `!` line is printed once", sum("BASELINE_TEST_PASSWORD" in l for l in out.splitlines() if l.lstrip().startswith("!")) == 1,
       "'!' lines %r" % [l for l in out.splitlines() if l.lstrip().startswith("!")])
 code, out, proj = sync_run("sync-dry", SECRETS, apply=False)
-check("resolved, sync dry-run: no resolved value, counted, nothing written", not leaks(out) and "env 3 (2 from secrets)" in out
+check("resolved, sync dry-run: no resolved value, counted, nothing written", not leaks(out) and COUNTED in out
       and not os.path.exists(slp(proj)), "leaked %r, file %s" % (leaks(out), os.path.exists(slp(proj))))
 lib.context = real_context
 
