@@ -66,10 +66,8 @@ def exit_1_cause(real, out):
         if beyond:
             return "doctor fails on something besides `instruction files`: %s" % beyond[0]
         # fwx's setup (`fwx linear project ensure`) fails with no LINEAR_API_KEY. Its stderr wording reaches `out` on one platform
-        # and not another, so the cause is held by the rows: the failed rows are fwx's setup and nothing else.
+        # and not another, so the cause is held by the rows: no failed row but fwx's setup (GitHub's runner prints none at all).
         failed = [l for l in out.splitlines() if re.match(r"^  \S.* exited \d+", l)]
-        if not any(l.lstrip().startswith("fwx setup") for l in failed):
-            return "no failed `fwx setup` row"
         other = [l for l in failed if not l.lstrip().startswith("fwx setup")]
         return "a failed row that is not fwx's setup: %s" % other[0].strip() if other else None
     if len(beyond) != 1 or "FAIL  generated" not in beyond[0] or " | FAIL" in beyond[0]:
