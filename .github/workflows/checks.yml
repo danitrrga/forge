@@ -105,8 +105,12 @@ jobs:
   # A test that exits 77 is a WARN `NOT RUN, NOT ARMED`: it does not fail the run, so the list is kept here, and a new
   # one is to be read in the log. Three tests run `unshare -rn` (test_write_guard, test_sync_fixture, test_relink_skills): Ubuntu 24.04
   # runners refuse that to an unprivileged user, so the first step lifts the restriction for this job's VM (only).
-  # The one WARN line left, a thing this runner lacks:
-  #   tests/test_shim.py: the fish and zsh cases need those shells, which the runner does not have; the bash cases run.
+  # The WARN lines left, each a thing this runner lacks (read from the logs of the 4 shards):
+  #   tests/test_shim.py, tests/test_discover.py: the fish and zsh cases need those shells; the bash cases run.
+  #   tests/test_skeleton.py: uv and pnpm are not on PATH.
+  #   tests/test_design_tokens.py and repo-kit/test_kit.py: the add-on cases need the design plugin's folder (~/.forge/plugins/design), the
+  #   user's own data and not in this tree. test_kit.py does run (PyYAML is installed below) and reports 0 failures; its exit 77 is only
+  #   those cases, and the SKILL.md check, which needs the owner's own skill; each says so in a NOT RUN, NOT ARMED line.
   suite:
     name: Engine suite (${{ matrix.shard }})
     needs: changes
@@ -129,6 +133,13 @@ jobs:
           python-version: "3.12"
       - name: allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # PyYAML, which repo-kit/test_kit.py imports to parse the kit's rendered files: without it that file printed NOT RUN, NOT ARMED
+      # and exited 77, so no rendered YAML was parsed on CI. Pinned by version AND hash (`--require-hashes`: a changed wheel on PyPI
+      # fails the install; `--only-binary` keeps pip from building an sdist whose hash is not listed), from a file under .github/
+      # so a change to it is a change to CI itself.
+      - name: PyYAML (pinned by hash)
+        run: |
+          python3 -m pip install --require-hashes --only-binary :all: -r .github/requirements-ci.txt
       # The real mise, at the version the plugin pin was measured on: tests/test_plugin_pin_mise.py reads forge's mise config with it
       # (a fake cannot render a template); without it that file prints NOT RUN, NOT ARMED and exits 77.
       - name: mise (pinned)

@@ -1,0 +1,6 @@
+# What the CI jobs pip-install, pinned to one version and its hashes (pip install --require-hashes --only-binary :all: -r this file).
+# Used by checks.yml's `suite` job: repo-kit/test_kit.py parses the kit's rendered YAML and exits 77 (NOT RUN, NOT ARMED) without PyYAML.
+# Hashes: the cp312 manylinux x86_64 wheel (the runner's Python is 3.12) and the musllinux one, from PyPI's release page for 6.0.3.
+pyyaml==6.0.3 \
+    --hash=sha256:ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc \
+    --hash=sha256:41715c910c881bc081f1e8872880d3c650acf13dfa8214bad49ed4cede7c34ea
