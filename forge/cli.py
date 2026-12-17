@@ -118,6 +118,28 @@ def skill_name_clashes(only=None):
     return lib.Result("PASS", "skill names", "%s, none shares a global skill's name" % seen)
 
 
+DANGLING_REFS = 3  # verify_skill_refs.py's exit code for names not installed on this machine (its DANGLING)
+
+
+def skill_refs_row():
+    """The `skill refs` row: scripts/sync/verify_skill_refs.py, whose exit code says what it found. 0 is a PASS (it says how many projects and
+    names it looked at). 3 is a WARN naming each project and the skills_keep names not installed on this machine: a skill can be installed on
+    another machine of the user's, so a dangling name alone is not a defect of the project. Any other exit is a FAIL (an empty skills_keep,
+    a project file that cannot be read, no project read at all). A dangling exit whose lines cannot be read back is a FAIL too."""
+    r = lib.run(["scripts/sync/verify_skill_refs.py"], capture=True)
+    out = (r.stdout or r.stderr).strip().splitlines() or [""]
+    last = out[-1].strip()
+    if r.returncode == 0:
+        return lib.Result("PASS", "skill refs", last)
+    if r.returncode != DANGLING_REFS:
+        return lib.Result("FAIL", "skill refs", last)
+    found = [m.groups() for m in (re.match(r"\s*! (\S+)\s+\d+ dangling: (.*)$", l) for l in out) if m]
+    if not found:
+        return lib.Result("FAIL", "skill refs", "exit %d but no dangling line to read back: %s" % (r.returncode, last))
+    seen = last.split(" | ")[1] if last.count(" | ") >= 2 else ""
+    return lib.Result("WARN", "skill refs", "; ".join(["%s: %s not installed on this machine" % f for f in found] + ([seen] if seen else [])))
+
+
 def nested_project_roots(only=None, profs=None):
     """A FAIL when a project with skills of its own lives inside the git repository of another project. forge switches the
     enclosing project's neighbours' skills off (skills.neighbour_skills), Claude Code applies those settings inside the nested
@@ -1720,7 +1742,7 @@ def orca_leftovers_row():
 
 
 CHECKS = [
-    ("skill refs", ["scripts/sync/verify_skill_refs.py"], "fix the project's skills_keep"),
+    ("skill refs", skill_refs_row, "fix the project's skills_keep, or install the skill on this machine if it is meant to be here"),
     ("skills", skills_row, "rename or delete one of the two folders: a skill's name is its folder's, wherever the group puts it"),
     ("skill keep", ["scripts/sync/sync_skill_keep.py", "--check"], "python3 scripts/sync/sync_skill_keep.py --apply"),
     ("skill names", skill_name_clashes, "rename the project skill, or delete it if it was meant to be the global one"),
