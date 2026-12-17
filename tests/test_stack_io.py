@@ -214,16 +214,18 @@ def source_world():
             clones.append(cmd)
         return real_run(cmd, *a, **k)
     stack_io.subprocess.run = counting_run
-    for url in ("https://u:tok@example.test/r", "https://tok@example.test/r", "ssh://git:tok@example.test/r",
-                "https://example.test/r?private_token=tok", "https://example.test/r?x=1#tok"):
-        code, out = forge("import", url, "--group", "web", "--apply")
-        check("a URL with a secret in it is refused (%s)" % url.split("//")[1].split("@")[0], code == 1 and "credential helper" in out and "tok@" not in out and ":tok" not in out and "=tok" not in out and "#tok" not in out,
-              (code, out))
-        check("nothing is written after it", all_text(stack).count("tok@") == 0 and not os.path.exists(os.path.join(stack, "config", "imports.json")), all_text(stack))
-    for url in ("https://example.test/r", "git@example.test:o/r.git", "ssh://git@example.test/r"):
-        check("a URL without a secret is not refused for userinfo (%s)" % url, stack_io.URL.match(url) and not stack_io.has_userinfo(url), url)
-    check("no case of this world ran git clone (no network, no ssh)", not clones, clones)
-    stack_io.subprocess.run = real_run
+    try:
+        for url in ("https://u:tok@example.test/r", "https://tok@example.test/r", "ssh://git:tok@example.test/r",
+                    "https://example.test/r?private_token=tok", "https://example.test/r?x=1#tok"):
+            code, out = forge("import", url, "--group", "web", "--apply")
+            check("a URL with a secret in it is refused (%s)" % url.split("//")[1].split("@")[0], code == 1 and "credential helper" in out and "tok@" not in out and ":tok" not in out and "=tok" not in out and "#tok" not in out,
+                  (code, out))
+            check("nothing is written after it", all_text(stack).count("tok@") == 0 and not os.path.exists(os.path.join(stack, "config", "imports.json")), all_text(stack))
+        for url in ("https://example.test/r", "git@example.test:o/r.git", "ssh://git@example.test/r"):
+            check("a URL without a secret is not refused for userinfo (%s)" % url, stack_io.URL.match(url) and not stack_io.has_userinfo(url), url)
+        check("no case of this world ran git clone (no network, no ssh)", not clones, clones)
+    finally:  # DTC-383 U6: a failed check or a raise must not leave subprocess.run patched for the cases after
+        stack_io.subprocess.run = real_run
 
     home_src = os.path.join(HOME, "src-home")
     put(home_src, "skills/web/a/SKILL.md", "a\n")
