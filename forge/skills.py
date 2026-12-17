@@ -1006,7 +1006,7 @@ def mirror_for_codex(ctx, prof):
 # ---- the layers every project's lists start from (config/forge.json skill_keep) -------------------------------------
 # One pure resolver: scripts/sync/sync_skill_keep.py writes what it returns, profiles.resolve reads it. The tables are
 # data (skill_keep, see docs/portable-design.md (in the data history) section 4). Order is output: the unions append in list order, so nothing
-# here sorts. `~` in a common_env value is written as it is (read as this HOME's), and `@NAME` in an extras row is skill_keep.sets[NAME], in place.
+# here sorts. `~` in a common_env value is written as it is (read as this HOME's), and `@NAME` in an extras row is the group folder NAME of skills/ (its leaves), in place.
 
 def union(existing, additions):
     """Order-preserving union: keep what's there, append what's missing."""

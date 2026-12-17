@@ -208,6 +208,9 @@ CONSENT_PROJECTS += [
      lambda f: {"a": {"project_path": "<STACK>/p/a", "production": _PROD_OK}}, "/p/a", 0, "", "stack"),
     ("a relative project_path is refused",
      lambda f: {"a": {"project_path": "p/a", "production": _PROD_BAD}}, "/p/a", 2, "project_path"),
+    # red before: "wanted ... '<STACK>/...' in the output" -- the refusal listed ~/... and <ROOT>/... only, though <STACK>/... is read too
+    ("a relative project_path's refusal names every form read: <STACK>/... too",
+     lambda f: {"a": {"project_path": "p/a", "production": _PROD_BAD}}, "/p/a", 2, "<STACK>/..."),
     ("an unexpandable <ROOT>x project_path is refused",
      lambda f: {"a": {"project_path": "<ROOT>p/a", "production": _PROD_BAD}}, "/p/a", 2, "project_path"),
 ]

@@ -540,7 +540,7 @@ PHASE_PUBLIC = (".gitattributes", "AGENTS.md") + HARNESS_DOCS + tuple(
 PHASE_PRIVATE = ("scripts/dev/gate.py", "CLAUDE.md")
 
 
-# The engine's .gitignore (a plain ignore file now; its allowlist copy and the parity test with it retired) keeps the private paths out of the
+# The engine's .gitignore (a plain ignore file, no allowlist copy of it) keeps the private paths out of the
 # public history. Seen red with `!/config/ !/skills/ !/docs/ !/design/` appended to .gitignore:
 #   FAIL not ignored by .gitignore, of the private paths = ['skills/x/SKILL.md', 'design/taste/README.md'], want []
 PRIVATE_PATHS = ("config/mcp-registry.json", "config/forge.json", "config/projects/x.claude.json", "skills/x/SKILL.md",
