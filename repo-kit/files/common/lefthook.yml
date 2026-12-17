@@ -1,5 +1,5 @@
 # Git hooks. Install once per clone: `mise x lefthook@2.1.17 -- lefthook install`.
-# The main block is copied from trigger.dev (lefthook.yml, Apache-2.0). gitleaks scans only
+# referent: trigger.dev lefthook.yml (Apache-2.0), reimplemented in words of its own; NOTICE lists it. gitleaks scans only
 # what is staged.
 pre-commit:
   jobs:
