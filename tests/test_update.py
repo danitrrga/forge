@@ -743,6 +743,7 @@ def plugin_cases(tmp):
         want("%s: no toolchain entry was asked and nothing was fetched" % label, ([l for l in w.calls() if l.startswith("mise latest")], fetched["fetched"]), ([], []))
         want("%s: the line says what moved" % label, "plugin fwx: %s -> %s" % (PIN_OLD[:7], PIN_NEW[:7]) in out, True)
         want("%s: the manifest keeps the header and the url (the key is not written)" % label, (KEY in w.read(w.manifest), "{{ env.GITHUB_TOKEN | default(value='') }}" in w.read(w.manifest)), (False, True))
+        want("%s: the key is not in what it printed" % label, KEY in out, False)
     want("update fwx and plugin update fwx print the same lines", seen["update"], seen["plugin"])
 
     # a dry-run writes nothing and says what it would do
@@ -763,6 +764,7 @@ def plugin_cases(tmp):
     code, out, _ = w.run("update", "fwx", "--apply", FAKE_MISE_INSTALL_FAIL="1")
     want("failed install: (exit, a `!` line, the pin is back, the link is the old one)",
          (code, errline(out, "plugin fwx"), pin_version(w), os.path.realpath(w.link) == os.path.realpath(w.old)), (1, True, PIN_OLD, True))
+    want("failed install: the key is not in what it printed", KEY in out, False)
 
     # a checkout lib.may_write refuses (a linked worktree, a copy) moves nothing: the pin, the install, the link, the engine and the stack
     # are the person's real ones. Control (seen): with the may_write check of update.plugin_part removed, "forge update fwx --apply, may_write
