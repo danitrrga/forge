@@ -29,6 +29,7 @@ import ast
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -193,17 +194,12 @@ class Hub:
 
 # ------------------------------------------------------------------------------------------------------------------ the toy engine
 
-GATE_SOURCE = [".github/workflows/review-gate.yml", ".github/scripts/review_gate.py", "plugins/fwx/data/tags.default.json"] + [
-    "plugins/fwx/lib/fwx/" + p for p in ("__init__.py", "core/__init__.py", "core/tags.py", "core/record.py", "core/trusted.py", "core/globs.py")]
-
-
 def engine(top, origin="https://github.com/eng/forge.git"):
-    """A checkout of the engine with the gate's files and origin/main at its tip: (path, sha of the commit that added the gate files)."""
+    """A checkout of forge with origin/main at its tip (forge's own repository runs the provider's gate by a caller of its own, so it holds
+    no gate file): (path, sha of its commit)."""
     e = repo(os.path.join(top, "engine"), origin)
-    for rel in GATE_SOURCE:
-        write(os.path.join(e, rel), open(os.path.join(sandbox.FORGE, rel), encoding="utf-8").read())
     write(os.path.join(e, "README.md"), "x\n")
-    sha = commit(e, "gate")
+    sha = commit(e, "first")
     git(e, "update-ref", "refs/remotes/origin/main", sha)
     git(e, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     return e, sha
@@ -213,11 +209,9 @@ PROVIDER = "gatekeeper"  # a name no code of the engine knows: the provider is f
 PIN = "c" * 40  # the plugin's recorded pin: no commit of any toy repository has this sha
 PROVIDER_SLUG = "prov/gates"
 GATE = {"workflow": ".github/workflows/review-gate.yml", "script": "gate/review_gate.py", "catalogue": "data/tags.default.json", "lib": "lib"}
-GATE_TREE = {  # the provider's tree: what the real one holds, copied from this checkout
-    ".github/workflows/review-gate.yml": ".github/workflows/review-gate.yml", "gate/review_gate.py": "plugins/fwx/gate/review_gate.py",
-    "data/tags.default.json": "plugins/fwx/data/tags.default.json"}
-GATE_TREE.update({"lib/fwx/" + p: "plugins/fwx/lib/fwx/" + p for p in ("__init__.py", "core/__init__.py", "core/tags.py", "core/record.py",
-                                                                         "core/trusted.py", "core/globs.py")})
+TOY_GATE = os.path.join(sandbox.FORGE, "tests", "fixtures", "toy-gate")  # the provider's tree: a workflow with workflow_call, a script, the default catalogue, the catalogue code
+GATE_TREE = {rel: rel for rel in (".github/workflows/review-gate.yml", "gate/review_gate.py", "data/tags.default.json", "lib/gatelib/__init__.py",
+                                  "lib/gatelib/core/__init__.py", "lib/gatelib/core/tags.py", "lib/gatelib/core/globs.py")}
 PINS = {}
 
 
@@ -225,7 +219,7 @@ def provider_plugin(top, name=PROVIDER, gate=None, tree=None):
     """The plugin folder of a gate provider under top/plugins, with its manifest; not a git repository."""
     home = os.path.join(top, "plugins", name)
     for rel, src in (tree or GATE_TREE).items():
-        write(os.path.join(home, rel), open(os.path.join(sandbox.FORGE, src), encoding="utf-8").read())
+        write(os.path.join(home, rel), open(os.path.join(TOY_GATE, src), encoding="utf-8").read())
     write(os.path.join(home, "forge-plugin.json"), json.dumps({"harness": ["claude"], "gate": GATE if gate is None else gate}) + "\n")
     return home
 
@@ -442,8 +436,8 @@ def read_branch(r, path, branch=guard.BRANCH):
 
 
 def parcel(catalogue, path):
-    sys.path.insert(0, os.path.join(sandbox.FORGE, "plugins", "fwx", "lib"))
-    from fwx.core import tags
+    sys.path.insert(0, os.path.join(TOY_GATE, "lib"))
+    from gatelib.core import tags
     return tags.classify([path], tags.validate(catalogue, "test"))["severity"]
 
 
@@ -495,7 +489,7 @@ def case_pr():
     code, out = run(top, hub, projects, apply=True)
     check("nothing to change" in out and len(hub.writes()) == n, "after the merge the guard still had something to change: %s" % out)
     # a changed recorded pin re-pins through the same branch (a newer commit of forge's own checkout moves nothing)
-    write(os.path.join(e, ".github", "scripts", "review_gate.py"), open(os.path.join(e, ".github", "scripts", "review_gate.py")).read() + "# x\n")
+    write(os.path.join(e, "README.md"), "y\n")
     git(e, "update-ref", "refs/remotes/origin/main", commit(e, "gate again"))
     code, out = run(top, hub, projects, apply=True)
     check(PIN in (read_branch(r, ".github/workflows/review-gate.yml") or ""), "a commit of forge's checkout moved the caller's pin: %s" % out)
@@ -578,10 +572,10 @@ def imports(home, rel, seen):
     tree = ast.parse(open(os.path.join(home, rel), encoding="utf-8").read())
     for node in ast.walk(tree):
         mods = []
-        if isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] == "fwx":
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] == "gatelib":
             mods = [node.module] + [node.module + "." + a.name for a in node.names]
         elif isinstance(node, ast.Import):
-            mods = [a.name for a in node.names if a.name.split(".")[0] == "fwx"]
+            mods = [a.name for a in node.names if a.name.split(".")[0] == "gatelib"]
         for m in mods:
             parts = m.split(".")
             for i in range(1, len(parts) + 1):
@@ -601,21 +595,6 @@ def closure(home, gate):
 
 
 def case_provider():
-    # the real provider: fwx's manifest has the `gate` section, its files are there, and the guard's list is the import closure of the
-    # gate script inside fwx's tree (red before the manifest had one: KeyError 'gate')
-    real = os.path.join(sandbox.FORGE, "plugins", "fwx")
-    gate = json.load(open(os.path.join(real, "forge-plugin.json"), encoding="utf-8")).get("gate")
-    check(isinstance(gate, dict) and sorted(gate) == ["catalogue", "lib", "script", "workflow"],
-          "fwx's manifest has no `gate` section of workflow, script, catalogue and lib: %s" % (gate,))
-    if isinstance(gate, dict):
-        want = closure(real, gate)
-        have = guard.gate_files(real, gate)
-        for f in want:
-            check(f in have, "the gate's files lack %s, which the gate runs" % f)
-        check(have == want, "the gate's file list is not the import closure of the gate script in fwx's tree: extra %s" % sorted(set(have) - set(want)))
-        check(any(f.endswith("globs.py") for f in have), "the gate's files lack core/globs.py, which core.tags imports")
-        check(not any(f.startswith(".github/scripts") for f in have), "the gate's files name forge's own script: %s" % have)
-        check(plugins.gate_error(gate, real) is None, "fwx's gate section is not valid: %s" % plugins.gate_error(gate, real))
     top, e, sha = toy()
     eng = guard.Engine(e)
     prov = eng.provider()
@@ -918,7 +897,29 @@ def case_bad_catalogue():
     check(res.level == "FAIL" and "o/a" in res.detail and "schema" in res.detail, "a schema-invalid catalogue: row want FAIL naming o/a, got %s %s" % (res.level, res.detail))
 
 
-for case in (case_find, case_stages, case_pr, case_provider, case_writes, case_sync_calls, case_row, case_unreadable, case_stage2_late, case_bad_catalogue):
+PROVEN_PIN = "91f74660b4b7650869d5b94eb42fb2ce2351c1e9"  # the commit of fwx's repository whose gate posted `Review gate` on a throwaway pull request
+
+
+def case_own_gate():
+    """forge's own repository calls the gate like every guarded one: its `.github/workflows/review-gate.yml` is a caller of the provider's
+    reusable workflow at the pin a throwaway pull request proved (one value in `uses:` and in the input), and forge holds no gate script.
+    Red before 14.3/T5: `forge's own review-gate.yml still runs .github/scripts/review_gate.py`."""
+    wf = os.path.join(sandbox.FORGE, ".github", "workflows", "review-gate.yml")
+    text = open(wf, encoding="utf-8").read()
+    check("review_gate.py" not in text, "forge's own review-gate.yml still runs .github/scripts/review_gate.py")
+    check(not os.path.exists(os.path.join(sandbox.FORGE, ".github", "scripts", "review_gate.py")), ".github/scripts/review_gate.py is still in forge")
+    m = re.search(r"uses: ([\w.-]+/[\w.-]+)/\.github/workflows/review-gate\.yml@([0-9a-f]{40})\b", text)
+    check(m is not None and m.group(2) == PROVEN_PIN, "forge's own review-gate.yml does not call the gate at the proven pin %s: %s" % (PROVEN_PIN, m and m.group(0)))
+    if m:
+        check("engine_sha: " + PROVEN_PIN in text and "engine_repo: " + m.group(1) in text, "the caller's input does not repeat the provider and the pin")
+    check("workflow_call:" not in text, "forge's own review-gate.yml still declares workflow_call: it is a caller now, not the provider")
+    # control: the caller the guard writes for another repository passes the same checks
+    top, e, _ = toy()
+    caller = guard.CALLER_TEXT % {"branch": "master", "provider": PROVIDER_SLUG, "workflow": GATE["workflow"], "pin": PIN}
+    check(re.search(r"uses: [\w.-]+/[\w.-]+/\.github/workflows/review-gate\.yml@[0-9a-f]{40}\b", caller) is not None, "control: the guard's own caller is not matched by the check's pattern")
+
+
+for case in (case_find, case_stages, case_pr, case_provider, case_own_gate, case_writes, case_sync_calls, case_row, case_unreadable, case_stage2_late, case_bad_catalogue):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where

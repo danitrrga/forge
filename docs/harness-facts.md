@@ -164,7 +164,7 @@ nothing by name.
 
 **Session id (seen live).** A shell command run by agy sees `ANTIGRAVITY_CONVERSATION_ID` (beside `ANTIGRAVITY_TRAJECTORY_ID`,
 `ANTIGRAVITY_PROJECT_ID` and others). agy started from a Claude Code terminal also passes on `CLAUDE_CODE_SESSION_ID` of the
-parent session, so fwx reads agy's variable first (`plugins/fwx/lib/fwx/state.py`, SESSION_VARS: agy, then Codex's
+parent session, so fwx reads agy's variable first (fwx's `state.py`, SESSION_VARS: agy, then Codex's
 `CODEX_THREAD_ID` from its docs, unproven live, then Claude Code's).
 
 ## Not probed yet

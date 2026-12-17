@@ -32,14 +32,6 @@ want("every file once", sorted(sum(shards, [])), order)
 want("no shard is the whole list", testgroup.take_shard(order, None), order)
 want("one shard of one is everything", testgroup.take_shard(order, (1, 1)), order)
 
-slow = testgroup.FWX_SLOW_FIRST
-parts = [f for f in slow if "test_wave_run_" in f]
-want("the slow list names the four split files", len(parts), 4)
-held = [testgroup.take_shard(list(slow), (i, 3)) for i in (1, 2, 3)]
-heavy = [slow[0]] + parts  # test_wave_review and the four parts: five files on three shards, so at most two on one
-want("real order: the heaviest five hold at most two to a shard", max(len([f for f in h if f in heavy]) for h in held) <= 2, True)
-want("real order: test_wave_review shares its shard with no part", [f for f in held[0] if f in parts], [])
-
 for f in failures:
     print(f)
 print("%d failure(s)" % len(failures))

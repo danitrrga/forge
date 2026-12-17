@@ -104,14 +104,13 @@ _WORLD_BASE = None
 
 
 def _world_base():
-    """One copy of the engine (with plugins/) + demo git repo, copied per World so copy_engine and 6 git calls run once."""
+    """One copy of the engine + demo git repo, copied per World so copy_engine and 6 git calls run once."""
     global _WORLD_BASE
     if _WORLD_BASE is None or not os.path.isdir(_WORLD_BASE):
         base = sandbox.mkdtemp("fresh-install-base-")
         root, demo = os.path.join(base, "forge"), os.path.join(base, "demo")
         os.makedirs(demo)
-        # A stranger's checkout carries plugins/fwx, and `forge init` points framework.plugin_source at it when it is there.
-        sandbox.copy_engine(root, trees=("plugins",))
+        sandbox.copy_engine(root)
         allow = os.path.join(sandbox.FORGE, "publish", "engine.gitignore")
         if os.path.exists(allow):
             # Before the split this checkout's own ignore file is not the engine's: the allowlist becomes it then, and
@@ -142,6 +141,9 @@ class World:
             os.makedirs(d)
         shutil.copytree(os.path.join(base, "forge"), self.root)
         shutil.copytree(os.path.join(base, "demo"), self.demo)
+        # A stranger's engine carries no plugin: fwx is a repository of its own, here a toy clone of it beside the checkout.
+        self.fwx = os.path.join(self.top, "fwx")
+        shutil.copytree(os.path.join(sandbox.FORGE, "tests", "fixtures", "toy-fwx"), self.fwx)
         bin_dir = os.path.join(self.top, "stubs")
         npm_root = os.path.join(self.top, "npm-root")
         os.makedirs(npm_root)
@@ -438,7 +440,7 @@ def main_world():
     fj = read_json(w.stack("config", "forge.json")) or {}
     want("forge.json: every integration off", fj.get("integrations"), {k: False for k in INTEGRATIONS})
     want("forge.json has no retired gsd keys", ("gsd_patches" in fj, "gsd_isolation_guard" in fj), (False, False))
-    want("the toy checkout carries the bundled plugins/fwx", os.path.isdir(w.path("plugins", "fwx")), True)
+    want("the toy checkout carries no plugin folder", os.path.exists(w.path("plugins")), False)
     prof = read_json(w.stack("config", "projects", "forge.claude.json")) or {}
     want("the checkout's own project", {k: prof.get(k) for k in ("project", "project_path", "servers", "writes_tracked_files")},
          {"project": "forge", "project_path": "<ROOT>", "servers": [], "writes_tracked_files": False})  # portable: `<ROOT>`
@@ -478,20 +480,20 @@ def main_world():
     check("~/.claude/settings.json has the SessionStart row that runs this checkout",
           any(session in lib.hook_text(lib.hook_fields(c)) for c in hook_commands(w.home)),
           "no command holds %s" % session)
-    # A stranger's engine no longer carries its plugins into the machine folder by itself (14.2): the one plugin of the toy engine is linked
-    # with forge plugin add --edit, then forge skills links its skills.
-    code, out = w.forge("plugin", "add", "fwx", "--edit", w.path("plugins", "fwx"))
-    check("forge plugin add fwx --edit links the toy engine's plugin", code == 0, "exit %d: %s" % (code, tail(out)))
+    # A stranger's engine carries no plugin (fwx is a repository of its own, 14.3): a clone of it is linked with forge plugin add --edit, then
+    # forge skills links its skills.
+    code, out = w.forge("plugin", "add", "fwx", "--edit", w.fwx)
+    check("forge plugin add fwx --edit links the clone of fwx", code == 0, "exit %d: %s" % (code, tail(out)))
     code, out = w.forge("skills", "--apply")
     check("forge skills --apply links its skills", code == 0, "exit %d: %s" % (code, tail(out)))
     skills_dir = os.path.join(w.home, ".claude", "skills")
-    # The bundled fwx is itself a Claude Code plugin (.claude-plugin/plugin.json): its skills reach Claude Code as fwx:<skill>, so forge skills
+    # fwx is itself a Claude Code plugin (.claude-plugin/plugin.json): its skills reach Claude Code as fwx:<skill>, so forge skills
     # links none of them flat (relink_skills.plugin_skills). The user's skills/ is empty here, so nothing is linked at all.
     # Red on 81c2eb9a: "FAIL only the bundled plugin's skills are linked -- [], want ['catch-up', ...]" (the old expectation, after the plugin skip).
-    bundled = sorted(os.listdir(w.path("plugins", "fwx", "skills")))
-    check("the bundled plugin is a Claude Code plugin with skills (%d)" % len(bundled),
-          bundled and os.path.isfile(w.path("plugins", "fwx", ".claude-plugin", "plugin.json")), "no skills or no .claude-plugin/plugin.json")
-    want("no skill of the bundled Claude Code plugin is linked flat", sorted(os.listdir(skills_dir)) if os.path.isdir(skills_dir) else [], [])
+    bundled = sorted(os.listdir(os.path.join(w.fwx, "skills")))
+    check("the clone is a Claude Code plugin with skills (%d)" % len(bundled),
+          bundled and os.path.isfile(os.path.join(w.fwx, ".claude-plugin", "plugin.json")), "no skills or no .claude-plugin/plugin.json")
+    want("no skill of the Claude Code plugin is linked flat", sorted(os.listdir(skills_dir)) if os.path.isdir(skills_dir) else [], [])
     if REAL_HOME is None:
         notrun.append("no file holds the real HOME: this account has no home on record")
     else:
@@ -551,7 +553,7 @@ def main_world():
     check("forge new put the project's key in the world's ~/.claude.json", w.demo.replace("\\", "/") in keys, "keys: %s" % sorted(keys))
     check("the add output names the project it wrote", os.path.normpath("config/projects/demo.claude.json") in out, tail(out))
 
-    # Listing fwx in a project of a fresh install works out of the box: the bundled plugins/fwx is the plugin, nothing to configure.
+    # Listing fwx in a project of a fresh install works once its clone is linked: nothing else to configure.
     # Red on 7b560c1 (with `framework: true`): "FAIL forge sync demo succeeds against the bundled plugins/fwx -- exit 1: ... forge sync: failed -- agent config".
     dp_path = w.stack("config", "projects", "demo.claude.json")
     orig_dp = open(dp_path, encoding="utf-8").read()
@@ -565,7 +567,7 @@ def main_world():
         with open(dp_path, "w", encoding="utf-8") as fh:
             fh.write(orig_dp)
     bangs = [l.strip() for l in out.splitlines() if l.lstrip().startswith("!")]
-    check("forge sync demo with plugins: [fwx] succeeds against the bundled plugins/fwx",
+    check("forge sync demo with plugins: [fwx] succeeds against the linked clone",
           code == 0 and not bangs and "plugin fwx ->" in out,
           "exit %d: %s" % (code, " | ".join(bangs) if bangs else tail(out, 12)))
 

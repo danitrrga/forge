@@ -1,0 +1,12 @@
+name: Review gate
+# A toy gate provider's reusable workflow: what forge guard needs of it is the workflow_call trigger.
+on:
+  workflow_call:
+    inputs:
+      engine_repo: {type: string, default: ""}
+      engine_sha: {type: string, default: ""}
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - run: python3 gate/review_gate.py

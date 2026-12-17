@@ -64,12 +64,12 @@ def _glob_escape(prefix):
 def lines_for(plugin, prefix="", tag=""):
     """The block's lines. `prefix` is where the project sits in its repository ("" or "sub/dir/"), for a block in
     .git/info/exclude, whose patterns are anchored at the repository's root; `tag` names the block in a file several
-    projects share. The `!` lines un-ignore what fwx commits of .fwx/ (the `find` of
-    plugins/fwx/skills/execute/SKILL.md: the .md and .tsv files and the demo/ pages), which a project's own rule, or a `*`
+    projects share. The `!` lines un-ignore what fwx commits of .fwx/ (the .md and .tsv files and the demo/ pages:
+    the `find` of its execute skill), which a project's own rule, or a `*`
     allowlist, can ignore; nothing more, so a project's rules still hide the rest (.env, logs, screenshots, node_modules/).
     The `ui-walk/` line after them re-ignores a UI walk's run folders (findings, earlier/, scratch, downloads), which
     `fwx docs commit` skips: git cannot re-include a file under an ignored directory, so the order is what makes it hold.
-    tests/test_framework_ignore_block.py section 19 ties the two."""
+    fwx's own suite ties the two."""
     p = "/" + _glob_escape(prefix)
     return [begin(tag), "!%s.fwx/**/*.md" % p, "!%s.fwx/**/*.tsv" % p, "!%s.fwx/**/demo/**/*.html" % p,
             "%s.fwx/**/ui-walk/" % p, "%s.claude/%s.json" % (p, plugin), "%s.claude/worktrees/" % p, end(tag)]

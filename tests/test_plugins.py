@@ -572,6 +572,38 @@ try:
     check("plugin remove: a pin goes from toolchain.json with its link", code == 0 and not os.path.lexists(link)
           and "http:pinned" not in json.dumps(lib.read_json(toolchain.MANIFEST)), (code, out))
 
+    # 14.3/T5: fwx is a repository of its own, installed as a clone with --edit. A project that lists it gets what the engine's own
+    # plugins/fwx gave at base: its permission rules in settings.local.json, the ignore block and the secret its manifest names. The fixture is
+    # a toy fwx (tests/fixtures/toy-fwx: the manifest keys and the rules the check names); tests/test_framework_sync.py holds the byte-for-byte
+    # comparison with base's files.
+    # Seen failing with a clone whose manifest lacks permissions_file:
+    #   FAIL a clone without a permissions file: Bash(fwx:*) missing from settings.local.json
+    def fwx_clone(name, drop=()):
+        d = os.path.join(TOY, name)
+        shutil.copytree(os.path.join(ROOT, "tests", "fixtures", "toy-fwx"), d)
+        manifest = json.load(open(os.path.join(d, "forge-plugin.json"), encoding="utf-8"))
+        for key in drop:
+            manifest.pop(key)
+        write(os.path.join(d, "forge-plugin.json"), json.dumps(manifest))
+        return d
+
+    def fwx_listing(label, clone):
+        """What a project that lists the clone gets: (the settings document's allow list, the plugin's spec)."""
+        code, out = run_cli("plugin", "add", "fwx", "--edit", clone)
+        check("%s: plugin add fwx --edit exits 0" % label, code == 0, (code, out))
+        got = projects_of(listing={"plugins": ["fwx"]})[0]["listing"]
+        return document(got).get("permissions", {}).get("allow", []), plugins.load("fwx")[0]
+
+    WANT = ("Bash(fwx:*)", "Bash(git worktree remove:*)")
+    allow, spec = fwx_listing("a clone", fwx_clone("fwx-clone"))
+    for r in WANT:
+        check("a clone: %s missing from settings.local.json" % r, r in allow, allow)
+    check("a clone: the ignore block, the settings file and the secret its manifest names",
+          spec and spec["ignore"] and spec["settings"] and spec["env"] == {"LINEAR_API_KEY": "linear_key"}, spec)
+    allow, _ = fwx_listing("a clone without a permissions file", fwx_clone("fwx-bare", drop=("permissions_file",)))
+    check("a clone without a permissions file: Bash(fwx:*) is not allowed (control: the check can fail)", "Bash(fwx:*)" not in allow, allow)
+    run_cli("plugin", "remove", "fwx")
+
     # a plugin pinned, then switched to the person's own clone with --edit: an update leaves the clone's link alone.
     # Seen failing: "FAIL a pinned plugin switched to --edit keeps its clone link on update" -- the link was moved to the mise install
     # ('plugin pinned2: ddddddd -> c0ffee6 ...; plugins/pinned2 -> .../installs/pinned2/c0ffee...').

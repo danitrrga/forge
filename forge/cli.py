@@ -2124,9 +2124,6 @@ def cmd_doctor(a):
 # hooks/test_consent_mutants.py runs the 38 of consent_guard.py the same way, each a test_consent_guard.py.
 ON_DEMAND = {"hooks/test_guard_mutants.py": "74 mutants on every core, minutes of full CPU; it stalls the machine",
              "hooks/test_consent_mutants.py": "38 mutants on every core, each a run of the consent suite's toy git worlds"}
-# The groups of `forge test GROUP`: a suite with its own runner (forge/testgroup.py), named by the folder it lives in.
-GROUPS = {"fwx": "plugins/fwx"}
-FWX_PREFIX = GROUPS["fwx"] + "/"
 
 
 # The slowest engine files start first when files run at once: by size alone they begin late and the run waits for them. A stale name costs
@@ -2178,34 +2175,28 @@ def default_workers():
 
 
 def cmd_test(a):
-    """forge test [GROUP] [--expect-not-run PATH[,PATH...]] [--jobs N] [--mutants]: every test but the ones of a group, or one group.
+    """forge test [--expect-not-run PATH[,PATH...]] [--jobs N] [--shard I/N] [--mutants]: every tracked test_*.py of the engine but the on-demand ones.
 
-    A group is a suite run on its own, with its own exit codes (forge/testgroup.py); `fwx` is the plugin's (plugins/fwx/tests). --mutants
-    belongs to the run with no group; with a group it exits 2, as does a group nobody has. --expect-not-run has the group's meaning in
-    both, so a CI job on another system can name the files that cannot run there: a listed file that exits 77 is a SKIP line, EXPECTED
-    NOT RUN; with a list, an unlisted 77 makes the run exit 77 (when nothing failed) and a listed path that is no test file exits 1.
-    With no list the run with no group keeps its WARN line and exit 0 for a 77.
-    --jobs N runs up to N files at once, in a group (default: the CPUs, at most 8) and in the run with no group (default: min(4, CPUs); --jobs 1 runs them one after the other)."""
+    A plugin's suite runs in the plugin's own repository, so a GROUP argument is a usage error (exit 2) that says where the suite is.
+    --expect-not-run lets a CI job on another system name the files that cannot run there: a listed file that exits 77 is a SKIP line,
+    EXPECTED NOT RUN; with a list, an unlisted 77 makes the run exit 77 (when nothing failed) and a listed path that is no test file exits 1.
+    With no list a 77 keeps its WARN line and exit 0.
+    --jobs N runs up to N files at once (default: min(4, CPUs); --jobs 1 runs them one after the other)."""
     group = getattr(a, "group", None)
     expect, jobs = getattr(a, "expect_not_run", None), getattr(a, "jobs", None)
     if group is not None:
-        if group not in GROUPS:
-            print("forge test: unknown group %s (groups: %s)" % (group, ", ".join(GROUPS)), file=sys.stderr)
-            return 2
-        if getattr(a, "mutants", False):
-            print("forge test: --mutants runs only the on-demand suites of the run with no group", file=sys.stderr)
-            return 2
-        from forge import testgroup  # not at the top: threads and signals that every other command (session-start) never needs
-        return testgroup.main(os.path.join(lib.ROOT, GROUPS[group]), expect, jobs, GROUPS[group], getattr(a, "shard", None))
+        print("forge test: fwx's suite lives in fwx's own repository, run it there (this engine has no group)" if group == "fwx"
+              else "forge test: unknown group %s (this engine has none: a plugin's suite lives in the plugin's own repository)" % group, file=sys.stderr)
+        return 2
     from forge import testgroup
     declared, given_jobs, error = testgroup.check(expect, jobs)
     if error:
-        print(error.replace(testgroup.NAME, "forge test"), file=sys.stderr)
+        print(error, file=sys.stderr)
         return 2
     workers = given_jobs or default_workers()  # --jobs 1 is one file after the other
     shard, error = testgroup.parse_shard(getattr(a, "shard", None))
     if error:
-        print(error.replace(testgroup.NAME, "forge test"), file=sys.stderr)
+        print(error, file=sys.stderr)
         return 2
     # A git that fails (not a repository, not installed) or a list with no tests is a FAIL: until
     # an attack round either ran zero tests and printed "0 failures" with exit 0.
@@ -2230,10 +2221,7 @@ def cmd_test(a):
     # The pathspec's leading * also matches a prefix (contest_helper.py), so the basename is checked here.
     found = sorted(f for f in listed if not f.startswith("benchmarks/")
                    and os.path.basename(f).startswith("test_") and f.endswith(".py"))
-    # fwx (plugins/fwx) is a group of its own, `forge test fwx`: its exit codes (77, --expect-not-run) and its minutes of work
-    # are its own, and CI runs it as a job of its own.
-    fwx_owned = [f for f in found if f.startswith(FWX_PREFIX)]
-    files = [f for f in found if f not in fwx_owned]
+    files = found
     if not files:
         return lib.report([lib.Result("FAIL", "git ls-files", "no tests found in %s" % lib.ROOT)])
     unknown = sorted(declared - set(files))
@@ -2241,9 +2229,6 @@ def cmd_test(a):
         print("forge test: --expect-not-run names %s, which is no test file of the run" % rel, file=sys.stderr)
     mutants = getattr(a, "mutants", False)
     results = []
-    if fwx_owned and not mutants:  # said, never a PASS, and not counted in the summary
-        results.append(lib.Result("SKIP", FWX_PREFIX.rstrip("/"), "NOT RUN here, %d tracked test_*.py file(s) that are a group of their own: "
-                                  "run `forge test fwx`" % len(fwx_owned)))
     todo = []  # the files to run, in the order their lines are printed
     for f in files:
         if f in ON_DEMAND:
@@ -2773,12 +2758,12 @@ def build_parser():
     m.add_argument("--init-diff", nargs=2, metavar=("BEFORE", "AFTER"), help="check an applied project: two system/init captures of `claude -p` against --answers")
     m.add_argument("--answers", help="with --init-diff: the review's answers (keep, drop, add per name)")
     m.set_defaults(fn=cmd_metrics)
-    t = sub.add_parser("test", help="run every test except the on-demand suites and the group fwx, or one group: forge test fwx")
-    t.add_argument("group", nargs="?", help="a group: fwx (plugins/fwx/, which the run with no group leaves out)")
+    t = sub.add_parser("test", help="run every test except the on-demand suites")
+    t.add_argument("group", nargs="?", help="refused (exit 2): a plugin's suite runs in the plugin's own repository")
     t.add_argument("--expect-not-run", action="append", metavar="PATH[,PATH...]",
                    help="tests that cannot run where this is called from, as the run lists them (repeatable); with it a test "
-                        "that exits 77 and is not declared makes the run exit 77; in a group a run in which nothing passed exits 1")
-    t.add_argument("--jobs", action="append", metavar="N", help="how many test files run at once (default: min(4, CPUs) with none, the CPUs at most 8 with a group; 1 is one after the other)")
+                        "that exits 77 and is not declared makes the run exit 77")
+    t.add_argument("--jobs", action="append", metavar="N", help="how many test files run at once (default: min(4, CPUs); 1 is one after the other)")
     t.add_argument("--shard", action="append", metavar="I/N", help="run only the I-th of N slices of the files (CI runs the slices on separate runners; "
                    "together they are every file, once); a slice with no file is a failure")
     t.add_argument("--mutants", action="store_true", help="run only the on-demand suites (the guard's mutant check)")

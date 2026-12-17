@@ -787,7 +787,7 @@ def _parse_frontmatter(text):
 
 
 def translate_agy_agent(src_path, rel_source=None):
-    """Translate a Claude Code agent markdown file (`plugins/fwx/agents/*.md`) into an Antigravity-compatible
+    """Translate a Claude Code agent markdown file (a plugin's `agents/*.md`) into an Antigravity-compatible
     agent markdown file with a YAML `[]string` `tools` list of agy tool names and `inheritCustomizations: true`."""
     with open(src_path, encoding="utf-8", newline="") as fh:
         raw = fh.read()

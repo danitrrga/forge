@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""forge's own tag catalogue, .github/tags.json: what the review gate and fwx read from the base branch to say what a PR owes.
+"""forge's own tag catalogue, .github/tags.json: what the review gate reads from the base branch to say what a PR owes.
 
-- it loads through fwx.core.tags (the one reader, the gate imports it too) without error;
-- the keystones carry the owner's classes: forge/lib.py critical (area:keystone), fwx's state.py and plan.py high
-  (area:fwx-engine), forge/cli.py high (area:core);
-- area:gate is critical and holds the gate's own files: the rules it imports from fwx (core/tags, record, globs, trusted), the
-  check runners (bin/forge, forge/testgroup.py), .coderabbit.yaml and .github/**, and the two scripts checks.yml runs from the PR's own
+The catalogue is read here with the catalogue code of a toy gate provider (tests/fixtures/toy-gate): the real reader lives in the provider's own
+repository, with the rules of the gate (the same schema, floors and globs: `**` crosses `/`, `*` and `?` do not, every match ignores case).
+
+- it loads through the reader without error;
+- the keystones carry the owner's classes: forge/lib.py critical (area:keystone), forge/cli.py high (area:core);
+- area:gate is critical and holds the gate's own files: the check runners (bin/forge, forge/testgroup.py), .coderabbit.yaml and .github/**
+  (the caller of the provider's gate among them), and the two scripts checks.yml runs from the PR's own
   checkout (scripts/dev/dryrun_cmp.py, scripts/dev/newcomer.py: one edited to `return 0` would pass the job on one reviewer; PR 433 review);
 - a path no tag names is medium, prose is low, the hooks critical, what steers the agents (CLAUDE.md, AGENTS.md, .claude/)
   at least medium (area:agent-config, as fwx's default has), the modules that load secret values (mcp, launch, memory) critical;
-- everything the gate executes is area:gate: fwx's package __init__ files, a top-level module of plugins/fwx/lib (it would sit
-  on the gate's import path) and fwx's default catalogue;
 - every glob names at least one tracked file, so a renamed or missing folder cannot leave a tag that silently matches nothing
   (negative control: a planted glob naming no file must be reported).
 
@@ -27,7 +27,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "plugins", "fwx", "lib"))
+sys.path.insert(0, os.path.join(ROOT, "tests", "fixtures", "toy-gate", "lib"))
 
 FAILS = []
 CHECKED = [0]
@@ -44,7 +44,8 @@ ABSENT_OK = {"**/CLAUDE.md": "renamed AGENTS.md (phase 10 part 8); classed if a 
              "**/AGENTS.local.md": "CLAUDE.local.md is renamed later",
              "**/CLAUDE.local.md": "ignored: private, classed if ever committed",
              "**/.claude/**": "ignored in the engine (generated settings), classed if ever committed",
-             "plugins/fwx/lib/*": "no top-level file today: one there would sit on the gate's import path"}
+             "**/SKILL.md": "skills are the user's data, not the engine's; classed if one is committed",
+             "**/*.svg": "the engine tracks no vector image now (fwx's diagram moved with it); classed if one is committed"}
 
 
 def unmatched_globs(catalogue, tracked, globs, absent_ok=ABSENT_OK):
@@ -58,7 +59,7 @@ def unmatched_globs(catalogue, tracked, globs, absent_ok=ABSENT_OK):
 
 
 def main():
-    from fwx.core import globs, tags
+    from gatelib.core import globs, tags
     path = os.path.join(ROOT, tags.FILE)
     try:
         with open(path, encoding="utf-8") as f:
@@ -73,26 +74,20 @@ def main():
         check(tag in got["tags"], "%s: want tag %s, got %s" % (p, tag, got["tags"]))
 
     want("forge/lib.py", "critical", "area:keystone")
-    want("plugins/fwx/lib/fwx/state.py", "high", "area:fwx-engine")
-    want("plugins/fwx/lib/fwx/plan.py", "high", "area:fwx-engine")
     want("forge/cli.py", "high", "area:core")
     want("forge/sync.py", "high", "area:core")
-    for p in ("plugins/fwx/lib/fwx/core/tags.py", "plugins/fwx/lib/fwx/core/record.py", "plugins/fwx/lib/fwx/core/globs.py",
-              "plugins/fwx/lib/fwx/core/trusted.py", "bin/forge", "forge/testgroup.py", ".coderabbit.yaml",
-              ".github/scripts/review_gate.py", ".github/tags.json", "scripts/dev/dryrun_cmp.py", "scripts/dev/newcomer.py"):
+    for p in ("bin/forge", "forge/testgroup.py", ".coderabbit.yaml", ".github/workflows/review-gate.yml", ".github/tags.json",
+              "scripts/dev/dryrun_cmp.py", "scripts/dev/newcomer.py"):
         want(p, "critical", "area:gate")
     want("hooks/guard_tool_use.py", "critical", "area:hooks")
     want("forge/hooks.py", "critical", "area:hooks")
     want("forge/mcp.py", "critical", "area:secrets")
-    want("plugins/fwx/agents/executor.md", "medium", "area:prompts")
     want("README.md", "low", "area:docs")
     for p in ("CLAUDE.md", "AGENTS.md", "CLAUDE.local.md", "AGENTS.local.md", ".claude/settings.json", "examples/x/CLAUDE.md"):
         got = tags.classify([p], catalogue)
         check(tags.rank(got["severity"]) >= tags.rank("medium") and "area:agent-config" in got["tags"],
               "%s steers the agents: want at least medium [area:agent-config], got %s" % (p, tags.line(got)))
-    for p in ("plugins/fwx/lib/fwx/__init__.py", "plugins/fwx/lib/fwx/core/__init__.py", "plugins/fwx/lib/shlex.py",
-              "plugins/fwx/data/tags.default.json", "forge/__init__.py"):
-        want(p, "critical", "area:gate")
+    want("forge/__init__.py", "critical", "area:gate")
     want("forge/launch.py", "critical", "area:secrets")
     want("forge/memory.py", "critical", "area:secrets")
     check(catalogue["unmatched"] == "medium", "unmatched is %s, want medium" % catalogue["unmatched"])

@@ -162,14 +162,8 @@ class World:
         write(os.path.join(self.envplug, "forge-plugin.json"), json.dumps({"env": {"TOY_SETUP_KEY": "toy_key"}, "setup": ["python3 <PLUGIN>/setup.py"]}) + "\n")
         write(os.path.join(self.envplug, "setup.py"), ENVSETUP)
         # the gate provider the guard needs: an installed plugin whose manifest has a `gate` section, pinned at a recorded commit; it holds
-        # fwx's gate files (the workflow, the script, the default catalogue and the code the catalogue is read with)
-        gate_home = os.path.join(self.machine, "plugins", "gatekeeper")
-        for rel in ("lib", "data", "gate", ".github/workflows"):
-            shutil.copytree(os.path.join(sandbox.FORGE, "plugins", "fwx", rel), os.path.join(gate_home, rel),
-                            ignore=shutil.ignore_patterns("__pycache__", "tests", "checks.yml"))
-        shutil.copy(os.path.join(sandbox.FORGE, "plugins", "fwx", "forge-plugin.json"), os.path.join(gate_home, "forge-plugin.json"))
-        manifest = read_json(os.path.join(gate_home, "forge-plugin.json"))
-        write(os.path.join(gate_home, "forge-plugin.json"), json.dumps({"gate": manifest["gate"]}) + "\n")
+        # the gate files of a toy provider (the workflow, the script, the default catalogue and the code the catalogue is read with)
+        sandbox.toy_gate(os.path.join(self.machine, "plugins", "gatekeeper"))
         write(os.path.join(cfg, "toolchain.json"), json.dumps({"tools": [plugins.pin_entry("gatekeeper", "example-org/gates", "a" * 40)]}) + "\n")
         self.gh_log, self.gh_mode = os.path.join(self.logs, "gh.log"), os.path.join(self.logs, "gh.mode")
         self.driver = os.path.join(self.top, "driver.py")

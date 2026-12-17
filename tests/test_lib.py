@@ -1068,7 +1068,7 @@ def settings_cases(tmp):
     # 'forge/framework.py: app_run', 'forge/lib.py: app_run', ...]".
     gone_words = re.compile(r"integrations\.agent_browser|APP_RUN_KEYS|RETIRED_ROLES|_drop_retired|walk selftest|demo-state\.json")
     named = []
-    for top in ("README.md", "bin", "forge", "scripts", "hooks", "examples", os.path.join("plugins", "fwx")):
+    for top in ("README.md", "bin", "forge", "scripts", "hooks", "examples"):
         start = os.path.join(REPO, top)
         for dirpath, dirnames, files in (os.walk(start) if os.path.isdir(start) else [(os.path.dirname(start), [], [top])]):
             dirnames[:] = [d for d in dirnames if d not in ("tests", "__pycache__", ".git", "docs")]
@@ -1266,34 +1266,6 @@ def may_write_world_cases(tmp):
             else:
                 os.environ[var] = val
     return failures, want.count()
-
-
-def walk_driver_cases(tmp):
-    """The walk's driver is agent-browser alone (C3): its code, its two agents and its orchestrator steps name no Firefox,
-    Playwright, ffmpeg or /proc. The check says how many files it read and four is the only good number: a file renamed or
-    missing leaves it looking at less, and looking at nothing proves nothing.
-    Negative control: over the four files as they were at the walk's first version, it printed
-    "FAIL the walk's files name no Firefox, Playwright, ffmpeg or /proc: ['plugins/fwx/agents/ui-walker.md:10: firefox', ...]";
-    before the prose existed, "FAIL the walk's files looked at 1 of 4"."""
-    failures = []
-    names = ("lib/fwx/commands/walk.py", "agents/ui-walker.md", "agents/ui-verifier.md", "skills/execute/references/ui-walk.md")
-    banned = re.compile(r"firefox|playwright|ffmpeg|/proc", re.I)
-    seen, hits = 0, []
-    for rel in names:
-        path = os.path.join(REPO, "plugins", "fwx", *rel.split("/"))
-        if not os.path.isfile(path):
-            continue
-        seen += 1
-        with open(path, encoding="utf-8") as f:
-            for n, line in enumerate(f, 1):
-                m = banned.search(line)
-                if m:
-                    hits.append("plugins/fwx/%s:%d: %s" % (rel, n, m.group(0).lower()))
-    if seen != len(names):
-        failures.append("the walk's files looked at %d of %d" % (seen, len(names)))
-    if hits:
-        failures.append("the walk's files name no Firefox, Playwright, ffmpeg or /proc: %r" % hits[:5])
-    return failures, seen
 
 
 def main():
@@ -1723,7 +1695,7 @@ def main():
 
     more = 0
     for part in (read_cases, project_type_cases, production_load_cases, holds_cases, write_cases, git_cases, symlink_cases,
-                 record_cases, settings_cases, may_write_real_home_cases, may_write_world_cases, walk_driver_cases):
+                 record_cases, settings_cases, may_write_real_home_cases, may_write_world_cases):
         f, n = part(tmp)
         failures += f
         more += n
