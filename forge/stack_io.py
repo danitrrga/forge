@@ -53,14 +53,14 @@ def group_error(name):
 
 
 def url_secret(u):
-    """None for a URL with no literal secret in it, else where it sits: "" (a password, or a user on a web or ws URL: a token is
+    """None for a URL with no literal secret in it, else where it sits: "" (a password, or a user on a web or ws URL, git+https too: a token is
     often the user), "?KEY" (a query parameter), "#KEY" (a fragment parameter). A `${VAR}` names a secret, a literal is one;
     a URL that does not parse is refused (the check fails closed)."""
     def literal(v):
         return isinstance(v, str) and bool(v) and "${" not in v
     try:
         parts = urllib.parse.urlsplit(u)
-        if literal(parts.password) or (literal(parts.username) and parts.scheme.lower() in WEB):
+        if literal(parts.password) or (literal(parts.username) and parts.scheme.lower().rsplit("+", 1)[-1] in WEB):  # git+https is https
             return ""
     except ValueError:
         return ""

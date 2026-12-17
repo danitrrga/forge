@@ -311,7 +311,9 @@ def secrets_world():
            "path-like password": (stdio(["--password", "/s3cret"]), "servers.leaky.args[1]"),
            "numeric pin": (stdio(["--pin", "123456"]), "servers.leaky.args[1]"),
            "numeric secret": (stdio(["--client-secret", "123456"]), "servers.leaky.args[1]"),
-           "a -port flag with a word": (stdio(["--token-port", "abcdef"]), "servers.leaky.args[1]")}
+           "a -port flag with a word": (stdio(["--token-port", "abcdef"]), "servers.leaky.args[1]"),
+           # review round 1, S1: a user on git+https:// is a token like one on https://
+           "git+https user": (stdio(["--from", "git+https://ghp_tok123@h.example.test/o/r", "srv"]), "servers.leaky.args[1]")}
     good = {"${VAR} after a flag": stdio(["--api-key", "${EXA_API_KEY}"]), "${VAR} in key=": stdio(["token=${T}"]),
             "plain args": stdio(["-y", "@scope/pkg", "--port", "3000"]), "${VAR} in the query": {"type": "http", "url": "https://h.example.test/mcp?apiKey=${EXA_API_KEY}"},
             "plain query": {"type": "http", "url": "https://h.example.test/mcp?page=2"},
@@ -336,6 +338,7 @@ def secrets_world():
             "--port 8080": stdio(["--port", "8080"]), "--token-port 8080": stdio(["--token-port", "8080"]),
             "a ${VAR} password": stdio(["--password", "${P}"]), "a password file": stdio(["--password-file", "/etc/p"]),
             "a url after a secret-looking flag": stdio(["--auth-url", "https://h.example.test/auth"]),
+            "a git+ssh user": stdio(["--from", "git+ssh://git@h.example.test/o/r", "srv"]),
             "a Referer header word": stdio(["--header", "Referer: https://h.example.test/"])}
     for label, (definition, field) in bad.items():
         src = os.path.join(TOY, "src-secret-" + label.replace(" ", "").replace("=", "eq"))
