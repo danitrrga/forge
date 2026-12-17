@@ -261,7 +261,7 @@ def unshare_ok(ns=UNSHARE):
 
 def mini_root(root, *scripts, stack=None):
     """A toy checkout at root: forge/__init__.py, forge/lib.py (every writer's guard) and forge/sysutil.py (which lib imports), forge/gitblock.py (which
-    forge/owned.py imports, and a toy that copies owned.py needs), forge/skills.py with forge/mcp.py and forge/owned.py, forge/plugins.py (relink_skills.py links the plugins' skills)
+    forge/owned.py imports, and a toy that copies owned.py needs), forge/skills.py with forge/mcp.py and forge/owned.py, forge/plugins.py with forge/marketplace.py (relink_skills.py links the plugins' skills unless plugins.plans() wires them)
     (sync_skill_keep.py reads the skills of ~/.claude/skills through skills.skill_dirs), the adapter registry forge/adapters/ (lib reads
     lib.INTEGRATIONS from it) and each of `scripts`, a path relative to this checkout, at the same path. The empty config/forge.json
     is the stack's (`stack`, the toy `~/forge`: lib.settings() reads it there); root/config/ when none is given, which only a world
@@ -270,7 +270,8 @@ def mini_root(root, *scripts, stack=None):
                 if n.endswith(".py")]
     for rel in adapters + [os.path.join("forge", "__init__.py"), os.path.join("forge", "lib.py"), os.path.join("forge", "sysutil.py"),
                 os.path.join("forge", "gitblock.py"), os.path.join("forge", "owned.py"),
-                os.path.join("forge", "mcp.py"), os.path.join("forge", "skills.py"), os.path.join("forge", "plugins.py")] + list(scripts):
+                os.path.join("forge", "mcp.py"), os.path.join("forge", "skills.py"), os.path.join("forge", "plugins.py"),
+                os.path.join("forge", "marketplace.py")] + list(scripts):
         os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
         shutil.copy(os.path.join(FORGE, rel), os.path.join(root, rel))
     cfg = os.path.join(stack or root, "config", "forge.json")  # lib.settings() exits without it, and plugins.cross reads it: an empty one, a test's own wins

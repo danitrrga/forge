@@ -24,7 +24,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
-from forge import adapters, lib, plugins, skills, sysutil  # noqa: E402
+from forge import adapters, lib, marketplace, plugins, skills, sysutil  # noqa: E402
 HOME = lib.HOME
 SRC = os.path.join(lib.STACK, "skills")
 
@@ -41,12 +41,13 @@ def skill_names():
 
 def plugin_skills():
     """({skill: its folder} over the installed plugins (forge/plugins.py), [one line per name two holders have]). A plugin's skills are
-    the folders of its skills/ (a plugin that is itself a Claude Code plugin has none linked); skills/ of the checkout wins a name, and of two plugins the first by name does."""
+    the folders of its skills/ (a plugin that plugins.plans() wires into Claude Code has none linked); skills/ of the checkout wins a name, and of two plugins the first by name does."""
     found, clashes = {}, []
     own = set(skill_names()) if os.path.isdir(SRC) else set()
     for plugin in plugins.installed():
-        if os.path.isfile(os.path.join(plugins.folder(plugin), ".claude-plugin", "plugin.json")):
-            continue  # a Claude Code plugin reaches Claude Code as <plugin>:<skill>; flat as well it would show twice
+        spec = plugins.load(plugin)[0]
+        if spec and "claude" in spec["harness"] and marketplace.plugin_name(plugins.folder(plugin))[0]:
+            continue  # plugins.plans() wires it into Claude Code as <plugin>:<skill>; flat as well it would show twice
         base = os.path.join(plugins.folder(plugin), "skills")
         for n in sorted(os.listdir(base)) if os.path.isdir(base) else []:
             path = os.path.join(base, n)
