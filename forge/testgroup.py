@@ -1,28 +1,18 @@
-"""The runner of `forge test`, and the groups of `forge test GROUP`: a suite that is run on its own, with its own exit codes. `fwx` is the
-plugin's suite (plugins/fwx/tests).
+"""The runner of `forge test`: the engine's test files, each a plain script, started at the lowest priority, in their own process groups, and
+summarised by forge/cli.py (`cmd_test`, which lists the files and prints the lines of its own report).
 
-`execute` is the one runner: `forge test` with no group (forge/cli.py, which lists the files and prints the lines of its own report) and a
-group (`run_group` below) both start their children, order them, stop them on a signal and read their exit codes there, so a change to how
-a test file is run is made once. Each child is `python -u FILE` behind `ionice -c3` and `nice -n 19` (low_argv: a foreground tool keeps
-its cores; -u keeps a traceback in its place among the lines printed before it), with the environment minus every GIT_* variable (inside a
-git hook GIT_DIR points at the repository being committed, and a test that builds its own repositories must not reach it) and a TMPDIR that is
-outside any checkout.
+`execute` is the one runner, so a change to how a test file is run is made once. Each child is `python -u FILE` behind `ionice -c3` and
+`nice -n 19` (low_argv: a foreground tool keeps its cores; -u keeps a traceback in its place among the lines printed before it), with the
+environment minus every GIT_* variable (inside a git hook GIT_DIR points at the repository being committed, and a test that builds its own
+repositories must not reach it) and a TMPDIR that is outside any checkout.
 
-A group runs every tests/test_*.py of its folder and summarises: PASS, FAIL, or
-NOT RUN, NOT ARMED. Each test is a plain script that runs itself, prints its FAIL lines and exits 1 on any; one that cannot run (a tool,
-a key or the network is missing) prints `NOT RUN, NOT ARMED: <reason>` as its last line and exits 77. Each test runs with the group's
-folder as working directory, so every path here (the listing, `--expect-not-run`) is relative to it: `tests/test_x.py`.
-
-Exit 0 when every file passed. Exit 1 when one failed, or when there was no test file at all (looking at zero is a failure). Exit 77
-when none failed but one did not run: neither green nor red, because a CI job that skips its tests would otherwise end green. Whoever
-wants 0 lets them run. Exit 2 on a usage error. A group whose folder is absent (a checkout without the plugin) is one SKIP line,
-`NOT RUN, NOT ARMED`, exit 0, as with any optional part, unless a path was declared: that path is then no test file, which is 1.
+Each test is a plain script that runs itself, prints its FAIL lines and exits 1 on any; one that cannot run (a tool, a key or the network is
+missing) prints `NOT RUN, NOT ARMED: <reason>` as its last line and exits 77.
 
 `--expect-not-run PATH[,PATH...]` (repeatable, also `--expect-not-run=PATH`) declares tests that cannot run where this is called from
 (CI has no key, no private tree). A declared test that exits 77 prints `EXPECTED NOT RUN: PATH: reason` and no longer turns the exit to
-77; an undeclared 77 still does. A declared test that runs counts as any other, so a failing one is still 1. The declaration widens
-nothing else: a run in which no test passed is 1 (everything declared away proves nothing; a `--shard` slice is exempt, the others carry the passes), and so is a declared path that is no test
-file (a typo would silently un-declare it). Why a flag and not a list file: the reason sits beside the command in the workflow, and
+77; an undeclared 77 still does. A declared test that runs counts as any other, so a failing one is still 1. A declared path that is no test
+file is 1 (a typo would silently un-declare it). Why a flag and not a list file: the reason sits beside the command in the workflow, and
 there is no second file to forget.
 
 `--shard I/N` runs only the I-th of N slices of the files (1 <= I <= N), so CI can run the slices on separate runners: a suite that is
@@ -31,12 +21,11 @@ first, to slices 1, 2, .. N, N, .. 2, 1, 1, 2, ..: the slices together are every
 first line printed says how much the slice looked at (`shard I/N: K of M test file(s)`); a slice that gets no file is a failure.
 `--shard` is a usage error (exit 2) for anything but `I/N` of whole numbers, and given twice.
 
-`--jobs N` runs up to N files at once (default: the CPUs this process may use, at most 8 for a group and 4 for `forge test` with no group;
-`--jobs 1` is one file after another).
+`--jobs N` runs up to N files at once (default: the CPUs this process may use, at most 4 for `forge test`; `--jobs 1` is one file after another).
 Each file is still its own process with its own exit code, its output captured whole, so a failing file's lines are never mixed with
 another's. What a reader sees does not depend on N: the per-file lines and the summary are printed in the order of the file names, each
 as soon as it and every file before it has finished, so for a given set of results the output and the exit code are the same at any N.
-Start order is the FWX_SLOW_FIRST files, then the largest file first (the slowest files of a suite are mostly its largest; a longest-first order keeps the last worker from
+Start order is the caller's slow-first list, then the largest file first (the slowest files of a suite are mostly its largest; a longest-first order keeps the last worker from
 starting the one long file; a duration table would have to be written somewhere and would rot, and the size costs one `stat`). Each
 child runs in its own session: SIGINT, SIGTERM or SIGHUP to the runner sends SIGTERM to every running child's whole process group (the
 test's own cleanup runs), SIGKILL to what is left after 5 s, and exits 128 + the signal, so nothing a test started outlives the run.
@@ -59,11 +48,11 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from .tmpscope import clean_env, inside_checkout, private_tmp  # noqa: F401  (clean_env, inside_checkout and private_tmp: cli.py and the tests reach them here)
+from .tmpscope import clean_env, private_tmp  # noqa: F401  (cli.py and the tests reach both here)
 
 NOT_RUN = "NOT RUN, NOT ARMED"
 EXPECTED = "EXPECTED NOT RUN"
-NAME = "forge test fwx"  # what the messages say: the group is the only one there is
+NAME = "forge test"  # what the messages say
 MAX_DEFAULT_JOBS = 8
 GRACE_S = 5
 STOP = tuple(getattr(signal, n) for n in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, n))  # Windows has no SIGHUP
@@ -126,21 +115,6 @@ def failed_lines(failed):
     return out
 
 
-def test_files(root, env):
-    """tests/test_*.py that git tracks or would add: a new test counts before its first commit."""
-    out = subprocess.run(["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-                         env=env, capture_output=True, text=True, check=True).stdout
-    return sorted(f for f in out.split("\0")
-                  if os.path.dirname(f) == "tests" and os.path.basename(f).startswith("test_") and f.endswith(".py"))
-
-
-def reason(output):
-    """What a test says after `NOT RUN, NOT ARMED:` on its last line."""
-    lines = [l for l in output.strip().splitlines() if l.strip()]
-    last = lines[-1] if lines else ""
-    return last.split(NOT_RUN + ":", 1)[1].strip() if (NOT_RUN + ":") in last else "no reason printed"
-
-
 def check(expect_values, jobs_values):
     """(declared paths, jobs, None) from what argparse collected, or (None, None, one error line). `jobs` is None when --jobs was not given."""
     out = set()
@@ -171,20 +145,8 @@ def parse_shard(values):
     return None, "%s: --shard wants I/N with 1 <= I <= N (both whole numbers), got %r" % (NAME, values[0])
 
 
-# The slowest fwx files (measured per file in CI: test_wave_run 272 s, now split into the four test_wave_run_* files, test_wave_review 163 s,
-# then smaller ones) are dealt first, in this order, in a snake to the 3 shards (take_shard): the heaviest are in different shards. Files of the list left with their commands (the UI
-# walk's four suites went with the walk), so the shard sums are not re-measured. A stale name costs minutes, never a result.
-FWX_SLOW_FIRST = (
-    "tests/test_wave_review.py", "tests/test_wave_run_core.py", "tests/test_wave_run_resume.py", "tests/test_wave_run_steer.py",
-    "tests/test_wave_run_spawn.py", "tests/test_ci_gate.py",
-    "tests/test_wave_integrate.py", "tests/test_wave_report.py",
-    "tests/test_wave_prepare.py", "tests/test_worktree_setup.py",
-)
-
-
-def start_order(files, root, slow_first=FWX_SLOW_FIRST):
-    """The order the files start in and are dealt to the slices in: `slow_first` (the group's FWX_SLOW_FIRST unless the caller has its own
-    list), then the largest first, ties by name."""
+def start_order(files, root, slow_first):
+    """The order the files start in and are dealt to the slices in: `slow_first` (the caller's list), then the largest first, ties by name."""
     return sorted(files, key=lambda f: (f not in slow_first, slow_first.index(f) if f in slow_first else 0,
                                         -_size(os.path.join(root, f)), f))
 
@@ -325,92 +287,3 @@ def execute(files, start, root, env, jobs, handle, name):
             signal.signal(s, h)
     pool.shutdown(wait=True)
     return None
-
-
-def main(root, expect_values, jobs_values, label, shard_values=None):
-    """Run the group whose folder is `root` (an absolute path; `label` is its path as the listing names it, for the SKIP line).
-    The children get a TMPDIR outside any checkout (private_tmp)."""
-    with private_tmp(clean_env()) as env:
-        return run_group(root, expect_values, jobs_values, label, shard_values, env)
-
-
-def run_group(root, expect_values, jobs_values, label, shard_values, env):
-    expect, jobs, error = check(expect_values, jobs_values)
-    if error:
-        sys.stderr.write(error + "\n")
-        return 2
-    shard, error = parse_shard(shard_values)
-    if error:
-        sys.stderr.write(error + "\n")
-        return 2
-    jobs = jobs or default_jobs()
-    if not os.path.isdir(root):
-        # A checkout without the plugin: nothing to look at is a SKIP that says so, unless the caller named a test of it, which is
-        # a declared path that is no test file.
-        for rel in sorted(expect):
-            sys.stderr.write("%s: --expect-not-run names %s, which is no tests/test_*.py file: there is no %s folder here\n"
-                             % (NAME, rel, label))
-        if expect:
-            return 1
-        print("SKIP  %-22s %sno %s folder here, so its tests were not looked at" % (label, NOT_RUN + ": ", label))
-        return 0
-    # The group's folder, not the repository's top level: the plugin is a folder of a bigger repository (forge's plugins/fwx), and the
-    # top level's tests are not its own. `git ls-files` run there lists only that folder.
-    try:
-        if subprocess.run(["git", "-C", root, "rev-parse", "--git-dir"], env=env, capture_output=True).returncode:
-            sys.stderr.write("%s: %s is not inside a git repository\n" % (NAME, root))
-            return 1
-        files = test_files(root, env)
-    except (OSError, subprocess.CalledProcessError) as e:  # git missing, or a listing that failed: one line, never a green run
-        sys.stderr.write("%s: git could not list the tests of %s: %s\n" % (NAME, root, e))
-        return 1
-    passed = failed = not_run = expected = 0
-    failures = []  # (file, output) of each failed file, for the lines that end the run
-    unknown = sorted(expect - set(files))
-    for rel in unknown:
-        sys.stderr.write("%s: --expect-not-run names %s, which is no tests/test_*.py file\n" % (NAME, rel))
-    # the order the files start in (and are dealt to the slices in); the order they are printed in is `files`
-    start = start_order(files, root)
-    mine = set(take_shard(start, shard))
-    if shard:
-        print("shard %d/%d: %d of %d test file(s)" % (shard[0], shard[1], len(mine), len(files)))
-        sys.stdout.flush()
-        files = [f for f in files if f in mine]
-        start = [f for f in start if f in mine]
-
-    def handle(rel, code, output, secs, why):
-        nonlocal passed, failed, not_run, expected
-        if code == 0:
-            passed += 1
-            print("PASS  %s  %.1fs" % (rel, secs))
-            if why:
-                print("WARN  %s: passed on the second run (the first: %s)" % (rel, why))
-        elif code == 77 and rel in expect:
-            expected += 1
-            print("%s: %s: %s" % (EXPECTED, rel, reason(output)))
-        elif code == 77:
-            not_run += 1
-            print("%s: %s: %s" % (NOT_RUN, rel, reason(output)))
-        else:
-            failed += 1
-            print("FAIL  %s (exit %s)" % (rel, code))
-            if why:
-                print("    (run twice: the first run was %s, the second failed too)" % why)
-            for line in output.splitlines():
-                print("    " + line)
-            failures.append((rel, output))
-        sys.stdout.flush()
-
-    stopped = execute(files, start, root, env, jobs, handle, NAME)
-    if stopped is not None:
-        return stopped
-    total = passed + failed + not_run + expected
-    for line in failed_lines(failures):  # the last lines of the output: a tail of it names every failed file
-        print(line)
-    print("%d test file(s): %d passed, %d failed, %d not run%s"
-          % (total, passed, failed, not_run, ", %d expected not run" % expected if expected else ""))
-    # Everything declared away proves nothing, of a whole run. A slice has no such rule: it may hold only declared files (CI's two, dealt
-    # together) while the other slices carry the passes; a slice that looked at nothing (total 0), failed or could not run still is 1 or 77.
-    if failed or total == 0 or unknown or (expect and passed == 0 and not shard):
-        return 1
-    return 77 if not_run else 0
