@@ -41,6 +41,7 @@ and, mutating this script back to 20f9bdf's three behaviours one at a time (each
   "FAIL a Dependabot PR with no record: want pending, got success medium []: Dependabot PR approved by owner at aaaaaaa"
 """
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -50,7 +51,23 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, ".github", "scripts"))
+
+
+class Variant:
+    """One copy of the gate script and the checkout layout it runs in: `root` is the checkout's root inside forge's tree, `script_dir`
+    and `lib_dir` are relative to it (fwx's package sits at lib/ in fwx's own repository, at plugins/fwx/lib in forge's)."""
+
+    def __init__(self, key, root, script_dir, lib_dir):
+        self.key, self.root, self.script_dir, self.lib_dir = key, root, script_dir, lib_dir
+        self.script = os.path.join(root, *script_dir.split("/"), "review_gate.py")
+        self.label = os.path.relpath(self.script, ROOT).replace(os.sep, "/")
+
+
+# The gate still in forge's .github/ (until fwx's repository holds the only one) and the copy that moves to fwx's repository: both
+# must judge the same fixture PRs to the same statuses.
+VARIANTS = [Variant("forge", ROOT, ".github/scripts", "plugins/fwx/lib"),
+            Variant("fwx", os.path.join(ROOT, "plugins", "fwx"), "gate", "lib")]
+CURRENT = [VARIANTS[0]]
 
 FAILS = []
 CHECKED = [0]
@@ -62,7 +79,7 @@ AUTHOR = {"model": "claude-opus-5-5", "session": "author-1"}
 def check(cond, label):
     CHECKED[0] += 1
     if not cond:
-        FAILS.append(label)
+        FAILS.append("[%s] %s" % (CURRENT[0].label, label))
 
 
 def files_of(*paths, renamed=None):
@@ -149,13 +166,42 @@ def commit_all(cwd):
         raise RuntimeError("git commit in %s: %s" % (cwd, r.stderr))
 
 
+def load(variant):
+    """The variant's script as a module of its own name, imported from its file."""
+    name = "review_gate_" + variant.key
+    spec = importlib.util.spec_from_file_location(name, variant.script)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def suite():
+    status = 0
+    for v in VARIANTS:
+        CURRENT[0] = v
+        # Each script finds fwx by its own import path: what an earlier one imported must not stand in for it.
+        for name in [m for m in sys.modules if m == "fwx" or m.startswith("fwx.")]:
+            del sys.modules[name]
+        path = list(sys.path)
+        status |= suite_of(v)
+        sys.path[:] = path
+    for m in FAILS:
+        print("FAIL " + m)
+    print("%d failure(s) in %d checks" % (len(FAILS), CHECKED[0]))
+    if CHECKED[0] < 30 * len(VARIANTS):
+        print("FAIL looked at %d checks, want at least %d" % (CHECKED[0], 30 * len(VARIANTS)))
+        return 1
+    return 1 if FAILS or status else 0
+
+
+def suite_of(v):
     try:
-        import review_gate
+        review_gate = load(v)
         tags, record_mod, _ = review_gate.rules()
         review_gate.evaluate
     except (ImportError, AttributeError) as e:
-        print("FAIL import: %s" % e)
+        FAILS.append("[%s] import: %s" % (v.label, e))
         return 1
 
     def gate(files, comments=(), labels=(), author="someone"):
@@ -464,16 +510,18 @@ def suite():
         got = tags.classify([p], catalogue)
         check(got["severity"] == "critical" and "area:gate" in got["tags"],
               "%s runs inside the gate: want critical [area:gate], got %s" % (p, tags.line(got)))
-    check(planted_module_not_imported(), "a module planted in plugins/fwx/lib shadowed the standard library inside the gate")
-    check(import_failure_posts_error(), "a failed import of the rules did not post error")
-
-    for m in FAILS:
-        print("FAIL " + m)
-    print("%d failure(s) in %d checks" % (len(FAILS), CHECKED[0]))
-    if CHECKED[0] < 30:
-        print("FAIL looked at %d checks, want at least 30" % CHECKED[0])
-        return 1
-    return 1 if FAILS else 0
+    if v.key == "fwx":
+        # In fwx's own repository the gate reads fwx's catalogue (.github/tags.json at the repository's root) and imports fwx's
+        # package from lib/. Red before fwx had a catalogue of its own: `gate/review_gate.py` classified medium [] (no tag names it).
+        for path, state, tag in (("gate/review_gate.py", "pending", "area:gate"), ("lib/fwx/core/record.py", "pending", "area:gate"),
+                                 ("forge-plugin.json", "pending", "area:gate"), ("README.md", "success", "area:docs")):
+            got = standalone_gate_judges([path])
+            check(got[0] == state and "[%s]" % tag in got[1], "fwx's own repository, a PR changing %s: want %s [%s], got %s" % (path, state, tag, got))
+        got = standalone_gate_judges(["lib/fwx/commands/agent.py"])
+        check(got[0] == "pending" and got[1].startswith("medium []"), "fwx's own repository, an unmatched path: want pending medium [], got %s" % (got,))
+    check(planted_module_not_imported(v), "a module planted in %s shadowed the standard library inside the gate" % v.lib_dir)
+    check(import_failure_posts_error(v), "a failed import of the rules did not post error")
+    return 0
 
 
 IMPORT_PROBE = """import json, sys
@@ -492,12 +540,12 @@ print(json.dumps([a for a in calls if a[:2] == ["-X", "POST"]]))
 """ % HEAD
 
 
-def import_failure_posts_error():
-    """review_gate.py alone in a checkout with no fwx: its run must post `error`."""
+def import_failure_posts_error(v):
+    """The script alone in a checkout with no fwx: its run must post `error`."""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        scripts = os.path.join(tmp, ".github", "scripts")
+        scripts = os.path.join(tmp, *v.script_dir.split("/"))
         os.makedirs(scripts)
-        shutil.copy(os.path.join(ROOT, ".github", "scripts", "review_gate.py"), scripts)
+        shutil.copy(v.script, scripts)
         probe = os.path.join(tmp, "probe.py")
         with open(probe, "w") as f:
             f.write(IMPORT_PROBE)
@@ -514,19 +562,49 @@ print(json.dumps(sys.modules["shlex"].__file__))
 """
 
 
-def planted_module_not_imported():
-    """A copy of the gate and fwx with a shlex.py planted in plugins/fwx/lib: rules() must load the standard library's."""
+def planted_module_not_imported(v):
+    """A copy of the gate and fwx with a shlex.py planted in fwx's lib folder: rules() must load the standard library's."""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        shutil.copytree(os.path.join(ROOT, ".github", "scripts"), os.path.join(tmp, ".github", "scripts"))
-        shutil.copytree(os.path.join(ROOT, "plugins", "fwx", "lib"), os.path.join(tmp, "plugins", "fwx", "lib"),
-                        ignore=shutil.ignore_patterns("__pycache__"))
-        with open(os.path.join(tmp, "plugins", "fwx", "lib", "shlex.py"), "w") as f:
+        shutil.copytree(os.path.dirname(v.script), os.path.join(tmp, *v.script_dir.split("/")))
+        lib = os.path.join(tmp, *v.lib_dir.split("/"))
+        shutil.copytree(os.path.join(v.root, *v.lib_dir.split("/")), lib, ignore=shutil.ignore_patterns("__pycache__"))
+        with open(os.path.join(lib, "shlex.py"), "w") as f:
             f.write("raise SystemExit('PLANTED shlex ran inside the gate')\n")
         probe = os.path.join(tmp, "probe.py")
         with open(probe, "w") as f:
             f.write(PLANT_PROBE)
-        r = subprocess.run([sys.executable, "-I", probe, os.path.join(tmp, ".github", "scripts")], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-I", probe, os.path.join(tmp, *v.script_dir.split("/"))], capture_output=True, text=True)
         return r.returncode == 0 and tmp not in (r.stdout or "")
+
+
+STANDALONE_PROBE = """import contextlib, io, json, sys
+sys.path.insert(0, sys.argv[1])
+import review_gate
+files = [{"filename": p, "patch": "@@ -1 +1 @@"} for p in sys.argv[2:]]
+meta = {"head": {"sha": "%s"}, "changed_files": len(files), "labels": [], "user": {"login": "someone"}, "base": {"ref": "master"}, "state": "open"}
+with contextlib.redirect_stdout(io.StringIO()):
+    print(json.dumps(review_gate.evaluate(meta, files, [])), file=sys.stderr)
+""" % HEAD
+
+
+def standalone_gate_judges(paths):
+    """fwx's folder alone as a git repository of its own (the layout of fwx's repository): the gate in it reads fwx's own catalogue
+    and imports fwx's package from the same checkout. (state, description) of a PR changing `paths`."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        shutil.copytree(os.path.join(ROOT, "plugins", "fwx"), tmp, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__", "tests", "docs", "skills", "agents", "playbooks"))
+        commit_all(tmp)
+        probe = os.path.join(tmp, "..", "probe-%d.py" % os.getpid())
+        with open(probe, "w") as f:
+            f.write(STANDALONE_PROBE)
+        try:
+            r = subprocess.run([sys.executable, "-I", probe, os.path.join(tmp, "gate")] + list(paths), capture_output=True, text=True)
+        finally:
+            os.remove(probe)
+        try:
+            return tuple(json.loads(r.stderr.strip().splitlines()[-1]))
+        except (ValueError, IndexError):
+            return "error", (r.stderr or r.stdout)[-300:]
 
 
 # (name, file, old text, new text): each is a hole the suite must catch.
