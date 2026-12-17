@@ -2542,8 +2542,14 @@ def example_text(name):
 
 
 def stack_ignore_gaps(example):
-    """The lines of examples/stack.gitignore that the stack's own .gitignore lacks (init keeps one it finds, such as a cloned stack's)."""
-    have = {l.strip() for l in open(lib.stack_dir(".gitignore"), encoding="utf-8", errors="replace").read().splitlines()}
+    """The lines of examples/stack.gitignore that the stack's own .gitignore lacks (init keeps one it finds, such as a cloned stack's); all of
+    them, after a `!` line, when it cannot be read."""
+    try:
+        with open(lib.stack_dir(".gitignore"), encoding="utf-8", errors="replace") as fh:
+            have = {l.strip() for l in fh.read().splitlines()}
+    except OSError as e:  # a dangling link or a folder named .gitignore in a cloned stack: every line is then lacking
+        print("!      the stack's .gitignore cannot be read (%s) -- init does not know what it ignores" % type(e).__name__)
+        have = set()
     return [l for l in example.splitlines() if l.strip() and not l.startswith("#") and l.strip() not in have]
 
 
