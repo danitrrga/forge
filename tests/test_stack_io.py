@@ -251,7 +251,15 @@ def secrets_world():
     Red on 8bc97dbf: "FAIL header word is refused on import, naming servers.leaky.args[1] -- (0, 'added: servers.leaky ...')" (the header
     forms and a user on a web url: a token is often the user).
     Red on baefb931: "FAIL a no- flag is taken (control) -- (1, '! forge import: servers.fine.args[1] holds a literal secret ...')" (a flag
-    that looks secret followed by a word that is a path, a number, or a flag meant to switch it off)."""
+    that looks secret followed by a word that is a path, a number, or a flag meant to switch it off).
+    DTC-383, red on 0048b572 (19 cases, each also red on export and on "writes nothing"; 59 FAIL lines in all):
+    "FAIL args userinfo url is refused on import, naming servers.leaky.args[1] -- (0, 'added: servers.leaky')", the same for "--url form",
+    "--url word", "args wss user", "args sig query", "args fragment", "url fragment" (servers.leaky.url#access_token), "url ws user",
+    "url sig", "url X-Amz-Signature", "Cookie word", "Set-Cookie=", "Cookie header", "numeric password" (--password 123456), "numeric password=",
+    "path-like password" (--password /s3cret), "numeric pin", "numeric secret", "a -port flag with a word" (--token-port abcdef).
+    Controls that pass before and after: a plain url in args, a ${VAR} url, --design x, --assign x, a design/assign query, --port 8080,
+    --token-port 8080. One control is red before on purpose: "FAIL a url after a secret-looking flag is taken (control) -- (1, '! forge import:
+    servers.fine.args[1] holds a literal secret ...')" (--auth-url https://...: a URL's own secrets are the url check's)."""
     stdio = lambda args: {"type": "stdio", "command": "x", "args": args}
     bad = {"flag": (stdio(["--api-key", "sk-live-123"]), "servers.leaky.args[1]"),
            "flag=": (stdio(["--api-key=sk-live-123"]), "servers.leaky.args[0]"),
@@ -261,7 +269,28 @@ def secrets_world():
            "header word": (stdio(["--header", "Authorization: Bearer sk-live-123"]), "servers.leaky.args[1]"),
            "header=": (stdio(["--header=Authorization:Bearer sk-live-123"]), "servers.leaky.args[0]"),
            "-H word": (stdio(["-H", "X-Api-Key: sk-live-123"]), "servers.leaky.args[1]"),
-           "url user": ({"type": "http", "url": "https://sk-live-123@h.example.test/mcp"}, "servers.leaky.url")}
+           "url user": ({"type": "http", "url": "https://sk-live-123@h.example.test/mcp"}, "servers.leaky.url"),
+           # DTC-383: the url checks run on every args word that is, or holds after `=`, a URL; the url also reads a fragment, a user on ws/wss, sig
+           "args userinfo url": (stdio(["mcp-remote", "https://user:sk-live-123@h.example.test/sse"]), "servers.leaky.args[1]"),
+           "--url form": (stdio(["--url=https://user:sk-live-123@h.example.test/sse"]), "servers.leaky.args[0]"),
+           "--url word": (stdio(["--url", "https://user:sk-live-123@h.example.test/sse"]), "servers.leaky.args[1]"),
+           "args wss user": (stdio(["wss://sk-live-123@h.example.test/ws"]), "servers.leaky.args[0]"),
+           "args sig query": (stdio(["https://h.example.test/sse?sig=sk-live-123"]), "servers.leaky.args[0]"),
+           "args fragment": (stdio(["--url=https://h.example.test/sse#access_token=sk-live-123"]), "servers.leaky.args[0]"),
+           "url fragment": ({"type": "http", "url": "https://h.example.test/mcp#access_token=sk-live-123"}, "servers.leaky.url#access_token"),
+           "url ws user": ({"type": "http", "url": "ws://sk-live-123@h.example.test/ws"}, "servers.leaky.url"),
+           "url sig": ({"type": "http", "url": "https://h.example.test/mcp?sig=sk-live-123"}, "servers.leaky.url?sig"),
+           "url X-Amz-Signature": ({"type": "http", "url": "https://h.example.test/mcp?X-Amz-Signature=sk-live-123"}, "servers.leaky.url?X-Amz-Signature"),
+           "Cookie word": (stdio(["--header", "Cookie: session=sk-live-123"]), "servers.leaky.args[1]"),
+           "Set-Cookie=": (stdio(["--header=Set-Cookie: session=sk-live-123"]), "servers.leaky.args[0]"),
+           "Cookie header": ({"type": "http", "url": "https://h.example.test/mcp", "headers": {"Cookie": "session=sk-live-123"}}, "servers.leaky.headers.Cookie"),
+           # DTC-383: the number and path exemptions are for flags that are not a password, a secret or a pin; -port is exempt for a digit value only
+           "numeric password": (stdio(["--password", "123456"]), "servers.leaky.args[1]"),
+           "numeric password=": (stdio(["--password=123456"]), "servers.leaky.args[0]"),
+           "path-like password": (stdio(["--password", "/s3cret"]), "servers.leaky.args[1]"),
+           "numeric pin": (stdio(["--pin", "123456"]), "servers.leaky.args[1]"),
+           "numeric secret": (stdio(["--client-secret", "123456"]), "servers.leaky.args[1]"),
+           "a -port flag with a word": (stdio(["--token-port", "abcdef"]), "servers.leaky.args[1]")}
     good = {"${VAR} after a flag": stdio(["--api-key", "${EXA_API_KEY}"]), "${VAR} in key=": stdio(["token=${T}"]),
             "plain args": stdio(["-y", "@scope/pkg", "--port", "3000"]), "${VAR} in the query": {"type": "http", "url": "https://h.example.test/mcp?apiKey=${EXA_API_KEY}"},
             "plain query": {"type": "http", "url": "https://h.example.test/mcp?page=2"},
@@ -271,13 +300,28 @@ def secrets_world():
             "a non-secret header": stdio(["--header", "Content-Type: application/json"]),
             "a no- flag": stdio(["--no-auth", "serve"]), "a -file flag": stdio(["--key-file", "/etc/x.pem"]),
             "a -file flag=": stdio(["--key-file=./k.pem"]), "a -port flag": stdio(["--oauth-port", "3334"]),
-            "a path value": stdio(["--token-cache", "~/cache"]), "a number value": stdio(["--auth-timeout", "30"])}
+            "a path value": stdio(["--token-cache", "~/cache"]), "a number value": stdio(["--auth-timeout", "30"]),
+            # DTC-383 controls: the wider url reading must not refuse these
+            "a plain url in args": stdio(["mcp-remote", "https://h.example.test/sse"]),
+            "a plain --url form": stdio(["--url=https://h.example.test/sse"]),
+            "a ${VAR} url in args": stdio(["mcp-remote", "https://${U}:${T}@h.example.test/sse"]),
+            "a ${VAR} --url query": stdio(["--url=https://h.example.test/sse?apiKey=${K}"]),
+            "an ssh user in args": stdio(["ssh://git@h.example.test/r"]),
+            "a ${VAR} ws user": {"type": "http", "url": "wss://${T}@h.example.test/ws"},
+            "a fragment anchor": {"type": "http", "url": "https://h.example.test/mcp#section"},
+            "a ${VAR} in the fragment": {"type": "http", "url": "https://h.example.test/mcp#access_token=${T}"},
+            "a design and assign query": {"type": "http", "url": "https://h.example.test/mcp?design=1&assign=2"},
+            "--design x": stdio(["--design", "x"]), "--assign x": stdio(["--assign", "x"]),
+            "--port 8080": stdio(["--port", "8080"]), "--token-port 8080": stdio(["--token-port", "8080"]),
+            "a ${VAR} password": stdio(["--password", "${P}"]), "a password file": stdio(["--password-file", "/etc/p"]),
+            "a url after a secret-looking flag": stdio(["--auth-url", "https://h.example.test/auth"]),
+            "a Referer header word": stdio(["--header", "Referer: https://h.example.test/"])}
     for label, (definition, field) in bad.items():
         src = os.path.join(TOY, "src-secret-" + label.replace(" ", "").replace("=", "eq"))
         put(src, "config/mcp-registry.json", registry({"leaky": definition}))
         stack = fresh_stack("forge-secret-" + label.replace(" ", "").replace("=", "eq"))
         code, out = forge("import", src, "--server", "leaky", "--apply")
-        check("%s is refused on import, naming %s" % (label, field), code == 1 and field in out and "literal secret" in out and "sk-live-123" not in out, (code, out))
+        check("%s is refused on import, naming %s" % (label, field), code == 1 and field in out and "literal secret" in out and not any(v in out for v in ("sk-live-123", "123456", "/s3cret", "abcdef")), (code, out))
         check("%s: the refused import writes nothing" % label, digest(stack, "") == {}, digest(stack, ""))
         put(stack, "config/mcp-registry.json", registry({"leaky": definition}))
         code, out = forge("export", "--server", "leaky", os.path.join(TOY, "out-secret-" + label.replace(" ", "").replace("=", "eq")))
