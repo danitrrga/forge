@@ -88,7 +88,7 @@ behind every "built".
    failure message is kept. A check that looked at zero things fails. A check that could not run prints
    `NOT RUN, NOT ARMED` and is neither a pass nor a fail; a skipped, neutral or cancelled result from an outside check is
    not green either. The reason: CodeRabbit reports success when it skips a review, and a CI job that times out ends as
-   cancelled, not failed. Built: this is the rule of forge's own test suite, and `forge test fwx` exits 77 for a run where a
+   cancelled, not failed. Built: this is the rule of forge's own test suite, and `forge test` exits 77 for a run where a
    test could not run.
 4. **Two critiques of every plan.** A pre-mortem comes before the plan: small, fast and cheap, it stops you planning
    work you did not ask for. A post-mortem comes after: much harder, and it asks how each requirement of the plan will be
@@ -141,7 +141,6 @@ source in a `referent:` line.
 
 ```sh
 fwx --help                                      # every command, one line each
-python3 bin/forge test fwx                      # fwx's own suite, a group of forge test (forge test with no group leaves it out; CI runs it as the fwx job)
 ```
 
 fwx's own README has the command list, the configuration file and the install steps.
@@ -502,8 +501,8 @@ git config core.hooksPath githooks        # run the personal-data guard on every
 ```
 
 `forge init` sets `core.hooksPath` for you. CI runs `lint`, a fresh-install test and the tests that read the documentation
-on every push and pull request, and the engine suite and fwx's suite on every push to the default branch. A pull request runs
-only the suite its changed paths can affect (`.github/scripts/select_suites.py` holds the rules; a path it does not know runs both).
+on every push and pull request, and the engine suite on every push to the default branch. A pull request runs
+the suite unless every path it changes is documentation (`.github/scripts/select_suites.py` holds the rules).
 
 ## License
 
