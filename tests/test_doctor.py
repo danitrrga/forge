@@ -486,7 +486,7 @@ def drift_world(tmp, name, projects, registry=DRIFT_REGISTRY, forge_deny=True):
         path = os.path.join(root, "projects", proj)
         if settings is not None and forge_deny:
             with toy(root):
-                rules, _ = sync.forge_deny(proj, {"project_path": path})
+                rules, _, _ = sync.forge_deny(proj, {"project_path": path})
             perms = dict(settings.get("permissions") or {})
             perms["deny"] = (perms.get("deny") or []) + rules + sync.tool_deny()
             settings = dict(settings, permissions=perms)
