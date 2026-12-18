@@ -70,6 +70,8 @@ only rollback: a `.bak` file is written once, ever.
 8. **A `copied-from:` header sits only over text or code taken word for word.** Over code that was reimplemented the
    header is `referent:` (a header once claimed a copy of a file that had been rewritten). a plugin's own `NOTICE` lists the
    sources of its copies.
+9. **An orchestrator acts only inside its own phase.** A problem it meets outside the phase becomes an issue in the
+   project's tracker. It starts no heal, no fix and no worker for it without the owner's yes.
 
 ## Optional integrations
 
