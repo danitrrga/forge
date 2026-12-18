@@ -213,8 +213,10 @@ def _close_job(job):
 
 
 def real_home():
-    """The user's home directory as the system records it, whatever HOME or USERPROFILE say; None when it has no record."""
-    if WINDOWS:
+    """The user's home directory as the system records it, whatever HOME or USERPROFILE say; None when it has no record. The
+    implementation is the host's own (os.name), never the WINDOWS flag: a suite that fakes Windows on Linux (WINDOWS = True) has no
+    ctypes, and one that fakes Linux on Windows has no pwd."""
+    if os.name == "nt":
         return _win_profile()
     try:
         return pwd.getpwuid(os.getuid()).pw_dir

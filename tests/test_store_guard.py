@@ -20,14 +20,19 @@ Seen failing before the change (round 0: write_text only; 39 of 185 checks faile
 Round 1 (review of PR 447): each writer below was unguarded, each case fails with the guard off, and `negative_control` proves it by
 running every refusal case with a no-op guard and requiring a failure from each family (listed in NEEDED), the "nothing written" checks
 and the `.bak` check included: the written file stays on disk until after its assertion, so a missing guard cannot pass them."""
+import contextlib
+import io
+import json
 import os
+import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
 TOY = sandbox.mkdtemp("storeguard-test-")
-HOME = os.path.join(TOY, "home")  # lib.HOME: a toy HOME
+WORLD = os.path.join(TOY, "toyworld")  # the toy world: lib.HOME is a toy HOME inside it, as tests/sandbox.py builds it
+HOME = os.path.join(WORLD, "home")  # lib.HOME: a toy HOME
 REAL = os.path.join(TOY, "real")  # what sysutil.real_home() says
 os.makedirs(HOME)
 os.makedirs(REAL)
@@ -36,10 +41,18 @@ for _var in ("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", "MISE_PYTHON_DEFAULT_PACKAGES
     os.environ.pop(_var, None)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, sandbox.FORGE)
+import ast  # noqa: E402
 from forge import lib, skillpins, stack_io, sysutil  # noqa: E402
+
+BASE_SETTINGS = os.path.join(TOY, "forge-base.json")  # forge.json of the toy world: every integration off, as test_forge_write_deny.py has it
+with open(BASE_SETTINGS, "w", encoding="utf-8") as fh:
+    fh.write('{"integrations": {%s}}' % ", ".join('"%s": false' % k for k in lib.INTEGRATIONS))
+lib.SETTINGS = BASE_SETTINGS
+from forge import uninstall  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
+host_real_home = sysutil.real_home
 sysutil.real_home = lambda: REAL
 
 
@@ -70,7 +83,7 @@ OUTSIDE = [os.path.join(REAL, "AppData", "Local", "Temp", "x.json"),  # the syst
            os.path.join(REAL, ".config", "other", "x.json"),
            os.path.join(HOME, ".claude", "x.json"), os.path.join(HOME, ".claude.json"), os.path.join(HOME, "forge", "x.json")]  # the toy HOME
 # One failure label of each of these must come out of a run with a no-op guard (negative_control).
-NEEDED = ("a PermissionError naming the path", "nothing written", ".bak", "..", "relative path", "link inside .claude",
+NEEDED = ("rmtree", "outside the toy world", "a PermissionError naming the path", "nothing written", ".bak", "..", "relative path", "link inside .claude",
           "symlink()", "unlink()", "replace_symlink()", "chmod()", "skillpins.write", "stack_io.put_file", "stack_io.take_group",
           "mise", "default-python-packages", "CODEX_HOME")
 
@@ -235,6 +248,19 @@ def writer_cases():
         check("stack_io.take_group removing a file of ~/forge: the file is still there", os.path.exists(dst), "file gone")
     finally:
         clean(dst)
+    # uninstall's rmtree of a folder (lib.STATE and its children): the guard is called before it
+    tree = os.path.join(REAL, ".forge", "state", "sessions")
+    put(os.path.join(tree, "keep.json"), "keep\n")
+    try:
+        run = uninstall.Run(True)
+        run.delete(tree, tree=True)
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            run.commit()
+        check("uninstall rmtree of a folder in ~/.forge: refused (a '!' line names the guard) -- %s" % said.getvalue().strip()[:120],
+              run.failed and "refusing to write" in said.getvalue(), said.getvalue())
+        check("uninstall rmtree of a folder in ~/.forge: the folder is still there", os.path.exists(os.path.join(tree, "keep.json")), "gone")
+    finally:
+        shutil.rmtree(os.path.join(REAL, ".forge"), ignore_errors=True)
     # links: symlink() and unlink() and replace_symlink() act on the link's own place
     if can_link("symlink(), unlink() and replace_symlink() cases"):
         aim = os.path.join(outside, "aim")
@@ -339,42 +365,147 @@ def spelling_cases():
     if sys.platform in ("win32", "darwin"):  # these file systems read `.CLAUDE` as `.claude`
         os.makedirs(os.path.join(REAL, ".claude"), exist_ok=True)
         refuses("an upper-case `.CLAUDE` spelling", WT, [os.path.join(REAL, ".CLAUDE", "x.json"), os.path.join(REAL, ".Claude.JSON")])
-        lib.ROOT = MAIN.swapcase()  # the installed checkout, spelled in another case: the same place
-        e = attempt(TARGETS[2])
-        check("the installed checkout spelled in another case: written", e is None, repr(e))
-        clean(TARGETS[2])
+        for how, spelled in (("in another case", MAIN.swapcase()),
+                             ("with the device prefix", "\\\\?\\" + MAIN if sys.platform == "win32" else None)):
+            if spelled is None:
+                continue
+            lib.ROOT = spelled  # the installed checkout, spelled otherwise: the same place (realpath keeps the prefix, sysutil.same drops it)
+            e = attempt(TARGETS[2])
+            check("the installed checkout spelled %s: written" % how, e is None, repr(e))
+            clean(TARGETS[2])
     else:
         print("NOT RUN, NOT ARMED: the upper-case `.CLAUDE` cases (this file system tells `.CLAUDE` from `.claude`)")
 
 
+ENV_PLACES = (("CODEX_HOME", "elsewhere/codex", "elsewhere/codex/hooks.json"), ("MISE_CONFIG_DIR", "mise-here", "mise-here/config.toml"),
+              ("XDG_CONFIG_HOME", "xdg", "xdg/mise/config.toml"), ("MISE_PYTHON_DEFAULT_PACKAGES_FILE", "pkgs.txt", "pkgs.txt"))
+
+
 def environment_cases():
-    """The places the environment names count when HOME is the account's own; a toy HOME's run names toy places, which are no stores."""
+    """The places the environment names count as stores under the real home, whatever HOME is; only a place inside the toy world is exempt,
+    and only while HOME is a toy one (a suite keeps the user's own MISE_CONFIG_DIR: set_home resets only PROFILE_VARS)."""
     saved = {v: os.environ.get(v) for v in lib.WRITE_ENV}
     toy_home = lib.HOME
     try:
         install(MAIN)
-        lib.HOME = REAL  # the account's own HOME: its environment names real places
-        for var, value, rel in (("CODEX_HOME", os.path.join(REAL, "elsewhere", "codex"), os.path.join("elsewhere", "codex", "hooks.json")),
-                                ("MISE_CONFIG_DIR", os.path.join(REAL, "mise-here"), os.path.join("mise-here", "config.toml")),
-                                ("XDG_CONFIG_HOME", os.path.join(REAL, "xdg"), os.path.join("xdg", "mise", "config.toml")),
-                                ("MISE_PYTHON_DEFAULT_PACKAGES_FILE", os.path.join(REAL, "pkgs.txt"), "pkgs.txt")):
-            os.environ[var] = value
-            target = os.path.join(REAL, rel)
-            refuses("%s=%s under the home" % (var, os.path.relpath(value, REAL)), WT, [target])
-            writes("%s under the home, the installed checkout" % var, MAIN, [target])
-            os.environ.pop(var)
+        for home, label in ((REAL, "HOME the account's own"), (toy_home, "HOME a toy one")):
+            lib.HOME = home
+            for var, place, rel in ENV_PLACES:
+                os.environ[var] = os.path.join(REAL, *place.split("/"))
+                target = os.path.join(REAL, *rel.split("/"))
+                refuses("%s=%s outside the toy world, %s" % (var, place, label), WT, [target])
+                writes("%s=%s under the home, %s, the installed checkout" % (var, place, label), MAIN, [target])
+                os.environ.pop(var)
+        lib.HOME = REAL
         os.environ["CODEX_HOME"] = os.path.join(TOY, "systemp", "codex")  # outside the home: not a store of this account
         writes("CODEX_HOME outside the home, a worktree", WT, [os.path.join(TOY, "systemp", "codex", "hooks.json")])
-        lib.HOME = toy_home  # a toy HOME: the same variable names a toy world's place
-        os.environ["CODEX_HOME"] = os.path.join(REAL, "elsewhere", "codex")
-        writes("CODEX_HOME under the real home but HOME a toy one, a worktree", WT, [os.path.join(REAL, "elsewhere", "codex", "hooks.json")])
+        os.environ.pop("CODEX_HOME")
+        # The toy world inside the real home (a Windows profile holds the temp folder): its own places are no stores, the rest of the home is.
+        lib.HOME = toy_home
+        sysutil.real_home = lambda: TOY
+        for var, place, rel in ENV_PLACES[:2]:
+            inside = os.path.join(WORLD, *place.split("/"))
+            os.environ[var] = inside
+            writes("%s inside the toy world (which lies in the real home), a worktree" % var, WT, [os.path.join(WORLD, *rel.split("/"))])
+            os.environ[var] = os.path.join(TOY, *place.split("/"))
+            refuses("%s=%s outside the toy world, in the real home, a worktree" % (var, place), WT, [os.path.join(TOY, *rel.split("/"))])
+            os.environ.pop(var)
     finally:
+        sysutil.real_home = lambda: REAL
         lib.HOME = toy_home
         for v, val in saved.items():
             if val is None:
                 os.environ.pop(v, None)
             else:
                 os.environ[v] = val
+
+
+def host_cases():
+    """R1: real_home() takes the host's own implementation (os.name), not the WINDOWS flag a suite flips to fake Windows on Linux, where
+    there is no ctypes (CI: NameError in four suites). Only a non-Windows host can fake it; there it must answer the passwd entry."""
+    if os.name == "nt":
+        print("NOT RUN, NOT ARMED: real_home() under a faked WINDOWS flag (a Windows host cannot fake Linux's passwd entry; run it on Linux)")
+        return
+    was = sysutil.WINDOWS
+    sysutil.WINDOWS = True
+    try:
+        try:
+            got = host_real_home()
+        except Exception as e:  # noqa: BLE001
+            got = e
+        check("real_home() with the WINDOWS flag faked on a POSIX host answers the passwd entry", got == sysutil.pwd.getpwuid(os.getuid()).pw_dir,
+              repr(got))
+        sysutil.real_home = host_real_home
+        lib.ROOT = WT
+        try:
+            lib.check_store_write(os.path.join(TOY, "outside", "x.json"))
+            done = None
+        except Exception as e:  # noqa: BLE001
+            done = e
+        check("check_store_write with the WINDOWS flag faked: no NameError for a path outside the stores", done is None, repr(done))
+    finally:
+        sysutil.WINDOWS = was
+        sysutil.real_home = lambda: REAL
+
+
+def launch_cases():
+    """R4: launch.py and run.py catch the guard's own refusal before the OSError that says "the folder has to be writable"."""
+    def catches(source):
+        """The Try nodes whose OSError handler prints the state hint and have no StoreRefused handler before it."""
+        bad = []
+        for node in ast.walk(ast.parse(source)):
+            if not isinstance(node, ast.Try):
+                continue
+            kinds = [ast.unparse(h.type) if h.type else "" for h in node.handlers]
+            for i, h in enumerate(node.handlers):
+                if kinds[i] == "OSError" and "state_hint" in ast.unparse(h) and "lib.StoreRefused" not in kinds[:i]:
+                    bad.append(h.lineno)
+        return bad
+    for name in ("launch.py", "run.py"):
+        with open(os.path.join(sandbox.FORGE, "forge", name), encoding="utf-8") as fh:
+            src = fh.read()
+        check("forge/%s: every state-hint OSError handler has the guard's refusal before it (lines %s)" % (name, catches(src)), not catches(src))
+    sample = "try:\n    pass\nexcept OSError as e:\n    x = profiles.state_hint()\n"
+    check("the launch check can fail: a state-hint handler with no guard handler before it is found", catches(sample) == [3], catches(sample))
+    check("the refusal is a StoreRefused, a PermissionError", issubclass(lib.StoreRefused, PermissionError), "")
+
+
+def cache_cases():
+    """R5: installed_root's answer is kept on (inode, ctime, mtime, size) of settings.json and dropped when its checkout lost bin/forge."""
+    A, B = checkout("ckaa"), checkout("ckbb")  # one length: the rewrite below keeps the size
+    install(A)
+    lib.ROOT = A
+    e = attempt(TARGETS[2])
+    clean(TARGETS[2])
+    check("cache: the installed checkout writes", e is None, repr(e))
+    old = os.stat(SETTINGS)
+    tmp = SETTINGS + ".new"
+    with open(SETTINGS, encoding="utf-8") as fh:
+        text = fh.read()
+    with open(tmp, "w", encoding="utf-8", newline="") as fh:
+        fh.write(text.replace(json.dumps(A)[1:-1], json.dumps(B)[1:-1]))
+    os.replace(tmp, SETTINGS)  # a new file (another inode) naming B, of the same size and, below, the old mtime: only the inode and ctime tell
+    os.utime(SETTINGS, ns=(old.st_atime_ns, old.st_mtime_ns))
+    check("cache: the rewrite kept the size and the mtime (the test's premise)", os.stat(SETTINGS).st_size == old.st_size
+          and os.stat(SETTINGS).st_mtime_ns == old.st_mtime_ns, (os.stat(SETTINGS).st_size, old.st_size))
+    e = attempt(TARGETS[2])
+    clean(TARGETS[2])
+    check("cache: a settings.json of the same size and mtime but another inode is read again (now names B: A is refused)",
+          isinstance(e, PermissionError), repr(e))
+    # a cached root whose bin/forge is gone is read again: with no checkout left the machine has no install, and a plain checkout writes
+    install(A)
+    lib.ROOT = B
+    e = attempt(TARGETS[2])
+    clean(TARGETS[2])
+    check("cache: another checkout than the installed one is refused", isinstance(e, PermissionError), repr(e))
+    os.remove(os.path.join(A, "bin", "forge"))
+    try:
+        e = attempt(TARGETS[2])
+        clean(TARGETS[2])
+        check("cache: the cached root lost its bin/forge: read again, nobody is installed, a plain checkout writes", e is None, repr(e))
+    finally:
+        with open(os.path.join(A, "bin", "forge"), "w") as fh:
+            fh.write("#!/bin/sh\n")
 
 
 def cost_cases():
@@ -439,6 +570,9 @@ def refusal_cases():
 def run_world():
     check("the stores the plan names are guarded", set(STORES) <= set(lib.REAL_STORES), lib.REAL_STORES)
     refusal_cases()
+    host_cases()
+    launch_cases()
+    cache_cases()
     cost_cases()
     # What must keep writing.
     install(MAIN)
@@ -474,6 +608,22 @@ def negative_control():
         lib.check_store_write = original
     got, failures = failures, kept
     check("negative control: a no-op guard fails the refusal cases (%d did)" % len(got), len(got) > 0)
+    # R6: sysutil.same replaced by equality of realpaths (what the guard compared before): the spelling cases must fail
+    if sys.platform in ("win32", "darwin"):
+        kept, failures = failures, []
+        real_same = sysutil.same
+        sysutil.same = lambda a, b: os.path.realpath(a) == os.path.realpath(b)
+        try:
+            install(MAIN)
+            spelling_cases()
+        finally:
+            sysutil.same = real_same
+        mutant, failures = failures, kept
+        for how in ("with the device prefix",):  # realpath folds the case itself, so the case spelling does not tell the two apart
+            if sys.platform != "win32":
+                continue
+            check("negative control: equality of realpaths fails `installed checkout spelled %s`" % how,
+                  any("installed checkout spelled %s" % how in line for line in mutant), [l[:80] for l in mutant[:3]])
     for needed in NEEDED:
         if needed in ("symlink()", "unlink()", "replace_symlink()") and not sysutil.can_symlink():
             continue

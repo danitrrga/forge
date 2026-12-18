@@ -951,13 +951,19 @@ def holds(path, text):
 
 # The account's real stores, as names under sysutil.real_home(): what forge and the agent harnesses keep there (the machine folder, the
 # stack, Claude Code, Gemini, Codex, the shared skills) and the two files toolchain.py writes (the mise config folder and the default
-# python packages file). Never the whole home: the system temp folder lies inside it on Windows. Added to these, when HOME is the
-# account's own (a toy HOME's run names toy places, which are no stores), are the places the environment names (WRITE_ENV:
-# MISE_CONFIG_DIR, XDG_CONFIG_HOME's mise folder, the packages file, CODEX_HOME) that lie under the home.
+# python packages file). Never the whole home: the system temp folder lies inside it on Windows. Added to these are the places the
+# environment names (WRITE_ENV: MISE_CONFIG_DIR, XDG_CONFIG_HOME's mise folder, the packages file, CODEX_HOME) that lie under the home,
+# whatever HOME is (a suite under a toy HOME keeps the user's own MISE_CONFIG_DIR: set_home resets only PROFILE_VARS), except those
+# inside the toy world while HOME is a toy one: a toy world's own places are no stores.
 REAL_STORES = (".forge", "forge", ".claude", ".claude.json", ".gemini", ".codex", ".agents", ".default-python-packages",
                os.path.join(".config", "mise"))
 _store_cache = [None, ()]  # [(real home, HOME, the WRITE_ENV values), the canonical roots of its stores]
-_installed_cache = {}  # settings.json -> ((mtime_ns, size), installed_root's answer): a changed file is read again
+_installed_cache = {}  # settings.json -> ((inode, ctime_ns, mtime_ns, size), installed_root's answer): a changed file is read again
+
+
+class StoreRefused(PermissionError):
+    """check_store_write's refusal: a PermissionError a caller can tell from the file system's own (forge launch says it as it is, not as
+    a folder that has to be writable)."""
 
 
 def _store_roots(real):
@@ -967,11 +973,12 @@ def _store_roots(real):
     if _store_cache[0] != key:
         places = [os.path.join(real, n) for n in REAL_STORES]
         xdg = os.environ.get("XDG_CONFIG_HOME")
-        if sysutil.same(HOME, real):
-            for extra in (os.environ.get("MISE_CONFIG_DIR"), os.path.join(xdg, "mise") if xdg else None,
-                          os.environ.get("MISE_PYTHON_DEFAULT_PACKAGES_FILE"), os.environ.get("CODEX_HOME")):
-                if extra and os.path.isabs(extra) and sysutil.is_inside(extra, real):
-                    places.append(extra)
+        world = None if sysutil.same(HOME, real) else os.path.dirname(os.path.realpath(HOME))  # a toy HOME's world
+        for extra in (os.environ.get("MISE_CONFIG_DIR"), os.path.join(xdg, "mise") if xdg else None,
+                      os.environ.get("MISE_PYTHON_DEFAULT_PACKAGES_FILE"), os.environ.get("CODEX_HOME")):
+            if (extra and os.path.isabs(extra) and sysutil.is_inside(extra, real)
+                    and not (world and sysutil.is_inside(extra, world))):
+                places.append(extra)
         roots = set()
         for place in places:
             for form in (os.path.abspath(place), os.path.realpath(place)):
@@ -995,15 +1002,16 @@ def _in_store(real, *paths):
 
 
 def _installed_checkout(real):
-    """installed_root(real), read again only when settings.json changed (its mtime and size): a write into a store asks on every call."""
+    """installed_root(real), read again only when settings.json changed (its inode, ctime, mtime or size) or the checkout it named lost
+    its bin/forge: a write into a store asks on every call."""
     settings = os.path.join(real, ".claude", "settings.json")
     try:
         st = os.stat(settings)
-        stamp = (st.st_mtime_ns, st.st_size)
+        stamp = (st.st_ino, st.st_ctime_ns, st.st_mtime_ns, st.st_size)
     except OSError:
         stamp = None
     hit = _installed_cache.get(settings)
-    if stamp is not None and hit and hit[0] == stamp:
+    if stamp is not None and hit and hit[0] == stamp and (hit[1] is None or os.path.isfile(os.path.join(hit[1], "bin", "forge"))):
         return hit[1]
     installed = installed_root(real)  # raises where the file cannot be read: nothing is cached then
     if stamp is not None:
@@ -1012,7 +1020,7 @@ def _installed_checkout(real):
 
 
 def check_store_write(path, link=False):
-    """Raises PermissionError, naming `path`, when it lies in one of the account's real stores (REAL_STORES under sysutil.real_home())
+    """Raises StoreRefused (a PermissionError), naming `path`, when it lies in one of the account's real stores (REAL_STORES under sysutil.real_home())
     and this checkout is not the installed one: a linked worktree, a copy, or any checkout while settings.json names another or cannot be
     read. A machine with no install yet lets a plain checkout write (its first apply installs). Called by every function here that
     changes a file or a link (write_text, chmod, symlink, unlink, replace_symlink) and by the writers outside lib that do it by hand
@@ -1037,13 +1045,13 @@ def check_store_write(path, link=False):
         try:
             installed = _installed_checkout(real)
         except (OSError, ValueError) as e:
-            raise PermissionError("forge: refusing to write %s, a real store of this account: cannot tell which checkout this machine "
-                                  "runs: %s" % (lexical, e))
+            raise StoreRefused("forge: refusing to write %s, a real store of this account: cannot tell which checkout this machine "
+                               "runs: %s" % (lexical, e))
         if installed is None or sysutil.same(installed, ROOT):
             return
         why = "%s is not the checkout this machine runs (%s)" % (ROOT, installed)
-    raise PermissionError("forge: refusing to write %s, a real store of this account: %s -- nothing written; apply from the installed "
-                          "checkout, or point HOME at a sandbox (tests/sandbox.py)" % (lexical, why))
+    raise StoreRefused("forge: refusing to write %s, a real store of this account: %s -- nothing written; apply from the installed "
+                       "checkout, or point HOME at a sandbox (tests/sandbox.py)" % (lexical, why))
 
 
 def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
