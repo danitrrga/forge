@@ -127,7 +127,7 @@ DEFAULT_PROD = {"branches": ["main"], "commands": ["vercel deploy --prod"]}
 
 def world(consent=True, gateway="ok", adapter="omarchy", timeout_s=120, projects="prod", guard="good", entry="ok",
           cap=300, on_failure="block", tools=("gum", "omarchy-launch-floating-terminal-with-presentation"),
-          adapter_mode=EXE, prod=DEFAULT_PROD, consent_guard="ok"):
+          adapter_mode=EXE, prod=DEFAULT_PROD, consent_guard="ok", shim=False):
     """A toy forge root, HOME and PATH for one case; returns the fake guard's directory. `gateway`: "ok", "missing",
     "broken" or a path for the adapter; `projects`: "prod", "none" or "invalid"; `entry`: "ok", "missing",
     "nofile" (the command names a .py that is not there), "no-settings" (no settings.json at all)."""
@@ -186,7 +186,11 @@ def world(consent=True, gateway="ok", adapter="omarchy", timeout_s=120, projects
         write(SETTINGS, json.dumps({"hooks": groups}))
     bindir = os.path.join(top, "bin")
     os.makedirs(bindir)
-    os.symlink(sys.executable, os.path.join(bindir, "python3"))
+    if shim:   # a version manager's shim: python3 that needs a trust record under the XDG state dir (mise keeps them in $XDG_STATE_HOME/mise)
+        write(os.path.join(bindir, "python3"), '#!/bin/sh\n[ -f "$XDG_STATE_HOME/mise/trusted" ] || { echo "shim: config not trusted" >&2; exit 1; }\n'
+              'exec "%s" "$@"\n' % sys.executable, EXE)
+    else:
+        os.symlink(sys.executable, os.path.join(bindir, "python3"))
     for tool in tools:
         write(os.path.join(bindir, tool), "#!/bin/sh\nexit 0\n", EXE)
     os.environ["PATH"] = bindir  # only the fake directory (standing order 10): no real gum or launcher behind it
@@ -265,18 +269,28 @@ check("the probe's HOME holds a copy of gateway.json and the project file, proje
           for x in recs) and recs, recs)
 check("the probe keeps the XDG data, config and cache dirs of the caller's HOME (tool managers still find their installs)",
       all(x["xdg"] == [os.path.join(HOME, ".config"), os.path.join(HOME, ".local", "share"), os.path.join(HOME, ".cache")] for x in recs) and recs, recs)
-# Fix round 1 of PR 446 (N2, N3), red on 82a369fb: "the probe points XDG_STATE_HOME into its toy HOME, whatever the caller has -- [{...
-# 'state': '<the caller's bogus dir>' ...", and "the probe's git reads the real HOME's ~/.gitconfig ... 'git': '/dev/null'". Controls:
-# without a ~/.gitconfig the probe leaves GIT_CONFIG_GLOBAL as the caller has it.
-check("the probe points XDG_STATE_HOME into its toy HOME, whatever the caller has",
-      all(x["state"] == os.path.join(x["home"], ".local", "state") for x in recs) and recs, recs)
+# Fix rounds 1 and 2 of PR 446. N3, red on 82a369fb: "the probe's git reads the real HOME's ~/.gitconfig ... 'git': '/dev/null'" (control:
+# without a ~/.gitconfig the probe leaves GIT_CONFIG_GLOBAL as the caller has it). C1, red on 12d5cb19 (XDG_STATE_HOME inside the toy HOME):
+# "the probe keeps XDG_STATE_HOME at the real HOME's -- [{... 'state': '<toy HOME>/.local/state' ...", and "a shim that needs a file under
+# the real XDG_STATE_HOME: PASS -- FAIL ... shim: config not trusted"; the control without that file is a FAIL, so the shim does bite.
+check("the probe keeps XDG_STATE_HOME at the real HOME's (a mise shim keeps its trust records there; the guard never reads it)",
+      all(x["state"] == os.path.join(HOME, ".local", "state") for x in recs) and recs, recs)
 world()
 os.environ["XDG_STATE_HOME"] = os.path.join(TOY, "callers-state")
 r = row()
 os.environ.pop("XDG_STATE_HOME")
 recs2 = [json.loads(l) for l in open(os.path.join(TOY, "case-%d" % _n[0], "guards", "record.jsonl"))]
-check("the caller's XDG_STATE_HOME is not handed on (the probe's own state dir, inside its toy HOME)",
-      r.level == "PASS" and recs2 and all(x["state"] == os.path.join(x["home"], ".local", "state") for x in recs2), (r, recs2))
+check("the caller's XDG_STATE_HOME is the one handed on",
+      r.level == "PASS" and recs2 and all(x["state"] == os.path.join(TOY, "callers-state") for x in recs2), (r, recs2))
+TRUST = os.path.join(HOME, ".local", "state", "mise", "trusted")
+write(TRUST, "")
+world(shim=True)
+r = row()
+check("a python3 shim that needs a file under the real XDG_STATE_HOME: PASS", r.level == "PASS", r)
+os.remove(TRUST)
+world(shim=True)
+r = row()
+check("control: the same shim without that file: FAIL naming the shim's complaint", r.level == "FAIL" and "shim: config not trusted" in r.detail, r)
 check("control: without a ~/.gitconfig the probe leaves GIT_CONFIG_GLOBAL as the caller has it",
       all(x["git"] == os.devnull for x in recs), recs)
 GITCONFIG = os.path.join(HOME, ".gitconfig")
@@ -312,7 +326,11 @@ shutil.rmtree(os.path.dirname(real_log), ignore_errors=True)
 # Red on 82a369fb: the row crashed ("CRASH PermissionError: toy") and left forge-consent-probe-* behind.
 import glob  # noqa: E402
 import tempfile  # noqa: E402
-leaks = lambda: set(glob.glob(os.path.join(tempfile.gettempdir(), "forge-consent-probe-*")))
+# The probe makes its toy HOME under tempfile.tempdir: a private one here, so that a parallel run or a real `forge doctor` cannot add to it.
+PRIVATE_TMP = os.path.join(TOY, "private-tmp")
+os.makedirs(PRIVATE_TMP)
+tempfile.tempdir = PRIVATE_TMP
+leaks = lambda: set(glob.glob(os.path.join(PRIVATE_TMP, "forge-consent-probe-*")))
 before = leaks()
 world()
 real_copy = shutil.copy
@@ -326,6 +344,11 @@ check("and no half-made toy HOME is left behind", leaks() == before, leaks() - b
 world()
 r = row()
 check("control: with the copy restored the row passes and leaves nothing behind", r.level == "PASS" and leaks() == before, (r, leaks() - before))
+_probe_tmp = tempfile.mkdtemp(prefix="forge-consent-probe-")
+check("control: a toy HOME made as the probe makes it lands in the private temp dir (so the leak check looks where it would leak)",
+      os.path.dirname(_probe_tmp) == PRIVATE_TMP and _probe_tmp in leaks(), _probe_tmp)
+shutil.rmtree(_probe_tmp)
+tempfile.tempdir = None
 
 # an adapter of the user's own does not need gum or the launcher
 world(adapter="scripts/consent/custom", tools=())

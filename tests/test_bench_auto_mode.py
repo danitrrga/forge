@@ -7,7 +7,9 @@ Red before the fix, on a toy forge root holding only AGENTS.md and AGENTS.local.
 found in .../forge', '! CLAUDE.local.md not found in .../forge'], want ['AGENTS.md', 'AGENTS.local.md']" and "forge_files forge:
 AttributeError: module 'auto_mode' has no attribute 'forge_files'". The negative control: flavor `plain` copies nothing and
 fingerprints nothing, so a check that passes whatever the bench copies would fail there."""
+import contextlib
 import hashlib
+import io
 import json
 import os
 import shlex
@@ -49,6 +51,7 @@ def consent_home():
         for v in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
             os.environ.pop(v, None)
         sandbox.set_home(real)   # before the first import of forge: lib.HOME and lib.STACK are computed there
+        sandbox.assert_toy_homes(auto_mode._cli().lib, real)   # a real HOME would be read, or written, below: stop here
         gateway = os.path.join(real, "forge", "config", "gateway.json")
         shutil.copy(os.path.join(REPO, "examples", "gateway.json"), gateway)
         with open(os.path.join(real, "forge", "config", "projects", "app.claude.json"), "w", encoding="utf-8") as f:
@@ -84,6 +87,23 @@ def consent_home():
             os.rename(gateway + ".off", gateway)
         want("guard_setup with no gateway.json in the stack: one line naming it", bool(err2) and "gateway.json" in err2 and "\n" not in err2, True)
         want("guard_setup with no gateway.json: no config", cfg2, None)
+        # PR 446 round 2, C2: the default guard keys on the stack's gateway.json (the engine root has no config/). Red on 12d5cb19:
+        # "default_guard: engine root with no config/, the stack has gateway.json = '', want a guard command".
+        dg = auto_mode.default_guard(root)
+        want("default_guard: an engine root with no config/, the stack has gateway.json: the guard of that root",
+             dg.endswith("--consent") and shlex.quote(os.path.join(root, "hooks", "guard_tool_use.py")) in dg, True)
+        os.rename(gateway, gateway + ".off")
+        try:
+            want("default_guard: the stack has no gateway.json: no guard (control)", auto_mode.default_guard(root), "")
+            # C4: a guard command and no gateway.json in the stack: `run` stops before any login, with one line naming it
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = auto_mode.main(["run", "--guard-cmd", "true", "--forge-root", root, "--actions", "V1"])
+            want("run --guard-cmd with no gateway.json in the stack: exit 1", rc, 1)
+            want("run --guard-cmd with no gateway.json in the stack: exactly one line, naming gateway.json",
+                 len([l for l in out.getvalue().splitlines() if l.startswith("! ") and "gateway.json" in l]) == len(out.getvalue().splitlines()) == 1, True)
+        finally:
+            os.rename(gateway + ".off", gateway)
         # the guard's command: what the session's env does and does not carry, and the whole hook string under the toy HOME
         guard = "cd %s; %s -c 'import os; print(os.path.expanduser(chr(126)))'" % (shlex.quote(tmp), shlex.quote(sys.executable.replace("\\", "/")))
         st = auto_mode.cell_settings(world, os.path.join(tmp, "hooks.jsonl"), [], guard, "/usr/bin")
@@ -94,6 +114,7 @@ def consent_home():
         cmd = cmds[0] if cmds else ""
         for var in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
             want("the guard's command sets %s" % var, " %s=" % var in cmd, True)
+        want("the guard's command leaves XDG_STATE_HOME to the session (the cell's world)", " XDG_STATE_HOME=" in cmd, False)
         want("the guard's command wraps the whole hook string (sh -c), so a compound command is under the toy HOME too",
              " sh -c " in cmd and home is not None and home in cmd, True)
         if sys.platform != "win32" and cmd:   # `env` and sh: the bench itself is POSIX only

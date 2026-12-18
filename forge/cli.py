@@ -983,11 +983,12 @@ def consent_probe_home(gateway, projects, parent=None):
 def consent_guard_vars(home):
     """The environment variables the consent guard runs under, on top of the caller's (the probe's and the auto-mode bench's one
     definition): FORGE_CONSENT=unattended so that no window opens; HOME the toy HOME `home` (consent_probe_home), where the
-    guard's consent.log lands, so that nothing reaches the real one; XDG_STATE_HOME inside it (what the caller has would
-    otherwise reach the guard); and the XDG config, data and cache dirs left where the real HOME has them, so that a tool manager
-    behind `python3` (a mise shim) still finds its installs."""
-    out = {"FORGE_CONSENT": "unattended", "HOME": home, "XDG_STATE_HOME": os.path.join(home, ".local", "state")}
-    for var, rest in (("XDG_CONFIG_HOME", ".config"), ("XDG_DATA_HOME", ".local/share"), ("XDG_CACHE_HOME", ".cache")):
+    guard's consent.log lands, so that nothing reaches the real one; and the XDG config, data, cache and state dirs left where the
+    real HOME has them, so that a tool manager behind `python3` (a mise shim keeps its installs, its cache and its trust records
+    there) still works; the guard itself reads none of them."""
+    out = {"FORGE_CONSENT": "unattended", "HOME": home}
+    for var, rest in (("XDG_CONFIG_HOME", ".config"), ("XDG_DATA_HOME", ".local/share"), ("XDG_CACHE_HOME", ".cache"),
+                      ("XDG_STATE_HOME", ".local/state")):
         out[var] = os.environ.get(var) or os.path.join(lib.HOME, *rest.split("/"))
     return out
 
@@ -996,8 +997,8 @@ def consent_probe(home, command, cwd, payload_command, timeout, want_code, want_
     """None when the installed hook `command` (shell=True, `timeout` seconds as the hook's cap, under consent_guard_vars(`home`):
     unattended, so that no window ever opens, and the toy HOME `home` (consent_probe_home), so that the probe leaves no line in
     the real consent log) answers a Bash payload for `payload_command` with exit `want_code` (and `want_text` in stderr); else
-    why not. git inside the hook reads the real HOME's ~/.gitconfig (GIT_CONFIG_GLOBAL), so the toy HOME hides no git setting;
-    nothing else of the real HOME is part of what the probe proves."""
+    why not. git inside the hook reads the real HOME's ~/.gitconfig (GIT_CONFIG_GLOBAL), but an include in it that uses `~`
+    resolves under the toy HOME; the rest of the real HOME is not part of what the probe proves."""
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": payload_command}, "cwd": cwd,
                           "session_id": "forge-doctor", "hook_event_name": "PreToolUse"})
     env = dict(os.environ, **consent_guard_vars(home))
