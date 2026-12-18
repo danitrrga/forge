@@ -50,6 +50,7 @@ NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 ENVVAR = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 SKILL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 # What a script path may hold: no glob, no character of a rule's own syntax, no backslash.
+ENTRY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")  # a command name a plugin's bin/ may hold
 SCRIPT = re.compile(r"^[A-Za-z0-9._/-]+$")
 PART = "framework"  # the part of the claims of fwx's generated file and ignore block since before plugins: a new name would orphan every project's claim
 INTEGRATIONS = ("consent", "notifications")  # the integrations a settings file reports; a name forge has no switch for is false
@@ -937,15 +938,28 @@ def _ours(path):
 
 
 def search_path(with_home):
-    """The PATH of this process without the bin/ of any installed plugin (Claude Code is the one that carries those) and, unless `with_home`,
-    without ~/.local/bin: what a command resolves to for a harness that has neither."""
+    """The absolute folders of this process's PATH (quotes stripped, empty and relative entries dropped: sysutil's reading of it) joined, without
+    the bin/ of any installed plugin (Claude Code is the one that carries those) and, unless `with_home`, without ~/.local/bin: what a command
+    resolves to for a harness that has neither."""
     own = {sysutil.canonical(os.path.realpath(os.path.join(folder(n), "bin"))) for n in installed()}
     home = bin_home()
     keep = []
-    for d in os.environ.get("PATH", "").split(os.pathsep):
-        if d and sysutil.canonical(os.path.realpath(d)) not in own and (with_home or not sysutil.same(d, home)):
+    for d in sysutil._path_dirs():
+        if sysutil.canonical(os.path.realpath(d)) not in own and (with_home or not sysutil.same(d, home)):
             keep.append(d)
     return os.pathsep.join(keep)
+
+
+def which(name, path):
+    """The first file `name` names in the folders of `path` (a search_path() string), or None: PATHEXT on Windows, the execute bit elsewhere.
+    Only those folders: shutil.which also searches the current folder on Windows, where a planted or merely nearby file would be found."""
+    exts = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e] if sysutil.WINDOWS else [""]
+    for d in sysutil._path_dirs(path):
+        for e in exts:
+            p = os.path.join(d, name + e)
+            if os.path.isfile(p) and (sysutil.WINDOWS or os.access(p, os.X_OK)):
+                return p
+    return None
 
 
 def _bin_entries(name):
@@ -957,9 +971,18 @@ def _bin_entries(name):
         files = sorted(n for n in os.listdir(base) if not n.startswith((".", "_")) and os.path.isfile(os.path.join(base, n)))
     except OSError:
         return [], [], []
+    home, refused, plain = os.path.realpath(folder(name)), [], []
+    for n in files:  # a name that is not a plain command name, or a link out of the plugin's own folder, is no entry
+        if not ENTRY.match(n):
+            refused.append("%s/bin/%s is not made reachable: %r is not a plain command name" % (name, n, n))
+        elif not sysutil.is_inside(os.path.realpath(os.path.join(base, n)), home):
+            refused.append("%s/bin/%s is not made reachable: it is a link to a file outside the plugin's folder" % (name, n))
+        else:
+            plain.append(n)
+    files = plain
     if not _windows():
-        return [(n, os.path.join(base, n), None) for n in files if not n.lower().endswith(".cmd")], [], []
-    found, left, refused = {}, [], []
+        return [(n, os.path.join(base, n), None) for n in files if not n.lower().endswith(".cmd")], [], refused
+    found, left = {}, []
     folded = {f.lower() for f in files}
     for n in files:
         if n.lower().endswith(".cmd"):
@@ -997,7 +1020,7 @@ def bin_plan():
             taken[key] = name
             row = {"plugin": name, "name": cmd, "source": source, "link": link, "text": text, "state": "new", "why": ""}
             rows.append(row)
-            found = shutil.which(cmd, path=path)
+            found = which(cmd, path)
             if found:
                 row["state"] = "refused"
                 row["why"] = "%s already resolves to %s, so forge does not shadow it" % (cmd, lib.short(found))
@@ -1047,14 +1070,15 @@ def bin_sync(apply):
     name that already resolves elsewhere on PATH refused. A dry-run (no `apply`) writes nothing. With neither agy nor codex on, nothing is
     made and only forge's own links and shims are removed. Prints nothing when no plugin has a bin/ and forge wrote nothing there."""
     plan = bin_plan()
-    if not plan["plugins"] and not plan["stale"]:
+    said = plan["notes"] + plan["refused"] if plan["active"] else []
+    if not plan["plugins"] and not plan["stale"] and not said:
         return [], False
     say, failed, made, removed = [], False, 0, 0
     would = "" if apply else "would be "
     if not plan["active"]:
         say.append("relink_skills: plugin cli: SKIP -- %sneither %s is on, so no plugin command is made reachable from ~/.local/bin (Claude Code carries a plugin's bin/ itself)"
                    % (lib.NOT_ARMED, " nor ".join(BIN_HARNESSES)))
-    for line in plan["notes"] + plan["refused"]:
+    for line in said:
         say.append("relink_skills: plugin cli: %s" % line)
     for r in plan["rows"]:
         if r["state"] == "ok":
@@ -1086,7 +1110,7 @@ def bin_sync(apply):
         except OSError as e:
             failed = True
             say.append("! relink_skills: plugin cli %s: %s (%s)" % (owner, lib.short(link), e.strerror or e))
-    if plan["active"] or removed:
+    if plan["active"] and (plan["rows"] or plan["plugins"]) or removed:
         say.append("relink_skills: plugin cli: %d entr%s of %d plugin(s) | %d %slinked, %d %sremoved" % (
             len(plan["rows"]), "y" if len(plan["rows"]) == 1 else "ies", len(plan["plugins"]), made, would, removed, would))
     return say, failed

@@ -12,6 +12,12 @@ In-process, in a toy world: lib.HOME is a toy folder, the plugins are real folde
 The Windows shape runs with plugins._windows faked where this is not Windows (the shim is text there); on Windows the shim is also
 run through cmd.exe, which checks that the arguments and the exit code pass through. The POSIX shape needs symbolic links.
 
+Fix round 2 (a second review): a bin/ entry whose name is not a plain command name, or that is a symlink leaving the plugin's folder, is refused
+and named; the row searches PATH's absolute folders only (never the current folder, which Windows searches first; quoted entries read
+as the folder), so CWD = ~/.local/bin does not fake a PASS and CWD = the plugin's bin/ does not fake a FAIL; a plugin with nothing
+reachable still prints what it left out, and the row says so; every plugin folder here is a symlink to its checkout, as ~/.forge/plugins/fwx
+is, so a link or shim naming the real path instead of plugins/<name> is caught.
+
 Fix round 1 (PR review, each seen red first, the lines are in the commit message): the step and the row only run with a non-Claude harness on
 (agy or codex: Claude Code carries a plugin's bin/ on its own PATH); a shim never writes through a link (a symlink at the shim's name
 into the plugin's bin/ was written through, so the plugin's own .cmd was overwritten); the shim is one batch layer (the plugin's .cmd
@@ -71,8 +77,15 @@ def write(path, text, mode=None):
 
 
 def plugin(name, entries=(), cmds=(), cmd_text=None):
-    """~/.forge/plugins/<name> with a forge-plugin.json, bin/<entry> for each of `entries` and bin/<entry>.cmd (`cmd_text`, else CMD_TEXT) for each of `cmds`."""
+    """~/.forge/plugins/<name> with a forge-plugin.json, bin/<entry> for each of `entries` and bin/<entry>.cmd (`cmd_text`, else CMD_TEXT) for each of `cmds`.
+    Where symbolic links work the folder is a link to a checkout elsewhere, as ~/.forge/plugins/fwx is (`forge plugin add`): what forge writes must name
+    the plugins/<name> path, never the real one."""
     root = os.path.join(lib.MACHINE, "plugins", name)
+    if SYMLINKS:
+        real = os.path.join(TOY, "checkouts", name)
+        os.makedirs(real, exist_ok=True)
+        os.makedirs(os.path.dirname(root), exist_ok=True)
+        sysutil.symlink(real, root)
     write(os.path.join(root, "forge-plugin.json"), '{"harness": ["claude"]}\n')
     for e in entries:
         write(os.path.join(root, "bin", e), "#!/usr/bin/env python3\n", 0o755)
@@ -88,9 +101,24 @@ def integrations(**on):
     lib.settings.cache_clear()
 
 
+def remove_plugin(name):
+    """The plugin `name` gone: its link (or folder) and its checkout."""
+    root = os.path.join(lib.MACHINE, "plugins", name)
+    if os.path.islink(root):
+        try:
+            os.unlink(root)
+        except OSError:
+            os.rmdir(root)  # a Windows directory link
+    shutil.rmtree(root, ignore_errors=True)
+    shutil.rmtree(os.path.join(TOY, "checkouts", name), ignore_errors=True)
+
+
 def reset():
     """No plugin, no ~/.local, PATH holding one empty folder (so no command of the host is found), agy on."""
-    for d in (os.path.join(lib.MACHINE, "plugins"), os.path.join(HOME, ".local")):
+    plugs = os.path.join(lib.MACHINE, "plugins")
+    for n in os.listdir(plugs) if os.path.isdir(plugs) else []:
+        remove_plugin(n)
+    for d in (plugs, os.path.join(HOME, ".local"), os.path.join(TOY, "checkouts")):
         shutil.rmtree(d, ignore_errors=True)
     os.makedirs(EMPTY, exist_ok=True)
     set_path(EMPTY)
@@ -155,6 +183,8 @@ else:
           (lines, failed, listing()))
     lines, failed = sync(True, windows=False)
     check("posix: apply links each entry", not failed and listing() == ["other", "toyc"], (lines, failed, listing()))
+    check("posix G4: the plugin folder is a link, and the link names plugins/<name>, not the real path", os.path.islink(os.path.join(lib.MACHINE, "plugins", "toy")) and
+          "checkouts" not in os.readlink(os.path.join(BIN, "toyc")), os.readlink(os.path.join(BIN, "toyc")))
     check("posix: the link points through the plugin folder", os.path.islink(os.path.join(BIN, "toyc")) and
           target(os.path.join(BIN, "toyc")) == sysutil.canonical(os.path.join(lib.MACHINE, "plugins", "toy", "bin", "toyc")), os.readlink(os.path.join(BIN, "toyc")))
     lines, failed = sync(True, windows=False)
@@ -179,7 +209,7 @@ else:
     plugin("kept", entries=("keptc", "dropped"))
     sync(True, windows=False)
     os.symlink(os.path.join(TOY, "elsewhere"), os.path.join(BIN, "foreign"))
-    shutil.rmtree(os.path.join(lib.MACHINE, "plugins", "gone"))
+    remove_plugin("gone")
     os.remove(os.path.join(lib.MACHINE, "plugins", "kept", "bin", "dropped"))
     lines, failed = sync(False, windows=False)
     check("posix: a dry-run says it would remove and removes nothing", sum("would be removed" in l for l in acts(lines)) == 2 and "gonec" in listing(), (lines, listing()))
@@ -232,6 +262,7 @@ check("windows: apply writes a .cmd for an entry with a .cmd and for a lone .cmd
 check("windows: an entry without a .cmd is said", any("bare" in l and "no .cmd" in l for l in lines), lines)
 shim = open(os.path.join(BIN, "toyc.cmd"), newline="").read() if os.path.isfile(os.path.join(BIN, "toyc.cmd")) else ""
 here = plugin_bin() + "\\"
+check("windows G4: the shim names plugins/<name>, not the real path of a linked plugin folder", "checkouts" not in shim, shim)
 check("windows: the shim is the plugin's .cmd text, %~dp0 made the plugin folder's bin\\ (by the path through its link), with the marker line",
       shim == "@echo off\r\nrem %s: toy (written by `forge skills`, removed with the plugin)\r\n%s" % (plugins.BIN_MARK, CMD_TEXT.replace("%~dp0", here)) and "%~dp0" not in shim, shim)
 lines, failed = sync(True, windows=True)
@@ -304,7 +335,7 @@ plugin("gone", cmds=("gonec",))
 plugin("kept", cmds=("keptc",))
 sync(True, windows=True)
 write(os.path.join(BIN, "mine.cmd"), "@echo mine\r\n")
-shutil.rmtree(os.path.join(lib.MACHINE, "plugins", "gone"))
+remove_plugin("gone")
 lines, failed = sync(False, windows=True)
 check("windows: a dry-run says it would remove and removes nothing", any("would be removed" in l for l in lines) and "gonec.cmd" in listing(), (lines, listing()))
 lines, failed = sync(True, windows=True)
@@ -435,6 +466,60 @@ for shape, windows in (("posix", False), ("windows", True)):
     check("gate %s control: with none on the step writes nothing (not even ~/.local/bin)" % shape, not os.path.lexists(BIN) and not failed and any("NOT RUN, NOT ARMED" in l for l in lines), (lines, listing()))
     r = row(windows=windows)
     check("gate %s: with none on the row is a SKIP, NOT RUN, NOT ARMED, naming the integrations" % shape, r.level == "SKIP" and "NOT RUN, NOT ARMED" in r.detail and "agy" in r.detail and "codex" in r.detail, (r.level, r.detail))
+
+# G1: an entry whose name is not a plain command name, or that is a symlink leaving the plugin's folder, is refused and named
+for shape, windows in (("posix", False), ("windows", True)):
+    if not SYMLINKS:
+        continue
+    reset()
+    root = plugin("toy", entries=("fine", "-dash", "has space"), cmds=("fine", "-dash", "has space") if windows else ())
+    outside = os.path.join(TOY, "outside-file")
+    write(outside, "#!/bin/sh\n" if not windows else "@exit /b 0\r\n")
+    os.symlink(outside, os.path.join(root, "bin", "esc.cmd" if windows else "esc"))
+    if windows:
+        os.symlink(outside, os.path.join(root, "bin", "esc"))
+    lines, failed = sync(True, windows=windows)
+    have = listing()
+    check("names %s: only the plain, inside entry is linked" % shape, have == ["fine.cmd" if windows else "fine"] and not failed, (lines, have))
+    check("names %s: each refused entry is named" % shape, all(any(n in l and "not made reachable" in l for l in lines) for n in ("-dash", "has space", "esc")), lines)
+    set_path(BIN)
+    r = row(windows=windows)
+    check("names %s: the row FAILs naming them" % shape, r.level == "FAIL" and "esc" in r.detail and "-dash" in r.detail, (r.level, r.detail))
+
+# G3: a plugin with nothing reachable still says what it left out, and the row says so
+reset()
+plugin("toy", entries=("bare",))  # on Windows an entry with no .cmd beside it: nothing is reachable
+lines, failed = sync(True, windows=True)
+check("notes: a plugin with nothing reachable still prints what it left out", any("bare" in l and "no .cmd" in l for l in lines) and not failed, lines)
+r = row(windows=True)
+check("notes: the row is a SKIP naming what was left out, NOT RUN, NOT ARMED", r.level == "SKIP" and "NOT RUN, NOT ARMED" in r.detail and "bare" in r.detail and "no .cmd" in r.detail, (r.level, r.detail))
+
+# G2: the row searches PATH's absolute folders only: the current folder is never searched (Windows searches it first), a quoted PATH entry is its folder
+host = REAL_WINDOWS or SYMLINKS
+if host:
+    os.environ.pop("NoDefaultCurrentDirectoryInExePath", None)
+    here = os.getcwd()
+    try:
+        reset()
+        plugin("toy", entries=("toyc",), cmds=("toyc",) if REAL_WINDOWS else ())
+        sync(True)
+        set_path(EMPTY)
+        os.chdir(BIN)
+        r = row()
+        check("row G2: CWD = ~/.local/bin with that folder off PATH is a FAIL, not a PASS", r.level == "FAIL" and "not on PATH" in r.detail, (r.level, r.detail))
+        set_path(BIN)
+        os.chdir(plugin_bin())
+        r = row()
+        check("row G2: CWD = the plugin's bin/ with ~/.local/bin on PATH is a PASS, not a FAIL", r.level == "PASS", (r.level, r.detail))
+        if REAL_WINDOWS:
+            os.chdir(here)
+            set_path('"%s"' % plugin_bin(), '"%s"' % BIN)
+            r = row()
+            check("row G2: quoted PATH entries are read as their folders (the plugin's own bin/ is left out)", r.level == "PASS", (r.level, r.detail))
+    finally:
+        os.chdir(here)
+else:
+    NOT_RUN.append("row G2: no link a PATH search finds on this system")
 
 if NOT_RUN:
     print("NOT RUN, NOT ARMED:", "; ".join(NOT_RUN))

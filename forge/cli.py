@@ -4,7 +4,7 @@
                          an empty registry and secrets file, then sync --apply --all and doctor
   forge project add DIR|NAME  set up a project: config/projects/NAME.claude.json, sync, repo kit, review gate, Linear
   forge sync [NAME | --all] [--apply]  regenerate every project's config (or NAME's), in a fixed order, one run at a time
-  forge skills [--apply] the online skills and the skill links (~/.claude/skills), which belong to the machine, not to a project
+  forge skills [--apply] the online skills, the skill links (~/.claude/skills) and the plugin CLIs (~/.local/bin), which belong to the machine, not to a project
   forge doctor [NAME]    one line per check: what is broken, and the command that fixes it;
                          with a project's name, only the checks that concern it, scoped to it
   forge test             run every test_*.py in the repo
@@ -1520,7 +1520,8 @@ def plugin_cli_row():
         return lib.Result("SKIP", "plugin cli", NOT_ARMED + "neither agy nor codex is on, so no plugin command was looked at (Claude Code carries a plugin's bin/ itself)")
     plan = plugins.bin_plan()
     if not plan["rows"] and not plan["refused"]:
-        return lib.Result("SKIP", "plugin cli", NOT_ARMED + "no installed plugin has a bin/ entry, so no command was looked at")
+        return lib.Result("SKIP", "plugin cli", NOT_ARMED + "no installed plugin has a bin/ entry that can be made reachable, so no command was looked at" +
+                          (": " + "; ".join(plan["notes"]) if plan["notes"] else ""))
     path = plugins.search_path(True)
     home = plugins.bin_home()
     on_path = any(sysutil.same(d, home) for d in path.split(os.pathsep) if os.path.isdir(d))
@@ -1536,7 +1537,7 @@ def plugin_cli_row():
         if r["state"] != "ok":
             bad.append("%s: %s is missing or out of date: run `forge skills --apply`" % (r["name"], lib.short(want)))
             continue
-        found = shutil.which(r["name"], path=path)
+        found = plugins.which(r["name"], path)
         if found and sysutil.same(os.path.dirname(found), home) and os.path.basename(found).lower() == os.path.basename(want).lower():
             continue
         if found:
@@ -2806,7 +2807,7 @@ def build_parser():
     scope.add_argument("project", nargs="?", help="this project only, no user-scope files")
     scope.add_argument("--all", action="store_true", help="every project and the user-scope files, even inside a session")
     s.set_defaults(fn=cmd_sync)
-    k = sub.add_parser("skills", help="the online skills and the skill links (a dry-run unless --apply)")
+    k = sub.add_parser("skills", help="the online skills, the skill links and the plugin CLIs in ~/.local/bin (a dry-run unless --apply)")
     k.add_argument("--apply", action="store_true", help="write")
     k.set_defaults(fn=cmd_skills)
     r = sub.add_parser("prune", help="remove the worktrees whose pull request merged and Orca's hidden throwaway rows (a dry-run unless --apply)",
