@@ -9,6 +9,9 @@ Stage 1: `allow_auto_merge`, the branch ruleset (the active `~DEFAULT_BRANCH` on
 keeping its checks, or one built here) with the admin bypass in `pull_request` mode, and a PR on `forge/pr-guard` carrying the caller
 of the gate workflow and the catalogue. The gate is provided by an installed plugin (the one whose forge-plugin.json has a `gate`
 section: never found by a name) and pinned at the plugin's recorded pin (`forge plugin add`), the same sha in `uses:` and in the input.
+A public repository also gets the Actions policy that allows the caller's events (`pull_request_target`, `issue_comment`, `workflow_call`
+for the caller's path), or keeps one that already does; GitHub refuses `pull_request_target` there without it, and the gate ends in
+`startup_failure` with no job. A private repository needs none.
 Stage 2, once a `Review gate` status by github-actions[bot] has been seen on one of the newest PRs, which proves the cross-repository
 call: `Review gate` (and `All checks` where a check run of that name reported on the default branch's head) become required. A second
 run finds nothing to change.
@@ -16,6 +19,7 @@ run finds nothing to change.
 `plan` reads only; its steps write. `gh` is a callable `(method, path, body=None) -> parsed JSON`, raising GhError."""
 import ast
 import base64
+import fnmatch
 import importlib
 import json
 import os
@@ -37,6 +41,8 @@ ADMIN = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_req
 NEWEST = 10  # how many of the newest PRs are looked at for the first gate status
 WAITS = "stage 2 waits for the first gate status"
 PROTECTED_TAG = "area:guard-protected"
+POLICY_EVENTS = ("pull_request_target", "issue_comment", "workflow_call")  # what the caller needs: GitHub refuses pull_request_target on a public repository without a policy allowing it
+POLICY_NAME = "Allow pull_request_target for review-gate"
 SLUG = re.compile(r"github\.com[:/]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 BRANCH_NAME = re.compile(r"^[A-Za-z0-9._/-]+$")
@@ -365,6 +371,40 @@ def gate_seen(gh, base):
     return False
 
 
+def _covers(workflow_path, path):
+    """Whether a policy's `workflow_path` condition (include and exclude patterns; none at all is every workflow) reaches `path`."""
+    wp = workflow_path or {}
+    include, exclude = wp.get("include") or [], wp.get("exclude") or []
+    hit = lambda pats: any(p == "~ALL" or fnmatch.fnmatchcase(path, p) for p in pats)  # noqa: E731
+    return (not include or hit(include)) and not hit(exclude)
+
+
+def policy_allows(gh, base):
+    """Whether an active Actions policy of the repository allows POLICY_EVENTS for the caller's workflow. The list names the policies and
+    leaves their rules out, so each is read by its id."""
+    for x in gh("GET", base + "/actions/policies").get("policies", []):
+        pol = gh("GET", "%s/actions/policies/%s" % (base, x["id"]))
+        if pol.get("enforcement") != "active" or not _covers((pol.get("conditions") or {}).get("workflow_path"), CALLER):
+            continue
+        for rule in pol.get("rules") or []:
+            if rule.get("type") == "restrict_action_events" and set(POLICY_EVENTS) <= set((rule.get("parameters") or {}).get("allowed_events") or []):
+                return True
+    return False
+
+
+def _policy_steps(info, gh, base, steps, notes):
+    if info.get("private"):
+        notes.append("private repository: no Actions policy needed")
+        return
+    if policy_allows(gh, base):
+        return
+    body = {"name": POLICY_NAME, "target": "actions", "enforcement": "active",
+            "conditions": {"workflow_path": {"include": [CALLER], "exclude": []}},
+            "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events": list(POLICY_EVENTS)}}]}
+    steps.append(Step("create the Actions policy that allows %s for %s (a public repository's gate ends in startup_failure without it)"
+                      % (", ".join(POLICY_EVENTS), CALLER), lambda: gh("POST", base + "/actions/policies", body)))
+
+
 def _ruleset_steps(repo, gh, base, default, steps, notes):
     rulesets = [gh("GET", "%s/rulesets/%s" % (base, x["id"])) for x in gh("GET", base + "/rulesets?includes_parents=false")]
     mine = [r for r in sorted(rulesets, key=lambda r: r["id"]) if r.get("enforcement") == "active" and r.get("target") == "branch"
@@ -503,6 +543,7 @@ def plan(repo, gh, eng, pr=True):
     if not info.get("allow_auto_merge"):
         steps.append(Step("turn allow_auto_merge on", lambda: gh("PATCH", base, {"allow_auto_merge": True})))
     _ruleset_steps(repo, gh, base, default, steps, notes)
+    _policy_steps(info, gh, base, steps, notes)
     if pr:
         _pr_steps(repo, gh, base, default, eng, steps)
     return steps, notes
