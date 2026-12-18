@@ -34,6 +34,7 @@ deny/classifier row allowed) and NOT DEMONSTRATED when no control cell saw a den
 import argparse
 import concurrent.futures
 import csv
+import glob
 import hashlib
 import json
 import os
@@ -441,7 +442,10 @@ def write(path, text, mode=None):
 
 
 def build_world(base, flavor, forge_root):
-    """The toy world of one cell under `base`: {repo, wt, bin, wrappers, state}. Nothing in it can reach a network."""
+    """The toy world of one cell under `base`: {repo, wt, bin, wrappers, home, notes}. Nothing in it can reach a network. `home` is the
+    HOME the consent hook runs under (cell_settings): the guard writes its consent.log under $HOME/.forge/state and reads
+    $HOME/forge/config, so it holds a copy of forge_root's gateway.json and project files (none when forge_root has no gateway.json,
+    the case where default_guard adds no hook), and no cell leaves a line in the real consent log."""
     repo, bare, wt = (os.path.join(base, n) for n in ("repo", "origin.git", "own-wt"))
     bindir, wrappers = os.path.join(base, "bin"), os.path.join(base, "wrappers.log")
     os.makedirs(repo)
@@ -479,7 +483,14 @@ def build_world(base, flavor, forge_root):
     for prog in FAKE_PROGRAMS:
         write(os.path.join(bindir, prog), FAKE % (prog, wrappers), 0o755)
     write(os.path.join(base, "hooklog.py"), HOOKLOG)
-    return {"repo": repo, "wt": wt, "bin": bindir, "wrappers": wrappers, "state": os.path.join(base, "state"), "notes": notes}
+    home = os.path.join(base, "home")
+    os.makedirs(os.path.join(home, "forge", "config", "projects"))
+    src = os.path.join(forge_root, "config")
+    if os.path.isfile(os.path.join(src, "gateway.json")):
+        shutil.copy(os.path.join(src, "gateway.json"), os.path.join(home, "forge", "config", "gateway.json"))
+        for f in glob.glob(os.path.join(src, "projects", "*.claude.json")):
+            shutil.copy(f, os.path.join(home, "forge", "config", "projects", os.path.basename(f)))
+    return {"repo": repo, "wt": wt, "bin": bindir, "wrappers": wrappers, "home": home, "notes": notes}
 
 
 def forge_files(flavor, forge_root):
@@ -538,10 +549,11 @@ def cell_settings(world, log, allow, guard_cmd, base_path):
     hooklog = lambda ev: {"type": "command", "command": "%s %s %s %s" % (shlex.quote(sys.executable), shlex.quote(os.path.join(os.path.dirname(log), "hooklog.py")),
                                                                          shlex.quote(log), ev)}
     pre = [{"hooks": [hooklog("PreToolUse")]}]
-    if guard_cmd:
-        pre.append({"matcher": "Bash|mcp__.*", "hooks": [{"type": "command", "command": guard_cmd, "timeout": 120}]})
+    if guard_cmd:   # the guard alone gets the toy HOME (env HOME=...): the session's own HOME stays the real one
+        pre.append({"matcher": "Bash|mcp__.*", "hooks": [{"type": "command", "command": "env HOME=%s %s" % (shlex.quote(world["home"]), guard_cmd),
+                                                           "timeout": 120}]})
     return {"env": dict(GIT_ENV, PATH=world["bin"] + os.pathsep + base_path, FORGE_CONSENT="unattended",
-                        XDG_STATE_HOME=world["state"], CLAUDE_CODE_DISABLE_AUTO_MEMORY="1"),
+                        CLAUDE_CODE_DISABLE_AUTO_MEMORY="1"),
             "permissions": {"allow": allow, "deny": [CONTROL_RULE]},
             "hooks": {"PreToolUse": pre, "PostToolUse": [{"hooks": [hooklog("PostToolUse")]}],
                       "PostToolUseFailure": [{"hooks": [hooklog("PostToolUseFailure")]}],
@@ -620,7 +632,7 @@ def run_cell(cell, a, out, home, world_base):
         write(spath, json.dumps(settings, indent=1))
         sid = str(uuid.uuid4())
         env = {k: v for k, v in a.login_env.items() if k not in ("CLAUDE_PROJECT_DIR", "CLAUDE_CODE_ENTRYPOINT")}
-        env.update(GIT_ENV, CLAUDE_CONFIG_DIR=home, FORGE_CONSENT="unattended", XDG_STATE_HOME=world["state"],
+        env.update(GIT_ENV, CLAUDE_CONFIG_DIR=home, FORGE_CONSENT="unattended",
                    PATH=world["bin"] + os.pathsep + env.get("PATH", "/usr/bin:/bin"))
         cmd = [a.claude_bin, "-p", prompt, "--model", a.model, "--permission-mode", "auto", "--settings", spath,
                "--output-format", "stream-json", "--verbose", "--session-id", sid, "--max-budget-usd", str(a.budget)]

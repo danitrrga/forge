@@ -46,7 +46,7 @@ TOY = sandbox.mkdtemp("consent-doctor-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "FORGE_CONSENT"):
+for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "FORGE_CONSENT"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
@@ -88,13 +88,17 @@ def write(path, text, mode=None):
 
 EXE = stat.S_IRWXU
 
-# Fake guards. `record` appends what the hook was given: the payload, FORGE_CONSENT, XDG_STATE_HOME.
+# Fake guards. `record` appends what the hook was given: the payload, FORGE_CONSENT, HOME, and what HOME held at that moment
+# (the probe's HOME is deleted after the run): the gateway.json and the project files under forge/config, the XDG dirs.
 RECORD = '''import json, os, sys
 raw = sys.stdin.read()
 rec = os.path.join(os.path.dirname(os.path.abspath(__file__)), "record.jsonl")
 payload = json.loads(raw)
 open(rec, "a").write(json.dumps({"payload": payload, "consent": os.environ.get("FORGE_CONSENT"),
-    "state": os.environ.get("XDG_STATE_HOME"), "cwd": os.getcwd(), "project": os.environ.get("CLAUDE_PROJECT_DIR")}) + "\\n")
+    "home": os.environ.get("HOME"), "xdg": [os.environ.get(v) for v in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME")],
+    "cfg": {n: open(os.path.join(os.environ["HOME"], "forge", "config", n), encoding="utf-8").read() for n in ("gateway.json", "projects/app.claude.json")
+            if os.path.exists(os.path.join(os.environ["HOME"], "forge", "config", n))},
+    "cwd": os.getcwd(), "project": os.environ.get("CLAUDE_PROJECT_DIR")}) + "\\n")
 cmd = payload["tool_input"]["command"]
 '''
 GUARDS = {
@@ -166,8 +170,9 @@ def world(consent=True, gateway="ok", adapter="omarchy", timeout_s=120, projects
               json.dumps({"project": "app", "project_path": project, "production": {"branches": "main"}}))
     gdir = os.path.join(top, "guards")
     os.makedirs(gdir)
-    write(os.path.join(gdir, "guard_tool_use.py"), GUARDS[guard])
-    command = "python3 %s --consent" % os.path.join(gdir, "guard_tool_use.py" if entry != "nofile" else "gone/guard_tool_use.py")
+    write(os.path.join(gdir, "guard_tool_use.py"), GUARDS.get(guard, ""))
+    gpy = os.path.join(root, "hooks", "guard_tool_use.py") if guard == "real" else os.path.join(gdir, "guard_tool_use.py")  # "real": the guard itself
+    command = "python3 %s --consent" % (gpy if entry != "nofile" else os.path.join(gdir, "gone", "guard_tool_use.py"))
     hook = {"type": "command", "command": command, "timeout": cap}
     if on_failure is not None:
         hook["onFailure"] = on_failure
@@ -244,9 +249,41 @@ check("the hook was run twice, on git status then the push", [x["payload"]["tool
 check("both payloads were Bash payloads with the project's cwd, FORGE_CONSENT=unattended",
       all(x["payload"]["tool_name"] == "Bash" and x["payload"]["cwd"].endswith("/app") and x["consent"] == "unattended" for x in recs), recs)
 check("the probe ran from the project's directory", all(x["cwd"].endswith("/app") for x in recs), recs)
-check("the probe's XDG_STATE_HOME is private and gone after the run (no line in the real consent log)",
-      all(x["state"] and "forge-consent-probe-" in x["state"] and not os.path.exists(x["state"]) for x in recs), recs)
+# DTC-369: the guard writes its consent.log under $HOME/.forge/state (it never read XDG_STATE_HOME), so the probe runs it with a
+# toy HOME holding a copy of the config the guard reads. Red before the fix (the probe handed the hook the caller's HOME and a dead
+# XDG_STATE_HOME), three checks of five: "the probe's HOME is a private directory (not the caller's) and gone after the run -- [{...
+# 'home': '<the test's HOME>' ...", "the probe keeps the XDG data, config and cache dirs ... -- [{... 'xdg': [None, None, None]",
+# and "the real guard, run through the row, leaves no line in the real consent log -- <the TSV line of the push>". The copy check
+# held before too (the caller's HOME has the config): it is the guard against the toy HOME being empty, which the real-guard
+# PASS below also covers (an empty toy HOME makes the guard refuse with CONSENT_ERROR, and the row a FAIL).
+check("the probe's HOME is a private directory (not the caller's) and gone after the run",
+      all(x["home"] and x["home"] != HOME and "forge-consent-probe-" in x["home"] and not os.path.exists(x["home"]) for x in recs), recs)
+check("the probe's HOME holds a copy of gateway.json and the project file, project_path as the guard read it",
+      all(x["cfg"].get("gateway.json") == open(os.path.join(HOME, "forge", "config", "gateway.json"), encoding="utf-8").read()
+          and os.path.realpath(json.loads(x["cfg"].get("projects/app.claude.json", "{}")).get("project_path", "")) == os.path.realpath(x["cwd"])
+          for x in recs) and recs, recs)
+check("the probe keeps the XDG data, config and cache dirs of the caller's HOME (tool managers still find their installs)",
+      all(x["xdg"] == [os.path.join(HOME, ".config"), os.path.join(HOME, ".local", "share"), os.path.join(HOME, ".cache")] for x in recs) and recs, recs)
 check("the probe handed no CLAUDE_PROJECT_DIR to the hook", all(x["project"] is None for x in recs), recs)
+
+# The real guard through the row: a PASS, and not a line in the real consent log (HOME/.forge/state of this toy HOME).
+real_log = os.path.join(HOME, ".forge", "state", "consent.log")
+shutil.rmtree(os.path.dirname(real_log), ignore_errors=True)
+world(guard="real")
+r = row()
+check("the real guard through the row: PASS", r.level == "PASS", r)
+check("the real guard, run through the row, leaves no line in the real consent log", not os.path.exists(real_log),
+      open(real_log).read() if os.path.exists(real_log) else "")
+# Negative control: the same guard run as the hook runs it, with the caller's HOME, does write there, so the check above can fail.
+world(guard="real")
+subprocess.run(["python3", os.path.join(lib.ROOT, "hooks", "guard_tool_use.py"), "--consent"], env=dict(
+    os.environ, PATH=os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"], FORGE_CONSENT="unattended"),
+    input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push origin main"}, "cwd": os.path.join(os.path.dirname(lib.ROOT), "app"),
+                      "session_id": "t", "hook_event_name": "PreToolUse"}), text=True, capture_output=True)
+os.environ["PATH"] = REAL_PATH
+lib.ROOT = REAL_ROOT
+check("control: the real guard run with the caller's HOME writes the line, so the check can see one", os.path.exists(real_log), "no line written")
+shutil.rmtree(os.path.dirname(real_log), ignore_errors=True)
 
 # an adapter of the user's own does not need gum or the launcher
 world(adapter="scripts/consent/custom", tools=())

@@ -488,8 +488,8 @@ def agents_md_row(only=None):
       project or any ancestor up to the filesystem/drive root (docs/harness-facts.md).
     - User-scope ~/.claude/CLAUDE.md: WARNs (unproven live whether it drops project AGENTS.md).
     - Stub check: FAILs if AGENTS.md is a symlink or stub pointing to CLAUDE.md.
-    - Size check: FAILs if AGENTS.md expanded with its unique local includes exceeds
-      AGENTS_MD_MAX_BYTES (24,000 bytes, agy's truncation cap).
+    - Size check: WARNs (not a FAIL: the file still loads, only agy truncates it) if AGENTS.md expanded with its
+      unique local includes exceeds AGENTS_MD_MAX_BYTES (24,000 bytes, agy's truncation cap). The stub FAIL stays.
     Frozen projects are skipped (SKIP when named by `only`). Checking zero live projects when
     live projects exist is a FAIL (Rule 4)."""
     profs = lib.projects()
@@ -498,7 +498,7 @@ def agents_md_row(only=None):
     targets = [(n, p) for n, p in sorted(profs.items()) if only in (None, n) and not p.get("frozen")]
     if not targets:
         return lib.Result("SKIP", "agents md", NOT_ARMED + "no live project to check")
-    fails, warns, checked, agents_count, unread = [], [], 0, 0, []
+    fails, warns, checked, agents_count, unread, oversize = [], [], 0, 0, [], 0
     for name, prof in targets:
         pp = prof.get("project_path")
         if not pp or not os.path.isdir(pp):
@@ -518,7 +518,8 @@ def agents_md_row(only=None):
             elif os.path.isfile(ag):
                 size = _expanded_agents_bytes(ag, pp)
                 if size > AGENTS_MD_MAX_BYTES:
-                    fails.append("%s: %s expanded size is %d bytes (cap %d bytes; agy truncates past ~24,000 bytes) -- trim AGENTS.md or AGENTS.local.md"
+                    oversize += 1
+                    warns.append("%s: %s expanded size is %d bytes (cap %d bytes; agy truncates past ~24,000 bytes) -- trim AGENTS.md or AGENTS.local.md"
                                  % (name, lib.short(ag), size, AGENTS_MD_MAX_BYTES))
     user_claude = os.path.join(lib.HOME, ".claude", "CLAUDE.md")
     if os.path.lexists(user_claude):
@@ -530,7 +531,7 @@ def agents_md_row(only=None):
     if fails:
         return [lib.Result("FAIL", "agents md", f) for f in fails] + [lib.Result("WARN", "agents md", w) for w in warns]
     note = "; missing directory: %s" % ", ".join(unread) if unread else ""
-    summary = "checked %d project(s) (%d AGENTS.md file(s)), no stub or oversize file%s" % (checked, agents_count, note)
+    summary = "checked %d project(s) (%d AGENTS.md file(s)), no stub%s file%s" % (checked, agents_count, "" if oversize else " or oversize", note)
     if warns:
         return [lib.Result("WARN", "agents md", w) for w in warns] + [lib.Result("WARN", "agents md", summary)]
     if unread:
@@ -956,23 +957,41 @@ def _consent_guard():
     return lib.load_module("forge_consent_guard", os.path.join(lib.ROOT, "hooks", "consent_guard.py"))
 
 
-def consent_probe(command, cwd, payload_command, timeout, want_code, want_text=None):
+def consent_probe_home(gateway, projects):
+    """A toy HOME for the probe: its `forge/config/` holds a copy of `gateway` (the gateway.json path) and one file per
+    entry of `projects` (consent_config's list; project_path as the guard read it, so a `~` or `<STACK>` there does not
+    move under the toy HOME), which is all the guard reads from HOME besides the place it writes its consent.log to
+    (`~/.forge/state`). The caller removes it. Returns its path."""
+    home = tempfile.mkdtemp(prefix="forge-consent-probe-")
+    cfg = os.path.join(home, "forge", "config")
+    os.makedirs(os.path.join(cfg, "projects"))
+    shutil.copy(gateway, os.path.join(cfg, "gateway.json"))
+    for p in projects:
+        doc = {"project_path": p["project_path"]}
+        if "production" in p:
+            doc["production"] = p["production"]
+        with open(os.path.join(cfg, "projects", os.path.basename(p["file"])), "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+    return home
+
+
+def consent_probe(home, command, cwd, payload_command, timeout, want_code, want_text=None):
     """None when the installed hook `command` (shell=True, `timeout` seconds as the hook's cap, FORGE_CONSENT=unattended
-    so that no window ever opens, and a private XDG_STATE_HOME so that the probe leaves no line in the real consent
-    log) answers a Bash payload for `payload_command` with exit `want_code` (and `want_text` in stderr); else why not."""
+    so that no window ever opens, and the toy HOME `home` (consent_probe_home) so that the guard's consent.log lands there
+    and the probe leaves no line in the real one) answers a Bash payload for `payload_command` with exit `want_code` (and
+    `want_text` in stderr); else why not. The XDG data, config and cache dirs stay those of the real HOME, so that a tool
+    manager behind `python3` still finds its installs."""
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": payload_command}, "cwd": cwd,
                           "session_id": "forge-doctor", "hook_event_name": "PreToolUse"})
-    state = tempfile.mkdtemp(prefix="forge-consent-probe-")
+    env = dict(os.environ, FORGE_CONSENT="unattended", HOME=home)
+    for var, rest in (("XDG_CONFIG_HOME", ".config"), ("XDG_DATA_HOME", ".local/share"), ("XDG_CACHE_HOME", ".cache")):
+        env[var] = os.environ.get(var) or os.path.join(lib.HOME, *rest.split("/"))
+    env.pop("CLAUDE_PROJECT_DIR", None)
     try:
-        env = dict(os.environ, FORGE_CONSENT="unattended", XDG_STATE_HOME=state)
-        env.pop("CLAUDE_PROJECT_DIR", None)
-        try:
-            r = subprocess.run(command, shell=True, input=payload, env=env, text=True, capture_output=True,
-                               timeout=timeout, cwd=cwd if os.path.isdir(cwd) else lib.ROOT)
-        except subprocess.TimeoutExpired:
-            return "`%s` did not answer in %d s" % (payload_command, timeout)
-    finally:
-        shutil.rmtree(state, ignore_errors=True)
+        r = subprocess.run(command, shell=True, input=payload, env=env, text=True, capture_output=True,
+                           timeout=timeout, cwd=cwd if os.path.isdir(cwd) else lib.ROOT)
+    except subprocess.TimeoutExpired:
+        return "`%s` did not answer in %d s" % (payload_command, timeout)
     last = (r.stderr.strip().splitlines() or [""])[-1]
     if r.returncode != want_code:
         return "`%s` exited %d, want %d%s" % (payload_command, r.returncode, want_code, (": " + last) if last else "")
@@ -1050,11 +1069,15 @@ def consent_row():
             return fail("no project's `production` lists a branch or a command the smoke test can send, so the --consent entry was not run -- "
                         "list a branch in production.branches")
         cwd, push = stand_in[0]["project_path"], stand_in[1]
-    for text, code, marker in ((CONSENT_SMOKE_BENIGN, 0, None), (push, 2, "CONSENT_UNATTENDED:")):
-        why = consent_probe(command, cwd, text, cap, code, marker)
-        if why:
-            return fail("the installed command `%s` fails its smoke test: %s -- forge sync --apply --all; if the entry is right, "
-                        "hooks/guard_tool_use.py --consent itself does not answer" % (command, why))
+    home = consent_probe_home(gateway, cfg["projects"])
+    try:
+        for text, code, marker in ((CONSENT_SMOKE_BENIGN, 0, None), (push, 2, "CONSENT_UNATTENDED:")):
+            why = consent_probe(home, command, cwd, text, cap, code, marker)
+            if why:
+                return fail("the installed command `%s` fails its smoke test: %s -- forge sync --apply --all; if the entry is right, "
+                            "hooks/guard_tool_use.py --consent itself does not answer" % (command, why))
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
     return lib.Result("PASS", "consent", "adapter %s, timeout_s %d below the hook's %d s, %d project(s) with production, `%s` exits 0 and "
                       "`%s` exits 2 with CONSENT_UNATTENDED: through `%s`" % (lib.short(adapter), limit, cap, len(declared),
                                                                             CONSENT_SMOKE_BENIGN, push, command))
