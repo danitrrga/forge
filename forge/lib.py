@@ -946,6 +946,35 @@ def holds(path, text):
         return False
 
 
+# The account's real stores, as names under sysutil.real_home(): what forge and the agent harnesses keep there (the machine folder, the
+# stack, Claude Code, Gemini, Codex, the shared skills). Never the whole home: the system temp folder lies inside it on Windows.
+REAL_STORES = (".forge", "forge", ".claude", ".claude.json", ".gemini", ".codex", ".agents")
+
+
+def check_store_write(path):
+    """Raises PermissionError, naming `path`, when it lies in one of the account's real stores (REAL_STORES under sysutil.real_home())
+    and this checkout is not the installed one: a linked worktree, a copy, or any checkout while settings.json names another or cannot be
+    read. A machine with no install yet lets a plain checkout write (its first apply installs). Called by write_text, on the path it
+    writes; it does not go through may_write, which 32 suites stub, so a test run from a worktree wrote into the real stores. A toy HOME
+    is no real store: its files are elsewhere, and write as before."""
+    real = sysutil.real_home()
+    if real is None or not any(sysutil.is_inside(path, os.path.join(real, name)) for name in REAL_STORES):
+        return
+    if git_dir(ROOT)[1]:
+        why = "%s is a linked worktree" % ROOT
+    else:
+        try:
+            installed = installed_root(real)
+        except (OSError, ValueError) as e:
+            raise PermissionError("forge: refusing to write %s, a real store of this account: cannot tell which checkout this machine "
+                                  "runs: %s" % (path, e))
+        if installed in (None, os.path.realpath(ROOT)):
+            return
+        why = "%s is not the checkout this machine runs (%s)" % (ROOT, installed)
+    raise PermissionError("forge: refusing to write %s, a real store of this account: %s -- nothing written; apply from the installed "
+                          "checkout, or point HOME at a sandbox (tests/sandbox.py)" % (path, why))
+
+
 def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     """`path` holds `text`, or keeps what it held: written to a temp file and renamed over it.
     Extracted from sync_agent_config.py's write_atomic() so the Codex TOML writer got
@@ -975,6 +1004,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     # repository, and the target is the file the link says is meant. A secret-bearing file whose
     # link could be planted checks where it resolves before calling this (write_codex_project_mcp).
     path = os.path.realpath(path)
+    check_store_write(path)
     if mode == "keep":
         try:
             mode = (0o600 if sysutil.is_private(path) else None) if sysutil.WINDOWS else os.stat(path).st_mode & 0o777
