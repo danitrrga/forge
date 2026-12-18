@@ -119,12 +119,12 @@ class Hub:
         return rs
 
     def policy(self, slug, events=("pull_request_target", "issue_comment", "workflow_call"), include=(".github/workflows/review-gate.yml",),
-               enforcement="active", name="a policy"):
+               enforcement="active", name="a policy", exclude=(), conditions=True):
         """An Actions policy as the real API holds it: `rules` with a restrict_action_events rule, `conditions.workflow_path`."""
         r = self.repos[slug]
         r["next"] += 1
         r["policies"][r["next"]] = {"id": r["next"], "name": name, "target": "actions", "source_type": "Repository", "source": slug,
-                                    "enforcement": enforcement, "conditions": {"workflow_path": {"include": list(include), "exclude": []}},
+                                    "enforcement": enforcement, "conditions": {"workflow_path": {"include": list(include), "exclude": list(exclude)}} if conditions else {},
                                     "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events": list(events)}}]}
         return r["policies"][r["next"]]
 
@@ -145,10 +145,14 @@ class Hub:
                     "private": r["private"]}
         if rest[0] == "actions" and rest[1:2] == ["policies"]:
             if rest[2:] == []:
+                if method == "GET":  # an organisation's policy is listed unless has_parents=false, and 30 is the page
+                    assert q.get("has_parents") == "false" and q.get("per_page") == "100", "fake hub: the policies list needs has_parents=false and per_page=100: %s" % path
                 if method == "POST":
                     assert not r["private"], "fake hub: a policy was created on a private repository"
+                    if set(body) - {"name", "enforcement", "conditions", "rules"}:  # the documented fields only
+                        raise guard.GhError(422, "HTTP 422: Invalid request: unknown keys %s" % sorted(set(body) - {"name", "enforcement", "conditions", "rules"}))
                     r["next"] += 1
-                    r["policies"][r["next"]] = dict(body, id=r["next"], source=slug, source_type="Repository")
+                    r["policies"][r["next"]] = dict(body, id=r["next"], target="actions", source=slug, source_type="Repository")
                     return {"id": r["next"]}
                 # the list names each policy and leaves its rules out, as the real one does
                 return {"total_count": len(r["policies"]), "policies": [
@@ -968,11 +972,21 @@ def case_bad_catalogue():
 def case_policy():
     """DTC-393: a public guarded repository needs the Actions policy that allows pull_request_target, issue_comment and workflow_call for the
     caller (GitHub refuses pull_request_target on a public repository without one: the gate ends in startup_failure with zero jobs); a private
-    one needs none. Red on the tree before the fix (the guard knew no policy):
-      FAIL a public repository with no policy: apply made no POST to actions/policies: []
-      FAIL a public repository with no policy: the dry-run did not say it would create the policy: ...
-      FAIL a private repository: the dry-run does not say it needs no policy: ...
-      FAIL the pr guard row PASSed a public repository with no Actions policy: PASS looked at 1 repository: o/a (a)"""
+    one needs none. Red on origin/master's guard.py (the tree before the fix: it knew no policy), 14 of 183 checks, each line cut at 150 characters:
+      FAIL a public repository with no policy: the dry-run did not say it would create the policy: o/a (a)
+      FAIL a public repository with no policy: apply made no POST to actions/policies: [('PATCH', 'repos/o/a'), ('POST', 'repos/o/a/rulesets'), ('POST', 're...
+      FAIL no active policy was stored: {}
+      FAIL an insufficient policy (missing workflow_call) was taken for enough: [('PATCH', 'repos/o/a'), ('POST', 'repos/o/a/rulesets'), ('POST', 'repos/o/a...
+      the same line for: missing pull_request_target, evaluate only, another workflow, excluding the caller, excluding the caller by a glob,
+      a `*` that would have to cross a directory, a `*` in the wrong segment
+      FAIL a private repository: the dry-run does not say it needs no policy: o/a (a)
+      FAIL control: the apply of guarded_world made 0 policies, want 1
+      FAIL the pr guard row PASSed a public repository with no Actions policy: PASS looked at 1 repository: o/a (a)
+    Mutants of guard._covers, each reverted (the exclude test dropped; "no workflow_path" made not cover; `*` made to cross `/`), red as
+      FAIL an insufficient policy (excluding the caller) was taken for enough ... (and "excluding the caller by a glob")
+      FAIL a policy allowing the three events (workflow_path () {'conditions': False}) was not left alone ...
+      FAIL an insufficient policy (a `*` that would have to cross a directory) was taken for enough ... (and "a `*` in the wrong segment")
+    """
     top, e, _ = toy()
     want = ["issue_comment", "pull_request_target", "workflow_call"]  # written here, not read from the guard
     # public, none: the dry-run says what it would do and writes nothing; the apply POSTs one policy of the real API's shape
@@ -987,7 +1001,7 @@ def case_policy():
     if posts:
         b = posts[0][2]
         rule = b["rules"][0] if len(b.get("rules", [])) == 1 else {}
-        check(b.get("target", "actions") == "actions" and b["enforcement"] == "active" and b["name"]
+        check(sorted(b) == ["conditions", "enforcement", "name", "rules"] and b["enforcement"] == "active" and b["name"]
               and b["conditions"] == {"workflow_path": {"include": [".github/workflows/review-gate.yml"], "exclude": []}}
               and rule.get("type") == "restrict_action_events" and sorted(rule["parameters"]["allowed_events"]) == want,
               "the policy body is not the real API's shape (workflow_path include the caller, restrict_action_events of the three events): %s" % b)
@@ -998,22 +1012,27 @@ def case_policy():
     check(len([c for c in hub.writes() if "policies" in c[1]]) == n, "a second apply made a second policy: %s" % list(r["policies"]))
 
     # negative controls: a policy that already allows the three events for the caller (a wider path scope too) gets no POST ...
-    for include in ((".github/workflows/review-gate.yml",), ("~ALL",), (".github/workflows/*.yml",)):
+    for include, kw in (((".github/workflows/review-gate.yml",), {}), (("~ALL",), {}), ((".github/workflows/*.yml",), {}), ((".github/**",), {}),
+                        ((), {}), ((), dict(conditions=False)), (("~ALL",), dict(exclude=(".github/workflows/ci.yml",)))):
         hub, r, projects = stage_world(top)
-        hub.policy("o/a", include=include)
+        hub.policy("o/a", include=include, **kw)
         code, out = run(top, hub, projects, apply=True)
         check(not [c for c in hub.writes() if "policies" in c[1]] and "Actions policy" not in out,
-              "a policy allowing the three events (workflow_path %s) was not left alone: %s" % (include, [c[:2] for c in hub.writes()]))
+              "a policy allowing the three events (workflow_path %s %s) was not left alone: %s" % (include, kw, [c[:2] for c in hub.writes()]))
     # ... one that does not allow them all, is not active, or is scoped to another workflow is not enough: a new one is made
     for what, kw in (("missing workflow_call", dict(events=("pull_request_target", "issue_comment"))),
                      ("missing pull_request_target", dict(events=("issue_comment", "workflow_call"))),
                      ("evaluate only", dict(enforcement="evaluate")),
-                     ("another workflow", dict(include=(".github/workflows/ci.yml",)))):
+                     ("another workflow", dict(include=(".github/workflows/ci.yml",))),
+                     ("excluding the caller", dict(include=("~ALL",), exclude=(".github/workflows/review-gate.yml",))),
+                     ("excluding the caller by a glob", dict(include=(), exclude=(".github/**",))),
+                     ("a `*` that would have to cross a directory", dict(include=(".github/*.yml",))),
+                     ("a `*` in the wrong segment", dict(include=("*/review-gate.yml",)))):
         hub, r, projects = stage_world(top)
         hub.policy("o/a", **kw)
         run(top, hub, projects, apply=True)
         check(len([c for c in hub.writes() if c[0] == "POST" and c[1] == "repos/o/a/actions/policies"]) == 1,
-              "a policy that is %s was taken for enough: %s" % (what, [c[:2] for c in hub.writes()]))
+              "an insufficient policy (%s) was taken for enough: %s" % (what, [c[:2] for c in hub.writes()]))
     # a private repository gets none, and the dry-run says so
     hub, r, projects = stage_world(top, private=True)
     code, out = run(top, hub, projects, apply=True)

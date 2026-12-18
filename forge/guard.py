@@ -19,7 +19,6 @@ run finds nothing to change.
 `plan` reads only; its steps write. `gh` is a callable `(method, path, body=None) -> parsed JSON`, raising GhError."""
 import ast
 import base64
-import fnmatch
 import importlib
 import json
 import os
@@ -371,18 +370,36 @@ def gate_seen(gh, base):
     return False
 
 
+def _glob(pattern):
+    """A workflow-path pattern as a regex: `*` stays inside one path segment, `**` crosses them (`**/` may be no directory at all)."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out)
+
+
 def _covers(workflow_path, path):
     """Whether a policy's `workflow_path` condition (include and exclude patterns; none at all is every workflow) reaches `path`."""
     wp = workflow_path or {}
     include, exclude = wp.get("include") or [], wp.get("exclude") or []
-    hit = lambda pats: any(p == "~ALL" or fnmatch.fnmatchcase(path, p) for p in pats)  # noqa: E731
+    hit = lambda pats: any(p == "~ALL" or _glob(p).fullmatch(path) for p in pats)  # noqa: E731
     return (not include or hit(include)) and not hit(exclude)
 
 
 def policy_allows(gh, base):
     """Whether an active Actions policy of the repository allows POLICY_EVENTS for the caller's workflow. The list names the policies and
-    leaves their rules out, so each is read by its id."""
-    for x in gh("GET", base + "/actions/policies").get("policies", []):
+    leaves their rules out, so each is read by its id. Only the repository's own policies are listed (`has_parents=false`: an organisation's
+    cannot be read through the repository endpoint), a hundred to a page."""
+    for x in gh("GET", base + "/actions/policies?has_parents=false&per_page=100").get("policies", []):
         pol = gh("GET", "%s/actions/policies/%s" % (base, x["id"]))
         if pol.get("enforcement") != "active" or not _covers((pol.get("conditions") or {}).get("workflow_path"), CALLER):
             continue
@@ -398,7 +415,7 @@ def _policy_steps(info, gh, base, steps, notes):
         return
     if policy_allows(gh, base):
         return
-    body = {"name": POLICY_NAME, "target": "actions", "enforcement": "active",
+    body = {"name": POLICY_NAME, "enforcement": "active",
             "conditions": {"workflow_path": {"include": [CALLER], "exclude": []}},
             "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events": list(POLICY_EVENTS)}}]}
     steps.append(Step("create the Actions policy that allows %s for %s (a public repository's gate ends in startup_failure without it)"

@@ -1269,7 +1269,8 @@ def framework_tags_row(only=None):
 def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None):
     """The `pr guard` row: every guarded repository (forge/guard.py `find`) is read through GitHub and must have auto-merge on, a ruleset
     at its stage (`plan` has nothing to change there), the caller on the default branch with one pin in `uses:` and in its input, and a
-    catalogue holding the protected paths and `owner_merges` its project file implies. A FAIL names `forge guard NAME --apply`. No
+    catalogue holding the protected paths and `owner_merges` its project file implies, and, for a public repository, the Actions policy that
+    allows `pull_request_target`, `issue_comment` and `workflow_call` for the caller (GitHub refuses the first there without one). A FAIL names `forge guard NAME --apply`. No
     repository with the flag, or no gh, login or network, is a SKIP, NOT RUN, NOT ARMED; checkouts that are not here are named, not counted."""
     from forge import guard
     projects = lib.projects() if projects is None else projects
