@@ -1511,20 +1511,25 @@ def absent_projects_row():
 def plugin_cli_row():
     """The `plugin cli` row: each entry of an installed plugin's `bin/` (forge/plugins.py bin_plan) resolves, from a plain process's PATH, to the
     link or shim `forge skills` made in ~/.local/bin, which is how Antigravity and Codex reach a bare `fwx` (Claude Code adds the plugin's bin/
-    to its own PATH). The plugin's own bin/ is left out of the PATH searched, since only Claude Code carries it. PASS says how many entries of
-    how many plugins it looked at; FAIL names each entry with the fix; SKIP (NOT RUN, NOT ARMED) when no plugin has a bin/ entry."""
+    to its own PATH, so with neither agy nor codex on the row is a SKIP). The plugin's own bin/ is left out of the PATH searched, since only
+    Claude Code carries it. PASS says how many entries of how many plugins it looked at; FAIL names each entry with the fix (an entry refused
+    because its name already resolves elsewhere, or because its .cmd cannot be a shim, with it); SKIP (NOT RUN, NOT ARMED) when no installed
+    plugin has a bin/ entry."""
     from forge import plugins
+    if not plugins.bin_wanted():
+        return lib.Result("SKIP", "plugin cli", NOT_ARMED + "neither agy nor codex is on, so no plugin command was looked at (Claude Code carries a plugin's bin/ itself)")
     plan = plugins.bin_plan()
-    if not plan["rows"]:
+    if not plan["rows"] and not plan["refused"]:
         return lib.Result("SKIP", "plugin cli", NOT_ARMED + "no installed plugin has a bin/ entry, so no command was looked at")
-    own = {os.path.normcase(os.path.realpath(os.path.join(plugins.folder(n), "bin"))) for n in plan["plugins"]}
-    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d and os.path.normcase(os.path.realpath(d)) not in own]
-    path = os.pathsep.join(dirs)
+    path = plugins.search_path(True)
     home = plugins.bin_home()
-    on_path = any(sysutil.same(d, home) for d in dirs if os.path.isdir(d))
-    bad = []
+    on_path = any(sysutil.same(d, home) for d in path.split(os.pathsep) if os.path.isdir(d))
+    bad = list(plan["refused"])
     for r in plan["rows"]:
         want = r["link"]
+        if r["state"] == "refused":
+            bad.append("%s: %s" % (r["name"], r["why"]))
+            continue
         if r["state"] == "foreign":
             bad.append("%s: %s is not forge's (move it away, then `forge skills --apply`)" % (r["name"], lib.short(want)))
             continue

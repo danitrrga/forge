@@ -23,6 +23,7 @@ config/toolchain.json that mise installs, its `headers` naming the key as `{{ en
 renders it with VAR unset too), with `--edit PATH` a link to PATH. The key reaches the one mise call that installs, in a copy of the
 environment, and nothing else: no file, no output, no `os.environ` of forge's."""
 import collections
+import contextlib
 import copy
 import json
 import os
@@ -862,8 +863,11 @@ def _link(name, target):
     return None
 
 
-BIN_MARK = "forge plugin cli shim"  # the marker line of a shim forge wrote; a symlink is ours when it points into the plugins home
+BIN_MARK = "forge plugin cli shim"  # the marker line of a shim forge wrote; a symlink is forge's only when it names <plugins>/<name>/bin/<file>
 _SHIM_OWNER = re.compile(r"^rem " + BIN_MARK + r": (\S+)", re.M)
+_SELF_REF = re.compile(r"%~?[a-z]*0(?!\d)", re.I)  # %0, %~0, %~f0, %~dpnx0 ...: a batch file naming itself
+_DP0 = re.compile(r"%~dp0", re.I)
+BIN_HARNESSES = ("agy", "codex")  # the harnesses that need it: Claude Code puts an enabled plugin's bin/ on its own PATH
 
 
 def _windows():
@@ -875,103 +879,188 @@ def bin_home():
     return os.path.join(lib.HOME, ".local", "bin")
 
 
-def _shim_text(name, source):
-    return "@echo off\r\nrem %s: %s (written by `forge skills`, removed with the plugin)\r\n\"%s\" %%*\r\n" % (BIN_MARK, name, source)
+def bin_wanted():
+    """Whether a harness that needs the plugin commands on PATH is on (config/forge.json `integrations`: agy or codex)."""
+    return any(lib.on(h) for h in BIN_HARNESSES)
+
+
+def _shim(name, source):
+    """(the text of the shim of the plugin `name`'s `source` .cmd, None) or (None, why not). One batch layer: the plugin's own .cmd text with
+    `%~dp0` made the folder of its bin/ by the path through the plugin folder's link (its `%` doubled), so the arguments are parsed once
+    by the plugin's own lines, as running it directly parses them; calling it from a second batch file would parse them twice. A .cmd that
+    names itself in any other way (`%0`, `%~f0`) cannot be moved this way and is refused."""
+    try:
+        with open(source, "rb") as fh:
+            body = fh.read().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        return None, "%s/bin/%s cannot be read as text (%s)" % (name, os.path.basename(source), getattr(e, "strerror", None) or "not UTF-8")
+    for m in _SELF_REF.finditer(body):
+        if m.group(0).lower() != "%~dp0":
+            return None, "%s/bin/%s locates itself by %s, not only by %%~dp0, so it cannot be made a shim" % (name, os.path.basename(source), m.group(0))
+    here = os.path.join(folder(name), "bin") + "\\"
+    if not here.isascii():
+        return None, "%s/bin/%s: the path %s is not ASCII, which a batch file cannot hold in a form every console reads" % (name, os.path.basename(source), here)
+    body = _DP0.sub(lambda _m: here.replace("%", "%%"), body)
+    return "@echo off\r\nrem %s: %s (written by `forge skills`, removed with the plugin)\r\n%s" % (BIN_MARK, name, body), None
+
+
+def _exact(path):
+    """(plugin, file) when the symlink `path` names exactly <plugins>/<plugin>/bin/<file>, else None (also for any other kind of file)."""
+    if not os.path.islink(path):
+        return None
+    home = sysutil.canonical(os.path.join(lib.MACHINE, "plugins"))
+    try:
+        raw = os.readlink(path)
+        raw = sysutil.canonical(raw if os.path.isabs(raw) else os.path.join(os.path.dirname(path), raw))
+    except (OSError, ValueError):
+        return None
+    if raw == home or not sysutil.is_inside(raw, home, os.path):
+        return None
+    parts = raw[len(home):].lstrip("/\\").replace("\\", "/").split("/")  # plugin names are lower case: the folded form is the name
+    return (parts[0], parts[2]) if len(parts) == 3 and parts[1] == "bin" else None
 
 
 def _ours(path):
-    """The plugin a file of ~/.local/bin was made for when forge wrote it (a shim carrying the marker, or a symlink into the plugins home),
-    else None: anything else in that folder is the person's own."""
-    home = os.path.join(lib.MACHINE, "plugins")
+    """The plugin a file of ~/.local/bin was made for when forge wrote it (a shim carrying the marker, or a symlink that names exactly
+    <plugins>/<plugin>/bin/<file>), else None: anything else in that folder is the person's own."""
+    found = _exact(path)
+    if found:
+        return found[0]
     try:
-        if os.path.islink(path):
-            raw = os.readlink(path)
-            raw = raw if os.path.isabs(raw) else os.path.join(os.path.dirname(path), raw)
-            raw, home = sysutil.canonical(raw), sysutil.canonical(home)  # a Windows link reads back as \\?\C:\...
-            if raw != home and sysutil.is_inside(raw, home, os.path):
-                return raw[len(home):].lstrip("/\\").replace("\\", "/").split("/")[0]  # plugin names are lower case: the folded form is the name
-            return None
-        if os.path.isfile(path) and path.lower().endswith(".cmd"):
+        if os.path.isfile(path) and not os.path.islink(path) and path.lower().endswith(".cmd"):
             with open(path, encoding="utf-8", errors="replace") as fh:
-                found = _SHIM_OWNER.search(fh.read(2048))
-            return found.group(1) if found else None
-    except (OSError, ValueError):
+                m = _SHIM_OWNER.search(fh.read(2048))
+            return m.group(1) if m else None
+    except OSError:
         pass
     return None
 
 
+def search_path(with_home):
+    """The PATH of this process without the bin/ of any installed plugin (Claude Code is the one that carries those) and, unless `with_home`,
+    without ~/.local/bin: what a command resolves to for a harness that has neither."""
+    own = {sysutil.canonical(os.path.realpath(os.path.join(folder(n), "bin"))) for n in installed()}
+    home = bin_home()
+    keep = []
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if d and sysutil.canonical(os.path.realpath(d)) not in own and (with_home or not sysutil.same(d, home)):
+            keep.append(d)
+    return os.pathsep.join(keep)
+
+
 def _bin_entries(name):
-    """([(command name, the file it runs)], [what a plugin's bin/ holds that is not made reachable]) for one plugin. Where `_windows()` is
-    false each file of bin/ is an entry. Where it is true an entry is reachable through a `.cmd` (cmd.exe and PowerShell run no other
-    file): `X.cmd` is the file of the command X, and an `X` with no `X.cmd` beside it is left out and said."""
+    """([(command name, the file it runs, the shim's text or None)], [what a plugin's bin/ holds that is left out], [an entry refused, and why]). Where
+    `_windows()` is false each file of bin/ but a `.cmd` is an entry. Where it is true an entry is reachable through a `.cmd` (cmd.exe and
+    PowerShell run no other file): `X.cmd` is the file of the command X, and an `X` with no `X.cmd` beside it is left out and said."""
     base = os.path.join(folder(name), "bin")
     try:
         files = sorted(n for n in os.listdir(base) if not n.startswith((".", "_")) and os.path.isfile(os.path.join(base, n)))
     except OSError:
-        return [], []
+        return [], [], []
     if not _windows():
-        return [(n, os.path.join(base, n)) for n in files], []
-    found, left = {}, []
+        return [(n, os.path.join(base, n), None) for n in files if not n.lower().endswith(".cmd")], [], []
+    found, left, refused = {}, [], []
+    folded = {f.lower() for f in files}
     for n in files:
         if n.lower().endswith(".cmd"):
-            found[n[:-4]] = os.path.join(base, n)
-        elif n + ".cmd" not in files and n.lower() + ".cmd" not in (f.lower() for f in files):
+            text, why = _shim(name, os.path.join(base, n))
+            if why:
+                refused.append(why)
+            else:
+                found[n[:-4]] = (os.path.join(base, n), text)
+        elif n.lower() + ".cmd" not in folded:
             left.append("%s/bin/%s has no .cmd beside it, so it is not reachable on Windows" % (name, n))
-    return sorted(found.items()), left
+    return [(c, s, t) for c, (s, t) in sorted(found.items())], left, refused
 
 
 def bin_plan():
-    """What `forge skills` would do for the plugins' `bin/` entries: a dict of `rows` (plugin, name, source, link, state: ok, new, update or
-    foreign), `stale` ((link, plugin) of what forge wrote for a plugin that is gone or an entry it no longer has), `notes` (what is left
-    out, and a name two plugins hold: the first plugin by name keeps it) and `plugins` (the installed plugins that have a bin/ entry)."""
-    rows, notes, having, taken = [], [], [], {}
+    """What `forge skills` would do for the plugins' `bin/` entries: a dict of `active` (a harness that needs them is on: with none, nothing is
+    made and what forge wrote is removed), `refused` (an entry that cannot be made a shim, and why), `rows` (plugin, name, source, link, text, state: ok, new, update, foreign or refused, with `why` for
+    a refused one: a name that already resolves elsewhere on PATH is not shadowed), `stale` ((link, plugin) of what forge wrote that nothing wants
+    now), `notes` (what is left out, and a name two plugins hold: the first plugin by name keeps it) and `plugins` (the installed plugins that
+    have a bin/ entry)."""
+    active = bin_wanted()
+    rows, notes, refused, having, taken = [], [], [], [], {}
+    path = search_path(False)
     for name in installed():
-        entries, left = _bin_entries(name)
+        entries, left, no = _bin_entries(name)
         notes += left
-        if entries:
+        refused += no
+        if entries or no:
             having.append(name)
-        for cmd, source in entries:
+        for cmd, source, text in entries if active else ():
             link = os.path.join(bin_home(), cmd + (".cmd" if _windows() else ""))
-            if link in taken:
-                notes.append("%s/bin/%s is not made reachable, %s holds the name" % (name, cmd, taken[link]))
+            key = os.path.normcase(link)
+            if key in taken:
+                notes.append("%s/bin/%s is not made reachable, %s holds the name" % (name, cmd, taken[key]))
                 continue
-            taken[link] = name
-            if not os.path.lexists(link):
-                state = "new"
+            taken[key] = name
+            row = {"plugin": name, "name": cmd, "source": source, "link": link, "text": text, "state": "new", "why": ""}
+            rows.append(row)
+            found = shutil.which(cmd, path=path)
+            if found:
+                row["state"] = "refused"
+                row["why"] = "%s already resolves to %s, so forge does not shadow it" % (cmd, lib.short(found))
+            elif not os.path.lexists(link):
+                pass
             elif _ours(link) is None:
-                state = "foreign"
+                row["state"] = "foreign"
             elif _windows():
-                with open(link, encoding="utf-8", errors="replace", newline="") as fh:
-                    state = "ok" if fh.read() == _shim_text(name, source) else "update"
+                try:
+                    with open(link, "rb") as fh:
+                        same = not os.path.islink(link) and fh.read() == text.encode("utf-8")
+                except OSError:
+                    same = False
+                row["state"] = "ok" if same else "update"
             else:
-                state = "ok" if sysutil.canonical(os.readlink(link)) == sysutil.canonical(source) and os.path.exists(link) else "update"
-            rows.append({"plugin": name, "name": cmd, "source": source, "link": link, "state": state})
+                row["state"] = "ok" if _exact(link) and sysutil.canonical(os.readlink(link)) == sysutil.canonical(source) and os.path.exists(link) else "update"
     stale = []
     try:
         present = sorted(os.listdir(bin_home()))
     except OSError:
         present = []
     for n in present:
-        path = os.path.join(bin_home(), n)
-        owner = _ours(path)
-        if owner is not None and path not in taken:
-            stale.append((path, owner))
-    return {"rows": rows, "stale": stale, "notes": notes, "plugins": having}
+        link = os.path.join(bin_home(), n)
+        owner = _ours(link)
+        if owner is not None and os.path.normcase(link) not in taken:
+            stale.append((link, owner))
+    return {"active": active, "refused": refused, "rows": rows, "stale": stale, "notes": notes, "plugins": having}
+
+
+def _put_shim(link, text):
+    """`link` holds `text`, swapped in beside it (a temp file, then os.replace), so a link at that name is replaced and never written through."""
+    tmp = "%s.tmp.%d" % (link, os.getpid())
+    try:
+        with open(tmp, "wb") as fh:  # bytes: the shim's CRLF lines as they are
+            fh.write(text.encode("utf-8"))
+        os.replace(tmp, link)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
+    lib.record("wrote", os.path.abspath(link))
 
 
 def bin_sync(apply):
     """(the lines `forge skills` prints, whether one step failed) for the plugins' `bin/` entries: each one made reachable from ~/.local/bin
-    (a symlink, or on Windows a `.cmd` shim), what forge wrote for a plugin that is gone removed, a file it did not write left alone and
-    said. A dry-run (no `apply`) writes nothing. Prints nothing at all when no plugin has a bin/ and forge wrote nothing there."""
+    (a symlink, or on Windows a `.cmd` shim), what forge wrote that nothing wants now removed, a file it did not write left alone and said, a
+    name that already resolves elsewhere on PATH refused. A dry-run (no `apply`) writes nothing. With neither agy nor codex on, nothing is
+    made and only forge's own links and shims are removed. Prints nothing when no plugin has a bin/ and forge wrote nothing there."""
     plan = bin_plan()
     if not plan["plugins"] and not plan["stale"]:
         return [], False
     say, failed, made, removed = [], False, 0, 0
     would = "" if apply else "would be "
-    for line in plan["notes"]:
+    if not plan["active"]:
+        say.append("relink_skills: plugin cli: SKIP -- %sneither %s is on, so no plugin command is made reachable from ~/.local/bin (Claude Code carries a plugin's bin/ itself)"
+                   % (lib.NOT_ARMED, " nor ".join(BIN_HARNESSES)))
+    for line in plan["notes"] + plan["refused"]:
         say.append("relink_skills: plugin cli: %s" % line)
     for r in plan["rows"]:
         if r["state"] == "ok":
+            continue
+        if r["state"] == "refused":
+            say.append("relink_skills: plugin cli %s: %s not linked: %s" % (r["plugin"], lib.short(r["link"]), r["why"]))
             continue
         if r["state"] == "foreign":
             say.append("relink_skills: plugin cli %s: %s is not forge's, left alone (move it away and run `forge skills --apply`)" % (r["plugin"], lib.short(r["link"])))
@@ -980,9 +1069,7 @@ def bin_sync(apply):
             if apply:
                 lib.makedirs(bin_home())
                 if _windows():
-                    with open(r["link"], "wb") as fh:  # bytes: the shim's CRLF lines as they are
-                        fh.write(_shim_text(r["plugin"], r["source"]).encode("utf-8"))
-                    lib.record("wrote", os.path.abspath(r["link"]))
+                    _put_shim(r["link"], r["text"])
                 else:
                     lib.replace_symlink(r["source"], r["link"])
             made += 1
@@ -999,8 +1086,9 @@ def bin_sync(apply):
         except OSError as e:
             failed = True
             say.append("! relink_skills: plugin cli %s: %s (%s)" % (owner, lib.short(link), e.strerror or e))
-    say.append("relink_skills: plugin cli: %d entr%s of %d plugin(s) | %d %slinked, %d %sremoved" % (
-        len(plan["rows"]), "y" if len(plan["rows"]) == 1 else "ies", len(plan["plugins"]), made, would, removed, would))
+    if plan["active"] or removed:
+        say.append("relink_skills: plugin cli: %d entr%s of %d plugin(s) | %d %slinked, %d %sremoved" % (
+            len(plan["rows"]), "y" if len(plan["rows"]) == 1 else "ies", len(plan["plugins"]), made, would, removed, would))
     return say, failed
 
 

@@ -12,6 +12,14 @@ In-process, in a toy world: lib.HOME is a toy folder, the plugins are real folde
 The Windows shape runs with plugins._windows faked where this is not Windows (the shim is text there); on Windows the shim is also
 run through cmd.exe, which checks that the arguments and the exit code pass through. The POSIX shape needs symbolic links.
 
+Fix round 1 (PR review, each seen red first, the lines are in the commit message): the step and the row only run with a non-Claude harness on
+(agy or codex: Claude Code carries a plugin's bin/ on its own PATH); a shim never writes through a link (a symlink at the shim's name
+into the plugin's bin/ was written through, so the plugin's own .cmd was overwritten); the shim is one batch layer (the plugin's .cmd
+text with %~dp0 made the plugins-home path), run through a real cmd.exe with ^ & % and quotes in the arguments; the plugin's own bin/ on
+PATH neither counts as the link nor hides a missing one; an entry whose name already resolves elsewhere on PATH is refused, never shadowed;
+a symlink is forge's only when it names exactly <plugins>/<name>/bin/<file>; a stale link or shim is rewritten; `.cmd` files are no
+entries on POSIX; Windows names are compared case-blind.
+
 Seen failing first, on the code before the step existed (every case, the first ones):
   AttributeError: module 'forge.plugins' has no attribute '_windows'   (the first call of the suite's sync())
 Negative controls are cases here: a foreign file in ~/.local/bin is left alone (posix and windows), an uninstalled plugin's link or shim is
@@ -32,6 +40,8 @@ sandbox.set_home(HOME)
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
+import json  # noqa: E402
+import shutil  # noqa: E402
 from forge import cli, lib, plugins, sysutil  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
@@ -42,6 +52,8 @@ NOT_RUN = []
 REAL_WINDOWS = os.name == "nt"
 BIN = os.path.join(HOME, ".local", "bin")
 SYMLINKS = sysutil.can_symlink()
+EMPTY = os.path.join(TOY, "empty")
+CMD_TEXT = '@echo off\r\nsetlocal\r\n"%s" "%%~dp0toyc" %%*\r\nexit /b %%errorlevel%%\r\n' % sys.executable  # what fwx.cmd does, in short
 
 
 def check(label, ok, detail=""):
@@ -58,21 +70,31 @@ def write(path, text, mode=None):
         os.chmod(path, mode)
 
 
-def plugin(name, entries=(), cmds=()):
-    """~/.forge/plugins/<name> with a forge-plugin.json, bin/<entry> for each of `entries` and bin/<entry>.cmd for each of `cmds`."""
+def plugin(name, entries=(), cmds=(), cmd_text=None):
+    """~/.forge/plugins/<name> with a forge-plugin.json, bin/<entry> for each of `entries` and bin/<entry>.cmd (`cmd_text`, else CMD_TEXT) for each of `cmds`."""
     root = os.path.join(lib.MACHINE, "plugins", name)
     write(os.path.join(root, "forge-plugin.json"), '{"harness": ["claude"]}\n')
     for e in entries:
         write(os.path.join(root, "bin", e), "#!/usr/bin/env python3\n", 0o755)
     for e in cmds:
-        write(os.path.join(root, "bin", e + ".cmd"), "@exit /b 0\r\n")
+        write(os.path.join(root, "bin", e + ".cmd"), cmd_text or CMD_TEXT)
     return root
 
 
+def integrations(**on):
+    """config/forge.json of the toy world: these integrations (agy and codex default off), read afresh by lib.on."""
+    lib.SETTINGS = os.path.join(lib.STACK, "config", "forge.json")
+    write(lib.SETTINGS, json.dumps({"integrations": dict({"codex": False, "agy": False, "consent": False}, **on)}))
+    lib.settings.cache_clear()
+
+
 def reset():
-    import shutil
+    """No plugin, no ~/.local, PATH holding one empty folder (so no command of the host is found), agy on."""
     for d in (os.path.join(lib.MACHINE, "plugins"), os.path.join(HOME, ".local")):
         shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(EMPTY, exist_ok=True)
+    set_path(EMPTY)
+    integrations(agy=True)
 
 
 def set_path(*dirs):
@@ -107,6 +129,15 @@ def acts(lines):
 
 def target(link):
     return sysutil.canonical(os.readlink(link))
+
+
+def plugin_bin(name="toy"):
+    return os.path.join(lib.MACHINE, "plugins", name, "bin")
+
+
+def bytes_of(path):
+    with open(path, "rb") as fh:
+        return fh.read()
 
 
 def listing():
@@ -148,7 +179,6 @@ else:
     plugin("kept", entries=("keptc", "dropped"))
     sync(True, windows=False)
     os.symlink(os.path.join(TOY, "elsewhere"), os.path.join(BIN, "foreign"))
-    import shutil
     shutil.rmtree(os.path.join(lib.MACHINE, "plugins", "gone"))
     os.remove(os.path.join(lib.MACHINE, "plugins", "kept", "bin", "dropped"))
     lines, failed = sync(False, windows=False)
@@ -166,6 +196,32 @@ else:
     check("posix: two plugins holding one name: the first by name keeps it, the other is said", target(os.path.join(BIN, "toyc")).endswith(sysutil.canonical(os.path.join("old", "bin", "toyc"))) and
           any("old" in l and "holds" in l for l in lines), lines)
 
+    # N8: a .cmd file is no entry on POSIX
+    reset()
+    plugin("toy", entries=("toyc",), cmds=("toyc",))
+    sync(True, windows=False)
+    check("posix: a .cmd file of bin/ is no entry", listing() == ["toyc"], listing())
+
+    # N5: a symlink is forge's only when it names exactly <plugins>/<name>/bin/<file>
+    reset()
+    plugin("toy", entries=("toyc", "other"))
+    os.makedirs(BIN)
+    os.symlink(os.path.join(lib.MACHINE, "plugins", "toy", "forge-plugin.json"), os.path.join(BIN, "toyc"))  # into the plugins home, not into a bin/
+    os.symlink(os.path.join(plugin_bin(), "sub", "other"), os.path.join(BIN, "other"))  # deeper than bin/<file>
+    lines, failed = sync(True, windows=False)
+    check("posix control N5: a symlink into the plugins home that is not bin/<file> is left alone", target(os.path.join(BIN, "toyc")).endswith("forge-plugin.json") and
+          target(os.path.join(BIN, "other")).endswith(sysutil.canonical(os.path.join("bin", "sub", "other"))) and sum("left alone" in l for l in lines) == 2, (lines, listing()))
+
+    # N7: a link of forge's naming an old source is rewritten
+    reset()
+    plugin("toy", entries=("toyc",))
+    os.makedirs(BIN)
+    os.symlink(os.path.join(plugin_bin(), "oldname"), os.path.join(BIN, "toyc"))
+    lines, failed = sync(False, windows=False)
+    check("posix update: a dry-run says it would link and leaves the old link", any("would be linked" in l for l in acts(lines)) and target(os.path.join(BIN, "toyc")).endswith("oldname"), lines)
+    lines, failed = sync(True, windows=False)
+    check("posix update: a link of forge's naming an old source is rewritten", not failed and target(os.path.join(BIN, "toyc")) == sysutil.canonical(os.path.join(plugin_bin(), "toyc")), lines)
+
 # --- Windows shape (faked where this is not Windows) -------------------------------------------------------------------------------
 reset()
 root = plugin("toy", entries=("toyc", "bare"), cmds=("toyc", "solo"))  # toyc with a .cmd beside it, bare without, solo only a .cmd
@@ -175,10 +231,65 @@ lines, failed = sync(True, windows=True)
 check("windows: apply writes a .cmd for an entry with a .cmd and for a lone .cmd, none for one without", not failed and listing() == ["solo.cmd", "toyc.cmd"], (lines, listing()))
 check("windows: an entry without a .cmd is said", any("bare" in l and "no .cmd" in l for l in lines), lines)
 shim = open(os.path.join(BIN, "toyc.cmd"), newline="").read() if os.path.isfile(os.path.join(BIN, "toyc.cmd")) else ""
-want = os.path.join(lib.MACHINE, "plugins", "toy", "bin", "toyc.cmd")
-check("windows: the shim calls the .cmd by the path through the plugin folder, with %*", '"%s" %%*' % want in shim and plugins.BIN_MARK in shim, shim)
+here = plugin_bin() + "\\"
+check("windows: the shim is the plugin's .cmd text, %~dp0 made the plugin folder's bin\\ (by the path through its link), with the marker line",
+      shim == "@echo off\r\nrem %s: toy (written by `forge skills`, removed with the plugin)\r\n%s" % (plugins.BIN_MARK, CMD_TEXT.replace("%~dp0", here)) and "%~dp0" not in shim, shim)
 lines, failed = sync(True, windows=True)
 check("windows: a second apply writes nothing", any("0 linked" in l for l in lines) and not failed, lines)
+
+# N7: a shim of forge's with an old body is rewritten
+with open(os.path.join(BIN, "toyc.cmd"), "wb") as fh:
+    fh.write(b"@echo off\r\nrem %s: toy (old)\r\n@echo old\r\n" % plugins.BIN_MARK.encode())
+lines, failed = sync(False, windows=True)
+check("windows update: a dry-run says it would link and leaves the old shim", any("would be linked" in l for l in acts(lines)) and b"@echo old" in bytes_of(os.path.join(BIN, "toyc.cmd")), lines)
+lines, failed = sync(True, windows=True)
+check("windows update: a shim of forge's with an old body is rewritten", not failed and b"@echo old" not in bytes_of(os.path.join(BIN, "toyc.cmd")), lines)
+
+# N6: a % in the plugin folder's path is doubled in the shim
+real_machine = lib.MACHINE
+lib.MACHINE = os.path.join(TOY, "100%", ".forge")
+try:
+    plugin("pct", cmds=("toyc",))
+    lines, failed = sync(True, windows=True)
+    pct = open(os.path.join(BIN, "toyc.cmd"), newline="").read() if os.path.isfile(os.path.join(BIN, "toyc.cmd")) else ""
+    check("windows N6: a % in the path of the plugin folder is doubled in the shim", "100%%" in pct and "100%\\" not in pct.replace("100%%", ""), (lines, pct))
+finally:
+    lib.MACHINE = real_machine
+
+# N2: a .cmd that locates itself by anything but %~dp0 is refused, named
+reset()
+plugin("toy", cmds=("toyc",), cmd_text="@echo off\r\ncall \"%~f0\" x\r\n")
+plugin("ok", cmds=("okc",))
+lines, failed = sync(True, windows=True)
+check("windows N2: a .cmd that locates itself otherwise is refused and named, the others are linked", listing() == ["okc.cmd"] and any("toy" in l and "locates itself" in l for l in lines) and not failed, (lines, listing()))
+r = row(windows=True)
+check("windows N2: the row FAILs naming it", r.level == "FAIL" and "locates itself" in r.detail, (r.level, r.detail))
+
+# N1: a symlink at the shim's name into the plugin's bin/ is replaced, never written through
+if SYMLINKS:
+    reset()
+    root = plugin("toy", cmds=("toyc",))
+    plugin_cmd = os.path.join(root, "bin", "toyc.cmd")
+    before = bytes_of(plugin_cmd)
+    os.makedirs(BIN)
+    os.symlink(plugin_cmd, os.path.join(BIN, "toyc.cmd"))
+    lines, failed = sync(True, windows=True)
+    check("windows N1: the plugin's own .cmd is byte-identical after an apply over a link to it", bytes_of(plugin_cmd) == before and not failed, lines)
+    check("windows N1: the link itself became the shim", not os.path.islink(os.path.join(BIN, "toyc.cmd")) and plugins.BIN_MARK.encode() in bytes_of(os.path.join(BIN, "toyc.cmd")), lines)
+    # a dangling one of the same form raises nothing and the other entries are still linked
+    reset()
+    plugin("toy", cmds=("toyc", "other"))
+    os.makedirs(BIN)
+    os.symlink(os.path.join(plugin_bin(), "gone.cmd"), os.path.join(BIN, "toyc.cmd"))
+    try:
+        lines, failed = sync(True, windows=True)
+        raised = None
+    except Exception as e:  # noqa: BLE001
+        lines, failed, raised = [], True, e
+    check("windows N1: a dangling link of that form raises nothing and every entry is linked", raised is None and not failed and listing() == ["other.cmd", "toyc.cmd"] and
+          not os.path.islink(os.path.join(BIN, "toyc.cmd")), (raised, lines, listing()))
+else:
+    NOT_RUN.append("windows N1 (a symlink at the shim's name): this system refuses symbolic links")
 
 # control: a foreign .cmd is left alone
 reset()
@@ -193,24 +304,33 @@ plugin("gone", cmds=("gonec",))
 plugin("kept", cmds=("keptc",))
 sync(True, windows=True)
 write(os.path.join(BIN, "mine.cmd"), "@echo mine\r\n")
-import shutil  # noqa: E402
 shutil.rmtree(os.path.join(lib.MACHINE, "plugins", "gone"))
 lines, failed = sync(False, windows=True)
 check("windows: a dry-run says it would remove and removes nothing", any("would be removed" in l for l in lines) and "gonec.cmd" in listing(), (lines, listing()))
 lines, failed = sync(True, windows=True)
 check("windows control: an uninstalled plugin's shim is removed, a foreign one kept", listing() == ["keptc.cmd", "mine.cmd"] and not failed, (lines, listing()))
 
-# the shim, run by cmd.exe: arguments and the exit code pass through
+# the shim, run by cmd.exe: arguments and the exit code pass through, one batch layer (N2)
 if REAL_WINDOWS:
     reset()
-    root = plugin("toy")
-    write(os.path.join(root, "bin", "toyc"), "x")
-    write(os.path.join(root, "bin", "toyc.cmd"), "@echo off\r\necho args: %*\r\nexit /b 7\r\n")
+    root = plugin("toy", cmds=("toyc",))
+    write(os.path.join(root, "bin", "toyc"), "import sys, json\nprint(json.dumps(sys.argv[1:]))\nsys.exit(7)\n")
     sync(True)
-    p = subprocess.run(["cmd", "/c", os.path.join(BIN, "toyc.cmd"), "a", "b c"], capture_output=True, text=True)
-    check("windows: the shim passes the arguments and the exit code through cmd.exe", p.returncode == 7 and 'args: a "b c"' in p.stdout, (p.returncode, p.stdout, p.stderr))
+    marker = os.path.join(TOY, "injected")
+    env = dict(os.environ, TOY_VAR="boom")
+    tails = ['a "b c"', "plain 50%% %TOY_VAR% x", '"q ^ & x" "p|q" r', "a^^^&cd.^^^>" + marker, '"say ""hi""" ^^^^ z', 'a^&b "c^d" %%PATH%%']
+
+    def run_tail(path, tail):
+        if os.path.exists(marker):
+            os.remove(marker)
+        p = subprocess.run('cmd /c ""%s" %s"' % (path, tail), capture_output=True, text=True, env=env)
+        return p.returncode, p.stdout, p.stderr, os.path.exists(marker)
+
+    for tail in tails:
+        direct, shimmed = run_tail(os.path.join(root, "bin", "toyc.cmd"), tail), run_tail(os.path.join(BIN, "toyc.cmd"), tail)
+        check("windows: the shim gives python what the plugin's own .cmd gives it, exit code too: %s" % tail, direct == shimmed and (shimmed[0] == 7 or tail.startswith("a^&b")), (direct, shimmed))  # the last tail is a command cmd itself rejects: the same failure both ways
 else:
-    NOT_RUN.append("the shim run through cmd.exe (not Windows): the shim's text is checked, its exit code is not")
+    NOT_RUN.append("the shim run through cmd.exe (not Windows): the shim's text is checked, its arguments and exit code are not")
 
 # --- `forge skills` itself: scripts/sync/relink_skills.py calls the step, also when the checkout holds no skill ------------------------
 import contextlib  # noqa: E402
@@ -257,12 +377,64 @@ for shape, windows in (("posix", False), ("windows", True)):
     if REAL_WINDOWS == windows:
         check("row %s control: FAILs naming what it resolves to when another toyc is first on PATH" % shape, r.level == "FAIL" and "first" in r.detail, (r.level, r.detail))
 
-# the plugin's own bin/ on PATH (Claude Code does it) does not hide a missing link
-reset()
-plugin("toy", entries=("toyc",), cmds=("toyc",))
-set_path(os.path.join(lib.MACHINE, "plugins", "toy", "bin"), BIN)
-r = row()
-check("row: the plugin's own bin/ on PATH does not count as the link", r.level == "FAIL", (r.level, r.detail))
+# N3: the plugin's own bin/ on PATH (Claude Code does it) neither counts as the link nor hides a missing one
+host = REAL_WINDOWS or SYMLINKS  # the host's shape: a link that shutil.which finds is a .cmd on Windows, a symlink elsewhere
+if host:
+    reset()
+    plugin("toy", entries=("toyc",), cmds=("toyc",) if REAL_WINDOWS else ())
+    sync(True)
+    set_path(plugin_bin(), BIN)
+    r = row()
+    check("row N3: the plugin's own bin/ ahead of ~/.local/bin on PATH still PASSes through the link", r.level == "PASS", (r.level, r.detail))
+    set_path(plugin_bin())
+    r = row()
+    check("row N3 control: the plugin's own bin/ alone on PATH is a FAIL", r.level == "FAIL" and "not on PATH" in r.detail, (r.level, r.detail))
+else:
+    NOT_RUN.append("row N3: no link a PATH search finds on this system")
+
+# N4: an entry whose name already resolves elsewhere on PATH is refused, named, never shadowed
+for shape, windows in (("posix", False), ("windows", True)):
+    if shape == "posix" and not SYMLINKS:
+        continue
+    reset()
+    plugin("toy", entries=("toyc", "fine"), cmds=("toyc", "fine") if windows else ())
+    sandbox.fake_tool(os.path.join(TOY, "usr-bin"), "toyc")
+    set_path(os.path.join(TOY, "usr-bin"), EMPTY)
+    lines, failed = sync(False, windows=windows)
+    check("shadow %s: a dry-run names the entry and what it would shadow" % shape, any("toyc" in l and "already resolves" in l and "usr-bin" in l for l in lines), lines)
+    lines, failed = sync(True, windows=windows)
+    check("shadow %s control: a name found elsewhere on PATH is not linked, the others are" % shape, listing() == ["fine.cmd" if windows else "fine"] and not failed, (lines, listing()))
+    set_path(os.path.join(TOY, "usr-bin"), BIN)
+    r = row(windows=windows)
+    check("shadow %s: the row FAILs naming it" % shape, r.level == "FAIL" and "already resolves" in r.detail and "toyc" in r.detail, (r.level, r.detail))
+    os.remove(os.path.join(TOY, "usr-bin", "toyc.cmd" if REAL_WINDOWS else "toyc"))
+    lines, failed = sync(True, windows=windows)
+    check("shadow %s: with the other gone the entry is linked" % shape, listing() == (["fine.cmd", "toyc.cmd"] if windows else ["fine", "toyc"]), (lines, listing()))
+
+# the gate: a non-Claude harness on (agy or codex), else nothing is written and the row is a SKIP
+for shape, windows in (("posix", False), ("windows", True)):
+    if shape == "posix" and not SYMLINKS:
+        continue
+    for on in ({"agy": True}, {"codex": True}):
+        reset()
+        integrations(**on)
+        plugin("toy", entries=("toyc",), cmds=("toyc",) if windows else ())
+        lines, failed = sync(True, windows=windows)
+        check("gate %s: with %s on the step links" % (shape, ", ".join(on)), bool(listing()) and not failed, (lines, listing()))
+    reset()
+    integrations(agy=True)
+    plugin("toy", entries=("toyc",), cmds=("toyc",) if windows else ())
+    sync(True, windows=windows)
+    write(os.path.join(BIN, "mine"), "mine\n")
+    integrations()  # every integration off
+    lines, failed = sync(True, windows=windows)
+    check("gate %s control: with none on the step removes its own and leaves the foreign file, and says why" % shape,
+          not failed and listing() == ["mine"], (lines, listing()))
+    shutil.rmtree(BIN)
+    lines, failed = sync(True, windows=windows)
+    check("gate %s control: with none on the step writes nothing (not even ~/.local/bin)" % shape, not os.path.lexists(BIN) and not failed and any("NOT RUN, NOT ARMED" in l for l in lines), (lines, listing()))
+    r = row(windows=windows)
+    check("gate %s: with none on the row is a SKIP, NOT RUN, NOT ARMED, naming the integrations" % shape, r.level == "SKIP" and "NOT RUN, NOT ARMED" in r.detail and "agy" in r.detail and "codex" in r.detail, (r.level, r.detail))
 
 if NOT_RUN:
     print("NOT RUN, NOT ARMED:", "; ".join(NOT_RUN))
