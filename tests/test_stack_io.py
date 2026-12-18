@@ -44,6 +44,12 @@ def check(label, ok, detail=""):
         failures.append("%s -- %s" % (label, str(detail)[:900]))
 
 
+# The token-shaped fixtures are built at run time, so no secret-shaped literal sits in this file (a scanner such as GitGuardian
+# reads a literal as a leaked key); the same pattern as KEY in tests/test_plugins.py.
+SK = "sk-" + "live-123"
+GH = "ghp" + "_tok123"
+
+
 def forge(*argv):
     """(exit code, output) of `forge ARGV` in-process."""
     out = io.StringIO()
@@ -281,30 +287,30 @@ def secrets_world():
     --token-port 8080. One control is red before on purpose: "FAIL a url after a secret-looking flag is taken (control) -- (1, '! forge import:
     servers.fine.args[1] holds a literal secret ...')" (--auth-url https://...: a URL's own secrets are the url check's)."""
     stdio = lambda args: {"type": "stdio", "command": "x", "args": args}
-    LEAKS = ("sk-live-123", "123456", "/s3cret", "abcdef", "ghp_tok123", "pw123", "ab://cd", "x://y")  # no refusal message may print any of them
-    bad = {"flag": (stdio(["--api-key", "sk-live-123"]), "servers.leaky.args[1]"),
-           "flag=": (stdio(["--api-key=sk-live-123"]), "servers.leaky.args[0]"),
-           "key=": (stdio(["-y", "pkg", "apiKey=sk-live-123"]), "servers.leaky.args[2]"),
-           "url query": ({"type": "http", "url": "https://h.example.test/mcp?page=2&apiKey=sk-live-123"}, "servers.leaky.url?apiKey"),
-           "url password": ({"type": "http", "url": "https://user:sk-live-123@h.example.test/mcp"}, "servers.leaky.url"),
-           "header word": (stdio(["--header", "Authorization: Bearer sk-live-123"]), "servers.leaky.args[1]"),
-           "header=": (stdio(["--header=Authorization:Bearer sk-live-123"]), "servers.leaky.args[0]"),
-           "-H word": (stdio(["-H", "X-Api-Key: sk-live-123"]), "servers.leaky.args[1]"),
-           "url user": ({"type": "http", "url": "https://sk-live-123@h.example.test/mcp"}, "servers.leaky.url"),
+    LEAKS = (SK, "123456", "/s3cret", "abcdef", GH, "pw123", "ab://cd", "x://y")  # no refusal message may print any of them
+    bad = {"flag": (stdio(["--api-key", SK]), "servers.leaky.args[1]"),
+           "flag=": (stdio([f"--api-key={SK}"]), "servers.leaky.args[0]"),
+           "key=": (stdio(["-y", "pkg", f"apiKey={SK}"]), "servers.leaky.args[2]"),
+           "url query": ({"type": "http", "url": f"https://h.example.test/mcp?page=2&apiKey={SK}"}, "servers.leaky.url?apiKey"),
+           "url password": ({"type": "http", "url": f"https://user:{SK}@h.example.test/mcp"}, "servers.leaky.url"),
+           "header word": (stdio(["--header", f"Authorization: Bearer {SK}"]), "servers.leaky.args[1]"),
+           "header=": (stdio([f"--header=Authorization:Bearer {SK}"]), "servers.leaky.args[0]"),
+           "-H word": (stdio(["-H", f"X-Api-Key: {SK}"]), "servers.leaky.args[1]"),
+           "url user": ({"type": "http", "url": f"https://{SK}@h.example.test/mcp"}, "servers.leaky.url"),
            # DTC-383: the url checks run on every args word that is, or holds after `=`, a URL; the url also reads a fragment, a user on ws/wss, sig
-           "args userinfo url": (stdio(["mcp-remote", "https://user:sk-live-123@h.example.test/sse"]), "servers.leaky.args[1]"),
-           "--url form": (stdio(["--url=https://user:sk-live-123@h.example.test/sse"]), "servers.leaky.args[0]"),
-           "--url word": (stdio(["--url", "https://user:sk-live-123@h.example.test/sse"]), "servers.leaky.args[1]"),
-           "args wss user": (stdio(["wss://sk-live-123@h.example.test/ws"]), "servers.leaky.args[0]"),
-           "args sig query": (stdio(["https://h.example.test/sse?sig=sk-live-123"]), "servers.leaky.args[0]"),
-           "args fragment": (stdio(["--url=https://h.example.test/sse#access_token=sk-live-123"]), "servers.leaky.args[0]"),
-           "url fragment": ({"type": "http", "url": "https://h.example.test/mcp#access_token=sk-live-123"}, "servers.leaky.url#access_token"),
-           "url ws user": ({"type": "http", "url": "ws://sk-live-123@h.example.test/ws"}, "servers.leaky.url"),
-           "url sig": ({"type": "http", "url": "https://h.example.test/mcp?sig=sk-live-123"}, "servers.leaky.url?sig"),
-           "url X-Amz-Signature": ({"type": "http", "url": "https://h.example.test/mcp?X-Amz-Signature=sk-live-123"}, "servers.leaky.url?X-Amz-Signature"),
-           "Cookie word": (stdio(["--header", "Cookie: session=sk-live-123"]), "servers.leaky.args[1]"),
-           "Set-Cookie=": (stdio(["--header=Set-Cookie: session=sk-live-123"]), "servers.leaky.args[0]"),
-           "Cookie header": ({"type": "http", "url": "https://h.example.test/mcp", "headers": {"Cookie": "session=sk-live-123"}}, "servers.leaky.headers.Cookie"),
+           "args userinfo url": (stdio(["mcp-remote", f"https://user:{SK}@h.example.test/sse"]), "servers.leaky.args[1]"),
+           "--url form": (stdio([f"--url=https://user:{SK}@h.example.test/sse"]), "servers.leaky.args[0]"),
+           "--url word": (stdio(["--url", f"https://user:{SK}@h.example.test/sse"]), "servers.leaky.args[1]"),
+           "args wss user": (stdio([f"wss://{SK}@h.example.test/ws"]), "servers.leaky.args[0]"),
+           "args sig query": (stdio([f"https://h.example.test/sse?sig={SK}"]), "servers.leaky.args[0]"),
+           "args fragment": (stdio([f"--url=https://h.example.test/sse#access_token={SK}"]), "servers.leaky.args[0]"),
+           "url fragment": ({"type": "http", "url": f"https://h.example.test/mcp#access_token={SK}"}, "servers.leaky.url#access_token"),
+           "url ws user": ({"type": "http", "url": f"ws://{SK}@h.example.test/ws"}, "servers.leaky.url"),
+           "url sig": ({"type": "http", "url": f"https://h.example.test/mcp?sig={SK}"}, "servers.leaky.url?sig"),
+           "url X-Amz-Signature": ({"type": "http", "url": f"https://h.example.test/mcp?X-Amz-Signature={SK}"}, "servers.leaky.url?X-Amz-Signature"),
+           "Cookie word": (stdio(["--header", f"Cookie: session={SK}"]), "servers.leaky.args[1]"),
+           "Set-Cookie=": (stdio([f"--header=Set-Cookie: session={SK}"]), "servers.leaky.args[0]"),
+           "Cookie header": ({"type": "http", "url": "https://h.example.test/mcp", "headers": {"Cookie": f"session={SK}"}}, "servers.leaky.headers.Cookie"),
            # DTC-383: the number and path exemptions are for flags that are not a password, a secret or a pin; -port is exempt for a digit value only
            "numeric password": (stdio(["--password", "123456"]), "servers.leaky.args[1]"),
            "numeric password=": (stdio(["--password=123456"]), "servers.leaky.args[0]"),
@@ -313,13 +319,13 @@ def secrets_world():
            "numeric secret": (stdio(["--client-secret", "123456"]), "servers.leaky.args[1]"),
            "a -port flag with a word": (stdio(["--token-port", "abcdef"]), "servers.leaky.args[1]"),
            # review round 1, S1: a user on git+https:// is a token like one on https://
-           "git+https user": (stdio(["--from", "git+https://ghp_tok123@h.example.test/o/r", "srv"]), "servers.leaky.args[1]"),
+           "git+https user": (stdio(["--from", f"git+https://{GH}@h.example.test/o/r", "srv"]), "servers.leaky.args[1]"),
            # review round 1, S2: an env or header value is read as a URL whatever its key is called
            "env url password": ({"type": "stdio", "command": "x", "env": {"DATABASE_URL": "postgresql://u:pw123@h.example.test/db"}}, "servers.leaky.env.DATABASE_URL"),
-           "header url query": ({"type": "http", "url": "https://h.example.test/mcp", "headers": {"X-Callback": "https://h.example.test/cb?token=sk-live-123"}}, "servers.leaky.headers.X-Callback"),
+           "header url query": ({"type": "http", "url": "https://h.example.test/mcp", "headers": {"X-Callback": f"https://h.example.test/cb?token={SK}"}}, "servers.leaky.headers.X-Callback"),
            # review round 1, S3: a URL somewhere in a word does not excuse the rest of the word; a password flag's value is a value even when it looks like a URL
-           "key= then a url": (stdio(["token=sk-live-123,https://h.example.test"]), "servers.leaky.args[0]"),
-           "flag= json with a url": (stdio(['--api-key={"key":"sk-live-123","base":"https://h.example.test"}']), "servers.leaky.args[0]"),
+           "key= then a url": (stdio([f"token={SK},https://h.example.test"]), "servers.leaky.args[0]"),
+           "flag= json with a url": (stdio(['--api-key={"key":"%s","base":"https://h.example.test"}' % SK]), "servers.leaky.args[0]"),
            "password= url-like": (stdio(["--password=ab://cd"]), "servers.leaky.args[0]"),
            "password url-like word": (stdio(["--password", "x://y"]), "servers.leaky.args[1]")}
     good = {"${VAR} after a flag": stdio(["--api-key", "${EXA_API_KEY}"]), "${VAR} in key=": stdio(["token=${T}"]),
@@ -372,6 +378,16 @@ def secrets_world():
         stack = fresh_stack("forge-secret-ok-" + os.path.basename(src))
         code, out = forge("import", src, "--server", "fine", "--apply")
         check("%s is taken (control)" % label, code == 0 and json.loads(read(stack, "config/mcp-registry.json") or "{}").get("servers", {}).get("fine") == definition, (code, out))
+
+
+def no_literal_world():
+    """No token-shaped literal sits in this file: SK and GH are built at run time (see their comment).
+    Red on d3602fc7 (29 literals in the file, 27 of one token form and 2 of the other): "FAIL no secret-shaped literal sits in this file --
+    [... 29 matches]". Negative control: the same scan on a line that holds one of each finds both."""
+    scan = lambda text: re.findall(r"sk-" + r"live-|ghp" + r"_", text)
+    check("the scan finds a literal (control)", len(scan('x = "sk-' + 'live-1"; y = "ghp' + '_t"')) == 2, scan('x = "sk-' + 'live-1"; y = "ghp' + '_t"'))
+    found = scan(read(os.path.dirname(os.path.realpath(__file__)), os.path.basename(__file__)))
+    check("no secret-shaped literal sits in this file", not found, found)
 
 
 def main():
@@ -433,7 +449,7 @@ def main():
 
     # 3. a literal secret is refused with its field, and nothing is written
     bad = make_source("src-bad")
-    put(bad, "config/mcp-registry.json", registry({"leaky": {"type": "stdio", "command": "x", "env": {"LEAK_API_KEY": "sk-live-123"}}}))
+    put(bad, "config/mcp-registry.json", registry({"leaky": {"type": "stdio", "command": "x", "env": {"LEAK_API_KEY": SK}}}))
     stack2 = fresh_stack("forge2")
     code, out = forge("import", bad, "--group", "web", "--server", "leaky", "--apply")
     check("a literal secret is refused", code != 0 and "servers.leaky.env.LEAK_API_KEY" in out, (code, out))
@@ -498,6 +514,7 @@ def main():
     junction_world()
     source_world()
     secrets_world()
+    no_literal_world()
 
     sandbox.cleanup(failed=bool(failures))
 
