@@ -906,7 +906,8 @@ def _shim(name, source):
 
 
 def _exact(path):
-    """(plugin, file) when the symlink `path` names exactly <plugins>/<plugin>/bin/<file>, else None (also for any other kind of file)."""
+    """(plugin, file) when the symlink `path` names exactly <plugins>/<plugin>/bin/<file> and is itself called <file> (forge's own links are:
+    a link of the person's under another name is theirs), else None (also for any other kind of file)."""
     if not os.path.islink(path):
         return None
     home = sysutil.canonical(os.path.join(lib.MACHINE, "plugins"))
@@ -918,7 +919,9 @@ def _exact(path):
     if raw == home or not sysutil.is_inside(raw, home, os.path):
         return None
     parts = raw[len(home):].lstrip("/\\").replace("\\", "/").split("/")  # plugin names are lower case: the folded form is the name
-    return (parts[0], parts[2]) if len(parts) == 3 and parts[1] == "bin" else None
+    if len(parts) == 3 and parts[1] == "bin" and sysutil.canonical(os.path.basename(path)) == parts[2]:
+        return parts[0], parts[2]
+    return None
 
 
 def _ours(path):
@@ -945,8 +948,11 @@ def search_path(with_home):
     home = bin_home()
     keep = []
     for d in sysutil._path_dirs():
-        if sysutil.canonical(os.path.realpath(d)) not in own and (with_home or not sysutil.same(d, home)):
-            keep.append(d)
+        try:
+            if sysutil.canonical(os.path.realpath(d)) not in own and (with_home or not sysutil.same(d, home)):
+                keep.append(d)
+        except (ValueError, OSError):  # an entry sysutil cannot read (on Windows a ':' in its tail) is no folder to search
+            continue
     return os.pathsep.join(keep)
 
 
@@ -1004,7 +1010,7 @@ def bin_plan():
     have a bin/ entry)."""
     active = bin_wanted()
     rows, notes, refused, having, taken = [], [], [], [], {}
-    path = search_path(False)
+    path = search_path(False) if active else ""  # PATH is read only when something is to be made
     for name in installed():
         entries, left, no = _bin_entries(name)
         notes += left
@@ -1054,7 +1060,7 @@ def _put_shim(link, text):
     """`link` holds `text`, swapped in beside it (a temp file, then os.replace), so a link at that name is replaced and never written through."""
     tmp = "%s.tmp.%d" % (link, os.getpid())
     try:
-        with open(tmp, "wb") as fh:  # bytes: the shim's CRLF lines as they are
+        with os.fdopen(lib._create(tmp, None), "wb") as fh:  # a leftover (or a link) at the temp name is removed, then O_EXCL; bytes: the shim's CRLF lines as they are
             fh.write(text.encode("utf-8"))
         os.replace(tmp, link)
     except BaseException:

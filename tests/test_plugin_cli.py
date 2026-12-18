@@ -12,6 +12,11 @@ In-process, in a toy world: lib.HOME is a toy folder, the plugins are real folde
 The Windows shape runs with plugins._windows faked where this is not Windows (the shim is text there); on Windows the shim is also
 run through cmd.exe, which checks that the arguments and the exit code pass through. The POSIX shape needs symbolic links.
 
+Fix round 3: a link in ~/.local/bin is forge's only when its own name is the file it names (an alias under another name survives an apply);
+the case-blind `taken` key is tested (real Windows: toyc.cmd renamed Toyc.cmd keeps its shim); the temp file of a shim is created exclusively
+(a link planted at its name is not written through); a PATH entry that sysutil cannot read (a ':' in its tail on Windows) is skipped, and PATH
+is not read at all with the gate off.
+
 Fix round 2 (a second review): a bin/ entry whose name is not a plain command name, or that is a symlink leaving the plugin's folder, is refused
 and named; the row searches PATH's absolute folders only (never the current folder, which Windows searches first; quoted entries read
 as the folder), so CWD = ~/.local/bin does not fake a PASS and CWD = the plugin's bin/ does not fake a FAIL; a plugin with nothing
@@ -246,11 +251,21 @@ else:
     reset()
     plugin("toy", entries=("toyc",))
     os.makedirs(BIN)
-    os.symlink(os.path.join(plugin_bin(), "oldname"), os.path.join(BIN, "toyc"))
+    os.symlink(os.path.join(plugin_bin("gone"), "toyc"), os.path.join(BIN, "toyc"))  # forge's link of a plugin that is gone, the same command
     lines, failed = sync(False, windows=False)
-    check("posix update: a dry-run says it would link and leaves the old link", any("would be linked" in l for l in acts(lines)) and target(os.path.join(BIN, "toyc")).endswith("oldname"), lines)
+    check("posix update: a dry-run says it would link and leaves the old link", any("would be linked" in l for l in acts(lines)) and target(os.path.join(BIN, "toyc")).endswith(sysutil.canonical(os.path.join("gone", "bin", "toyc"))), lines)
     lines, failed = sync(True, windows=False)
     check("posix update: a link of forge's naming an old source is rewritten", not failed and target(os.path.join(BIN, "toyc")) == sysutil.canonical(os.path.join(plugin_bin(), "toyc")), lines)
+
+    # C1: a link of the person's own naming a plugin's file under another name is no forge link: an apply leaves it
+    reset()
+    plugin("toy", entries=("toyc",))
+    sync(True, windows=False)
+    os.symlink(os.path.join(plugin_bin(), "toyc"), os.path.join(BIN, "toyc-dev"))
+    lines, failed = sync(False, windows=False)
+    check("posix C1: a dry-run does not say it would remove an alias under another name", not any("removed" in l for l in acts(lines)), lines)
+    lines, failed = sync(True, windows=False)
+    check("posix C1 control: an alias link under another name survives an apply", listing() == ["toyc", "toyc-dev"] and not failed, (lines, listing()))
 
 # --- Windows shape (faked where this is not Windows) -------------------------------------------------------------------------------
 reset()
@@ -311,7 +326,7 @@ if SYMLINKS:
     reset()
     plugin("toy", cmds=("toyc", "other"))
     os.makedirs(BIN)
-    os.symlink(os.path.join(plugin_bin(), "gone.cmd"), os.path.join(BIN, "toyc.cmd"))
+    os.symlink(os.path.join(plugin_bin("gone"), "toyc.cmd"), os.path.join(BIN, "toyc.cmd"))  # forge's form, its plugin gone: dangling
     try:
         lines, failed = sync(True, windows=True)
         raised = None
@@ -340,6 +355,57 @@ lines, failed = sync(False, windows=True)
 check("windows: a dry-run says it would remove and removes nothing", any("would be removed" in l for l in lines) and "gonec.cmd" in listing(), (lines, listing()))
 lines, failed = sync(True, windows=True)
 check("windows control: an uninstalled plugin's shim is removed, a foreign one kept", listing() == ["keptc.cmd", "mine.cmd"] and not failed, (lines, listing()))
+
+# C1 (windows shape): an alias link under another name survives; C3: the temp file of a shim is created exclusively
+if SYMLINKS:
+    reset()
+    plugin("toy", cmds=("toyc",))
+    sync(True, windows=True)
+    os.symlink(os.path.join(plugin_bin(), "toyc.cmd"), os.path.join(BIN, "toyc-dev.cmd"))
+    lines, failed = sync(True, windows=True)
+    check("windows C1 control: an alias link under another name survives an apply", listing() == ["toyc-dev.cmd", "toyc.cmd"] and not failed, (lines, listing()))
+    reset()
+    plugin("toy", cmds=("toyc",))
+    victim = os.path.join(TOY, "victim")
+    write(victim, "victim\n")
+    os.makedirs(BIN)
+    os.symlink(victim, os.path.join(BIN, "toyc.cmd.tmp.%d" % os.getpid()))  # a link planted at the temp name of the shim
+    lines, failed = sync(True, windows=True)
+    check("windows C3: a link planted at the shim's temp name is not written through", open(victim, newline="").read() == "victim\n" and not failed and
+          plugins.BIN_MARK.encode() in bytes_of(os.path.join(BIN, "toyc.cmd")), (lines, open(victim, newline="").read()))
+else:
+    NOT_RUN.append("windows C1 and C3 (links): this system refuses symbolic links")
+
+if REAL_WINDOWS:
+    # C2: the taken-names table is case-blind: the same entry renamed in case keeps its shim
+    reset()
+    root = plugin("toy", cmds=("toyc",))
+    sync(True)
+    os.rename(os.path.join(root, "bin", "toyc.cmd"), os.path.join(root, "bin", "Toyc.cmd"))
+    lines, failed = sync(False)
+    check("windows C2: a dry-run after the entry was renamed in case says nothing would be removed", not any("removed" in l for l in acts(lines)) and not failed, lines)
+    lines, failed = sync(True)
+    check("windows C2: an apply after the entry was renamed in case keeps the shim", os.path.isfile(os.path.join(BIN, "toyc.cmd")) and not failed, (lines, listing()))
+    # C4: a PATH entry sysutil cannot read (a ':' in its tail) is skipped, and PATH is not read with the gate off
+    reset()
+    plugin("toy", cmds=("toyc",))
+    sync(True)
+    set_path("C:\\nowhere:ads", BIN)
+    try:
+        r = row()
+        raised = None
+    except ValueError as e:
+        r, raised = None, e
+    check("windows C4: the row skips a PATH entry with ':' in its tail", raised is None and r.level == "PASS", (raised, r))
+    integrations()
+    try:
+        lines, failed = sync(True)
+        raised = None
+    except ValueError as e:
+        lines, raised = [], e
+    check("windows C4: with the gate off the step does not read PATH", raised is None, raised)
+else:
+    NOT_RUN.append("windows C2 and C4 (case-blind names, a ':' in a PATH entry): not Windows")
 
 # the shim, run by cmd.exe: arguments and the exit code pass through, one batch layer (N2)
 if REAL_WINDOWS:
