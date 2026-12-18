@@ -180,7 +180,7 @@ parent session, so fwx reads agy's variable first (fwx's `state.py`, SESSION_VAR
 ### PreToolUse hook exit-code contract (`agy 1.5.25` vs `1.5.23`) — PROVEN LIVE
 - In `agy 1.5.25`, non-zero exit codes, missing binaries, timeouts, invalid JSON, and empty stdout in user/workspace `hooks.json` **fail open** (unlike `1.5.23`, which failed closed).
 - A `PreToolUse` hook MUST exit `0` and print `{"decision": "deny", "reason": "..."}` on stdout to block a tool call, and exit `0` with `{"decision": "allow"}` to allow it. A hook exiting `2` even after printing `{"decision": "deny"}` was observed live to fail open and allow the tool call.
-- `forge/adapters/agy.py --guard-hook` wraps `hooks/guard_tool_use.py` to translate its exit-2 deny and empty allow into `agy 1.5.25`'s exit-0 JSON contract, and `forge doctor`'s `agy hooks` row smoke-tests the rendered command with a benign allow payload.
+- `forge/adapters/agy.py --guard-hook` wraps `hooks/guard_tool_use.py` to translate its exit-2 deny and empty allow into `agy 1.5.25`'s exit-0 JSON contract, and `forge doctor`'s `agy hooks` row checks forge's matcher and command, then runs it twice: a benign payload must be allowed, and a `read_file` of a `credentials/` path must be denied (DTC-298, PR 441).
 
 ### Native permissions (`permissions.deny`) — PROVEN LIVE
 - **Config file:** `~/.gemini/antigravity-cli/settings.json` (global only) and per-session `--settings <json-or-path>`. Workspace `.agents/settings.json` and `~/.gemini/config/settings.json` are ignored for CLI permissions.
