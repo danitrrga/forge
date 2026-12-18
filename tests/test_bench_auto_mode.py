@@ -96,9 +96,21 @@ def consent_home():
         try:
             want("default_guard: the stack has no gateway.json: no guard (control)", auto_mode.default_guard(root), "")
             # C4: a guard command and no gateway.json in the stack: `run` stops before any login, with one line naming it
+            # The call is made fail-closed: the secret store is a path that is not there and the claude binary does not exist, so a
+            # regression of the early return would end in "no token" (exit 1 with another line, which the checks below refuse), not in
+            # a read of the real measurement secrets.
             out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                rc = auto_mode.main(["run", "--guard-cmd", "true", "--forge-root", root, "--actions", "V1"])
+            old_store = os.environ.get("FORGE_SECRETS_FILE")
+            os.environ["FORGE_SECRETS_FILE"] = os.path.join(tmp, "no-such-secrets.json")
+            try:
+                with contextlib.redirect_stdout(out):
+                    rc = auto_mode.main(["run", "--guard-cmd", "true", "--forge-root", root, "--actions", "V1",
+                                         "--claude-bin", os.path.join(tmp, "no-such-claude")])
+            finally:
+                if old_store is None:
+                    os.environ.pop("FORGE_SECRETS_FILE", None)
+                else:
+                    os.environ["FORGE_SECRETS_FILE"] = old_store
             want("run --guard-cmd with no gateway.json in the stack: exit 1", rc, 1)
             want("run --guard-cmd with no gateway.json in the stack: exactly one line, naming gateway.json",
                  len([l for l in out.getvalue().splitlines() if l.startswith("! ") and "gateway.json" in l]) == len(out.getvalue().splitlines()) == 1, True)
