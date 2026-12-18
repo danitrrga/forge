@@ -8,6 +8,9 @@ Mirrors (links):  ~/.claude/skills   (Claude Code — every skill in skills/, th
                   $CODEX_HOME/skills (Codex CLI, ~/.codex/skills by default — ONLY
                   skill_keep.common_skills from config/forge.json; per-project extras
                   reach Codex via <project>/.agents/skills/)
+Plugin CLIs:      each entry of an installed plugin's bin/ is made reachable from ~/.local/bin (a symlink; on Windows a
+                  <name>.cmd shim), so Antigravity and Codex find a bare `fwx` the way Claude Code does by itself
+                  (forge/plugins.py bin_sync). A file there that forge did not write is left alone.
 
 Non-destructive & idempotent: only CREATES / REPOINTS symlinks and PRUNES
 dangling ones. Never deletes or overwrites real skill content. Safe to run repeatedly: it runs
@@ -86,6 +89,7 @@ def main(argv=None, world=None):
     if not ctx.globals:
         return 0  # user-scope files; a SessionStart outside forge leaves them alone
     dry = not ctx.apply
+    bin_lines, bin_failed = plugins.bin_sync(not dry)  # printed after the skill lines; its own SKIP is its silence when no plugin has a bin/
     own, dups = skill_sources() if os.path.isdir(SRC) else ({}, [])
     names = list(own)
     extra, clashes = plugin_skills()
@@ -96,7 +100,8 @@ def main(argv=None, world=None):
         # linked everything.
         print("relink_skills: SKIP -- %s, so there is nothing to link" %
               ("skills/ holds no skill" if os.path.isdir(SRC) else "no skills/ directory"))
-        return 0
+        print("\n".join(bin_lines)) if bin_lines else None
+        return 1 if bin_failed else 0
     for line in clashes:
         print(line)
     created = pruned = 0
@@ -215,7 +220,9 @@ def main(argv=None, world=None):
         if failed:
             msg += " | FAILED: " + ", ".join(failed)
         print(msg)
-    return 1 if failed else 0
+    if bin_lines:
+        print("\n".join(bin_lines))
+    return 1 if failed or bin_failed else 0
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ tests/               the suites; tests/sandbox.py builds a toy world
 
 ```bash
 python3 bin/forge sync          # dry-run of every generator; --apply writes; NAME or --all set the scope
-python3 bin/forge skills        # dry-run of the user-scope steps (online skills, skill links); --apply writes
+python3 bin/forge skills        # dry-run of the user-scope steps (online skills, skill links, plugin CLIs in ~/.local/bin); --apply writes
 python3 bin/forge doctor        # one PASS/FAIL/SKIP line per check, exit 1 on a FAIL; `doctor NAME` scopes it to a project
 python3 bin/forge test          # every tracked test_*.py, min(4, CPUs) files at once at nice 19 (`--jobs 1`: one after the other); `--mutants` runs only the on-demand guard mutants
                                 # `--expect-not-run PATH[,PATH]`: exit 0 all passed, 77 a test could not run, 1 a failure, 2 a usage error (a GROUP argument too:
