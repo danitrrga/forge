@@ -449,6 +449,78 @@ def test_doctor_rows(agy):
     check("doctor (removed deny rule): agy deny FAIL", rd_bad.level == "FAIL", rd_bad)
 
 
+# --------------------------------------------------------------------------------------------- 7b. Canary rows (DTC-298)
+def test_doctor_canaries(agy):
+    """`agy hooks` also sends the hook a read of a secrets path and wants a deny, and wants forge's matcher and command;
+    `agy deny` names the secret rules agy cannot render. Red before (this file at 560c2838): an always-allow hook at forge's
+    own rendered command left `agy hooks` PASS (no deny probe); a hooks.json entry with the matcher `run_command` and
+    forge's command left it PASS; `agy.secret_deny_gaps` did not exist (AttributeError) and a globbed secret rule added
+    to hooks.secret_deny left `agy deny` PASS with the rule silently unrendered."""
+    from forge import hooks
+    set_forge_json(agy_on=True)
+    hooks_path = os.path.join(HOME, ".gemini", "config", "hooks.json")
+
+    # -- hooks: an always-allow hook at forge's rendered command (a toy checkout whose guard shim says allow to everything)
+    allow_root = os.path.join(TOY, "allow-all checkout")
+    os.makedirs(os.path.join(allow_root, "forge", "adapters"), exist_ok=True)
+    seed(os.path.join(allow_root, "forge", "adapters", "agy.py"),
+         'import sys\nsys.stdin.read()\nprint(\'{"decision": "allow"}\')\n')
+    saved_root = lib.ROOT
+    try:
+        lib.ROOT = allow_root
+        agy.sync_user(lib.Ctx(True, None, True))
+        r = agy.hooks_row()
+        check("canary (always-allow hook): agy hooks FAIL, naming the secrets read it let through",
+              r.level == "FAIL" and "secret" in r.detail and "forge sync --apply" in r.detail, r)
+    finally:
+        lib.ROOT = saved_root
+
+    # -- hooks: forge's real hook still PASSes (the control of the deny probe), saying it denied the canary
+    agy.sync_user(lib.Ctx(True, None, True))
+    r = agy.hooks_row()
+    check("canary control (forge's real hook): agy hooks PASS, both probes named",
+          r.level == "PASS" and "denied the secrets canary" in r.detail and "allowed a benign" in r.detail, r)
+
+    # -- hooks: a wrong matcher with forge's own command, a wrong command with forge's matcher, and an extra group
+    doc = json.loads(read(hooks_path))
+    group = doc["forge-guard"]["PreToolUse"][0]
+    for label, mutate in (
+        ("matcher run_command", lambda g: g.update(matcher="run_command")),
+        ("command differs", lambda g: g["hooks"][0].update(command=g["hooks"][0]["command"] + " --extra")),
+    ):
+        tampered = json.loads(json.dumps(doc))
+        mutate(tampered["forge-guard"]["PreToolUse"][0])
+        seed(hooks_path, json.dumps(tampered, indent=2) + "\n")
+        r = agy.hooks_row()
+        check("canary (%s): agy hooks FAIL naming the fix" % label,
+              r.level == "FAIL" and "forge sync --apply" in r.detail, r)
+    seed(hooks_path, json.dumps(doc, indent=2) + "\n")
+    check("canary control (forge's entry restored): agy hooks PASS again", agy.hooks_row().level == "PASS", agy.hooks_row())
+
+    # -- deny: a globbed secret rule agy has no syntax for is listed, one that a rendered rule is an instance of is not
+    real_secret_deny = hooks.secret_deny
+    kw = dict(root="/srv/toy/forge", home="/srv/toy", windows=False)
+    check("gaps (control): forge's own list has none (the `//**/` ones render workspace-relative, `~/.claude.json*` and"
+          " `config/secrets*` have their file rendered)",
+          agy.secret_deny_gaps(**kw) == [], agy.secret_deny_gaps(**kw))
+    try:
+        hooks.secret_deny = lambda *a, **k: real_secret_deny(*a, **k) + [
+            "Read(~/.newvault/token*)", "Read(//**/.newvault/*.key)", "Read(~/.vault/*/key)"]
+        gaps = agy.secret_deny_gaps(**kw)
+        check("gaps: the three new globbed secret rules are listed, none dropped",
+              sorted(gaps) == sorted(["Read(~/.newvault/token*)", "Read(//**/.newvault/*.key)", "Read(~/.vault/*/key)"]), gaps)
+        check("gaps: secret_deny_rules still renders no glob", all("*" not in x for x in agy.secret_deny_rules(**kw)))
+        agy.sync_user(lib.Ctx(True, None, True))
+        r = agy.deny_row()
+        check("gaps (row): agy deny FAIL listing each rule it cannot render",
+              r.level == "FAIL" and "Read(~/.newvault/token*)" in r.detail and "Read(~/.vault/*/key)" in r.detail
+              and "Read(//**/.newvault/*.key)" in r.detail, r)
+    finally:
+        hooks.secret_deny = real_secret_deny
+    agy.sync_user(lib.Ctx(True, None, True))
+    check("gaps (row, control): without the added rules agy deny PASS", agy.deny_row().level == "PASS", agy.deny_row())
+
+
 # --------------------------------------------------------------------------------------------- 8. Capabilities & Uninstall
 def test_capabilities_and_uninstall(agy):
     set_forge_json(agy_on=True)
@@ -760,6 +832,7 @@ def main():
         test_mcp_config(agy)
         test_native_deny(agy)
         test_doctor_rows(agy)
+        test_doctor_canaries(agy)
         test_capabilities_and_uninstall(agy)
         test_guard_shim_fails_closed(agy)
         test_mcp_bak_and_secret_rules(agy)
