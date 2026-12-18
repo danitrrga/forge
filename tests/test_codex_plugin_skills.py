@@ -9,13 +9,23 @@ folder it points at), and the link goes when the plugin is no longer listed.
 
 Runs in-process against a toy HOME, toy plugins and toy projects (symbolic links: exits 77 where the system refuses them).
 
-Seen failing on 9c7a13b6 (this file against that commit's forge/skills.py), 12 of the checks red; the first ones:
+Seen failing on 9c7a13b6 (this file as first committed against the commit before it), 14 of its 23 checks red; the first ones:
   FAIL a listed plugin's skill is linked into .agents/skills -- ... (alpha missing)
   FAIL ... the link target is the plugins home path -- None
   FAIL a user's own skill (skills/) wins a name the plugin holds -- ...
   FAIL an unlisted plugin's link is removed
-The controls that pass there on purpose: a project that lists no plugin gets none (nothing created), a plugin that is not installed
-adds nothing, a dry-run writes nothing, a foreign link and a real folder are left alone and named.
+The controls that pass there on purpose: a project that lists no plugin gets none (nothing created), a plugin whose harness is claude
+only adds nothing, a dry-run writes nothing, a foreign link and a real folder are left alone and named.
+
+Round 1 checks, seen failing on eae08fde's skills.py (10 of 40 red):
+  S1 FAIL a plugin's `deploy` does not take the name of the user's own `Deploy`: it keeps its own link -- (['deploy', 'other-skill'], ...)
+     FAIL ... and a second sync flips nothing -- (3 skill(s), ~2)
+     FAIL ... two plugins' names that differ only in case: one link, the first plugin's -- ['shared']
+  S3/S4 FAIL a listed plugin production_error refuses: `!` names it and the reason  /  ... its existing links are not pruned that run -- []
+     FAIL a listed plugin load() refuses: `!` names it and the reason  /  ... its links stay while the manifest is broken -- []
+  (the `_internal`, look-alike-link and tightened second-apply checks pass on eae08fde, which already had that behaviour; each is seen
+  red against a mutant of the code, listed in the round's commit message.)
+Round 2 (refusals): a listed plugin that is not installed is a note, not a `!`, and its links stay; a claude-only plugin adds no line.
 """
 import json
 import os
@@ -138,8 +148,8 @@ check("a project that lists no plugin gets none", mirror(p2, []) == "" and agent
       agents(p2))
 p3 = project("lists-missing")
 line3 = mirror(p3, ["nope"])
-check("a listed plugin that is not installed links nothing and says so with a `!`",
-      agents(p3) == [] and line3.lstrip().startswith("!") and "nope" in line3, (line3, agents(p3)))
+check("a listed plugin that is not installed links nothing and says so in a note, not a `!` (the doctor FAILs for it)",
+      agents(p3) == [] and "nope" in line3 and "not installed" in line3 and "!" not in line3, (line3, agents(p3)))
 p4 = project("lists-claude-only")
 check("a plugin whose harness names neither codex nor agy adds nothing", mirror(p4, ["claude-only"]) == "" and agents(p4) == [], agents(p4))
 p5 = project("lists-bare")
@@ -196,6 +206,15 @@ check("a dangling link into the plugins home is removed", agents(p9) == [], agen
 p10 = project("dry")
 line = mirror(p10, ["fwx"], apply=False)
 check("a dry-run links nothing and says so", "[dry-run]" in line and "+2" in line and not os.path.exists(os.path.join(p10, ".agents")), line)
+
+# 7b. A plugin that is installed and listed but not for Codex and agy (harness: claude) is no refusal, however its manifest fares otherwise:
+# a `!` makes the SessionStart sync exit 1 while codex or agy is on, for a plugin that never reaches .agents/skills.
+plugin("claude-prod", ["ship2"], harness=("claude",), permissions_file="permissions.json")
+write(os.path.join(PLUGINS, "claude-prod", "permissions.json"),
+      json.dumps({"schema": 1, "allow": [{"rule": "Bash(git push:*)", "roles": ["r"]}]}))
+p18 = project("claude-only-refused")
+check("a claude-only plugin that production_error would refuse adds no line at all",
+      mirror(p18, ["claude-prod"], production={"commands": ["git push"]}) == "" and agents(p18) == [], agents(p18))
 
 # 8. Ownership is lexical: is_forge_agents_link knows a link of the plugins home even where its target resolves outside forge.
 check("is_forge_agents_link: a link to <plugins home>/<plugin>/skills/<name> is forge's",
@@ -258,6 +277,8 @@ check("... its existing links are not pruned that run", agents(p14) == ["ship"],
 p15 = project("prod-fresh")
 refused = mirror(p15, ["prod"], production={"commands": ["git push"]})
 check("... and a project with no links yet gets none", agents(p15) == [] and "!" in refused, (agents(p15), refused))
+check("... an installed plugin with a codex or agy harness is the `!` case: the line starts with `!` and names the plugin",
+      refused.lstrip().startswith("!") and "prod" in refused, refused)
 mirror(p14, [])
 check("... unlisted, the plugin's links go as usual", agents(p14) == [], agents(p14))
 p16 = project("broken")
@@ -269,6 +290,15 @@ check("a listed plugin load() refuses: `!` names it and the reason", "!" in refu
 check("... its links stay while the manifest is broken", agents(p16) == ["keepme"], agents(p16))
 write(os.path.join(PLUGINS, "brk", "forge-plugin.json"), "{}")
 check("... and a repaired manifest is quiet again", "!" not in mirror(p16, ["brk"]), agents(p16))
+p20 = project("went-missing")
+plugin("vanish", ["fleeting"])
+mirror(p20, ["vanish"])
+os.unlink(os.path.join(PLUGINS, "vanish"))
+gone = mirror(p20, ["vanish"])
+check("a listed plugin that went missing: a note and no `!`", "vanish" in gone and "not installed" in gone and "!" not in gone, gone)
+check("... its links are kept that run", agents(p20) == ["fleeting"], agents(p20))
+mirror(p20, [])
+check("... and removed once it is no longer listed", agents(p20) == [], agents(p20))
 p17 = project("broken-other", own=["own-s"])
 mirror(p17, ["other"])
 write(os.path.join(PLUGINS, "brk", "forge-plugin.json"), "{ not json")

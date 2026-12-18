@@ -11,7 +11,7 @@ OPTIONAL = True
 TOOL = "codex"
 ORDER = 10
 CAPABILITIES = {
-    "skills": "partial: common_skills globally and project own + extras in .agents/skills; cannot hide global skills per project (common_opt_out, common_exclude)",
+    "skills": "partial: common_skills globally and project own + extras + listed plugins' skills in .agents/skills; cannot hide global skills per project (common_opt_out, common_exclude)",
     "mcp": "only with codex_harness true in config/forge.json (.codex/config.toml, merged)",
     "hooks": "only with codex_harness true in config/forge.json (~/.codex/hooks.json, command + commandWindows)",
     "deny": "only with codex_harness true in config/forge.json (.codex/rules/forge.rules, Starlark prefix_rule)",

@@ -896,23 +896,31 @@ def project_extra_skills(prof, skill_keep=None, forge_skills=None):
 
 
 def plugin_skills_for_codex(prof, taken):
-    """({skill: its link target}, [skill names kept out], [(plugin, why) it is refused]) of the plugins `prof` lists: each skill folder of
-    <plugins home>/<plugin>/skills/ that Codex and agy (which read the same <project>/.agents/skills) should see there.
-    A plugin that load() or production_error refuses (as plugins.merge; a plugin that is not installed too) is in the third list and adds
-    nothing; one whose manifest names a `harness` with neither `codex` nor `agy` adds nothing and is no refusal; no `harness` is a
-    skills-only plugin, linked as relink_skills.py links it for Claude Code. A name in `taken` (the project's own skills and extras, and
+    """({skill: its link target}, [skill names kept out], [(plugin, why) it is refused], [plugins not installed]) of the plugins `prof`
+    lists: each skill folder of <plugins home>/<plugin>/skills/ that Codex and agy (which read the same <project>/.agents/skills) should
+    see there. A plugin that is installed but whose manifest load() refuses, or that production_error refuses while its `harness` names
+    codex or agy (as plugins.merge), is in the third list and adds nothing; one that has no folder is in the fourth (the doctor's
+    `plugins` row FAILs for it) and adds nothing. A manifest naming a `harness` with neither `codex` nor `agy` adds nothing and is
+    no refusal, tested before production_error: it never reaches .agents/skills. No `harness` is a skills-only plugin, linked as
+    relink_skills.py links it for Claude Code. A name in `taken` (the project's own skills and extras, and
     every skill of forge's skills/) is the user's and wins, as `forge skills` has it; of two plugins the first by name keeps a name.
     Names are compared as the file system does (_name_key): a case-only difference is the same name. The second list names what lost."""
     from forge import plugins  # here, not at the top: forge/plugins.py imports this module's neighbours
-    found, lost, refused = {}, [], []
+    found, lost, refused, missing = {}, [], [], []
     held = {_name_key(n) for n in taken}
     for plugin in sorted(set(prof.get("plugins") or [])):
         spec, why = plugins.load(plugin)
-        why = why or (plugins.production_error(plugin, prof) if spec else None)
-        if why:
-            refused.append((plugin, why))
+        if spec is None:
+            if os.path.isdir(plugins.folder(plugin)):
+                refused.append((plugin, why))
+            else:
+                missing.append(plugin)
             continue
         if spec["harness"] and not {"codex", "agy"} & set(spec["harness"]):
+            continue
+        why = plugins.production_error(plugin, prof)
+        if why:
+            refused.append((plugin, why))
             continue
         base = os.path.join(plugins.folder(plugin), "skills")
         for name in sorted(skill_dirs(base)):
@@ -923,7 +931,7 @@ def plugin_skills_for_codex(prof, taken):
             else:
                 held.add(_name_key(name))
                 found[name] = _plugin_skill_path(plugin, name)
-    return found, lost, refused
+    return found, lost, refused, missing
 
 
 def _link_owner(link):
@@ -936,15 +944,18 @@ def _link_owner(link):
 
 
 def mirror_for_codex(ctx, prof):
-    """The line of `_mirror` and, for each listed plugin that load() or production_error refuses, a `!` line saying why: its links
-    in .agents/skills stay that run (a manifest broken for a moment must not take /fwx out of every project)."""
-    refused = []
-    line = _mirror(ctx, prof, refused)
+    """The line of `_mirror` and, for each listed plugin that is installed and load() or production_error refuses (a codex or agy
+    plugin), a `!` line saying why; for one that is not installed, a plain note. Their links in .agents/skills stay that run (a manifest
+    broken, or a plugin gone, for a moment must not take /fwx out of every project)."""
+    refused, missing = [], []
+    line = _mirror(ctx, prof, refused, missing)
     notes = ["   ! codex sees project skills -> plugin %s is listed but refused (%s): its links in .agents/skills are kept" % (n, why) for n, why in refused]
+    notes += ["   codex sees project skills -> plugin %s is listed but not installed here (`forge plugin add`): its links in .agents/skills are kept" % n
+              for n in missing]
     return "\n".join(x for x in [line] + notes if x)
 
 
-def _mirror(ctx, prof, refused):
+def _mirror(ctx, prof, refused, missing):
     """Make a project's OWN skills, its skill_keep EXTRAS and the skills of the plugins it lists visible to
     Codex (and agy), not just to Claude Code.
 
@@ -975,9 +986,10 @@ def _mirror(ctx, prof, refused):
         wanted[name] = (target, target)
     # The plugins the project lists: their skills live in the plugin's folder, not in skills/, so no skills_keep names them.
     mine = set(wanted) | set(leaves(forge_skills)[0]) if os.path.isdir(forge_skills) else set(wanted)
-    plugin_wanted, plugin_lost, refused_now = plugin_skills_for_codex(prof, mine)
+    plugin_wanted, plugin_lost, refused_now, missing_now = plugin_skills_for_codex(prof, mine)
     refused.extend(refused_now)
-    kept_owners = {sysutil.canonical(n, os.path) for n, _ in refused_now}
+    missing.extend(missing_now)
+    kept_owners = {sysutil.canonical(n, os.path) for n in [n for n, _ in refused_now] + missing_now}
     for name, target in plugin_wanted.items():
         wanted[name] = (target, target)
 
