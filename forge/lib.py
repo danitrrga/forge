@@ -973,7 +973,9 @@ def _store_roots(real):
     if _store_cache[0] != key:
         places = [os.path.join(real, n) for n in REAL_STORES]
         xdg = os.environ.get("XDG_CONFIG_HOME")
-        world = None if sysutil.same(HOME, real) else os.path.dirname(os.path.realpath(HOME))  # a toy HOME's world
+        world = os.path.dirname(os.path.realpath(HOME))  # a toy HOME's world: exempt only if it does not hold the real home (may_write's rule)
+        if sysutil.same(HOME, real) or sysutil.is_inside(real, world):
+            world = None
         for extra in (os.environ.get("MISE_CONFIG_DIR"), os.path.join(xdg, "mise") if xdg else None,
                       os.environ.get("MISE_PYTHON_DEFAULT_PACKAGES_FILE"), os.environ.get("CODEX_HOME")):
             if (extra and os.path.isabs(extra) and sysutil.is_inside(extra, real)
@@ -1041,17 +1043,21 @@ def check_store_write(path, link=False):
         return
     if git_dir(ROOT)[1]:
         why = "%s is a linked worktree" % ROOT
+        try:
+            installed = _installed_checkout(real)
+        except (OSError, ValueError):
+            installed = None  # the cure then names no path
     else:
         try:
             installed = _installed_checkout(real)
         except (OSError, ValueError) as e:
             raise StoreRefused("forge: refusing to write %s, a real store of this account: cannot tell which checkout this machine "
-                               "runs: %s" % (lexical, e))
+                               "runs: %s -- nothing written; fix settings.json by hand" % (lexical, e))
         if installed is None or sysutil.same(installed, ROOT):
             return
         why = "%s is not the checkout this machine runs (%s)" % (ROOT, installed)
-    raise StoreRefused("forge: refusing to write %s, a real store of this account: %s -- nothing written; apply from the installed "
-                       "checkout, or point HOME at a sandbox (tests/sandbox.py)" % (lexical, why))
+    raise StoreRefused("forge: refusing to write %s, a real store of this account: %s -- nothing written; run it from the installed "
+                       "checkout%s, or point HOME at a sandbox (tests/sandbox.py)" % (lexical, why, " (%s)" % installed if installed else ""))
 
 
 def write_text(path, text, mode=None, backup=False, fsync=False, check=None):

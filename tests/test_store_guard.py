@@ -396,6 +396,13 @@ def environment_cases():
                 refuses("%s=%s outside the toy world, %s" % (var, place, label), WT, [target])
                 writes("%s=%s under the home, %s, the installed checkout" % (var, place, label), MAIN, [target])
                 os.environ.pop(var)
+        # A toy HOME directly in the real home: its "world" is the real home itself, so nothing is exempt (N1).
+        lib.HOME = os.path.join(REAL, "toyhome")
+        os.makedirs(lib.HOME, exist_ok=True)
+        os.environ["MISE_CONFIG_DIR"] = os.path.join(REAL, "dots", "mise")
+        refuses("MISE_CONFIG_DIR=dots/mise, a toy HOME directly in the real home (its world holds the real home)", WT,
+                [os.path.join(REAL, "dots", "mise", "config.toml")])
+        os.environ.pop("MISE_CONFIG_DIR")
         lib.HOME = REAL
         os.environ["CODEX_HOME"] = os.path.join(TOY, "systemp", "codex")  # outside the home: not a store of this account
         writes("CODEX_HOME outside the home, a worktree", WT, [os.path.join(TOY, "systemp", "codex", "hooks.json")])
@@ -594,6 +601,23 @@ def run_world():
     e = attempt(t)
     check("the message says why", isinstance(e, PermissionError) and "worktree" in str(e), repr(e))
     clean(t)
+    install(MAIN)  # N2: the cure names the checkout to run it from, and says run, not apply
+    e = attempt(t)
+    clean(t)
+    check("the message names the installed checkout to run it from (%s)" % MAIN,
+          isinstance(e, PermissionError) and "run it from the installed checkout (%s)" % MAIN in str(e), repr(e))
+    install(OTHER)
+    lib.ROOT = MAIN
+    e = attempt(t)
+    clean(t)
+    check("the message names the installed checkout when this one is a plain copy",
+          isinstance(e, PermissionError) and "run it from the installed checkout (%s)" % OTHER in str(e), repr(e))
+    install()
+    lib.ROOT = WT
+    e = attempt(t)
+    clean(t)
+    check("the message with no installed checkout known still says to run it from the installed one",
+          isinstance(e, PermissionError) and "run it from the installed checkout, or" in str(e), repr(e))
 
 
 def negative_control():
