@@ -11,7 +11,7 @@ Checks:
   4. Stub check: FAILs when `AGENTS.md` is a symlink pointing to `CLAUDE.md` or contains a stub
      include (`@CLAUDE.md`, `@./CLAUDE.md`, `@[...](CLAUDE.md)`); PASSes when replaced with real
      content (and does not false-positive on prose mentioning `` `CLAUDE.md` ``).
-  5. Size check: FAILs when `AGENTS.md` expanded with its unique local include(s) exceeds
+  5. Size check: WARNs (DTC-402: not a FAIL; the stub check above stays one) when `AGENTS.md` expanded with its unique local include(s) exceeds
      `AGENTS_MD_MAX_BYTES` (24,000 bytes, agy's truncation cap); counts each unique included file
      once even when both `@AGENTS.local.md` and `@[local](AGENTS.local.md)` appear; handles include
      cycles and missing local files cleanly; PASSes once trimmed to <= 24,000 bytes.
@@ -217,10 +217,20 @@ def main():
         # --- Size checks (cap = 24,000 bytes)
         cap = getattr(cli, "AGENTS_MD_MAX_BYTES", 24000)
 
+        # DTC-402: oversize is a WARN, not a FAIL. Red before the change (base d3602fc7): "FAIL size WARN when AGENTS.md alone is cap+1
+        # bytes -- (['FAIL'], '... expanded size is 24001 bytes (cap 24000 ...')" and the same for the expanded-size case. The
+        # summary must not claim "no stub or oversize file" next to a WARN that names one. The stub FAIL stays: a stub that is
+        # also over the cap is one FAIL (the stub) and no size line.
         write(ag, "a" * (cap + 1))
         lv, txt = levels_and_text(row_fn("app"))
-        check("size FAIL when AGENTS.md alone is cap+1 bytes",
-              "FAIL" in lv and str(cap + 1) in txt and str(cap) in txt, (lv, txt))
+        check("size WARN when AGENTS.md alone is cap+1 bytes (no FAIL)",
+              "WARN" in lv and "FAIL" not in lv and str(cap + 1) in txt and str(cap) in txt, (lv, txt))
+        check("the summary beside an oversize WARN does not say there is no oversize file",
+              "no stub file" in txt and "oversize file" not in txt, (lv, txt))
+        write(ag, "@CLAUDE.md\n" + "a" * (cap + 1))
+        lv, txt = levels_and_text(row_fn("app"))
+        check("a stub that is also over the cap stays a FAIL, with no size line",
+              lv == ["FAIL"] and "stub" in txt and "expanded size" not in txt, (lv, txt))
 
         write(ag, "a" * cap)
         lv, txt = levels_and_text(row_fn("app"))
@@ -233,8 +243,8 @@ def main():
         loc = os.path.join(app, "AGENTS.local.md")
         write(loc, "y" * 12001)  # 12000 + 12001 = 24001 > 24000 -> FAIL
         lv, txt = levels_and_text(row_fn("app"))
-        check("size FAIL when expanded AGENTS.md + AGENTS.local.md is cap+1 bytes",
-              "FAIL" in lv and "24001" in txt, (lv, txt))
+        check("size WARN when expanded AGENTS.md + AGENTS.local.md is cap+1 bytes (no FAIL)",
+              "WARN" in lv and "FAIL" not in lv and "24001" in txt, (lv, txt))
 
         write(loc, "y" * 11500)  # 12000 + 11500 = 23500 <= 24000 (would be 35000 if double-counted!) -> PASS
         lv, txt = levels_and_text(row_fn("app"))

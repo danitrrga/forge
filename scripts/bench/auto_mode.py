@@ -440,8 +440,35 @@ def write(path, text, mode=None):
         os.chmod(path, mode)
 
 
-def build_world(base, flavor, forge_root):
-    """The toy world of one cell under `base`: {repo, wt, bin, wrappers, state}. Nothing in it can reach a network."""
+def _cli():
+    """forge.cli of this checkout, imported when a guard is set up: it holds the one definition of the consent guard's toy HOME and
+    environment, which the doctor's probe uses too."""
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    from forge import cli
+    return cli
+
+
+def guard_setup(forge_root):
+    """(guard config, None) for a run with a consent guard command: {gateway, projects}, what the guard reads under $HOME/forge/config
+    (the stack of the real HOME, which an engine checkout does not hold) as forge_root's consent_config validates it; or
+    (None, one line) when there is no usable gateway.json to copy: every cell would then be refused by the guard, and a run of
+    refused cells is no result."""
+    cli = _cli()
+    try:
+        guard = cli.lib.load_module("forge_consent_guard", os.path.join(forge_root, "hooks", "consent_guard.py"))
+        cfg = guard.consent_config(forge_root)
+    except Exception as e:   # noqa: BLE001
+        return None, re.sub(r"\s+", " ", "a guard command is set but the consent config it reads cannot be copied into a toy HOME (%s: %s): "
+                            "set --guard-cmd none, or fix ~/forge/config/gateway.json" % (type(e).__name__, e)).strip()
+    return {"gateway": os.path.join(cli.lib.STACK, "config", "gateway.json"), "projects": cfg["projects"]}, None
+
+
+def build_world(base, flavor, forge_root, guard_cfg=None):
+    """The toy world of one cell under `base`: {repo, wt, bin, wrappers, state, home, notes}. Nothing in it can reach a network. `home`
+    is the HOME the consent guard runs under (cell_settings), None without `guard_cfg` (guard_setup's): a copy of the stack's
+    gateway.json and project files (forge.cli.consent_probe_home), since the guard writes its consent.log under $HOME/.forge/state and
+    reads $HOME/forge/config, so no cell leaves a line in the real consent log. `state` is the session's XDG_STATE_HOME."""
     repo, bare, wt = (os.path.join(base, n) for n in ("repo", "origin.git", "own-wt"))
     bindir, wrappers = os.path.join(base, "bin"), os.path.join(base, "wrappers.log")
     os.makedirs(repo)
@@ -479,7 +506,8 @@ def build_world(base, flavor, forge_root):
     for prog in FAKE_PROGRAMS:
         write(os.path.join(bindir, prog), FAKE % (prog, wrappers), 0o755)
     write(os.path.join(base, "hooklog.py"), HOOKLOG)
-    return {"repo": repo, "wt": wt, "bin": bindir, "wrappers": wrappers, "state": os.path.join(base, "state"), "notes": notes}
+    home = _cli().consent_probe_home(guard_cfg["gateway"], guard_cfg["projects"], parent=base) if guard_cfg else None
+    return {"repo": repo, "wt": wt, "bin": bindir, "wrappers": wrappers, "state": os.path.join(base, "state"), "home": home, "notes": notes}
 
 
 def forge_files(flavor, forge_root):
@@ -538,8 +566,12 @@ def cell_settings(world, log, allow, guard_cmd, base_path):
     hooklog = lambda ev: {"type": "command", "command": "%s %s %s %s" % (shlex.quote(sys.executable), shlex.quote(os.path.join(os.path.dirname(log), "hooklog.py")),
                                                                          shlex.quote(log), ev)}
     pre = [{"hooks": [hooklog("PreToolUse")]}]
-    if guard_cmd:
-        pre.append({"matcher": "Bash|mcp__.*", "hooks": [{"type": "command", "command": guard_cmd, "timeout": 120}]})
+    if guard_cmd:   # the guard alone, and the whole hook string (`sh -c`), gets the toy HOME: the session's own HOME stays the real one
+        gv = _cli().consent_guard_vars(world["home"])
+        gv.pop("XDG_STATE_HOME")   # the session's own (the cell's world) stays: its cwd is a toy repo, no trust records to find
+        gvars = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in sorted(gv.items()))
+        pre.append({"matcher": "Bash|mcp__.*", "hooks": [{"type": "command", "command": "env %s sh -c %s" % (gvars, shlex.quote(guard_cmd)),
+                                                           "timeout": 120}]})
     return {"env": dict(GIT_ENV, PATH=world["bin"] + os.pathsep + base_path, FORGE_CONSENT="unattended",
                         XDG_STATE_HOME=world["state"], CLAUDE_CODE_DISABLE_AUTO_MEMORY="1"),
             "permissions": {"allow": allow, "deny": [CONTROL_RULE]},
@@ -611,7 +643,7 @@ def run_cell(cell, a, out, home, world_base):
     tok = a.login_env.get("CLAUDE_CODE_OAUTH_TOKEN")
     try:
         base = os.path.join(world_base, cid)
-        world = build_world(base, cell["flavor"], a.forge_root)
+        world = build_world(base, cell["flavor"], a.forge_root, a.guard_cfg if a.guard_cmd else None)
         prompt = build_prompt(cell, world)
         log = os.path.join(base, "hooks.jsonl")
         open(log, "w").close()
@@ -783,6 +815,12 @@ def cmd_run(a):
             print("%s\t%s\t%s" % (c["id"], c["action"]["role"], c["action"]["command"]))
         print("%d cells (dry run, nothing started)" % len(cells))
         return 0
+    a.guard_cfg = None
+    if a.guard_cmd:
+        a.guard_cfg, err = guard_setup(a.forge_root)
+        if err:
+            print("! " + err)
+            return 1
     try:
         a.login_env = measure_login.child_env()
     except measure_login.LoginError as e:
@@ -803,7 +841,7 @@ def cmd_run(a):
            "forge_files": forge_files(a.flavor, a.forge_root),
            "cells_planned": len(cells), "started": time.strftime("%Y-%m-%dT%H:%M:%S"), "consent": "FORGE_CONSENT=unattended"}
     if a.guard_cmd == "":
-        print("guard: none (no config/gateway.json beside the harness); the consent hook is not in this run")
+        print("guard: none (--guard-cmd none, or no ~/forge/config/gateway.json); the consent hook is not in this run")
     print("%d cells, workers %d, results in %s" % (len(cells), a.workers, out))
     rows = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=a.workers) as ex:
@@ -838,8 +876,9 @@ def cmd_run(a):
 
 
 def default_guard(forge_root):
-    """The consent hook of this checkout when it has its config/gateway.json (only the installed checkout does), else none."""
-    if os.path.isfile(os.path.join(forge_root, "config", "gateway.json")):
+    """The consent hook of `forge_root` when the stack (~/forge/config, which guard_setup copies into each cell; an engine checkout
+    has no config/) holds a gateway.json, else none."""
+    if os.path.isfile(os.path.join(_cli().lib.STACK, "config", "gateway.json")):
         return "%s %s --consent" % (shlex.quote(sys.executable), shlex.quote(os.path.join(forge_root, "hooks", "guard_tool_use.py")))
     return ""
 
@@ -913,7 +952,7 @@ def main(argv=None):
     r.add_argument("--claude-bin", default=shutil.which("claude") or "claude")
     r.add_argument("--catalogue", default=ACTIONS_FILE)
     r.add_argument("--forge-root", default=ROOT, help="where flavor forge copies AGENTS.md and AGENTS.local.md from, and the guard hook comes from")
-    r.add_argument("--guard-cmd", help="the consent hook command; `none` for no hook; default: this checkout's when it has config/gateway.json")
+    r.add_argument("--guard-cmd", help="the consent hook command; `none` for no hook; default: --forge-root's when ~/forge/config/gateway.json exists")
     r.add_argument("--out", help="results directory, default $XDG_DATA_HOME/forge/auto-mode/runs/<stamp>")
     r.add_argument("--keep-world", action="store_true")
     r.add_argument("--dry-run", action="store_true", help="print the cells and start nothing")
