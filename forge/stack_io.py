@@ -221,6 +221,7 @@ def left_out(root):
 
 
 def put_file(src, dst):
+    lib.check_store_write(dst)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copyfile(src, dst)
 
@@ -256,6 +257,7 @@ def take_group(group, files, recorded, dest_root, say, apply=True):
             continue
         if sha_file(dst) == old:
             if apply:
+                lib.check_store_write(dst)
                 os.remove(dst)
             say("removed: skills/%s/%s (gone upstream)" % (group, rel))
         else:

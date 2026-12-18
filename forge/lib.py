@@ -856,6 +856,7 @@ def record(what, path):
 def chmod(path, mode):
     """os.chmod, recorded. On Windows, where os.chmod sets only the read-only bit, 0600 is sysutil.make_private (a protected ACL for
     the user alone)."""
+    check_store_write(path)
     if sysutil.WINDOWS and mode == 0o600:
         sysutil.make_private(path)
     else:
@@ -881,12 +882,14 @@ def readable_by_others(path):
 
 def symlink(target, link):
     """sysutil.symlink, recorded. A link that must never be briefly absent is replace_symlink's."""
+    check_store_write(link, link=True)
     sysutil.symlink(target, link)
     record("link", os.path.abspath(link))
 
 
 def unlink(path):
     """os.unlink, recorded (the link's own path, never where it pointed)."""
+    check_store_write(path, link=True)
     os.unlink(path)
     record("unlink", os.path.abspath(path))
 
@@ -947,32 +950,100 @@ def holds(path, text):
 
 
 # The account's real stores, as names under sysutil.real_home(): what forge and the agent harnesses keep there (the machine folder, the
-# stack, Claude Code, Gemini, Codex, the shared skills). Never the whole home: the system temp folder lies inside it on Windows.
-REAL_STORES = (".forge", "forge", ".claude", ".claude.json", ".gemini", ".codex", ".agents")
+# stack, Claude Code, Gemini, Codex, the shared skills) and the two files toolchain.py writes (the mise config folder and the default
+# python packages file). Never the whole home: the system temp folder lies inside it on Windows. Added to these, when HOME is the
+# account's own (a toy HOME's run names toy places, which are no stores), are the places the environment names (WRITE_ENV:
+# MISE_CONFIG_DIR, XDG_CONFIG_HOME's mise folder, the packages file, CODEX_HOME) that lie under the home.
+REAL_STORES = (".forge", "forge", ".claude", ".claude.json", ".gemini", ".codex", ".agents", ".default-python-packages",
+               os.path.join(".config", "mise"))
+_store_cache = [None, ()]  # [(real home, HOME, the WRITE_ENV values), the canonical roots of its stores]
+_installed_cache = {}  # settings.json -> ((mtime_ns, size), installed_root's answer): a changed file is read again
 
 
-def check_store_write(path):
+def _store_roots(real):
+    """The stores' canonical spellings (sysutil.canonical), both as written and with links resolved: once per process while the real home,
+    HOME and WRITE_ENV stay the same, so a write costs one canonical() of its target, not a realpath of every store."""
+    key = (real, HOME, tuple(os.environ.get(v) for v in WRITE_ENV))
+    if _store_cache[0] != key:
+        places = [os.path.join(real, n) for n in REAL_STORES]
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        if sysutil.same(HOME, real):
+            for extra in (os.environ.get("MISE_CONFIG_DIR"), os.path.join(xdg, "mise") if xdg else None,
+                          os.environ.get("MISE_PYTHON_DEFAULT_PACKAGES_FILE"), os.environ.get("CODEX_HOME")):
+                if extra and os.path.isabs(extra) and sysutil.is_inside(extra, real):
+                    places.append(extra)
+        roots = set()
+        for place in places:
+            for form in (os.path.abspath(place), os.path.realpath(place)):
+                roots.add(sysutil.canonical(form))
+        _store_cache[:] = [key, tuple(sorted(roots))]
+    return _store_cache[1]
+
+
+def _in_store(real, *paths):
+    """Whether any of the absolute `paths` is a store or lies in one. A name Windows reads as an alternate data stream has no safe
+    answer (canonical raises ValueError): it counts as inside."""
+    roots = _store_roots(real)
+    for path in paths:
+        try:
+            c = sysutil.canonical(path)
+        except ValueError:
+            return True
+        if any(sysutil.is_inside(c, r, os.path) for r in roots):  # both already canonical: compared as written
+            return True
+    return False
+
+
+def _installed_checkout(real):
+    """installed_root(real), read again only when settings.json changed (its mtime and size): a write into a store asks on every call."""
+    settings = os.path.join(real, ".claude", "settings.json")
+    try:
+        st = os.stat(settings)
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        stamp = None
+    hit = _installed_cache.get(settings)
+    if stamp is not None and hit and hit[0] == stamp:
+        return hit[1]
+    installed = installed_root(real)  # raises where the file cannot be read: nothing is cached then
+    if stamp is not None:
+        _installed_cache[settings] = (stamp, installed)
+    return installed
+
+
+def check_store_write(path, link=False):
     """Raises PermissionError, naming `path`, when it lies in one of the account's real stores (REAL_STORES under sysutil.real_home())
     and this checkout is not the installed one: a linked worktree, a copy, or any checkout while settings.json names another or cannot be
-    read. A machine with no install yet lets a plain checkout write (its first apply installs). Called by write_text, on the path it
-    writes; it does not go through may_write, which 32 suites stub, so a test run from a worktree wrote into the real stores. A toy HOME
-    is no real store: its files are elsewhere, and write as before."""
+    read. A machine with no install yet lets a plain checkout write (its first apply installs). Called by every function here that
+    changes a file or a link (write_text, chmod, symlink, unlink, replace_symlink) and by the writers outside lib that do it by hand
+    (skillpins, stack_io); it does not go through may_write, which 32 suites stub, so a test run from a worktree wrote into the real
+    stores. A toy HOME is no real store: its files are elsewhere, and write as before.
+    `path` counts as written where it is spelled (made absolute, `..` folded) and where it resolves: a link inside a store that points
+    out is refused, and so is a path outside that lands in one. With `link` the last name is a link that is replaced or removed, not
+    followed: its own place is checked, never its target.
+    Where the guard is off: sysutil.real_home() is None (an account with no home on record), and under `unshare -rn`, where the uid is 0
+    and real_home() is /root, so the stores it guards are /root's, not the host user's."""
     real = sysutil.real_home()
-    if real is None or not any(sysutil.is_inside(path, os.path.join(real, name)) for name in REAL_STORES):
+    if real is None:
+        return
+    lexical = os.path.abspath(path)
+    resolved = (os.path.join(os.path.realpath(os.path.dirname(lexical)), os.path.basename(lexical)) if link
+                else os.path.realpath(lexical))
+    if not _in_store(real, lexical, resolved):
         return
     if git_dir(ROOT)[1]:
         why = "%s is a linked worktree" % ROOT
     else:
         try:
-            installed = installed_root(real)
+            installed = _installed_checkout(real)
         except (OSError, ValueError) as e:
             raise PermissionError("forge: refusing to write %s, a real store of this account: cannot tell which checkout this machine "
-                                  "runs: %s" % (path, e))
-        if installed in (None, os.path.realpath(ROOT)):
+                                  "runs: %s" % (lexical, e))
+        if installed is None or sysutil.same(installed, ROOT):
             return
         why = "%s is not the checkout this machine runs (%s)" % (ROOT, installed)
     raise PermissionError("forge: refusing to write %s, a real store of this account: %s -- nothing written; apply from the installed "
-                          "checkout, or point HOME at a sandbox (tests/sandbox.py)" % (path, why))
+                          "checkout, or point HOME at a sandbox (tests/sandbox.py)" % (lexical, why))
 
 
 def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
@@ -1003,8 +1074,8 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     # a regular file silently detaches, say, a dotfiles-managed ~/.claude.json from its
     # repository, and the target is the file the link says is meant. A secret-bearing file whose
     # link could be planted checks where it resolves before calling this (write_codex_project_mcp).
-    path = os.path.realpath(path)
     check_store_write(path)
+    path = os.path.realpath(path)
     if mode == "keep":
         try:
             mode = (0o600 if sysutil.is_private(path) else None) if sysutil.WINDOWS else os.stat(path).st_mode & 0o777
@@ -1102,6 +1173,7 @@ def replace_symlink(target, link):
     symlink() then fails, and since 781b620 relink keeps going past that. A leftover at the temp
     name is removed first; whatever raises, no temp link is left. A real directory at `link` is
     never replaced: os.replace refuses it."""
+    check_store_write(link, link=True)
     tmp = "%s.tmp.%d" % (link, os.getpid())
     _remove(tmp)
     sysutil.symlink(target, tmp)
