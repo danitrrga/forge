@@ -1508,6 +1508,44 @@ def absent_projects_row():
     return lib.Result("PASS", "projects here", "the folder of each of %d project(s) is on this machine" % len(profs))
 
 
+def plugin_cli_row():
+    """The `plugin cli` row: each entry of an installed plugin's `bin/` (forge/plugins.py bin_plan) resolves, from a plain process's PATH, to the
+    link or shim `forge skills` made in ~/.local/bin, which is how Antigravity and Codex reach a bare `fwx` (Claude Code adds the plugin's bin/
+    to its own PATH). The plugin's own bin/ is left out of the PATH searched, since only Claude Code carries it. PASS says how many entries of
+    how many plugins it looked at; FAIL names each entry with the fix; SKIP (NOT RUN, NOT ARMED) when no plugin has a bin/ entry."""
+    from forge import plugins
+    plan = plugins.bin_plan()
+    if not plan["rows"]:
+        return lib.Result("SKIP", "plugin cli", NOT_ARMED + "no installed plugin has a bin/ entry, so no command was looked at")
+    own = {os.path.normcase(os.path.realpath(os.path.join(plugins.folder(n), "bin"))) for n in plan["plugins"]}
+    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d and os.path.normcase(os.path.realpath(d)) not in own]
+    path = os.pathsep.join(dirs)
+    home = plugins.bin_home()
+    on_path = any(sysutil.same(d, home) for d in dirs if os.path.isdir(d))
+    bad = []
+    for r in plan["rows"]:
+        want = r["link"]
+        if r["state"] == "foreign":
+            bad.append("%s: %s is not forge's (move it away, then `forge skills --apply`)" % (r["name"], lib.short(want)))
+            continue
+        if r["state"] != "ok":
+            bad.append("%s: %s is missing or out of date: run `forge skills --apply`" % (r["name"], lib.short(want)))
+            continue
+        found = shutil.which(r["name"], path=path)
+        if found and sysutil.same(os.path.dirname(found), home) and os.path.basename(found).lower() == os.path.basename(want).lower():
+            continue
+        if found:
+            bad.append("%s: %s comes first on PATH, ahead of forge's %s (remove it, or put %s first)" % (r["name"], lib.short(found), lib.short(want), lib.short(home)))
+        elif not on_path:
+            bad.append("%s: %s is not on PATH: add it" % (r["name"], lib.short(home)))
+        else:
+            bad.append("%s: not found on PATH although %s is: run `forge skills --apply`" % (r["name"], lib.short(want)))
+    if bad:
+        return lib.Result("FAIL", "plugin cli", "; ".join(bad))
+    return lib.Result("PASS", "plugin cli", "looked at %d entr%s of %d plugin(s), each resolves from PATH to %s" % (
+        len(plan["rows"]), "y" if len(plan["rows"]) == 1 else "ies", len(plan["plugins"]), lib.short(home)))
+
+
 def plugins_row():
     """The `plugins` row: each forge plugin a project lists (`plugins` in its own file, forge/plugins.py) is a folder of `<root>/plugins/`
     whose forge-plugin.json the reader takes. PASS names each with how many projects list it; FAIL names a missing one with where to
@@ -1799,6 +1837,8 @@ CHECKS = [
     ("projects here", absent_projects_row, ""),
     # Its failures name the plugin and the fix, so the row's is empty.
     ("plugins", plugins_row, ""),
+    # Its failures name the entry and the fix (`forge skills --apply`, or the folder to add to PATH), so the row's is empty.
+    ("plugin cli", plugin_cli_row, ""),
     ("long paths", long_paths_row, ""),
     # Its failure names the hooks and the fix, so the row's is empty.
     ("hook programs", hook_programs_row, ""),

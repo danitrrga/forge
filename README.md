@@ -291,7 +291,7 @@ instead of guessing.
 `forge sync` writes the per-project keys in `~/.claude.json`, each project's `.claude/settings.local.json`,
 the hook rows in `~/.claude/settings.json` (merged, never replaced) and, with Codex on, `~/.codex/` and each
 project's `.codex/config.toml`. `forge skills` writes what belongs to the user rather than to a project: the
-online skills and the links in `~/.claude/skills`. These files are generated and overwritten on
+online skills, the links in `~/.claude/skills` and each installed plugin's `bin/` entries in `~/.local/bin` (a symlink; on Windows a `<name>.cmd` shim that calls the plugin's `.cmd`), so Antigravity and Codex find a plugin's command the way Claude Code does by itself; a file there that forge did not write is left alone, and `forge doctor`'s `plugin cli` row checks the command resolves from PATH. These files are generated and overwritten on
 every run, so edit the project file, not them. The SessionStart hook runs `forge session-start`, which syncs only
 the project you opened, reports only what changed or failed, and always exits 0: a broken sync never blocks a
 session. A project marked `frozen` gets nothing.
@@ -404,7 +404,7 @@ forge init [--yes] [--with a,b] [--without a,b] [--from REPO]   first run for a 
 forge project add DIR|NAME [--template T] [--path DIR] [--name NAME] [--writes-tracked-files] [--team] [--plugin P] [--no-guard --no-guard-reason WHY] [--no-git] [--apply]  adopt a folder or make a project, set up to the whole system
 forge new @NAME [--groups [@P:]G,G] [--skills [@P:]a,b] [--server [@P:]N] [--yes] [--apply]  make profile @NAME for the project of this folder (asks what no flag answers, in a terminal)
 forge sync [NAME | --all] [--apply]                         what would change (or change it), per project
-forge skills [--apply]                                      online skills from the manifest, the skill links in ~/.claude/skills
+forge skills [--apply]                                      online skills from the manifest, the skill links in ~/.claude/skills, each plugin's bin/ in ~/.local/bin
 forge doctor [NAME]                                         one line per check; exit 1 on a FAIL
 forge prune [--apply]                                       the worktrees whose pull request merged and Orca's hidden throwaway rows: what would go, or remove them (see Cleaning up)
 forge guard [NAME | --all] [--apply]                        set up the PR guard (auto-merge, the ruleset, the gate's caller PR, and for a public repository the Actions policy that allows `pull_request_target`) in each repository whose settings say `default_branch_protected`: a dry-run unless `--apply`; `forge doctor` has the `pr guard` row (a FAIL names `forge guard NAME --apply`; a private repository out of Actions minutes holds every PR)
