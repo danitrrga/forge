@@ -779,10 +779,11 @@ def _extra_link(name, forge_skills=None):
 
 
 def is_forge_agents_link(link, name=None, forge_skills=None):
-    """Whether `link` (in <project>/.agents/skills/<name>) is a symlink forge owns: either the
-    relative link to the project's own .claude/skills/<name> (_agents_link), or a link whose target
-    lies strictly inside forge's skills/ (a skill_keep extra). Real directories, regular files and
-    foreign symlinks are never forge's."""
+    """Whether `link` (in <project>/.agents/skills/<name>) is a symlink forge owns: the relative link to the
+    project's own .claude/skills/<name> (_agents_link); a link whose target lies strictly inside forge's skills/
+    (a skill_keep extra); or a link whose target, as written, is <plugins home>/<plugin>/skills/<name> with
+    <name> the link's own name (a listed plugin's skill, _plugin_link_owner; a hand-made link of exactly that
+    shape counts as forge's, claimed by its shape). Real directories, regular files and foreign symlinks are never forge's."""
     if not os.path.islink(link):
         return False
     name = name or os.path.basename(link)
@@ -795,9 +796,41 @@ def is_forge_agents_link(link, name=None, forge_skills=None):
     root = forge_skills or os.path.join(lib.STACK, "skills")
     try:
         target = raw if os.path.isabs(raw) else os.path.join(os.path.dirname(link), raw)
-        return sysutil.is_inside(target, root) and not sysutil.same(target, root)
+        return (sysutil.is_inside(target, root) and not sysutil.same(target, root)) or _is_plugin_link(target, name)
     except (OSError, ValueError):
         return False
+
+
+def _plugin_skill_path(plugin, name):
+    """Where plugin `plugin`'s skill `name` is linked from: <HOME>/.forge/plugins/<plugin>/skills/<name>, the plugins home path (the
+    link `forge plugin add` made, never the folder it points at, which a pin moves)."""
+    return os.path.join(lib.MACHINE, "plugins", plugin, "skills", name)
+
+
+def _plugin_link_owner(target, name):
+    """The plugin (its folder's name, in this host's spelling) of a link whose `target`, as written, is <plugins home>/<plugin>/skills/<name>:
+    the one shape _plugin_skill_path makes; None for any other target. Compared as written, never resolved: the plugin's folder is a
+    link, and a plugin that is no longer installed (its link gone) is still ours to remove. A link into the plugins home under another
+    skill's name, in another folder of the plugin or deeper is somebody else's. A hand-made link of exactly this shape counts as forge's.
+    Case is folded as _name_key folds it (this host's file system: Windows and macOS, not Linux), the path and the name by one rule."""
+    root, got = (sysutil.canonical(x).split(os.sep) for x in (os.path.join(lib.MACHINE, "plugins"), target))
+    if got[:len(root)] != root:  # whole components, not a string prefix
+        return None
+    parts = got[len(root):]
+    return parts[0] if len(parts) == 3 and parts[1] == "skills" and parts[2] == _name_key(name) else None
+
+
+def _is_plugin_link(target, name):
+    return _plugin_link_owner(target, name) is not None
+
+
+def _name_key(name):
+    """`name` as this host's file system compares skill names: `Deploy` and `deploy` are one entry in .agents/skills on NTFS and APFS (case
+    folded, as sysutil.canonical does for a path there), two on ext4."""
+    try:
+        return sysutil.canonical(name)
+    except ValueError:
+        return name.casefold()
 
 
 def _is_link_or_junction(path):
@@ -863,12 +896,73 @@ def project_extra_skills(prof, skill_keep=None, forge_skills=None):
     return sorted(s for s in set(keep) if s not in common and s not in own and s in available)
 
 
+def plugin_skills_for_codex(prof, taken):
+    """({skill: its link target}, [skill names kept out], [(plugin, why) it is refused], [plugins not installed]) of the plugins `prof`
+    lists: each skill folder of <plugins home>/<plugin>/skills/ that Codex and agy (which read the same <project>/.agents/skills) should
+    see there. A plugin that is installed but whose manifest load() refuses, or that production_error refuses while its `harness` names
+    codex or agy (as plugins.merge), is in the third list and adds nothing; one that has no folder is in the fourth (the doctor's
+    `plugins` row FAILs for it) and adds nothing. A manifest naming a `harness` with neither `codex` nor `agy` adds nothing and is
+    no refusal, tested before production_error: it never reaches .agents/skills. No `harness` is a skills-only plugin, linked as
+    relink_skills.py links it for Claude Code. A name in `taken` (the project's own skills and extras, and
+    every skill of forge's skills/) is the user's and wins, as `forge skills` has it; of two plugins the first by name keeps a name.
+    Names are compared as the file system does (_name_key): a case-only difference is the same name. The second list names what lost."""
+    from forge import plugins  # here, not at the top: forge/plugins.py imports this module's neighbours
+    found, lost, refused, missing = {}, [], [], []
+    held = {_name_key(n) for n in taken}
+    for plugin in sorted(set(prof.get("plugins") or [])):
+        spec, why = plugins.load(plugin)
+        if spec is None:
+            if os.path.isdir(plugins.folder(plugin)):
+                refused.append((plugin, why))
+            else:
+                missing.append(plugin)
+            continue
+        if spec["harness"] and not {"codex", "agy"} & set(spec["harness"]):
+            continue
+        why = plugins.production_error(plugin, prof)
+        if why:
+            refused.append((plugin, why))
+            continue
+        base = os.path.join(plugins.folder(plugin), "skills")
+        for name in sorted(skill_dirs(base)):
+            if name.startswith("_"):
+                continue
+            if _name_key(name) in held:
+                lost.append(name)
+            else:
+                held.add(_name_key(name))
+                found[name] = _plugin_skill_path(plugin, name)
+    return found, lost, refused, missing
+
+
+def _link_owner(link):
+    """The plugin whose skill the symlink `link` (in .agents/skills) is made for, by _plugin_link_owner; None for any other link."""
+    try:
+        raw = os.readlink(link)
+    except OSError:
+        return None
+    return _plugin_link_owner(raw if os.path.isabs(raw) else os.path.join(os.path.dirname(link), raw), os.path.basename(link))
+
+
 def mirror_for_codex(ctx, prof):
-    """Make a project's OWN skills and its skill_keep EXTRAS visible to Codex (and agy), not just
-    to Claude Code.
+    """The line of `_mirror` and, for each listed plugin that is installed and load() or production_error refuses (a codex or agy
+    plugin), a `!` line saying why; for one that is not installed, a plain note. Their links in .agents/skills stay that run (a manifest
+    broken, or a plugin gone, for a moment must not take /fwx out of every project)."""
+    refused, missing = [], []
+    line = _mirror(ctx, prof, refused, missing)
+    notes = ["   ! codex sees project skills -> plugin %s is listed but refused (%s): its links in .agents/skills are kept" % (n, why) for n, why in refused]
+    notes += ["   codex sees project skills -> plugin %s is listed but not installed here (`forge plugin add`): its links in .agents/skills are kept" % n
+              for n in missing]
+    return "\n".join(x for x in [line] + notes if x)
+
+
+def _mirror(ctx, prof, refused, missing):
+    """Make a project's OWN skills, its skill_keep EXTRAS and the skills of the plugins it lists visible to
+    Codex (and agy), not just to Claude Code.
 
     Project-local skills live in <project>/.claude/skills; global skills beyond common_skills
-    selected in `prof["skills_keep"]` live in <forge>/skills/. Both are linked into
+    selected in `prof["skills_keep"]` live in <forge>/skills/; a listed plugin's live in its own
+    skills/ (plugin_skills_for_codex, linked through the plugins home path). All are linked into
     <project>/.agents/skills/<name> as real symbolic links via sysutil.symlink on every OS (no
     copies, no junctions; on Windows without Developer Mode, sysutil.SymlinkError is reported
     cleanly without crashing unrelated steps).
@@ -890,6 +984,14 @@ def mirror_for_codex(ctx, prof):
     wanted = {name: (_agents_link(name), os.path.join(src, name)) for name in own}
     for name in extras:
         target = _extra_link(name, forge_skills)
+        wanted[name] = (target, target)
+    # The plugins the project lists: their skills live in the plugin's folder, not in skills/, so no skills_keep names them.
+    mine = set(wanted) | set(leaves(forge_skills)[0]) if os.path.isdir(forge_skills) else set(wanted)
+    plugin_wanted, plugin_lost, refused_now, missing_now = plugin_skills_for_codex(prof, mine)
+    refused.extend(refused_now)
+    missing.extend(missing_now)
+    kept_owners = {_name_key(n) for n in [n for n, _ in refused_now] + missing_now}
+    for name, target in plugin_wanted.items():
         wanted[name] = (target, target)
 
     dst, dst_err = agents_skills_dir(ppath)
@@ -933,6 +1035,10 @@ def mirror_for_codex(ctx, prof):
             # (three now) to say the same thing a different way.
             if os.path.exists(link) and sysutil.same(link, resolve_want):
                 continue
+            # A link the user made by hand with the name of a plugin's skill is theirs, as a real folder is: left alone and named.
+            if name in plugin_wanted and not is_forge_agents_link(link, name, forge_skills):
+                blocked.append(name)
+                continue
             if not ctx.apply:
                 repointed.append(name)
                 continue
@@ -964,11 +1070,14 @@ def mirror_for_codex(ctx, prof):
             failed.append("%s (%s)" % (name, e.strerror or e))
 
     # Prune only OUR links: a symlink into ../../.claude/skills or forge's skills/ that is no longer wanted.
+    wanted_keys = {_name_key(n) for n in wanted}  # `Deploy` and `deploy` are one entry on NTFS and APFS
     for name in sorted(existing):
-        if name in wanted:
+        if _name_key(name) in wanted_keys:
             continue
         link = os.path.join(dst, name)
         if not is_forge_agents_link(link, name, forge_skills):
+            continue
+        if kept_owners and _link_owner(link) in kept_owners:
             continue
         if ctx.apply:
             try:
@@ -991,11 +1100,13 @@ def mirror_for_codex(ctx, prof):
         parts.append("-%d" % len(pruned))
     state = " ".join(parts) if parts else "already current"
     blocked_note = (" | unowned, left alone: %s" % ", ".join(blocked)) if blocked else ""
-    line = "   codex sees project skills -> %s (%d skill(s)%s)%s%s%s" % (
+    lost_note = (" | plugin skill(s) not linked, the name is the user's or another plugin's: %s" % ", ".join(sorted(set(plugin_lost)))) if plugin_lost else ""
+    line = "   codex sees project skills -> %s (%d skill(s)%s)%s%s%s%s" % (
         lib.short(dst), len(wanted),
         "" if state == "already current" else ", " + state,
         gi,
         blocked_note,
+        lost_note,
         "" if ctx.apply or (state == "already current" and not gi) else "  [dry-run]",
     )
     if failed:

@@ -49,7 +49,7 @@ CAPABILITIES = {
         "global ~/.gemini/config/skills.json with include_only from common_skills "
         "(common_opt_out and common_exclude do not apply to Antigravity; "
         "agy-symlinks unproven on Windows without Developer Mode, junctions ignored; "
-        "a project's own skills and extras are linked into <project>/.agents/skills when Codex is off)"
+        "a project's own skills, extras and listed plugins' skills are linked into <project>/.agents/skills when Codex is off)"
     ),
     "mcp": (
         "per-project .agents/mcp_config.json "
