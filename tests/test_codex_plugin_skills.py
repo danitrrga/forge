@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""A plugin a project lists reaches Codex (and agy where it reads the folder) through <project>/.agents/skills (DTC-212).
+
+skills.mirror_for_codex linked only the project's own .claude/skills and its skill_keep extras from forge's skills/. A plugin the
+project lists (`plugins`) brings skills the project never kept by name (they live in the plugin's skills/, not in forge's), so
+`/fwx` was missing from every Codex session of a project that lists fwx. Now each listed plugin's skills/<skill> is linked as
+<project>/.agents/skills/<skill> -> <HOME>/.forge/plugins/<plugin>/skills/<skill> (the plugins home path, the link and not the
+folder it points at), and the link goes when the plugin is no longer listed.
+
+Runs in-process against a toy HOME, toy plugins and toy projects (symbolic links: exits 77 where the system refuses them).
+
+Seen failing on 9c7a13b6 (this file against that commit's forge/skills.py), 12 of the checks red; the first ones:
+  FAIL a listed plugin's skill is linked into .agents/skills -- ... (alpha missing)
+  FAIL ... the link target is the plugins home path -- None
+  FAIL a user's own skill (skills/) wins a name the plugin holds -- ...
+  FAIL an unlisted plugin's link is removed
+The controls that pass there on purpose: a project that lists no plugin gets none (nothing created), a plugin that is not installed
+adds nothing, a dry-run writes nothing, a foreign link and a real folder are left alone and named.
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import sandbox  # noqa: E402
+
+sandbox.need_symlinks()
+TOP = sandbox.mkdtemp("codex-plugin-skills-")
+HOME = os.path.join(TOP, "home")
+os.makedirs(HOME)
+sandbox.set_home(HOME)  # before importing forge: HOME-derived constants are computed at import
+for _var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
+    os.environ.pop(_var, None)
+os.environ.update(sandbox.GIT_ENV)
+sys.path.insert(0, sandbox.FORGE)
+from forge import lib, skills  # noqa: E402
+
+assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+sandbox.assert_toy_homes(lib, HOME)
+
+failures = []
+n_checks = [0]
+
+
+def check(label, ok, detail=""):
+    n_checks[0] += 1
+    if not ok:
+        failures.append("%s -- %s" % (label, str(detail)[:1000]))
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+
+
+# The toy stack: forge's own skills/ holds `mine` and `extra-b`.
+STACK = os.path.join(TOP, "stack")
+for n in ("mine", "extra-b"):
+    sandbox.make_skill(os.path.join(STACK, "skills"), n)
+CFG = os.path.join(STACK, "config", "forge.json")
+write(CFG, json.dumps({"integrations": {"codex": True}, "skill_keep": {"common_skills": []}}))
+lib.ROOT = lib.STACK = STACK
+lib.SETTINGS = CFG
+lib.settings.cache_clear()
+
+PLUGINS = os.path.join(lib.MACHINE, "plugins")
+
+
+def plugin(name, skill_names, harness=("claude", "codex", "agy"), as_link=True):
+    """plugins/<name> in the toy machine folder: a link to a real folder elsewhere (as `forge plugin add` makes it), holding skills/."""
+    real = os.path.join(TOP, "real-plugins", name)
+    write(os.path.join(real, "forge-plugin.json"), json.dumps({"harness": list(harness)} if harness else {}))
+    for s in skill_names:
+        sandbox.make_skill(os.path.join(real, "skills"), s)
+    os.makedirs(PLUGINS, exist_ok=True)
+    if as_link:
+        os.symlink(real, os.path.join(PLUGINS, name), target_is_directory=True)
+    return real
+
+
+def link_target(plugin_name, skill):
+    return os.path.join(PLUGINS, plugin_name, "skills", skill)
+
+
+def project(tag, plugins=(), own=()):
+    p = os.path.join(TOP, "projects", tag)
+    for n in own:
+        sandbox.make_skill(os.path.join(p, ".claude", "skills"), n)
+    os.makedirs(p, exist_ok=True)
+    sandbox.git(p, "init", "-q")
+    write(os.path.join(p, ".gitignore"), ".agents/\n")
+    return p
+
+
+def prof(p, plugins=()):
+    return {"project": os.path.basename(p), "project_path": p, "plugins": list(plugins)}
+
+
+def mirror(p, plugins=(), apply=True):
+    return skills.mirror_for_codex(lib.Ctx(apply, None, False), prof(p, plugins))
+
+
+def agents(p):
+    d = os.path.join(p, ".agents", "skills")
+    return sorted(os.listdir(d)) if os.path.isdir(d) else []
+
+
+def raw(p, name):
+    link = os.path.join(p, ".agents", "skills", name)
+    # Windows answers a readlink with its device prefix (backslash backslash ? backslash); the target as made is the text without it
+    return os.readlink(link).removeprefix("\\\\?\\") if os.path.islink(link) else None
+
+
+plugin("fwx", ["alpha", "beta", "mine"])  # `mine` is also a skill of forge's own skills/
+plugin("other", ["gamma"])
+plugin("claude-only", ["delta"], harness=("claude",))
+plugin("bare", ["epsilon"], harness=())  # a skills-only plugin: no harness said
+
+# 1. A listed plugin's skills are linked through the plugins home path; the user's own skills/ wins `mine`.
+p1 = project("lists-fwx")
+line = mirror(p1, ["fwx"])
+check("a listed plugin's skill is linked into .agents/skills", agents(p1) == ["alpha", "beta"], (agents(p1), line))
+check("... the link target is the plugins home path (the link, not the real folder)",
+      raw(p1, "alpha") == link_target("fwx", "alpha") and raw(p1, "beta") == link_target("fwx", "beta"),
+      (raw(p1, "alpha"), link_target("fwx", "alpha")))
+check("... and it resolves to the skill's SKILL.md", os.path.isfile(os.path.join(p1, ".agents", "skills", "alpha", "SKILL.md")))
+check("a user's own skill (skills/) wins a name the plugin holds", "mine" not in agents(p1) and "mine" in line, (agents(p1), line))
+check("the line counts the plugin's skills", "2 skill(s), +2" in line and line.lstrip().startswith("codex sees"), line)
+again = mirror(p1, ["fwx"])
+check("a second apply is already current", "already current" in again or ("+" not in again and "~" not in again and "-1" not in again), again)
+
+# 2. Negative controls: no plugin listed, or one that is not installed, or one with no skills for Codex.
+p2 = project("lists-none")
+check("a project that lists no plugin gets none", mirror(p2, []) == "" and agents(p2) == [] and not os.path.exists(os.path.join(p2, ".agents")),
+      agents(p2))
+p3 = project("lists-missing")
+check("a plugin that is not installed adds nothing", mirror(p3, ["nope"]) == "" and agents(p3) == [], agents(p3))
+p4 = project("lists-claude-only")
+check("a plugin whose harness names neither codex nor agy adds nothing", mirror(p4, ["claude-only"]) == "" and agents(p4) == [], agents(p4))
+p5 = project("lists-bare")
+mirror(p5, ["bare"])
+check("a skills-only plugin (no harness said) is linked", agents(p5) == ["epsilon"], agents(p5))
+
+# 3. The project's own skill wins a name the plugin holds too.
+p6 = project("own-wins", own=["alpha"])
+mirror(p6, ["fwx"])
+check("a project's own skill wins a plugin's name (the relative link to .claude/skills stays)",
+      raw(p6, "alpha") == skills._agents_link("alpha") and agents(p6) == ["alpha", "beta"], (raw(p6, "alpha"), agents(p6)))
+
+# 4. Two plugins: both linked; a name both hold goes to the first by name.
+plugin("zeta", ["gamma", "eta"])
+p7 = project("two-plugins")
+mirror(p7, ["zeta", "other"])
+check("two listed plugins are both linked, the first by name wins a shared name",
+      agents(p7) == ["eta", "gamma"] and raw(p7, "gamma") == link_target("other", "gamma"), (agents(p7), raw(p7, "gamma")))
+
+# 5. Unlisting removes the plugin's links and only those; a foreign link, a real folder and the project's own link stay.
+p8 = project("unlist", own=["own-s"])
+mirror(p8, ["fwx", "other"])
+foreign_target = os.path.join(TOP, "elsewhere")
+sandbox.make_skill(foreign_target, "foreign")
+os.symlink(os.path.join(foreign_target, "foreign"), os.path.join(p8, ".agents", "skills", "foreign"), target_is_directory=True)
+write(os.path.join(p8, ".agents", "skills", "realdir", "SKILL.md"), "x\n")
+# a link that is under the plugins home but not <plugin>/skills/<its own name>: not forge's
+os.symlink(link_target("fwx", "beta"), os.path.join(p8, ".agents", "skills", "renamed"), target_is_directory=True)
+before = agents(p8)
+check("setup: the links are there", {"alpha", "beta", "gamma", "own-s", "foreign", "realdir", "renamed"} <= set(before), before)
+dry = mirror(p8, ["fwx"], apply=False)
+check("a dry-run says what it would remove and removes nothing", "-1" in dry and "[dry-run]" in dry and "gamma" in agents(p8), (dry, agents(p8)))
+mirror(p8, ["fwx"])
+after = agents(p8)
+check("an unlisted plugin's links are removed", "gamma" not in after, after)
+check("... a listed plugin's links stay", "alpha" in after and "beta" in after, after)
+check("... a foreign link, a real folder, a link under another name and the project's own link are left",
+      {"foreign", "realdir", "renamed", "own-s"} <= set(after), after)
+mirror(p8, [])
+after = agents(p8)
+check("a project that lists no plugin any more loses them all", "alpha" not in after and "beta" not in after, after)
+check("... the rest still stands", {"foreign", "realdir", "renamed", "own-s"} <= set(after), after)
+
+# 6. A link into the plugins home whose plugin was uninstalled (dangling) is pruned once nothing lists it.
+p9 = project("uninstalled")
+real_gone = plugin("gone", ["omega"])
+mirror(p9, ["gone"])
+check("setup: a link to a plugin that is installed", agents(p9) == ["omega"], agents(p9))
+os.unlink(os.path.join(PLUGINS, "gone"))
+mirror(p9, [])
+check("a dangling link into the plugins home is removed", agents(p9) == [], agents(p9))
+
+# 7. A dry-run writes nothing.
+p10 = project("dry")
+line = mirror(p10, ["fwx"], apply=False)
+check("a dry-run links nothing and says so", "[dry-run]" in line and "+2" in line and not os.path.exists(os.path.join(p10, ".agents")), line)
+
+# 8. Ownership is lexical: is_forge_agents_link knows a link of the plugins home even where its target resolves outside forge.
+check("is_forge_agents_link: a link to <plugins home>/<plugin>/skills/<name> is forge's",
+      skills.is_forge_agents_link(os.path.join(p1, ".agents", "skills", "alpha"), "alpha"), raw(p1, "alpha"))
+
+print("test_codex_plugin_skills: %d checks, %d failures" % (n_checks[0], len(failures)))
+for f in failures:
+    print("FAIL", f)
+sandbox.cleanup(bool(failures))
+sys.exit(1 if failures else 0)
