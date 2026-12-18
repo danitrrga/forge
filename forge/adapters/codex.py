@@ -316,8 +316,8 @@ def doctor_rows():
 
 
 def uninstall(run, scope):
-    """A project's .agents/skills links forge made (own skills + extras, guarded via skills.forge_agents_links)
-    and `.codex/rules/forge.rules`."""
+    """A project's .agents/skills links forge made (own skills, extras and a listed plugin's skills, guarded via
+    skills.forge_agents_links) and `.codex/rules/forge.rules`."""
     from forge import lib, skills
     n = 0
     if not scope.has("whole", "codex", "project"):

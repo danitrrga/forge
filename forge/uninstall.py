@@ -354,7 +354,7 @@ def _agents_links(run, pp, forge_skills):
     for p in links:
         run.delete(p)
     if links:
-        run.say("   %s -> %s %d link(s) into forge's skills/" % (lib.short(d), run.verb("remove"), len(links)))
+        run.say("   %s -> %s %d link(s) forge made" % (lib.short(d), run.verb("remove"), len(links)))
     return len(links)
 
 
