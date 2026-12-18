@@ -813,10 +813,10 @@ def _plugin_link_owner(target, name):
     link, and a plugin that is no longer installed (its link gone) is still ours to remove. A link into the plugins home under another
     skill's name, in another folder of the plugin or deeper is somebody else's. A hand-made link of exactly this shape counts as forge's.
     Case is folded as _name_key folds it (this host's file system: Windows and macOS, not Linux), the path and the name by one rule."""
-    root, got = (sysutil.canonical(x) for x in (os.path.join(lib.MACHINE, "plugins"), target))
-    if not got.startswith(root + os.sep):
+    root, got = (sysutil.canonical(x).split(os.sep) for x in (os.path.join(lib.MACHINE, "plugins"), target))
+    if got[:len(root)] != root:  # whole components, not a string prefix
         return None
-    parts = got[len(root) + 1:].split(os.sep)
+    parts = got[len(root):]
     return parts[0] if len(parts) == 3 and parts[1] == "skills" and parts[2] == _name_key(name) else None
 
 
