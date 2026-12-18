@@ -883,10 +883,10 @@ def guard_section(out, a, name, target, fields, gh):
         return
     seen = set()
     for s in steps:
-        what = "review gate" if "guard PR" in s.text else "ruleset"
+        what = "review gate" if "guard PR" in s.text else "actions policy" if "Actions policy" in s.text else "ruleset"
         seen.add(what)
         out.step("%s: %s" % (what, s.text), s.fn, what)
-    for what in ("ruleset", "review gate"):
+    for what in ("ruleset", "review gate", "actions policy"):
         if what not in seen:
             out.say("%-12s nothing to change at %s" % (what, repo.slug))
     for n in notes:

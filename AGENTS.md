@@ -99,8 +99,9 @@ open a PR from the PR template, and merge when `All checks` is green. `.github/w
 zizmor) into that one check; add a job to `checks.yml`, never to `ci.yml`. Every action is pinned by commit hash
 (`zizmor.yml` enforces it). `forge guard NAME --apply` (a dry-run without `--apply`; `forge doctor` has the `pr guard` row) puts the guard on each
 repository whose own settings say `default_branch_protected`: `allow_auto_merge` on, the ruleset with a `pull_request` rule and the
-admin bypass, then (once the first `Review gate` status has been seen) `Review gate` and `All checks` required, and a PR with the
-caller of the gate workflow and the catalogue. A private repository out of Actions minutes holds every PR: the gate never runs.
+admin bypass, then (once the first `Review gate` status has been seen) `Review gate` and `All checks` required, a PR with the
+caller of the gate workflow and the catalogue, and on a public repository the Actions policy that allows `pull_request_target`,
+`issue_comment` and `workflow_call` for the caller (GitHub refuses `pull_request_target` there without one: the gate ends in `startup_failure`). A private repository out of Actions minutes holds every PR: the gate never runs.
 
 **Review gate.** Who reviews and who merges follows from the tags of what a PR changes. `.github/tags.json`, read from the base
 branch, gives each changed path (both names of a rename) the highest floor of the tags that match it, and a path no tag names is

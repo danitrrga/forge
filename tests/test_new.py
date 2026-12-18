@@ -13,7 +13,7 @@ Cases, each seen failing first on the tree before `forge project add` existed (e
   - `forge project add DIR` adopts a folder that exists; the folder's own files are kept; a second add is refused.
   - `--team --plugin toyplug` writes `team: true`, the plugins and the guard flag in the checkout's shared file, none of them in the
     project file, the .fwx/ folder, and runs the plugin's setup command with the project's name (the Linear step).
-  - with the guard, GitHub is asked for allow_auto_merge, the ruleset and the review gate's caller.
+  - with the guard, GitHub is asked for allow_auto_merge, the ruleset, the Actions policy of a public repository and the review gate's caller.
   - `--no-guard --no-guard-reason WHY`: no `default_branch_protected` anywhere, GitHub is not called, and `missing` names the review
     gate with WHY.
   - a GitHub that answers 403 to every write: each guard step is listed under missing with GitHub's words, the Linear step still runs,
@@ -61,9 +61,11 @@ def hub(method, path, body=None):
         raise guard.GhError(404, "gh: Not Found (HTTP 404)")
     rest = route[3:]
     if not rest:
-        return {"allow_auto_merge": False, "default_branch": "main", "permissions": {"admin": True}}
+        return {"allow_auto_merge": False, "default_branch": "main", "permissions": {"admin": True}, "private": False}
     if method != "GET":
         return {}
+    if rest[0] == "actions":  # the repository's Actions policies: none
+        return {"total_count": 0, "policies": []}
     if rest[0] == "branches":
         return {"commit": {"sha": "abc123"}}
     if rest[0] in ("contents", "git"):
@@ -326,7 +328,7 @@ def a_team(w):
     check("team runs setup", w.setup_log() == ["myapp"], "setup.log %s: %s" % (w.setup_log(), tail(section(out, "Linear"))))
     calls = w.gh_calls()
     for want in ("PATCH repos/alice/myapp", "POST repos/alice/myapp/rulesets", "PUT repos/alice/myapp/contents/.github/workflows/review-gate.yml",
-                 "POST repos/alice/myapp/pulls"):
+                 "POST repos/alice/myapp/pulls", "POST repos/alice/myapp/actions/policies"):
         check("team guard: %s" % want, any(c.startswith(want) for c in calls), "calls %s" % calls)
     # Seen failing with TMPDIR=/tmp/t403d (a random temp name holding "403" is in the output's paths): "FAIL team missing -- nothing"
     # (CI Engine suite 1/4). GitHub's words are the datum, not the digits.

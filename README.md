@@ -244,7 +244,7 @@ rest goes on.
 - `--team` records the team's fields in the checkout's `.claude/forge-project.json`, which the project file points at; on a clone that
   holds that file, `forge project add` reads them from it. `--plugin P` (repeat) lists a forge plugin of `plugins/`, and each one's setup
   commands run with `--apply`.
-- The repository's guard (the repo kit, the ruleset and the review gate's caller) is set up with the project; `--no-guard
+- The repository's guard (the repo kit, the ruleset, the review gate's caller and, on a public repository, the Actions policy that allows `pull_request_target`) is set up with the project; `--no-guard
   --no-guard-reason WHY` leaves it out and says why under `missing`.
 
 `forge new @NAME` (profiles only, below) makes a session profile; `forge new NAME` and `forge new PATH` exit 2 naming `forge project add`.
@@ -407,7 +407,7 @@ forge sync [NAME | --all] [--apply]                         what would change (o
 forge skills [--apply]                                      online skills from the manifest, the skill links in ~/.claude/skills
 forge doctor [NAME]                                         one line per check; exit 1 on a FAIL
 forge prune [--apply]                                       the worktrees whose pull request merged and Orca's hidden throwaway rows: what would go, or remove them (see Cleaning up)
-forge guard [NAME | --all] [--apply]                        set up the PR guard (auto-merge, the ruleset, the gate's caller PR) in each repository whose settings say `default_branch_protected`: a dry-run unless `--apply`; `forge doctor` has the `pr guard` row (a FAIL names `forge guard NAME --apply`; a private repository out of Actions minutes holds every PR)
+forge guard [NAME | --all] [--apply]                        set up the PR guard (auto-merge, the ruleset, the gate's caller PR, and for a public repository the Actions policy that allows `pull_request_target`) in each repository whose settings say `default_branch_protected`: a dry-run unless `--apply`; `forge doctor` has the `pr guard` row (a FAIL names `forge guard NAME --apply`; a private repository out of Actions minutes holds every PR)
 forge test [--mutants]                                      every tracked test_*.py, up to 4 at once at nice 19 (--jobs N; 1 is serial; --expect-not-run P,..); a group argument is refused: fwx's suite runs in its own repository
 forge toolchain [--fix]                                     the third-party tools config/toolchain.json pins, installed by mise
 forge start NAME [ARGS...]                                  claude started with the environment a launcher of config/forge.json declares
