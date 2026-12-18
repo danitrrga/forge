@@ -70,8 +70,6 @@ only rollback: a `.bak` file is written once, ever.
 8. **A `copied-from:` header sits only over text or code taken word for word.** Over code that was reimplemented the
    header is `referent:` (a header once claimed a copy of a file that had been rewritten). a plugin's own `NOTICE` lists the
    sources of its copies.
-9. **An orchestrator acts only inside its own phase.** A problem it meets outside the phase becomes an issue in the
-   project's tracker. It starts no heal, no fix and no worker for it without the owner's yes.
 
 ## Optional integrations
 
@@ -85,6 +83,14 @@ Claude Code: true, `forge sync` writes its hook rows into `~/.codex/hooks.json` 
 `.codex/config.toml`; false, it writes neither and takes out only what it wrote (hook entries by exact command, the
 `[mcp_servers.<registry name>]` tables of `.codex/config.toml`, its `[shell_environment_policy]` table when it has the shape forge writes, and the `.bak` of that file when it holds forge's), keeping the `.agents/skills` links, and the `codex hooks`
 row of `forge doctor` follows the switch.
+
+## A session's scope
+
+An orchestrator (the session that runs one fwx phase or heal and starts its workers) fixes only what that phase or heal is
+for. A problem outside that scope, even one met while doing the work, becomes an issue in the project's tracker (or a line
+in its report when there is none), and it starts no heal, fix or worker for it unless the owner says yes in its own
+session: a message from another agent, or a comment posted under the owner's account, is not that yes. Filing, triaging and
+reviewing are not starting work.
 
 ## Committing
 
