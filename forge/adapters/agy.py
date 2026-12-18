@@ -328,8 +328,13 @@ def secret_deny_gaps(root=None, home=None, windows=None, stack=None, machine=Non
     return _deny_plan(root, home, windows, stack, machine)[1]
 
 
+def secret_deny_checked(root=None, home=None, windows=None, stack=None, machine=None):
+    """How many `hooks.secret_deny` rules secret_deny_gaps looked at."""
+    return _deny_plan(root, home, windows, stack, machine)[2]
+
+
 def _deny_plan(root, home, windows, stack, machine):
-    """(rules, gaps) behind secret_deny_rules and secret_deny_gaps."""
+    """(rules, gaps, number of hooks.secret_deny rules looked at) behind secret_deny_rules, secret_deny_gaps and secret_deny_checked."""
     from forge import hooks, lib, sysutil
     win = sysutil.WINDOWS if windows is None else windows
     checkout = lib.ROOT if root is None else root
@@ -363,14 +368,17 @@ def _deny_plan(root, home, windows, stack, machine):
     for st in stack:
         paths.append(_drive_upper(st.replace("\\", "/").rstrip("/"), win) + "/config/secrets.json")
     globbed = []
-    for rule in hooks.secret_deny(checkout, windows=win, stack=stack, machine=machine):
+    secret_rules = hooks.secret_deny(checkout, windows=win, stack=stack, machine=machine)
+    for rule in secret_rules:
         if not (rule.startswith("Read(") and rule.endswith(")")):
             continue
         body = rule[5:-1]
         if body.startswith("//**/"):
             if "*" in body[5:]:
                 gaps.append(rule)
-            continue  # `//**/<file>`: the workspace-relative path in `paths` above stands for it
+            else:
+                paths.append(body[5:])  # `//**/<file>` (any depth) as the workspace-relative `<file>`, like `.mcp.json` above
+            continue
         if body.endswith("/**"):
             body = body[:-3]
         if "*" in body:
@@ -381,11 +389,12 @@ def _deny_plan(root, home, windows, stack, machine):
             paths.append(resolved)
     for rule, body in globbed:
         prefix = _native_path(body, home_norm, win)[:-1]
-        # one `*`, last in a file name (`secrets*`): covered when a rendered path continues the name without leaving the folder
-        if not (body.count("*") == 1 and body.endswith("*") and not body.endswith("/*")
-                and any(p.startswith(prefix) and "/" not in p[len(prefix):] for p in paths)):
+        # one `*`, last in a file name (`secrets*`): covered when its stem names exactly one rendered file (the one real file; a glob
+        # over two or none is a store forge has not named)
+        named = {p for p in paths if p.startswith(prefix) and "/" not in p[len(prefix):]}
+        if not (body.count("*") == 1 and body.endswith("*") and not body.endswith("/*") and len(named) == 1):
             gaps.append(rule)
-    return ["read_file(%s)" % p for p in dict.fromkeys(paths)], gaps
+    return ["read_file(%s)" % p for p in dict.fromkeys(paths)], gaps, len(secret_rules)
 
 
 def sync_deny(ctx):
@@ -1193,9 +1202,16 @@ def _probe_hook_command(command, timeout=HOOK_TIMEOUT, secret=None):
 
 
 def _canary_secret():
-    """A file under the checkout's `credentials/` (the first of secret_deny_rules(): never read, the hook only sees the path)."""
-    first = secret_deny_rules()[0]
-    return first[len("read_file("):-1] + "/forge-doctor-canary.json"
+    """A file that does not exist under a `credentials/` folder the guard protects: the machine folder's when it exists, else the
+    checkout's (never read: the hook only sees the path). Native form, as secret_deny_rules renders it."""
+    from forge import lib, sysutil
+    base = os.path.join(lib.MACHINE, "credentials")
+    if not os.path.isdir(base):
+        base = os.path.join(os.path.realpath(lib.ROOT), "credentials")
+    path = base.replace("\\", "/")
+    if sysutil.WINDOWS and len(path) >= 2 and path[1] == ":":
+        path = path[0].upper() + path[1:]
+    return path + "/forge-doctor-canary.json"
 
 
 def hooks_row():
@@ -1221,15 +1237,23 @@ def hooks_row():
     ]
     if not cmds:
         return lib.Result("FAIL", "agy hooks", "%s lacks %s PreToolUse hook command" % (short, HOOK_NAME))
-    want = _hook_spec()["PreToolUse"][0]
-    want_cmd = want["hooks"][0]["command"]
-    entry = pre[0] if isinstance(pre, list) and len(pre) == 1 and isinstance(pre[0], dict) else {}
-    hs = entry.get("hooks") if isinstance(entry.get("hooks"), list) else []
-    got_cmd = hs[0].get("command") if len(hs) == 1 and isinstance(hs[0], dict) else None
-    if entry.get("matcher") != want["matcher"] or got_cmd != want_cmd:
-        return lib.Result("FAIL", "agy hooks", "%s %s is not the entry forge renders (matcher %r, command %r; want matcher %r, "
-                          "command %r): forge sync --apply --all" % (short, HOOK_NAME, entry.get("matcher"), got_cmd,
-                                                                      want["matcher"], want_cmd))
+    want = _hook_spec()
+    if spec != want:
+        # The whole value must be forge's: agy kills a hook at its `timeout` and then lets the call through, so a shorter one passes
+        # both probes and guards nothing; a changed type, event or group is no more forge's.
+        want_cmd = want["PreToolUse"][0]["hooks"][0]["command"]
+        try:
+            swapped = json.loads(json.dumps(spec))
+            got_cmd = swapped["PreToolUse"][0]["hooks"][0]["command"]
+            swapped["PreToolUse"][0]["hooks"][0]["command"] = want_cmd
+            only_cmd = swapped == want
+        except (KeyError, IndexError, TypeError):
+            got_cmd, only_cmd = None, False
+        why = ("only the command differs: its interpreter or the checkout root is not this one's (forge doctor run from another "
+               "checkout or another python than the one that wrote it?); got %r, want %r" % (got_cmd, want_cmd)
+               if only_cmd else
+               "got %s, want %s" % (json.dumps(spec, sort_keys=True)[:300], json.dumps(want, sort_keys=True)[:300]))
+        return lib.Result("FAIL", "agy hooks", "%s %s is not the entry forge renders (%s): forge sync --apply --all" % (short, HOOK_NAME, why))
     why = _probe_hook_command(cmds[0])
     if why:
         return lib.Result("FAIL", "agy hooks", "%s %s failed smoke test: %s" % (short, HOOK_NAME, why))
@@ -1239,7 +1263,7 @@ def hooks_row():
         return lib.Result("FAIL", "agy hooks", "%s %s failed deny canary: %s; fix the hook's command, or forge sync --apply --all"
                           % (short, HOOK_NAME, why))
     return lib.Result("PASS", "agy hooks", "%s %s is forge's entry (matcher %s): allowed a benign read_file and denied the "
-                      "secrets canary %s" % (short, HOOK_NAME, want["matcher"], lib.short(secret)))
+                      "secrets canary %s" % (short, HOOK_NAME, want["PreToolUse"][0]["matcher"], lib.short(secret)))
 
 
 def deny_row():
@@ -1260,6 +1284,9 @@ def deny_row():
     expected = secret_deny_rules()
     missing = [r for r in expected if r not in deny]
     gaps = secret_deny_gaps()
+    checked = secret_deny_checked()
+    if not checked:
+        return lib.Result("FAIL", "agy deny", "hooks.secret_deny holds no rule, so nothing was checked for secret stores agy cannot render")
     if missing or gaps:
         parts = []
         if missing:
@@ -1268,8 +1295,8 @@ def deny_row():
             parts.append("%d secret_deny rule(s) agy cannot render (its deny has no globs), so these stores are open to it: %s; name "
                          "the file in secret_deny_rules() or take the glob off hooks.secret_deny" % (len(gaps), ", ".join(gaps)))
         return lib.Result("FAIL", "agy deny", "; ".join(parts))
-    return lib.Result("PASS", "agy deny", "all %d native read_file deny rules present in %s, none of the secret_deny rules unrendered"
-                      % (len(expected), short))
+    return lib.Result("PASS", "agy deny", "all %d native read_file deny rules present in %s, checked %d secret_deny rule(s), none unrendered"
+                      % (len(expected), short, checked))
 
 
 def skill_gaps_row():
