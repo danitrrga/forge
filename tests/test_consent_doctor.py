@@ -96,6 +96,7 @@ rec = os.path.join(os.path.dirname(os.path.abspath(__file__)), "record.jsonl")
 payload = json.loads(raw)
 open(rec, "a").write(json.dumps({"payload": payload, "consent": os.environ.get("FORGE_CONSENT"),
     "home": os.environ.get("HOME"), "xdg": [os.environ.get(v) for v in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME")],
+    "state": os.environ.get("XDG_STATE_HOME"), "git": os.environ.get("GIT_CONFIG_GLOBAL"),
     "cfg": {n: open(os.path.join(os.environ["HOME"], "forge", "config", n), encoding="utf-8").read() for n in ("gateway.json", "projects/app.claude.json")
             if os.path.exists(os.path.join(os.environ["HOME"], "forge", "config", n))},
     "cwd": os.getcwd(), "project": os.environ.get("CLAUDE_PROJECT_DIR")}) + "\\n")
@@ -264,6 +265,28 @@ check("the probe's HOME holds a copy of gateway.json and the project file, proje
           for x in recs) and recs, recs)
 check("the probe keeps the XDG data, config and cache dirs of the caller's HOME (tool managers still find their installs)",
       all(x["xdg"] == [os.path.join(HOME, ".config"), os.path.join(HOME, ".local", "share"), os.path.join(HOME, ".cache")] for x in recs) and recs, recs)
+# Fix round 1 of PR 446 (N2, N3), red on 82a369fb: "the probe points XDG_STATE_HOME into its toy HOME, whatever the caller has -- [{...
+# 'state': '<the caller's bogus dir>' ...", and "the probe's git reads the real HOME's ~/.gitconfig ... 'git': '/dev/null'". Controls:
+# without a ~/.gitconfig the probe leaves GIT_CONFIG_GLOBAL as the caller has it.
+check("the probe points XDG_STATE_HOME into its toy HOME, whatever the caller has",
+      all(x["state"] == os.path.join(x["home"], ".local", "state") for x in recs) and recs, recs)
+world()
+os.environ["XDG_STATE_HOME"] = os.path.join(TOY, "callers-state")
+r = row()
+os.environ.pop("XDG_STATE_HOME")
+recs2 = [json.loads(l) for l in open(os.path.join(TOY, "case-%d" % _n[0], "guards", "record.jsonl"))]
+check("the caller's XDG_STATE_HOME is not handed on (the probe's own state dir, inside its toy HOME)",
+      r.level == "PASS" and recs2 and all(x["state"] == os.path.join(x["home"], ".local", "state") for x in recs2), (r, recs2))
+check("control: without a ~/.gitconfig the probe leaves GIT_CONFIG_GLOBAL as the caller has it",
+      all(x["git"] == os.devnull for x in recs), recs)
+GITCONFIG = os.path.join(HOME, ".gitconfig")
+write(GITCONFIG, "[user]\n\tname = toy\n")
+world()
+r = row()
+recs3 = [json.loads(l) for l in open(os.path.join(TOY, "case-%d" % _n[0], "guards", "record.jsonl"))]
+check("the probe's git reads the real HOME's ~/.gitconfig, not the toy HOME's", r.level == "PASS" and recs3
+      and all(x["git"] == GITCONFIG for x in recs3), (r, recs3))
+os.remove(GITCONFIG)
 check("the probe handed no CLAUDE_PROJECT_DIR to the hook", all(x["project"] is None for x in recs), recs)
 
 # The real guard through the row: a PASS, and not a line in the real consent log (HOME/.forge/state of this toy HOME).
@@ -284,6 +307,25 @@ os.environ["PATH"] = REAL_PATH
 lib.ROOT = REAL_ROOT
 check("control: the real guard run with the caller's HOME writes the line, so the check can see one", os.path.exists(real_log), "no line written")
 shutil.rmtree(os.path.dirname(real_log), ignore_errors=True)
+
+# N1 (PR 446 round 1): a toy HOME that cannot be prepared is a FAIL naming the OSError, and no half-made toy HOME is left in the temp dir.
+# Red on 82a369fb: the row crashed ("CRASH PermissionError: toy") and left forge-consent-probe-* behind.
+import glob  # noqa: E402
+import tempfile  # noqa: E402
+leaks = lambda: set(glob.glob(os.path.join(tempfile.gettempdir(), "forge-consent-probe-*")))
+before = leaks()
+world()
+real_copy = shutil.copy
+cli.shutil.copy = lambda *a, **k: (_ for _ in ()).throw(PermissionError("toy"))
+try:
+    r = row()
+finally:
+    cli.shutil.copy = real_copy
+check("a toy HOME that cannot be prepared: FAIL naming the error", r.level == "FAIL" and "toy" in r.detail and "toy HOME" in r.detail, r)
+check("and no half-made toy HOME is left behind", leaks() == before, leaks() - before)
+world()
+r = row()
+check("control: with the copy restored the row passes and leaves nothing behind", r.level == "PASS" and leaks() == before, (r, leaks() - before))
 
 # an adapter of the user's own does not need gum or the launcher
 world(adapter="scripts/consent/custom", tools=())

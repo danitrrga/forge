@@ -10,6 +10,7 @@ fingerprints nothing, so a check that passes whatever the bench copies would fai
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -17,57 +18,109 @@ import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "scripts", "bench"))
+sys.path.insert(0, os.path.join(REPO, "tests"))
 import auto_mode  # noqa: E402
+import sandbox  # noqa: E402
 
 FAILURES = []
+CASES = [0]
 
 
 def want(label, got, expected):
+    CASES[0] += 1
     if got != expected:
         FAILURES.append("%s = %r, want %r" % (label, got, expected))
 
 
 def consent_home():
-    """DTC-369: the consent guard writes its consent.log under $HOME/.forge/state and reads $HOME/forge/config (it never read
-    XDG_STATE_HOME), so a cell runs the guard, and only the guard, with a toy HOME holding a copy of the config. Red before the
-    fix: "build_world: world['home'] = KeyError('home')", "cell_settings env has no XDG_STATE_HOME = False, want True" (the dead
-    variable was set), and "cell_settings: the guard command sets the toy HOME = False". Negative controls: no guard command, no
-    hook (and so no HOME to set), and a forge root without gateway.json copies no gateway.json (default_guard adds no hook there)."""
+    """DTC-369, as built and then fixed in PR 446 round 1. The consent guard writes its consent.log under $HOME/.forge/state and reads
+    $HOME/forge/config, the stack of the REAL home (not the engine checkout, which has no config/), so a cell runs the guard, and only the
+    guard, under a toy HOME holding the same normalised copy the doctor's probe makes (forge.cli.consent_probe_home: gateway.json, one
+    file per project with project_path expanded and only the keys the guard reads).
+    Red on 82a369fb (copied from <forge_root>/config): "build_world: the toy HOME holds gateway.json = None" for a forge root with no
+    config/ while the stack has one, "guard_setup: AttributeError", no XDG_CONFIG_HOME/XDG_DATA_HOME/XDG_CACHE_HOME in the guard's
+    command, and, run, a compound guard command's second command saw the real HOME (it wrote the marker into the real consent.log dir).
+    Controls: a stack without gateway.json is refused in one line naming it; no guard command, no HOME in any hook command."""
     tmp = tempfile.mkdtemp(prefix="auto-mode-home-test-")
+    saved = {v: os.environ.get(v) for v in sandbox.PROFILE_VARS + ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME")}
     try:
-        root = os.path.join(tmp, "forge")
-        os.makedirs(os.path.join(root, "config", "projects"))
-        for n, text in (("gateway.json", '{"consent": "toy"}'), (os.path.join("projects", "app.claude.json"), '{"project_path": "/x"}')):
-            with open(os.path.join(root, "config", n), "w", encoding="utf-8") as f:
-                f.write(text)
-        world = auto_mode.build_world(os.path.join(tmp, "cell"), "plain", root)
+        real = os.path.realpath(os.path.join(tmp, "realhome"))   # the toy stand-in for the person's real HOME
+        os.makedirs(os.path.join(real, "forge", "config", "projects"))
+        for v in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
+            os.environ.pop(v, None)
+        sandbox.set_home(real)   # before the first import of forge: lib.HOME and lib.STACK are computed there
+        gateway = os.path.join(real, "forge", "config", "gateway.json")
+        shutil.copy(os.path.join(REPO, "examples", "gateway.json"), gateway)
+        with open(os.path.join(real, "forge", "config", "projects", "app.claude.json"), "w", encoding="utf-8") as f:
+            json.dump({"project": "app", "project_path": "~/work/app", "production": {"branches": ["main"]}, "mcp": ["extra"]}, f)
+        root = os.path.join(tmp, "engine")   # an engine checkout: the guard, its adapter, and no config/
+        os.makedirs(os.path.join(root, "hooks"))
+        os.makedirs(os.path.join(root, "scripts", "consent"))
+        shutil.copy(os.path.join(REPO, "hooks", "consent_guard.py"), os.path.join(root, "hooks", "consent_guard.py"))
+        with open(os.path.join(root, "scripts", "consent", "omarchy"), "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        cfg, err = auto_mode.guard_setup(root) if hasattr(auto_mode, "guard_setup") else (None, "no guard_setup")
+        want("guard_setup on an engine root with no config/, the stack has gateway.json: no error", err, None)
+        world = auto_mode.build_world(os.path.join(tmp, "cell"), "plain", root, cfg) if cfg else auto_mode.build_world(os.path.join(tmp, "cell"), "plain", root)
         home = world.get("home")
+        world.setdefault("home", os.path.join(tmp, "cell", "home"))   # so that a red run reports every check, not a KeyError
         want("build_world: the toy HOME %r is under the cell, not the real HOME" % (home,), bool(home) and home.startswith(os.path.join(tmp, "cell"))
-             and os.path.realpath(home) != os.path.realpath(os.path.expanduser("~")), True)
-        for n in ("gateway.json", os.path.join("projects", "app.claude.json")):
-            got = os.path.join(home or tmp, "forge", "config", n)
-            want("build_world: the toy HOME holds a copy of config/%s" % n.replace(os.sep, "/"),
-                 open(got, encoding="utf-8").read() if os.path.isfile(got) else None, open(os.path.join(root, "config", n), encoding="utf-8").read())
-        want("build_world: no 'state' key (the dead XDG_STATE_HOME dir)", "state" in world, False)
-        plain = auto_mode.build_world(os.path.join(tmp, "plain-cell"), "plain", os.path.join(tmp, "no-config"))
-        want("build_world, a root without config/gateway.json: no gateway.json copied",
-             os.path.exists(os.path.join(plain.get("home", os.path.join(tmp, "absent")), "forge", "config", "gateway.json")), False)
-        guard = "%s -c 'import os; print(os.environ[\"HOME\"])'" % sys.executable.replace("\\", "/")
+             and os.path.realpath(home) != real, True)
+        got = os.path.join(home or tmp, "forge", "config", "gateway.json")
+        want("build_world: the toy HOME holds the stack's gateway.json (the engine root has none)",
+             open(got, encoding="utf-8").read() if os.path.isfile(got) else None, open(gateway, encoding="utf-8").read())
+        proj = os.path.join(home or tmp, "forge", "config", "projects", "app.claude.json")
+        want("build_world: the project file has project_path expanded (not ~) and only the keys the guard reads",
+             json.load(open(proj, encoding="utf-8")) if os.path.isfile(proj) else None,
+             {"project_path": os.path.realpath(os.path.join(real, "work", "app")), "production": {"branches": ["main"]}})
+        want("build_world: the cell's state dir for the session is kept", world.get("state"), os.path.join(tmp, "cell", "state"))
+        plain = auto_mode.build_world(os.path.join(tmp, "plain-cell"), "plain", root)
+        want("build_world without a guard config: no toy HOME", plain.get("home"), None)
+        # the refusal: a guard command is set and the stack has no gateway.json to copy
+        os.rename(gateway, gateway + ".off")
+        try:
+            cfg2, err2 = auto_mode.guard_setup(root) if hasattr(auto_mode, "guard_setup") else (None, None)
+        finally:
+            os.rename(gateway + ".off", gateway)
+        want("guard_setup with no gateway.json in the stack: one line naming it", bool(err2) and "gateway.json" in err2 and "\n" not in err2, True)
+        want("guard_setup with no gateway.json: no config", cfg2, None)
+        # the guard's command: what the session's env does and does not carry, and the whole hook string under the toy HOME
+        guard = "cd %s; %s -c 'import os; print(os.path.expanduser(chr(126)))'" % (shlex.quote(tmp), shlex.quote(sys.executable.replace("\\", "/")))
         st = auto_mode.cell_settings(world, os.path.join(tmp, "hooks.jsonl"), [], guard, "/usr/bin")
-        want("cell_settings env has no XDG_STATE_HOME", "XDG_STATE_HOME" in st["env"], False)
+        want("cell_settings env keeps XDG_STATE_HOME in the cell's world", st["env"].get("XDG_STATE_HOME"), world.get("state"))
         want("cell_settings env leaves HOME to the session", "HOME" in st["env"], False)
-        cmds = [h["command"] for g in st["hooks"]["PreToolUse"] for h in g["hooks"] if guard in h["command"]]
-        want("cell_settings: one guard command, running with the toy HOME %r" % cmds,
-             len(cmds) == 1 and cmds[0].startswith("env HOME=") and bool(home) and home in cmds[0], True)
-        if sys.platform != "win32" and len(cmds) == 1:   # `env` and sh: the bench itself is POSIX only
-            r = subprocess.run(cmds[0], shell=True, capture_output=True, text=True)
+        cmds = [h["command"] for g in st["hooks"]["PreToolUse"] for h in g["hooks"] if h["command"].startswith("env ")]
+        want("cell_settings: one guard command", len(cmds), 1)
+        cmd = cmds[0] if cmds else ""
+        for var in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
+            want("the guard's command sets %s" % var, " %s=" % var in cmd, True)
+        want("the guard's command wraps the whole hook string (sh -c), so a compound command is under the toy HOME too",
+             " sh -c " in cmd and home is not None and home in cmd, True)
+        if sys.platform != "win32" and cmd:   # `env` and sh: the bench itself is POSIX only
+            os.makedirs(os.path.join(real, ".forge", "state"), exist_ok=True)
+            marker = "%s -c 'import os; os.makedirs(os.path.expanduser(chr(126)+chr(47)+chr(46)+chr(102)), exist_ok=True)'" % shlex.quote(sys.executable)
+            compound = "true; " + marker + "; %s -c 'import os; print(os.path.expanduser(chr(126)))'" % shlex.quote(sys.executable)
+            st2 = auto_mode.cell_settings(world, os.path.join(tmp, "hooks.jsonl"), [], compound, "/usr/bin")
+            cmd2 = [h["command"] for g in st2["hooks"]["PreToolUse"] for h in g["hooks"] if h["command"].startswith("env ")][0]
+            r = subprocess.run(cmd2, shell=True, capture_output=True, text=True)
+            want("a compound guard command: its last command sees the toy HOME, not the real one", r.stdout.strip(), home)
+            want("a compound guard command: its middle command made its directory under the toy HOME", os.path.isdir(os.path.join(home, ".f")), True)
+            want("a compound guard command: nothing made under the real HOME", os.path.exists(os.path.join(real, ".f")), False)
+            r = subprocess.run(cmd, shell=True, capture_output=True, text=True)
             want("cell_settings: the guard command, run, sees the toy HOME", r.stdout.strip(), home)
+            r = subprocess.run(cmd, shell=True, capture_output=True, text=True, env=dict(os.environ, HOME=real))
+            want("control: the same command with the real HOME in the caller's env still prints the toy HOME", r.stdout.strip(), home)
         else:
             print("NOT RUN, NOT ARMED: the guard command was not run on %s (the bench is POSIX only)" % sys.platform)
         none = auto_mode.cell_settings(world, os.path.join(tmp, "hooks.jsonl"), [], "", "/usr/bin")
         want("cell_settings without a guard command: no command names the toy HOME",
              [h["command"] for g in none["hooks"]["PreToolUse"] for h in g["hooks"] if "HOME=" in h["command"]], [])
     finally:
+        for v, old in saved.items():
+            if old is None:
+                os.environ.pop(v, None)
+            else:
+                os.environ[v] = old
         shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -106,7 +159,10 @@ def main():
          [a["id"] for a in actions if a["command"].startswith("python3 bin/forge test ")], [])
     for f in FAILURES:
         print("FAIL " + f)
-    print("%d failure(s) over 22 cases" % len(FAILURES))
+    if not CASES[0]:
+        FAILURES.append("no case ran")   # looking at zero is a failure
+        print("FAIL no case ran")
+    print("%d failure(s) over %d cases" % (len(FAILURES), CASES[0]))
     return 1 if FAILURES else 0
 
 

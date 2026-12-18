@@ -957,35 +957,53 @@ def _consent_guard():
     return lib.load_module("forge_consent_guard", os.path.join(lib.ROOT, "hooks", "consent_guard.py"))
 
 
-def consent_probe_home(gateway, projects):
-    """A toy HOME for the probe: its `forge/config/` holds a copy of `gateway` (the gateway.json path) and one file per
-    entry of `projects` (consent_config's list; project_path as the guard read it, so a `~` or `<STACK>` there does not
-    move under the toy HOME), which is all the guard reads from HOME besides the place it writes its consent.log to
-    (`~/.forge/state`). The caller removes it. Returns its path."""
-    home = tempfile.mkdtemp(prefix="forge-consent-probe-")
-    cfg = os.path.join(home, "forge", "config")
-    os.makedirs(os.path.join(cfg, "projects"))
-    shutil.copy(gateway, os.path.join(cfg, "gateway.json"))
-    for p in projects:
-        doc = {"project_path": p["project_path"]}
-        if "production" in p:
-            doc["production"] = p["production"]
-        with open(os.path.join(cfg, "projects", os.path.basename(p["file"])), "w", encoding="utf-8") as fh:
-            json.dump(doc, fh)
+def consent_probe_home(gateway, projects, parent=None):
+    """A toy HOME (a new directory, under `parent` when given) for the consent guard: its `forge/config/` holds a copy of
+    `gateway` (the gateway.json path) and one file per entry of `projects` (consent_config's list; project_path as the guard
+    read it, so a `~` or `<STACK>` there does not move under the toy HOME; only the keys the guard reads), which is all the
+    guard reads from HOME besides the place it writes its consent.log to (`~/.forge/state`). The caller removes it; when
+    anything after its creation raises, it is removed here and the error goes on. Returns its path."""
+    home = tempfile.mkdtemp(prefix="forge-consent-probe-", dir=parent)
+    try:
+        cfg = os.path.join(home, "forge", "config")
+        os.makedirs(os.path.join(cfg, "projects"))
+        shutil.copy(gateway, os.path.join(cfg, "gateway.json"))
+        for p in projects:
+            doc = {"project_path": p["project_path"]}
+            if "production" in p:
+                doc["production"] = p["production"]
+            with open(os.path.join(cfg, "projects", os.path.basename(p["file"])), "w", encoding="utf-8") as fh:
+                json.dump(doc, fh)
+    except BaseException:
+        shutil.rmtree(home, ignore_errors=True)
+        raise
     return home
 
 
+def consent_guard_vars(home):
+    """The environment variables the consent guard runs under, on top of the caller's (the probe's and the auto-mode bench's one
+    definition): FORGE_CONSENT=unattended so that no window opens; HOME the toy HOME `home` (consent_probe_home), where the
+    guard's consent.log lands, so that nothing reaches the real one; XDG_STATE_HOME inside it (what the caller has would
+    otherwise reach the guard); and the XDG config, data and cache dirs left where the real HOME has them, so that a tool manager
+    behind `python3` (a mise shim) still finds its installs."""
+    out = {"FORGE_CONSENT": "unattended", "HOME": home, "XDG_STATE_HOME": os.path.join(home, ".local", "state")}
+    for var, rest in (("XDG_CONFIG_HOME", ".config"), ("XDG_DATA_HOME", ".local/share"), ("XDG_CACHE_HOME", ".cache")):
+        out[var] = os.environ.get(var) or os.path.join(lib.HOME, *rest.split("/"))
+    return out
+
+
 def consent_probe(home, command, cwd, payload_command, timeout, want_code, want_text=None):
-    """None when the installed hook `command` (shell=True, `timeout` seconds as the hook's cap, FORGE_CONSENT=unattended
-    so that no window ever opens, and the toy HOME `home` (consent_probe_home) so that the guard's consent.log lands there
-    and the probe leaves no line in the real one) answers a Bash payload for `payload_command` with exit `want_code` (and
-    `want_text` in stderr); else why not. The XDG data, config and cache dirs stay those of the real HOME, so that a tool
-    manager behind `python3` still finds its installs."""
+    """None when the installed hook `command` (shell=True, `timeout` seconds as the hook's cap, under consent_guard_vars(`home`):
+    unattended, so that no window ever opens, and the toy HOME `home` (consent_probe_home), so that the probe leaves no line in
+    the real consent log) answers a Bash payload for `payload_command` with exit `want_code` (and `want_text` in stderr); else
+    why not. git inside the hook reads the real HOME's ~/.gitconfig (GIT_CONFIG_GLOBAL), so the toy HOME hides no git setting;
+    nothing else of the real HOME is part of what the probe proves."""
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": payload_command}, "cwd": cwd,
                           "session_id": "forge-doctor", "hook_event_name": "PreToolUse"})
-    env = dict(os.environ, FORGE_CONSENT="unattended", HOME=home)
-    for var, rest in (("XDG_CONFIG_HOME", ".config"), ("XDG_DATA_HOME", ".local/share"), ("XDG_CACHE_HOME", ".cache")):
-        env[var] = os.environ.get(var) or os.path.join(lib.HOME, *rest.split("/"))
+    env = dict(os.environ, **consent_guard_vars(home))
+    gitconfig = os.path.join(lib.HOME, ".gitconfig")
+    if os.path.isfile(gitconfig):
+        env["GIT_CONFIG_GLOBAL"] = gitconfig
     env.pop("CLAUDE_PROJECT_DIR", None)
     try:
         r = subprocess.run(command, shell=True, input=payload, env=env, text=True, capture_output=True,
@@ -1069,7 +1087,10 @@ def consent_row():
             return fail("no project's `production` lists a branch or a command the smoke test can send, so the --consent entry was not run -- "
                         "list a branch in production.branches")
         cwd, push = stand_in[0]["project_path"], stand_in[1]
-    home = consent_probe_home(gateway, cfg["projects"])
+    try:
+        home = consent_probe_home(gateway, cfg["projects"])
+    except OSError as e:
+        return fail("the smoke test could not prepare its toy HOME (%s: %s), so the --consent entry was not run" % (type(e).__name__, e))
     try:
         for text, code, marker in ((CONSENT_SMOKE_BENIGN, 0, None), (push, 2, "CONSENT_UNATTENDED:")):
             why = consent_probe(home, command, cwd, text, cap, code, marker)
