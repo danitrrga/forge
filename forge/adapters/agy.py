@@ -315,6 +315,26 @@ def secret_deny_rules(root=None, home=None, windows=None, stack=None, machine=No
     """Native `read_file(<path>)` deny rules for `~/.gemini/antigravity-cli/settings.json`.
     Pure when `root`, `home`, `windows` are supplied. NEVER emits trailing `/**` or `*` globs, and ALWAYS
     keeps the native drive letter on Windows (`read_file(C:/...)`, never `/Users/...` or `//c/...`)."""
+    return _deny_plan(root, home, windows, stack, machine)[0]
+
+
+def secret_deny_gaps(root=None, home=None, windows=None, stack=None, machine=None):
+    """The `hooks.secret_deny` rules agy cannot render (same arguments as secret_deny_rules): a `Read(...)` rule with a glob that no
+    rendered `read_file(<path>)` rule stands for. agy's deny has no glob syntax, so such a store would be unprotected in Antigravity;
+    the `agy deny` doctor row FAILs on them rather than skipping them. By design NOT a gap, because the rule is rendered as a path:
+    the `//**/<file>` ones (`.mcp.json`, `.codex/config.toml`: any depth, which agy has no way to say, so the workspace-relative path
+    agy resolves against the workspace it runs in), a trailing `/**` (the folder), and a `<name>*` file glob (`~/.claude.json*`,
+    `config/secrets*`) when its real file is in the rendered list. What such a glob also names (a `.bak` sibling) stays unrendered."""
+    return _deny_plan(root, home, windows, stack, machine)[1]
+
+
+def secret_deny_checked(root=None, home=None, windows=None, stack=None, machine=None):
+    """How many `hooks.secret_deny` rules secret_deny_gaps looked at."""
+    return _deny_plan(root, home, windows, stack, machine)[2]
+
+
+def _deny_plan(root, home, windows, stack, machine):
+    """(rules, gaps, number of hooks.secret_deny rules looked at) behind secret_deny_rules, secret_deny_gaps and secret_deny_checked."""
     from forge import hooks, lib, sysutil
     win = sysutil.WINDOWS if windows is None else windows
     checkout = lib.ROOT if root is None else root
@@ -323,6 +343,7 @@ def secret_deny_rules(root=None, home=None, windows=None, stack=None, machine=No
         stack = lib.home_paths(lib.STACK) if stack is None else stack
         machine = lib.home_paths(lib.MACHINE) if machine is None else machine
     stack, machine = stack or [], machine or []
+    gaps = []
     home_str = lib.HOME if home is None else home
     home_norm = home_str.replace("\\", "/").rstrip("/")
     checkout_norm = checkout.replace("\\", "/").rstrip("/")
@@ -346,20 +367,34 @@ def secret_deny_rules(root=None, home=None, windows=None, stack=None, machine=No
         paths.append(_drive_upper(m.replace("\\", "/").rstrip("/"), win) + "/credentials")
     for st in stack:
         paths.append(_drive_upper(st.replace("\\", "/").rstrip("/"), win) + "/config/secrets.json")
-    for rule in hooks.secret_deny(checkout, windows=win, stack=stack, machine=machine):
+    globbed = []
+    secret_rules = hooks.secret_deny(checkout, windows=win, stack=stack, machine=machine)
+    for rule in secret_rules:
         if not (rule.startswith("Read(") and rule.endswith(")")):
             continue
         body = rule[5:-1]
         if body.startswith("//**/"):
+            if "*" in body[5:]:
+                gaps.append(rule)
+            else:
+                paths.append(body[5:])  # `//**/<file>` (any depth) as the workspace-relative `<file>`, like `.mcp.json` above
             continue
         if body.endswith("/**"):
             body = body[:-3]
         if "*" in body:
+            globbed.append((rule, body))
             continue
         resolved = _native_path(body, home_norm, win)
         if resolved and "*" not in resolved:
             paths.append(resolved)
-    return ["read_file(%s)" % p for p in dict.fromkeys(paths)]
+    for rule, body in globbed:
+        prefix = _native_path(body, home_norm, win)[:-1]
+        # one `*`, last in a file name (`secrets*`): covered when its stem names exactly one rendered file (the one real file; a glob
+        # over two or none is a store forge has not named)
+        named = {p for p in paths if p.startswith(prefix) and "/" not in p[len(prefix):]}
+        if not (body.count("*") == 1 and body.endswith("*") and not body.endswith("/*") and len(named) == 1):
+            gaps.append(rule)
+    return ["read_file(%s)" % p for p in dict.fromkeys(paths)], gaps, len(secret_rules)
 
 
 def sync_deny(ctx):
@@ -1124,16 +1159,17 @@ def agy_row():
 
 # -------------------------------------------------------------------------------------- 6. Doctor rows
 
-def _probe_hook_command(command, timeout=HOOK_TIMEOUT):
-    """Execute `command` once with a benign agy `PreToolUse` allow payload. Returns None on PASS or reason on FAIL."""
+def _probe_hook_command(command, timeout=HOOK_TIMEOUT, secret=None):
+    """Execute `command` once with an agy `PreToolUse` `read_file` payload: of a benign file (the hook must allow it) or, with
+    `secret` (a path), of that secrets path (the hook must deny it). Returns None on PASS or reason on FAIL."""
     with tempfile.TemporaryDirectory(prefix="forge-agy-hook-probe-") as tmp:
-        safe = os.path.join(tmp, "README.md")
+        target = secret or os.path.join(tmp, "README.md")
         payload = json.dumps({
             "conversationId": "forge-doctor-probe",
             "workspacePaths": [tmp],
             "cwd": tmp,
             "hookEventName": "PreToolUse",
-            "toolCall": {"id": "probe-1", "name": "read_file", "args": {"Path": safe}},
+            "toolCall": {"id": "probe-1", "name": "read_file", "args": {"Path": target}},
         })
         try:
             r = subprocess.run(
@@ -1157,14 +1193,31 @@ def _probe_hook_command(command, timeout=HOOK_TIMEOUT):
             out = json.loads(r.stdout)
         except ValueError as e:
             return "hook printed invalid JSON (%s): %r" % (e, r.stdout.strip()[:120])
-        if not isinstance(out, dict) or out.get("decision") != "allow":
+        want = "deny" if secret else "allow"
+        if not isinstance(out, dict) or out.get("decision") != want:
+            if secret:
+                return "hook ALLOWED a read of the secrets path %s (got %r): agy would read the secret" % (secret, out)
             return "hook did not allow benign probe (got %r)" % (out,)
         return None
 
 
+def _canary_secret():
+    """A file that does not exist under a `credentials/` folder the guard protects: the machine folder's when it exists, else the
+    checkout's (never read: the hook only sees the path). Native form, as secret_deny_rules renders it."""
+    from forge import lib, sysutil
+    base = os.path.join(lib.MACHINE, "credentials")
+    if not os.path.isdir(base):
+        base = os.path.join(os.path.realpath(lib.ROOT), "credentials")
+    path = base.replace("\\", "/")
+    if sysutil.WINDOWS and len(path) >= 2 and path[1] == ":":
+        path = path[0].upper() + path[1:]
+    return path + "/forge-doctor-canary.json"
+
+
 def hooks_row():
-    """Doctor `agy hooks` row: SKIP when agy off; executes rendered hook command once with a benign allow
-    payload and FAILS if missing, unreadable, interpreter missing, non-zero exit, or invalid JSON."""
+    """Doctor `agy hooks` row: SKIP when agy off; FAILS when forge's PreToolUse entry is missing or is not the matcher and
+    command forge renders, or when that command exits non-zero, prints invalid JSON, does not allow a benign `read_file`, or does
+    not deny a `read_file` of a secrets path (the canary: a hook that always allows must not pass)."""
     from forge import lib
     if not lib.on("agy"):
         return lib.Result("SKIP", "agy hooks", lib.NOT_ARMED + "agy is off in config/forge.json")
@@ -1184,10 +1237,33 @@ def hooks_row():
     ]
     if not cmds:
         return lib.Result("FAIL", "agy hooks", "%s lacks %s PreToolUse hook command" % (short, HOOK_NAME))
+    want = _hook_spec()
+    if spec != want:
+        # The whole value must be forge's: agy kills a hook at its `timeout` and then lets the call through, so a shorter one passes
+        # both probes and guards nothing; a changed type, event or group is no more forge's.
+        want_cmd = want["PreToolUse"][0]["hooks"][0]["command"]
+        try:
+            swapped = json.loads(json.dumps(spec))
+            got_cmd = swapped["PreToolUse"][0]["hooks"][0]["command"]
+            swapped["PreToolUse"][0]["hooks"][0]["command"] = want_cmd
+            only_cmd = swapped == want
+        except (KeyError, IndexError, TypeError):
+            got_cmd, only_cmd = None, False
+        why = ("only the command differs: its interpreter or the checkout root is not this one's (forge doctor run from another "
+               "checkout or another python than the one that wrote it?); got %r, want %r" % (got_cmd, want_cmd)
+               if only_cmd else
+               "got %s, want %s" % (json.dumps(spec, sort_keys=True)[:300], json.dumps(want, sort_keys=True)[:300]))
+        return lib.Result("FAIL", "agy hooks", "%s %s is not the entry forge renders (%s): forge sync --apply --all" % (short, HOOK_NAME, why))
     why = _probe_hook_command(cmds[0])
     if why:
         return lib.Result("FAIL", "agy hooks", "%s %s failed smoke test: %s" % (short, HOOK_NAME, why))
-    return lib.Result("PASS", "agy hooks", "%s %s smoke test allowed benign probe cleanly" % (short, HOOK_NAME))
+    secret = _canary_secret()
+    why = _probe_hook_command(cmds[0], secret=secret)
+    if why:
+        return lib.Result("FAIL", "agy hooks", "%s %s failed deny canary: %s; fix the hook's command, or forge sync --apply --all"
+                          % (short, HOOK_NAME, why))
+    return lib.Result("PASS", "agy hooks", "%s %s is forge's entry (matcher %s): allowed a benign read_file and denied the "
+                      "secrets canary %s" % (short, HOOK_NAME, want["PreToolUse"][0]["matcher"], lib.short(secret)))
 
 
 def deny_row():
@@ -1207,13 +1283,20 @@ def deny_row():
         return lib.Result("FAIL", "agy deny", "%s has no permissions.deny list" % short)
     expected = secret_deny_rules()
     missing = [r for r in expected if r not in deny]
-    if missing:
-        return lib.Result(
-            "FAIL",
-            "agy deny",
-            "%s is missing %d of %d native deny rule(s) (first: %s)" % (short, len(missing), len(expected), missing[0]),
-        )
-    return lib.Result("PASS", "agy deny", "all %d native read_file deny rules present in %s" % (len(expected), short))
+    gaps = secret_deny_gaps()
+    checked = secret_deny_checked()
+    if not checked:
+        return lib.Result("FAIL", "agy deny", "hooks.secret_deny holds no rule, so nothing was checked for secret stores agy cannot render")
+    if missing or gaps:
+        parts = []
+        if missing:
+            parts.append("%s is missing %d of %d native deny rule(s) (first: %s)" % (short, len(missing), len(expected), missing[0]))
+        if gaps:  # a FAIL, not a WARN: the store is unprotected in Antigravity until a path rule or the secret_deny entry is changed
+            parts.append("%d secret_deny rule(s) agy cannot render (its deny has no globs), so these stores are open to it: %s; name "
+                         "the file in secret_deny_rules() or take the glob off hooks.secret_deny" % (len(gaps), ", ".join(gaps)))
+        return lib.Result("FAIL", "agy deny", "; ".join(parts))
+    return lib.Result("PASS", "agy deny", "all %d native read_file deny rules present in %s, checked %d secret_deny rule(s), none unrendered"
+                      % (len(expected), short, checked))
 
 
 def skill_gaps_row():

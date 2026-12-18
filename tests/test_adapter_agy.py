@@ -26,6 +26,7 @@ is read or written.
 import importlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -449,6 +450,139 @@ def test_doctor_rows(agy):
     check("doctor (removed deny rule): agy deny FAIL", rd_bad.level == "FAIL", rd_bad)
 
 
+# --------------------------------------------------------------------------------------------- 7b. Canary rows (DTC-298)
+def test_doctor_canaries(agy):
+    """`agy hooks` also sends the hook a read of a secrets path and wants a deny, and wants forge's matcher and command;
+    `agy deny` names the secret rules agy cannot render. Red before (this file at 560c2838): an always-allow hook at forge's
+    own rendered command left `agy hooks` PASS (no deny probe); a hooks.json entry with the matcher `run_command` and
+    forge's command left it PASS; `agy.secret_deny_gaps` did not exist (AttributeError) and a globbed secret rule added
+    to hooks.secret_deny left `agy deny` PASS with the rule silently unrendered."""
+    from forge import hooks
+    set_forge_json(agy_on=True)
+    hooks_path = os.path.join(HOME, ".gemini", "config", "hooks.json")
+
+    # -- hooks: an always-allow hook at forge's rendered command (a toy checkout whose guard shim says allow to everything)
+    allow_root = os.path.join(TOY, "allow-all checkout")
+    os.makedirs(os.path.join(allow_root, "forge", "adapters"), exist_ok=True)
+    seed(os.path.join(allow_root, "forge", "adapters", "agy.py"),
+         'import sys\nsys.stdin.read()\nprint(\'{"decision": "allow"}\')\n')
+    saved_root = lib.ROOT
+    try:
+        lib.ROOT = allow_root
+        agy.sync_user(lib.Ctx(True, None, True))
+        r = agy.hooks_row()
+        check("canary (always-allow hook): agy hooks FAIL, naming the secrets read it let through",
+              r.level == "FAIL" and "secret" in r.detail and "forge sync --apply" in r.detail, r)
+    finally:
+        lib.ROOT = saved_root
+
+    # -- hooks: forge's real hook still PASSes (the control of the deny probe), saying it denied the canary
+    agy.sync_user(lib.Ctx(True, None, True))
+    r = agy.hooks_row()
+    check("canary control (forge's real hook): agy hooks PASS, both probes named",
+          r.level == "PASS" and "denied the secrets canary" in r.detail and "allowed a benign" in r.detail, r)
+
+    # -- hooks: a wrong matcher with forge's own command, a wrong command with forge's matcher, and an extra group
+    doc = json.loads(read(hooks_path))
+    # Round 1 of PR 441 (red before: each of the last four left the row at PASS, both probes passing): a changed timeout (agy kills
+    # a slow hook and lets the call through), a changed type, another event and another hook under the key, and an extra group.
+    for label, mutate in (
+        ("matcher run_command", lambda d: d["forge-guard"]["PreToolUse"][0].update(matcher="run_command")),
+        ("command differs", lambda d: d["forge-guard"]["PreToolUse"][0]["hooks"][0].update(
+            command=d["forge-guard"]["PreToolUse"][0]["hooks"][0]["command"] + " --extra")),
+        ("timeout 1", lambda d: d["forge-guard"]["PreToolUse"][0]["hooks"][0].update(timeout=1)),
+        ("type changed", lambda d: d["forge-guard"]["PreToolUse"][0]["hooks"][0].update(type="prompt")),
+        ("another event under the key", lambda d: d["forge-guard"].update(PostToolUse=[{"matcher": "*", "hooks": []}])),
+        ("extra group", lambda d: d["forge-guard"]["PreToolUse"].append(
+            {"matcher": "run_command", "hooks": [{"type": "command", "command": "./x.sh", "timeout": 5}]})),
+    ):
+        tampered = json.loads(json.dumps(doc))
+        mutate(tampered)
+        seed(hooks_path, json.dumps(tampered, indent=2) + "\n")
+        r = agy.hooks_row()
+        check("canary (%s): agy hooks FAIL naming the fix" % label,
+              r.level == "FAIL" and "forge sync --apply" in r.detail, r)
+        if label == "command differs":
+            check("canary (command differs): the FAIL says the interpreter or the checkout root is what differs",
+                  "interpreter" in r.detail and "checkout" in r.detail, r)
+    seed(hooks_path, json.dumps(doc, indent=2) + "\n")
+    check("canary control (forge's entry restored): agy hooks PASS again", agy.hooks_row().level == "PASS", agy.hooks_row())
+
+    # -- deny: a globbed secret rule agy has no syntax for is listed, one that a rendered rule is an instance of is not
+    real_secret_deny = hooks.secret_deny
+    kw = dict(root="/srv/toy/forge", home="/srv/toy", windows=False)
+    check("gaps (control): forge's own list has none (the `//**/` ones render workspace-relative, `~/.claude.json*` and"
+          " `config/secrets*` have their file rendered)",
+          agy.secret_deny_gaps(**kw) == [], agy.secret_deny_gaps(**kw))
+    try:
+        hooks.secret_deny = lambda *a, **k: real_secret_deny(*a, **k) + [
+            "Read(~/.newvault/token*)", "Read(//**/.newvault/*.key)", "Read(~/.vault/*/key)"]
+        gaps = agy.secret_deny_gaps(**kw)
+        check("gaps: the three new globbed secret rules are listed, none dropped",
+              sorted(gaps) == sorted(["Read(~/.newvault/token*)", "Read(//**/.newvault/*.key)", "Read(~/.vault/*/key)"]), gaps)
+        check("gaps: secret_deny_rules still renders no glob", all("*" not in x for x in agy.secret_deny_rules(**kw)))
+        # Round 1 F1 (red before: neither rendered nor listed, gaps == []): a star-free `//**/<file>` rule is rendered workspace-relative.
+        hooks.secret_deny = lambda *a, **k: real_secret_deny(*a, **k) + ["Read(//**/.newstore.json)"]
+        check("gaps (F1): a star-free `//**/.newstore.json` rule is rendered as `.newstore.json` or listed, never skipped",
+              "read_file(.newstore.json)" in agy.secret_deny_rules(**kw) or "Read(//**/.newstore.json)" in agy.secret_deny_gaps(**kw),
+              (agy.secret_deny_rules(**kw)[-3:], agy.secret_deny_gaps(**kw)))
+        # Round 1 F7 (red before: `~/.twin*` counted as covered by either file): a `<name>*` glob whose stem names two rendered files
+        # is listed, one that names exactly one is not (`~/.claude.json*` in the control above).
+        hooks.secret_deny = lambda *a, **k: real_secret_deny(*a, **k) + ["Read(~/.twin.a)", "Read(~/.twin.b)", "Read(~/.twin*)"]
+        check("gaps (F7): `~/.twin*` over two rendered files is listed", agy.secret_deny_gaps(**kw) == ["Read(~/.twin*)"],
+              agy.secret_deny_gaps(**kw))
+        hooks.secret_deny = lambda *a, **k: real_secret_deny(*a, **k) + [
+            "Read(~/.newvault/token*)", "Read(//**/.newvault/*.key)", "Read(~/.vault/*/key)"]
+        agy.sync_user(lib.Ctx(True, None, True))
+        r = agy.deny_row()
+        check("gaps (row): agy deny FAIL listing each rule it cannot render",
+              r.level == "FAIL" and "Read(~/.newvault/token*)" in r.detail and "Read(~/.vault/*/key)" in r.detail
+              and "Read(//**/.newvault/*.key)" in r.detail, r)
+    finally:
+        hooks.secret_deny = real_secret_deny
+    agy.sync_user(lib.Ctx(True, None, True))
+    r = agy.deny_row()
+    check("gaps (row, control): without the added rules agy deny PASS", r.level == "PASS", r)
+    check("gaps (F7): the PASS line says how many secret_deny rules it checked for gaps",
+          re.search(r"checked \d+ secret_deny rule", r.detail) is not None, r)
+
+    # -- round 1 F5: the canary is a file under a credentials/ folder, the machine folder's when it exists, else the checkout's
+    c = agy._canary_secret()
+    check("canary path (F5): ends in /credentials/<file>", re.search(r"/credentials/[^/]+$", c) is not None, c)
+    fw = lambda x: x.replace("\\", "/").lower()  # noqa: E731  (the drive letter's case differs between the two forms)
+    check("canary path (F5): no machine folder, so the checkout's credentials",
+          fw(c).startswith(fw(os.path.realpath(lib.ROOT)) + "/credentials/"), c)
+    os.makedirs(os.path.join(lib.MACHINE, "credentials"), exist_ok=True)
+    try:
+        c = agy._canary_secret()
+        check("canary path (F5): the machine folder's credentials when it exists (red before: always the first rule, the checkout's)",
+              fw(c).startswith(fw(lib.MACHINE) + "/credentials/"), c)
+    finally:
+        shutil.rmtree(os.path.join(lib.MACHINE, "credentials"), ignore_errors=True)
+
+    # -- round 1 F3: the probe's own branches, driven by toy checkouts whose guard shim exits 1, prints non-JSON, denies everything
+    def toy_hook(name, body):
+        root = os.path.join(TOY, name)
+        os.makedirs(os.path.join(root, "forge", "adapters"), exist_ok=True)
+        seed(os.path.join(root, "forge", "adapters", "agy.py"), "import sys\nsys.stdin.read()\n" + body)
+        return root
+    saved_root = lib.ROOT
+    try:
+        for label, body, wording in (
+            ("exits 1", "sys.stderr.write('boom\\n')\nsys.exit(1)\n", "hook exited 1"),
+            ("prints non-JSON", "print('not json')\n", "invalid JSON"),
+            ("denies everything", "print('{\"decision\": \"deny\"}')\n", "did not allow benign probe"),
+        ):
+            lib.ROOT = toy_hook("toy-hook-" + label.replace(" ", "-"), body)
+            agy.sync_user(lib.Ctx(True, None, True))
+            r = agy.hooks_row()
+            check("probe (F3, %s): agy hooks FAIL with the probe's own wording %r" % (label, wording),
+                  r.level == "FAIL" and wording in r.detail, r)
+    finally:
+        lib.ROOT = saved_root
+    agy.sync_user(lib.Ctx(True, None, True))
+
+
 # --------------------------------------------------------------------------------------------- 8. Capabilities & Uninstall
 def test_capabilities_and_uninstall(agy):
     set_forge_json(agy_on=True)
@@ -760,6 +894,7 @@ def main():
         test_mcp_config(agy)
         test_native_deny(agy)
         test_doctor_rows(agy)
+        test_doctor_canaries(agy)
         test_capabilities_and_uninstall(agy)
         test_guard_shim_fails_closed(agy)
         test_mcp_bak_and_secret_rules(agy)
