@@ -244,7 +244,7 @@ rest goes on.
 - `--team` records the team's fields in the checkout's `.claude/forge-project.json`, which the project file points at; on a clone that
   holds that file, `forge project add` reads them from it. `--plugin P` (repeat) lists a forge plugin of `plugins/`, and each one's setup
   commands run with `--apply`.
-- The repository's guard (the repo kit, the ruleset and the review gate's caller) is set up with the project; `--no-guard
+- The repository's guard (the repo kit, the ruleset, the review gate's caller and, on a public repository, the Actions policy that allows `pull_request_target`) is set up with the project; `--no-guard
   --no-guard-reason WHY` leaves it out and says why under `missing`.
 
 `forge new @NAME` (profiles only, below) makes a session profile; `forge new NAME` and `forge new PATH` exit 2 naming `forge project add`.

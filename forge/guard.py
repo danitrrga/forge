@@ -10,8 +10,9 @@ keeping its checks, or one built here) with the admin bypass in `pull_request` m
 of the gate workflow and the catalogue. The gate is provided by an installed plugin (the one whose forge-plugin.json has a `gate`
 section: never found by a name) and pinned at the plugin's recorded pin (`forge plugin add`), the same sha in `uses:` and in the input.
 A public repository also gets the Actions policy that allows the caller's events (`pull_request_target`, `issue_comment`, `workflow_call`
-for the caller's path), or keeps one that already does; GitHub refuses `pull_request_target` there without it, and the gate ends in
-`startup_failure` with no job. A private repository needs none.
+for the caller's path), or keeps one that already does (GitHub refuses `pull_request_target` on a public repository without it, and the gate ends
+in `startup_failure` with no job). An owner's active policy covering the caller that lacks one of the events is never edited and no second one
+is made beside it: a note names it. A private repository needs none.
 Stage 2, once a `Review gate` status by github-actions[bot] has been seen on one of the newest PRs, which proves the cross-repository
 call: `Review gate` (and `All checks` where a check run of that name reported on the default branch's head) become required. A second
 run finds nothing to change.
@@ -41,6 +42,7 @@ NEWEST = 10  # how many of the newest PRs are looked at for the first gate statu
 WAITS = "stage 2 waits for the first gate status"
 PROTECTED_TAG = "area:guard-protected"
 POLICY_EVENTS = ("pull_request_target", "issue_comment", "workflow_call")  # what the caller needs: GitHub refuses pull_request_target on a public repository without a policy allowing it
+POLICY_BLOCKED = "the Actions policy "  # starts the note of a policy of the owner's that blocks the gate
 POLICY_NAME = "Allow pull_request_target for review-gate"
 SLUG = re.compile(r"github\.com[:/]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -371,12 +373,14 @@ def gate_seen(gh, base):
 
 
 def _glob(pattern):
-    """A workflow-path pattern as a regex: `*` stays inside one path segment, `**` crosses them (`**/` may be no directory at all)."""
+    """A workflow-path pattern as a regex: `*` stays inside one path segment; `**` at the start of a segment crosses them (`**/` there may be
+    no directory at all); anywhere else `**` is two single stars. A character class stays literal, which fails safe (it covers less)."""
     out, i = "", 0
     while i < len(pattern):
-        if pattern.startswith("**/", i):
+        at_start = i == 0 or pattern[i - 1] == "/"
+        if at_start and pattern.startswith("**/", i):
             out, i = out + "(?:.*/)?", i + 3
-        elif pattern.startswith("**", i):
+        elif at_start and pattern.startswith("**", i) and i + 2 == len(pattern):
             out, i = out + ".*", i + 2
         elif pattern[i] == "*":
             out, i = out + "[^/]*", i + 1
@@ -395,25 +399,37 @@ def _covers(workflow_path, path):
     return (not include or hit(include)) and not hit(exclude)
 
 
-def policy_allows(gh, base):
-    """Whether an active Actions policy of the repository allows POLICY_EVENTS for the caller's workflow. The list names the policies and
-    leaves their rules out, so each is read by its id. Only the repository's own policies are listed (`has_parents=false`: an organisation's
-    cannot be read through the repository endpoint), a hundred to a page."""
+def policy_state(gh, base):
+    """(allowing, blockers) of the repository's own Actions policies for the caller's workflow: `allowing` is whether an active policy that
+    covers it and restricts events exists, `blockers` the active covering ones that lack some of POLICY_EVENTS, as (id, name, missing events).
+    Every such policy applies at once, so the caller runs only when there is no blocker. The list names the policies and leaves their rules
+    out, so each is read by its id. Only the repository's own policies are judged (`has_parents=false`), so a restriction a parent
+    (an organisation or enterprise) puts on the repository is not seen; a hundred to a page."""
+    allowing, blockers = False, []
     for x in gh("GET", base + "/actions/policies?has_parents=false&per_page=100").get("policies", []):
         pol = gh("GET", "%s/actions/policies/%s" % (base, x["id"]))
         if pol.get("enforcement") != "active" or not _covers((pol.get("conditions") or {}).get("workflow_path"), CALLER):
             continue
         for rule in pol.get("rules") or []:
-            if rule.get("type") == "restrict_action_events" and set(POLICY_EVENTS) <= set((rule.get("parameters") or {}).get("allowed_events") or []):
-                return True
-    return False
+            if rule.get("type") != "restrict_action_events":
+                continue
+            missing = [e for e in POLICY_EVENTS if e not in ((rule.get("parameters") or {}).get("allowed_events") or [])]
+            if missing:
+                blockers.append((pol.get("id", x["id"]), pol.get("name", ""), missing))
+            else:
+                allowing = True
+    return allowing, blockers
 
 
 def _policy_steps(info, gh, base, steps, notes):
     if info.get("private"):
         notes.append("private repository: no Actions policy needed")
         return
-    if policy_allows(gh, base):
+    allowing, blockers = policy_state(gh, base)
+    for pid, name, missing in blockers:  # the owner's policy: never edited here, and a second policy cannot lift it
+        notes.append("%s%s %r does not allow %s for %s, so the gate cannot run: edit policy %s to allow %s, or remove it"
+                     % (POLICY_BLOCKED, pid, name, ", ".join(missing), CALLER, pid, ", ".join(missing)))
+    if blockers or allowing:
         return
     body = {"name": POLICY_NAME, "enforcement": "active",
             "conditions": {"workflow_path": {"include": [CALLER], "exclude": []}},

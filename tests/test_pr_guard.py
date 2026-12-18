@@ -972,21 +972,29 @@ def case_bad_catalogue():
 def case_policy():
     """DTC-393: a public guarded repository needs the Actions policy that allows pull_request_target, issue_comment and workflow_call for the
     caller (GitHub refuses pull_request_target on a public repository without one: the gate ends in startup_failure with zero jobs); a private
-    one needs none. Red on origin/master's guard.py (the tree before the fix: it knew no policy), 14 of 183 checks, each line cut at 150 characters:
+    one needs none. Red on origin/master's guard.py (the tree before the fix: it knew no policy), 24 of 187 checks (two cases raise
+    AttributeError on guard.POLICY_BLOCKED, which cli.py now reads), each line cut at 120 characters:
       FAIL a public repository with no policy: the dry-run did not say it would create the policy: o/a (a)
-      FAIL a public repository with no policy: apply made no POST to actions/policies: [('PATCH', 'repos/o/a'), ('POST', 'repos/o/a/rulesets'), ('POST', 're...
+      FAIL a public repository with no policy: apply made no POST to actions/policies: [('PATCH', 'repos/o/a'), ('POST', 'repo
       FAIL no active policy was stored: {}
-      FAIL an insufficient policy (missing workflow_call) was taken for enough: [('PATCH', 'repos/o/a'), ('POST', 'repos/o/a/rulesets'), ('POST', 'repos/o/a...
-      the same line for: missing pull_request_target, evaluate only, another workflow, excluding the caller, excluding the caller by a glob,
-      a `*` that would have to cross a directory, a `*` in the wrong segment
+      FAIL an insufficient policy (evaluate only) was taken for enough: [('PATCH', 'repos/o/a'), ('POST', 'repos/o/a/rulesets'
+      the same line for: disabled, another workflow, excluding the caller, excluding the caller by a glob, a `*` that would have to
+      cross a directory, a `*` in the wrong segment
+      FAIL a blocking policy beside one that allows all three: the note does not name it by id and name: o/a (a)
+      FAIL the row for a blocking policy beside one that allows all three: want FAIL naming policy 104, got PASS looked at 1 r
       FAIL a private repository: the dry-run does not say it needs no policy: o/a (a)
-      FAIL control: the apply of guarded_world made 0 policies, want 1
       FAIL the pr guard row PASSed a public repository with no Actions policy: PASS looked at 1 repository: o/a (a)
-    Mutants of guard._covers, each reverted (the exclude test dropped; "no workflow_path" made not cover; `*` made to cross `/`), red as
-      FAIL an insufficient policy (excluding the caller) was taken for enough ... (and "excluding the caller by a glob")
-      FAIL a policy allowing the three events (workflow_path () {'conditions': False}) was not left alone ...
-      FAIL an insufficient policy (a `*` that would have to cross a directory) was taken for enough ... (and "a `*` in the wrong segment")
-    """
+    Red on b64bdafd's guard.py (round 1, which took the first allowing policy for enough), the blocking-policy checks, e.g.
+      FAIL a blocking policy alone: a policy was written: [('POST', 'repos/o/a/actions/policies')]
+      FAIL the row for a blocking policy beside one that allows all three: want FAIL naming policy 105, got PASS looked at 1 repository
+      FAIL a `**` inside a segment, or a `*`, crossed a directory
+    Mutants of guard.py, each reverted, red as
+      `_covers` without the exclude test:   FAIL an insufficient policy (excluding the caller) was taken for enough (and "... by a glob")
+      no workflow_path made not cover:      FAIL a policy allowing the three events (workflow_path () {'conditions': False}) was not left alone
+      `*` made to cross `/`:                FAIL an insufficient policy (a `*` that would have to cross a directory) ... (and "a `*` in the wrong segment")
+      `!= "active"` made `== "evaluate"`:   FAIL an insufficient policy (disabled) was taken for enough
+      a superset of the events a blocker:   FAIL a policy allowing the three events (workflow_path () {'events': ('push', ...)}) was not left alone
+        """
     top, e, _ = toy()
     want = ["issue_comment", "pull_request_target", "workflow_call"]  # written here, not read from the guard
     # public, none: the dry-run says what it would do and writes nothing; the apply POSTs one policy of the real API's shape
@@ -1013,16 +1021,16 @@ def case_policy():
 
     # negative controls: a policy that already allows the three events for the caller (a wider path scope too) gets no POST ...
     for include, kw in (((".github/workflows/review-gate.yml",), {}), (("~ALL",), {}), ((".github/workflows/*.yml",), {}), ((".github/**",), {}),
-                        ((), {}), ((), dict(conditions=False)), (("~ALL",), dict(exclude=(".github/workflows/ci.yml",)))):
+                        ((), {}), ((), dict(conditions=False)), (("~ALL",), dict(exclude=(".github/workflows/ci.yml",))),
+                        ((), dict(events=("push", "pull_request_target", "issue_comment", "workflow_call"))), (("**/review-gate.yml",), {})):
         hub, r, projects = stage_world(top)
         hub.policy("o/a", include=include, **kw)
         code, out = run(top, hub, projects, apply=True)
         check(not [c for c in hub.writes() if "policies" in c[1]] and "Actions policy" not in out,
               "a policy allowing the three events (workflow_path %s %s) was not left alone: %s" % (include, kw, [c[:2] for c in hub.writes()]))
-    # ... one that does not allow them all, is not active, or is scoped to another workflow is not enough: a new one is made
-    for what, kw in (("missing workflow_call", dict(events=("pull_request_target", "issue_comment"))),
-                     ("missing pull_request_target", dict(events=("issue_comment", "workflow_call"))),
-                     ("evaluate only", dict(enforcement="evaluate")),
+    # ... one that does not allow them all, is not active, or is scoped to another workflow is no policy for the caller at all: a new one is made
+    for what, kw in (("evaluate only", dict(enforcement="evaluate")),
+                     ("disabled", dict(enforcement="disabled")),
                      ("another workflow", dict(include=(".github/workflows/ci.yml",))),
                      ("excluding the caller", dict(include=("~ALL",), exclude=(".github/workflows/review-gate.yml",))),
                      ("excluding the caller by a glob", dict(include=(), exclude=(".github/**",))),
@@ -1033,6 +1041,44 @@ def case_policy():
         run(top, hub, projects, apply=True)
         check(len([c for c in hub.writes() if c[0] == "POST" and c[1] == "repos/o/a/actions/policies"]) == 1,
               "an insufficient policy (%s) was taken for enough: %s" % (what, [c[:2] for c in hub.writes()]))
+    # B2: every active policy covering the caller applies, so one that lacks an event blocks the gate even beside one that allows them all:
+    # no second policy (it cannot lift the first), the owner's policy is not edited, and a note names it by id and what it lacks
+    for what, allowing, events in (("beside one that allows all three", True, ("pull_request_target", "issue_comment")),
+                                   ("alone", False, ("pull_request_target", "issue_comment")), ("alone, lacking pull_request_target", False, ("issue_comment", "workflow_call"))):
+        hub, r, projects = stage_world(top)
+        if allowing:
+            hub.policy("o/a", name="allows all")
+        blocker = hub.policy("o/a", name="owner's own", events=events)
+        code, out = run(top, hub, projects, apply=True)
+        check(not [c for c in hub.writes() if "policies" in c[1]], "a blocking policy %s: a policy was written: %s" % (what, [c[:2] for c in hub.writes() if "policies" in c[1]]))
+        check("policy %d" % blocker["id"] in out and "owner's own" in out,
+              "a blocking policy %s: the note does not name it by id and name: %s" % (what, out))
+        missing = [e for e in want if e not in events]
+        check(all(e in out for e in missing) and "edit policy %d" % blocker["id"] in out and "or remove it" in out,
+              "a blocking policy %s: the note does not name the missing event and the fix: %s" % (what, out))
+        check(len(r["policies"]) == (2 if allowing else 1) and r["policies"][blocker["id"]]["rules"][0]["parameters"]["allowed_events"] == list(events),
+              "a blocking policy %s: the owner's policies were changed or added to: %s" % (what, list(r["policies"].values())))
+        # the doctor: FAIL naming the policy, with its own fix (forge guard cannot do it); control: the blocker removed, PASS or the plain FAIL
+        topw, _, _ = toy()
+        hubw, rw, projectsw = guarded_world(topw)
+        rw["policies"].clear()
+        if allowing:
+            hubw.policy("o/a", name="allows all")
+        bw = hubw.policy("o/a", name="owner's own", events=events)
+        res = row(topw, hubw, projectsw)
+        check(res.level == "FAIL" and "policy %d" % bw["id"] in res.detail and "owner's own" in res.detail and all(e in res.detail for e in missing) and "or remove it" in res.detail,
+              "the row for a blocking policy %s: want FAIL naming policy %d, got %s %s" % (what, bw["id"], res.level, res.detail))
+        check("forge guard a --apply" not in res.detail, "the row sends a blocking owner's policy to forge guard, which does not edit it: %s" % res.detail)
+        del rw["policies"][bw["id"]]
+        res = row(topw, hubw, projectsw)
+        check(res.level == ("PASS" if allowing else "FAIL"), "control: the blocker removed (%s), the row is %s %s" % (what, res.level, res.detail))
+    # the globs: `**` crosses directories only where it starts a segment
+    c = guard._covers
+    wp = lambda *inc: {"include": list(inc), "exclude": []}  # noqa: E731
+    check(c(wp("**/review-gate.yml"), ".github/workflows/review-gate.yml") and c(wp(".github/**"), ".github/workflows/review-gate.yml"),
+          "`**` at the start of a segment does not cross directories")
+    check(not c(wp(".github/w**/review-gate.yml"), ".github/workflows/sub/review-gate.yml") and not c(wp(".github/*/review-gate.yml"), ".github/a/b/review-gate.yml"),
+          "a `**` inside a segment, or a `*`, crossed a directory")
     # a private repository gets none, and the dry-run says so
     hub, r, projects = stage_world(top, private=True)
     code, out = run(top, hub, projects, apply=True)

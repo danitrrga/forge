@@ -1309,9 +1309,11 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
                                 "broken call?)")
             if r.slug not in eng.own():
                 problems += _guard_pr_problems(guard, r, ask, eng)
+            # an owner's policy that blocks the gate: its note carries its own fix, which forge guard does not do
+            blocked = [n for n in notes if n.startswith(guard.POLICY_BLOCKED)]
         except (guard.GhError, guard.GuardError, ValueError) as e:
-            problems = ["cannot be read: %s" % e]
-        (bad if problems else good).append("%s (%s)%s" % (r.slug, ", ".join(r.names), ": " + "; ".join(problems) if problems else ""))
+            problems, blocked = ["cannot be read: %s" % e], []
+        (bad if problems or blocked else good).append("%s (%s)%s" % (r.slug, ", ".join(r.names), ": " + "; ".join(problems + blocked) if problems or blocked else ""))
         if problems:
             bad[-1] += " -- fix: forge guard %s --apply" % r.name
     if bad:
@@ -2766,7 +2768,7 @@ def build_parser():
                        formatter_class=RAW, epilog=examples("forge prune", "forge prune --apply"))
     r.add_argument("--apply", action="store_true", help="remove them; refused outside the installed checkout")
     r.set_defaults(fn=cmd_prune)
-    g = sub.add_parser("guard", help="set up the PR guard (auto-merge, the ruleset, the gate's caller PR) in each repository whose settings ask for it (a dry-run unless --apply)")
+    g = sub.add_parser("guard", help="set up the PR guard (auto-merge, the ruleset, the gate's caller PR and, on a public repository, the Actions policy that allows pull_request_target) in each repository whose settings ask for it (a dry-run unless --apply)")
     g.add_argument("--apply", action="store_true", help="write to GitHub, from the installed checkout only (needs NAME or --all)")
     gscope = g.add_mutually_exclusive_group()
     gscope.add_argument("project", nargs="?", help="this project or plugin's repository only")
