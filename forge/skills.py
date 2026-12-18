@@ -811,12 +811,13 @@ def _plugin_link_owner(target, name):
     """The plugin (its folder's name, in this host's spelling) of a link whose `target`, as written, is <plugins home>/<plugin>/skills/<name>:
     the one shape _plugin_skill_path makes; None for any other target. Compared as written, never resolved: the plugin's folder is a
     link, and a plugin that is no longer installed (its link gone) is still ours to remove. A link into the plugins home under another
-    skill's name, in another folder of the plugin or deeper is somebody else's. A hand-made link of exactly this shape counts as forge's."""
-    root, got = (sysutil.canonical(x, os.path) for x in (os.path.join(lib.MACHINE, "plugins"), target))
+    skill's name, in another folder of the plugin or deeper is somebody else's. A hand-made link of exactly this shape counts as forge's.
+    Case is folded as _name_key folds it (this host's file system: Windows and macOS, not Linux), the path and the name by one rule."""
+    root, got = (sysutil.canonical(x) for x in (os.path.join(lib.MACHINE, "plugins"), target))
     if not got.startswith(root + os.sep):
         return None
     parts = got[len(root) + 1:].split(os.sep)
-    return parts[0] if len(parts) == 3 and parts[1] == "skills" and parts[2] == sysutil.canonical(name, os.path) else None
+    return parts[0] if len(parts) == 3 and parts[1] == "skills" and parts[2] == _name_key(name) else None
 
 
 def _is_plugin_link(target, name):
@@ -989,7 +990,7 @@ def _mirror(ctx, prof, refused, missing):
     plugin_wanted, plugin_lost, refused_now, missing_now = plugin_skills_for_codex(prof, mine)
     refused.extend(refused_now)
     missing.extend(missing_now)
-    kept_owners = {sysutil.canonical(n, os.path) for n in [n for n, _ in refused_now] + missing_now}
+    kept_owners = {_name_key(n) for n in [n for n, _ in refused_now] + missing_now}
     for name, target in plugin_wanted.items():
         wanted[name] = (target, target)
 
@@ -1034,6 +1035,10 @@ def _mirror(ctx, prof, refused, missing):
             # (three now) to say the same thing a different way.
             if os.path.exists(link) and sysutil.same(link, resolve_want):
                 continue
+            # A link the user made by hand with the name of a plugin's skill is theirs, as a real folder is: left alone and named.
+            if name in plugin_wanted and not is_forge_agents_link(link, name, forge_skills):
+                blocked.append(name)
+                continue
             if not ctx.apply:
                 repointed.append(name)
                 continue
@@ -1065,8 +1070,9 @@ def _mirror(ctx, prof, refused, missing):
             failed.append("%s (%s)" % (name, e.strerror or e))
 
     # Prune only OUR links: a symlink into ../../.claude/skills or forge's skills/ that is no longer wanted.
+    wanted_keys = {_name_key(n) for n in wanted}  # `Deploy` and `deploy` are one entry on NTFS and APFS
     for name in sorted(existing):
-        if name in wanted:
+        if _name_key(name) in wanted_keys:
             continue
         link = os.path.join(dst, name)
         if not is_forge_agents_link(link, name, forge_skills):

@@ -216,6 +216,31 @@ p18 = project("claude-only-refused")
 check("a claude-only plugin that production_error would refuse adds no line at all",
       mirror(p18, ["claude-prod"], production={"commands": ["git push"]}) == "" and agents(p18) == [], agents(p18))
 
+# 7c. A link the user made by hand with the name of a plugin's skill is theirs: it stays, is not repointed, and is named on the line.
+p19 = project("hand-link")
+os.makedirs(os.path.join(p19, ".agents", "skills"))
+mine_target = os.path.join(TOP, "elsewhere", "alpha")
+sandbox.make_skill(os.path.join(TOP, "elsewhere"), "alpha")
+os.symlink(mine_target, os.path.join(p19, ".agents", "skills", "alpha"), target_is_directory=True)
+line19 = mirror(p19, ["fwx"])
+check("a hand-made link named after a plugin's skill is left alone, not repointed", raw(p19, "alpha") == mine_target, raw(p19, "alpha"))
+check("... and named on the line as the user's; the plugin's other skill is linked",
+      "alpha" in line19.split("unowned, left alone:")[-1] and "unowned" in line19 and raw(p19, "beta") == link_target("fwx", "beta"), line19)
+mirror(p19, ["fwx"])
+check("... a second sync keeps it", raw(p19, "alpha") == mine_target, raw(p19, "alpha"))
+
+# 7d. A plugin renaming `Deploy` to `deploy`: one entry on NTFS and APFS, so the link is not unlinked as stale (forced fold: a case-sensitive host too).
+real_ren = plugin("ren", ["Deploy"])
+p21 = project("renamed")
+host_key, skills._name_key = skills._name_key, str.casefold
+mirror(p21, ["ren"])
+os.rename(os.path.join(real_ren, "skills", "Deploy"), os.path.join(real_ren, "skills", "tmp-ren"))
+os.rename(os.path.join(real_ren, "skills", "tmp-ren"), os.path.join(real_ren, "skills", "deploy"))
+mirror(p21, ["ren"])
+check("a plugin's skill renamed in case only keeps a link (not pruned until the next sync)",
+      [a for a in agents(p21) if a.casefold() == "deploy"] != [], agents(p21))
+skills._name_key = host_key
+
 # 8. Ownership is lexical: is_forge_agents_link knows a link of the plugins home even where its target resolves outside forge.
 check("is_forge_agents_link: a link to <plugins home>/<plugin>/skills/<name> is forge's",
       skills.is_forge_agents_link(os.path.join(p1, ".agents", "skills", "alpha"), "alpha"), raw(p1, "alpha"))
