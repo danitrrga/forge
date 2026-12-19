@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """README.md names the two homes the way lib names them: the engine is cloned and pulled at `~/.forge/engine` (lib.world_dir's shape),
-never at `~/forge`, which is the stack (lib.STACK: config/ and skills/), and a skill goes in `~/forge/skills/`, not in the checkout.
+never in the stack's folder (lib.STACK: config/ and skills/), and a skill goes in the stack's skills/, not in the checkout.
 
 Seen failing on the README before the change (the quickstart cloned into the stack):
-  FAIL README clones the engine into the stack: 'git clone https://github.com/<owner>/forge ~/forge' (and 'cd ~/forge' ...)
-Negative control: the same judge over the old quickstart text fails it, over the new one passes.
+  FAIL README clones the engine into the stack: 'git clone https://github.com/<owner>/forge <the stack>' (and 'cd <the stack>' ...)
+and, once the stack's folder is <HOME>/stack:
+  FAIL lib names other homes than the README's ~/stack and ~/.forge: <HOME>/forge, <HOME>/.forge
+Negative control: the same judge over the old quickstart text (the stack as ~/forge) fails it, and so does a `cd` into the stack under its new name;
+over the new one passes.
 Reads README.md only."""
 import os
 import re
@@ -15,7 +18,6 @@ sys.path.insert(0, os.path.dirname(HERE))
 from forge import lib  # noqa: E402
 
 ENGINE = re.compile(r"(?:~/\.forge/engine|%USERPROFILE%\\\.forge\\engine)$")
-STACK_SPELLINGS = (r"~/forge", r"%USERPROFILE%\forge")
 
 
 def judge(text):
@@ -25,7 +27,7 @@ def judge(text):
     if not clones:
         bad.append("no `git clone` line: looked at nothing")
     bad += ["README clones the engine into %s, not ~/.forge/engine" % c for c in clones if not ENGINE.search(c) and "<" not in c]
-    bad += ["README says `%s` for the engine" % m for m in re.findall(r"^cd (~/forge|%USERPROFILE%\\forge)\s*(?:&&.*)?$", text, re.M)]
+    bad += ["README says `%s` for the engine" % m for m in re.findall(r"^cd (~/(?:forge|stack)|%USERPROFILE%\\(?:forge|stack))\s*(?:&&.*)?$", text, re.M)]
     if re.search(r"Put yours in `skills/", text):
         bad.append("README puts the skills inside the checkout")
     return bad
@@ -34,14 +36,16 @@ def judge(text):
 OLD = ("git clone https://github.com/example/forge ~/forge\ncd ~/forge\npython3 bin/forge init\n"
        "cd ~/forge && git pull\nPut yours in `skills/<name>/SKILL.md` inside the checkout\n")
 failures = []
+if len(judge("git clone https://github.com/example/forge ~/.forge/engine\ncd ~/stack\n")) != 1:
+    failures.append("control: the judge did not refuse a cd into the stack")
 if len(judge(OLD)) != 4:
     failures.append("control: the judge did not fail the old text four ways -- %s" % judge(OLD))
 with open(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(HERE), "README.md"), encoding="utf-8") as fh:  # an argument: another README
     bad = judge(fh.read())
 if bad:
     failures.append("README: %s" % bad)
-if lib.STACK != os.path.join(lib.HOME, "forge") or lib.MACHINE != os.path.join(lib.HOME, ".forge"):
-    failures.append("lib names other homes than the README's ~/forge and ~/.forge: %s, %s" % (lib.STACK, lib.MACHINE))
+if lib.STACK != os.path.join(lib.HOME, "stack") or lib.MACHINE != os.path.join(lib.HOME, ".forge"):
+    failures.append("lib names other homes than the README's ~/stack and ~/.forge: %s, %s" % (lib.STACK, lib.MACHINE))
 
 for f in failures:
     print("FAIL", f)
