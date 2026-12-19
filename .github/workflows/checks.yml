@@ -131,6 +131,7 @@ jobs:
   #   tests/test_gitattributes.py: every text file checks out LF with core.autocrlf=true, a .cmd file CRLF; no tracked link.
   #   tests/test_sandbox_env.py: a toy world's home is the toy home for expanduser and Path.home().
   #   tests/test_launchers.py: the githooks and bin/forge.cmd start forge through `python` or `py` (the .cmd cases on Windows only).
+  #   tests/test_install_scripts.py: install.ps1 on Windows (and install.sh's Linux path through Git Bash) in a toy HOME; its mise pin is the one below.
   #   forge itself (part 4): forge.lib imports and `bin/forge --help` runs; secret files private by ACL; deny rules in the form Claude
   #   honours; the account's own profile written on Windows as elsewhere; Linux-only doctor rows SKIP; the node row; Developer Mode; Orca's
   #   rows kept; sysutil.
@@ -191,7 +192,7 @@ jobs:
           for t in tests/test_lib_portable.py tests/test_private_files.py tests/test_deny_paths.py tests/test_secret_deny.py \
                    tests/test_write_refusal.py tests/test_doctor_platform.py tests/test_hooks_node.py tests/test_devmode.py \
                    tests/test_orca_coexist.py tests/test_sysutil.py tests/test_adapters.py tests/test_hook_identity.py \
-                   tests/test_adapter_claude.py; do
+                   tests/test_adapter_claude.py tests/test_install_scripts.py; do
             echo "== $t"
             python "$t" || rc=1
           done
