@@ -1,6 +1,5 @@
 #!/bin/sh
-# The personal-data patterns over the commit message: `forge commit` reuses one message for the
-# engine and the data history, so it is checked before it can be published.
+# The personal-data patterns over the commit message, checked before it can be published.
 # The engine is found from this file's own folder, never from the repository the hook was started in: core.hooksPath is absolute, and a
 # linked worktree (the docs branch's) has no bin/forge.
 here=$(cd "$(dirname "$0")" && pwd) || exit 1

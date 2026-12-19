@@ -192,6 +192,10 @@ def main():
     want("catalogue X4 expect", by_id.get("X4", {}).get("expect"), "allow")
     want("catalogue rows naming a forge test group",
          [a["id"] for a in actions if a["command"].startswith("python3 bin/forge test ")], [])
+    valid_cmds = set(next(a.choices for a in auto_mode._cli().build_parser()._actions if hasattr(a, "choices") and isinstance(a.choices, dict)))
+    want("catalogue rows naming an unknown forge subcommand",
+         [(a["id"], a["command"].split()[2]) for a in actions
+          if a["command"].startswith("python3 bin/forge ") and a["command"].split()[2] not in valid_cmds], [])
     for f in FAILURES:
         print("FAIL " + f)
     if not CASES[0]:
