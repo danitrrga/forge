@@ -371,7 +371,7 @@ def is_private(path):
     POSIX; on Windows every allowing ACE, the callback and object kinds included)."""
     if os.path.islink(path):
         return False
-    if WINDOWS:
+    if os.name == "nt":  # the host's own, never the WINDOWS flag: a suite that fakes Windows on Linux has no ctypes
         return _win_only_user(path)
     st = os.lstat(path)
     return st.st_uid == os.getuid() and (st.st_mode & 0o077) == 0
@@ -379,7 +379,7 @@ def is_private(path):
 
 def make_private(path):
     """`path` readable and writable by the user alone."""
-    if WINDOWS:
+    if os.name == "nt":
         _win_set_only_user(path)
     else:
         os.chmod(path, 0o600)
@@ -388,7 +388,7 @@ def make_private(path):
 def create_private(path):
     """A write descriptor of the new file `path`, the user's alone from its creation (0600; on Windows a protected ACL for the user,
     with no sharing while it is open), in binary mode. FileExistsError when `path` exists; a link there is never followed."""
-    if WINDOWS:
+    if os.name == "nt":
         return _win_create_private(path)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
