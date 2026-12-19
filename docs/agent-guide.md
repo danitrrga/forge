@@ -10,7 +10,7 @@ The installed copy is `~/.forge/engine/docs/agent-guide.md`. `README.md` is the 
 
 | Folder | Holds | Written by |
 |---|---|---|
-| `~/.forge/engine` | the engine: this repository's checkout (`bin/forge`, `forge/`, `hooks/`, `scripts/`, `examples/`) | `git pull` (`forge update engine`) |
+| `~/.forge/engine` | the engine: this repository's checkout (`bin/forge`, `forge/`, `hooks/`, `scripts/`, `examples/`) | `git pull` (`forge update forge --apply`) |
 | `~/stack` | the person's setup: `config/` (`forge.json`, `projects/NAME.claude.json`, `mcp-registry.json`, `AGENT-SYSTEM.md`, `toolchain.json`) and `skills/` | the person and their agent, with file tools; a git repository of their own when they keep one |
 | `~/.forge` | the machine: `credentials/secrets.json`, `data/`, `logs/`, `state/`, `plugins/` | forge's commands |
 
@@ -177,8 +177,8 @@ is the probe the function asks. Nothing is installed: the person writes the outp
 `forge lock [--apply]` records the versions of what mise does not install (plugins, outside skills, MCP packages) in `config/forge.lock.json`.
 
 ### forge update
-`forge update [NAME... | --all] [--apply]` shows what each `track: latest` entry of `config/toolchain.json` would move to, and the engine itself (`git pull --ff-only` of a clone under `~/.forge`);
-`--apply` writes the file, then runs `forge toolchain --fix`, `forge skills --apply` (when an archive changed) and `forge lock --apply`, stopping at the first failure. `--check [--md]`
+`forge update [NAME... | --all] [--apply]` shows what each `track: latest` entry of `config/toolchain.json` would move to; NAME may also be a plugin or `forge` (the engine: `git pull --ff-only` of a clone under `~/.forge`), and `--all` covers the entries, the plugins, the engine and the stack (`~/stack`, pulled the same way when it is a git repository);
+`--apply` needs a NAME or `--all`, writes the file, then runs `forge toolchain --fix`, `forge skills --apply` (when an archive changed) and `forge lock --apply`, stopping at the first failure. `--check [--md]`
 prints the pins and the lock as they are, asking upstream nothing.
 
 ### forge session-start
@@ -240,7 +240,7 @@ with `shared` pointing at that file and the team's fields come from the reposito
 
 **Work on the engine from a clone.** `forge plugin add NAME --edit PATH` links a plugin you are editing. For the engine itself work in a git worktree: only the installed checkout writes.
 
-**Update.** `forge update --apply` (the engine and the pins), then `forge skills --apply`, `forge sync --apply --all` and `forge doctor`.
+**Update.** `forge update --all --apply` (the engine, the stack, the plugins and the pins), then `forge skills --apply`, `forge sync --apply --all` and `forge doctor`.
 
 ## 9. Doctor rows
 

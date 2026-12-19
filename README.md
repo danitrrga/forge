@@ -31,7 +31,7 @@ git worktrees and reviews it. It is the part of forge this README leads with:
 - **Optional integrations that switch off cleanly.** Codex, agy and the consent window are each one switch.
   Turning one off removes only the entries forge wrote.
 - **An agentic workflow that forge installs and configures.** fwx (a repository of its own that `forge plugin add` installs) is a Claude Code plugin that takes work
-  from discuss to plan, parallel worktree execution and review. One project field, `framework`, turns it on
+  from discuss to plan, parallel worktree execution and review. A project turns it on by listing `fwx` in its `plugins`
   (see [The agentic workflow](#the-agentic-workflow)).
 - **A personal-data guard.** `forge lint` and the git hooks refuse a commit that carries a home path,
   an email address, a private IP or a private key, so your own config never leaks into a public repository.
@@ -39,13 +39,11 @@ git worktrees and reviews it. It is the part of forge this README leads with:
 ## The agentic workflow
 
 fwx lives in its own repository: a Claude Code plugin with a command line, `fwx`. It is how forge runs
-work, not only how it sets it up. forge installs and configures it per project: `"framework": true` in its project file, then
-`forge sync --apply NAME` enables the plugin there and writes the one file it reads, `.claude/fwx.json` (models per role,
-round cap, limits, Linear labels, checks). Set the field back to `false` and forge takes it all out again. fwx
+work, not only how it sets it up. forge installs and configures it per project: `"plugins": ["fwx"]` in its project file, then
+`forge sync --apply NAME` writes the one file it reads, `.claude/fwx.json` (models per role,
+round cap, limits, Linear labels, checks). Take `fwx` out of the list and forge takes it all out again (`"framework": true` is
+refused). fwx
 replaces the GSD integration, and its changes are reviewed in the same pull requests as the engine's.
-
-
-That is the full workflow, every step and every exit. An interactive version is coming.
 
 Each item below says whether it is **built** (on the default branch), **parked** (built and merged, not in use) or
 **planned**. A plan is never described as shipped. [What exists today](#what-exists-today) names the command or file
@@ -56,9 +54,7 @@ behind every "built".
 - **A supervised session.** You open a chat. The work goes through discuss, pre-mortem, plan, post-mortem on the plan,
   execution in git worktrees, review, a report and the close. The orchestrator is
   the only agent that talks to you. Every other agent gets, by path in its brief, what its job needs and returns a short answer
-  with a path. Built and merged from discuss to close, the premortem and execute commands included. No real session has closed yet: three
-  rehearsals on a clone of a real project reached the close, with an operator typing, and the first real session is still
-  to come.
+  with a path. Built and merged from discuss to close, the premortem and execute commands included.
 - **The factory.** It takes a Linear issue labelled `factory` and runs the same steps with nobody watching, each job in
   its own container. Only work on a closed list of mechanical changes is offered to it, every change gets three
   attempts, and in the trial mode it never merges. Afterwards it merges into an integration branch, never into your
@@ -129,16 +125,15 @@ source in a `referent:` line.
 
 ### What exists today
 
-- **Built, on the default branch:** the discuss skill, the premortem and execute commands, and the agents of the pre-mortem, plan and post-mortem; `fwx wave run`
+- **Built, on the default branch:** fwx's skills (`discuss`, `premortem`, `execute`, `heal`, `wayfinder`, `gather-context`, `recap`, `catch-up` and `factory-issue`) and the agents of the pre-mortem, plan and post-mortem; `fwx wave run`
   (a part's waves of executors in worktrees, each agent an Orca worker, up to three fix rounds per job, the gate, reviewers, the verifier, the
   security reviewer; the gate is GitHub CI when it can answer and the project's `checks` here when not, and a check CI cannot run goes in `checks_quick`); the project's state under `.fwx/`; the stage table; the Linear
-  client and the `factory-issue` skill that offers work to the factory; the `premortem` and `execute` commands that carry a work item from the close of the discuss to the close of the phase (fwx's `skills/premortem/` and `skills/execute/`); and forge's
-  framework step that installs all of it. No real session has closed yet.
+  client; the `premortem` and `execute` skills that carry a work item from the close of the discuss to the close of the phase; and forge's
+  plugin step (`forge plugin add`, the project's `plugins` list) that installs and configures all of it.
 - **Memory:** a project's `memory` backend is claude-mem-lite (a plugin in its `plugins_keep`) or Hindsight (a `memory` field holding its server's URL and bank,
   wired by forge where Hindsight's client is staged); the doctor's `memory` row checks whichever the project has.
 - **Retired:** MemPalace, a memory store that was tried and removed.
-- **Planned, not built:** the factory's unattended runner, the weekly improvement, and an interactive version of the
-  tree.
+- **Planned, not built:** the factory's unattended runner and the weekly improvement.
 
 ```sh
 fwx --help                                      # every command, one line each
@@ -223,11 +218,16 @@ project, and `forge doctor NAME` checks it.
 ### Updating forge
 
 ```sh
-git -C "$HOME/.forge/engine" pull --ff-only    # the same line in Git Bash and PowerShell
+forge update --all --apply
 forge skills --apply
 forge sync --apply --all
 forge doctor
 ```
+
+`forge update --all --apply` runs `git pull --ff-only` in the engine's clone (`~/.forge/engine`) and in `~/stack` when that is a git
+repository, moves the pins of your plugins and of `config/toolchain.json`, and then runs what makes the machine match
+(`forge toolchain --fix`, `forge skills --apply` when an archive changed, `forge lock --apply`), stopping at the first failure. Without
+`--apply` it only lists what would move; `forge update forge --apply` moves the engine alone.
 
 Your setup is in two homes, outside the engine's checkout, so a pull never touches it: the stack `~/stack` holds your `config/`
 (`forge.json`, the project files, the registry) and `skills/`; the machine folder `~/.forge` holds `credentials/`, `data/`, `logs/`,
@@ -441,7 +441,7 @@ forge shim [--shell fish|zsh|bash] | --check @NAME         print a shell functio
 forge completion fish|zsh|bash                          print the completion script of a shell (nothing is installed): commands and flags from the parser, and the projects, this directory's `@` profiles and the `--on`/`--off` values (`forge config --names`) asked of `forge` at each tab; `claude @` completes too, every other `claude` word is left to what completed it before
 forge lock [--apply]                                        record the versions mise does not install (plugins, outside skills, MCP packages)
 forge update --check [--md]                                 the toolchain pins and the lock as they are now, for release notes (asks upstream nothing)
-forge update [NAME... | --all] [--apply]                    what each `track: latest` entry of config/toolchain.json would move to (tools by `mise latest`, online-skill archives by `git ls-remote`, pip libraries by PyPI, only with a wheel for the pinned python); `--apply` writes the file, then runs `forge toolchain --fix`, `forge skills --apply` (when an archive changed) and `forge lock --apply`, stopping at the first failure; a frozen entry is skipped with its why
+forge update [NAME... | --all] [--apply]                    what each `track: latest` entry of config/toolchain.json would move to (tools by `mise latest`, online-skill archives by `git ls-remote`, pip libraries by PyPI, only with a wheel for the pinned python); NAME may also be a plugin or `forge` (the engine, `git pull --ff-only` of a clone under `~/.forge`), and `--all` covers the entries, the plugins, the engine and the stack; `--apply` needs a NAME or `--all`, writes the file, then runs `forge toolchain --fix`, `forge skills --apply` (when an archive changed) and `forge lock --apply`, stopping at the first failure; a frozen entry is skipped with its why
 forge lint [--root DIR] --all                               personal data in the files the engine publishes (--root: another repository's)
 forge metrics NAME [--baseline]                             a project's harness cost, from its Claude Code transcripts
 forge uninstall [NAME | --integration N] [--apply]          take out what forge wrote (see Uninstall)
@@ -487,7 +487,7 @@ schtasks /create /tn "forge prune" /sc hourly /tr "python <checkout>\bin\forge p
 ## Uninstall
 
 `forge uninstall` lists what it would take out; `forge uninstall --apply` takes it out. It removes what forge
-wrote and nothing else: each value its ownership record (`~/.local/state/forge/owned.json`) says forge wrote and
+wrote and nothing else: each value its ownership record (`~/.forge/state/owned.json`) says forge wrote and
 that is still unchanged, then what is forge's by construction (the skill links into the checkout, a project's
 `.agents/skills` links, the guard hook entries, the copy of `AGENT-SYSTEM.md`, the pointer block in `CLAUDE.md`,
 `~/.cache/forge`), then forge's SessionStart row and last the record
