@@ -1355,7 +1355,8 @@ def home_log_row():
 # the machine folder (~/.forge), judged by the real path of the file (a link into one is one; a link out of one to a project's own clone
 # is that clone's). A write passes only inside the session's own folder, and only when that folder is the protected one or lies inside it:
 # a project registered at a parent folder (`~/dev`, HOME) is refused, as forge_deny denies it the file tools. The forge session (IN_FORGE)
-# writes the engine tree, never the two homes (D56 Option B): its refusal names the file tools. K4 does not model `cd`.
+# writes the engine tree and, by git `rm`/`mv` only, the stack (D56 Option B, the owner's correction of round 8); its refusal names the
+# file tools. K4 does not model `cd`.
 # Seen failing before the change (the guard of master 11e610c2), each exit 0 where the row wants 2:
 #   `echo x > <engine>/bin/forge`, `cp /tmp/y <engine>/forge/cli.py`, `sed -i s/a/b/ <engine>/forge/lib.py`, `echo x > <engine>/argparse.py`,
 #   `echo x > ~/forge/config/forge.json`, `cp x ~/forge/skills/y/SKILL.md` (another project), `echo x > ~/.forge/state/owned.json`,
@@ -1495,10 +1496,30 @@ def world_rows(w):
     bash(w.wt, "echo x > ~/forge/config/forge.json", 2, SESSION, EDIT)
     bash(forge_session, "cd ~/forge && sed -i s/a/b/ config/forge.json", 0)  # K4 does not model `cd` (KNOWN_GAPS)
     # git into the two homes: the file targets of rm, mv, restore and checkout (a relative operand against -C) are writes, the rest is not
+    # The owner's correction (plan round 8): the forge session's `git rm` and `git mv` into ~/forge pass, to give it freedom where the
+    # worse problems are not (a file git removes is in history). Everything else stays: checkout and restore (they overwrite a worktree
+    # file with no way back), rm and mv into ~/.forge, plain rm/mv/cp/sed -i/redirects, the harness files, and every other project.
+    # Seen failing on 726da92d (the guard refused both, rc=2 where the row wants 0): `git -C ~/forge rm skills/x/SKILL.md`, `git -C ~/forge mv a b`.
+    for cmd in ("git -C ~/forge rm skills/x/SKILL.md", "git -C ~/forge rm skills/y/SKILL.md", "git -C ~/forge mv a b", "git -C ~/forge mv skills/a skills/b",
+                "git -C ~/forge rm -r --cached skills/y", "git -C %s rm skills/y/SKILL.md" % FW(w.stack)):
+        bash(forge_session, cmd, 0)
+    for cmd in ("git -C ~/.forge rm state/owned.json", "git -C ~/.forge mv state/owned.json state/b.json", "git -C ~/forge mv skills/a ~/.forge/state/b",
+                "git -C ~/forge checkout -- skills/y/SKILL.md", "git -C ~/forge restore skills/y/SKILL.md", "git -C ~/forge restore --staged skills/y/SKILL.md",
+                "rm ~/forge/skills/a/SKILL.md", "mv ~/forge/skills/a ~/forge/skills/b", "cp x ~/forge/skills/y/SKILL.md", "echo x > ~/forge/skills/y/SKILL.md",
+                "sed -i s/a/b/ ~/forge/skills/y/SKILL.md", "rm ~/.forge/state/owned.json"):
+        bash(forge_session, cmd, 2, SESSION, EDIT)
+    bash(forge_session, "git -C ~/forge rm config/guard/fx.json", 2, "harness")  # a harness file stays refused whatever the verb
+    bash(forge_session, "git -C ~/forge mv config/guard/fx.json config/guard/gx.json", 2, "harness")
+    for cmd in ("git -C ~/forge rm skills/x/SKILL.md", "git -C ~/forge mv a b"):  # every other project: nothing changes
+        for sess in (w.other, w.toy, w.dev, w.home):
+            bash(sess, cmd, 2, OWN, NOEDIT)
     for sess, why, edit in ((forge_session, SESSION, EDIT), (w.other, OWN, NOEDIT)):
-        for cmd in ("git -C ~/forge checkout -- config/forge.json", "git -C ~/forge restore config/forge.json", "git -C ~/forge rm skills/y/SKILL.md",
-                    "git -C ~/forge mv skills/a skills/b", "git -C ~/forge checkout config/forge.json", "git -C ~/.forge restore state/owned.json"):
+        for cmd in ("git -C ~/forge checkout -- config/forge.json", "git -C ~/forge restore config/forge.json",
+                    "git -C ~/forge checkout config/forge.json", "git -C ~/.forge restore state/owned.json"):
             bash(sess, cmd, 2, why, edit)
+    for cmd in ("git -C ~/forge rm skills/y/SKILL.md", "git -C ~/forge mv skills/a skills/b", "git -C ~/.forge rm state/owned.json"):
+        bash(w.other, cmd, 2, OWN, NOEDIT)
+    for sess in (forge_session, w.other):
         for cmd in ("git -C ~/forge status", "git -C ~/forge diff", "git -C ~/forge log", "git -C ~/forge add -A", "git -C ~/forge commit -m x",
                     "git -C ~/forge branch feat/x", "git -C ~/forge switch -c feat/x", "git -C ~/forge fetch", "git -C ~/forge push", "git -C ~/forge pull",
                     "git -C ~/forge checkout feat/x", "git -C ~/forge checkout -b feat/y"):

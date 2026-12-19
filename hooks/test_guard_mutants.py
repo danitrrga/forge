@@ -248,6 +248,21 @@ MUTANTS = {
         ('            if sub != ["checkout"] or dashed or os.path.exists(real_spellings(path)[2]):', '            if True:'),
     "K4: one refusal text for every project (the forge session's names no file tool)":
         ('    if kind == "home" and own_in_forge():', '    if False:'),
+    # The git rm/mv allowance of the forge session (the owner's correction of plan round 8): each widening must fail the suite.
+    "K4: the forge session's git rm/mv allowance widened to the machine folder (~/.forge)":
+        ('    if git_removal and kind == "home" and folder in map(canon, STACKS) and own_in_forge():',
+         '    if git_removal and kind == "home" and own_in_forge():'),
+    "K4: the git rm/mv allowance widened to every project":
+        ('    if git_removal and kind == "home" and folder in map(canon, STACKS) and own_in_forge():',
+         '    if git_removal and kind == "home" and folder in map(canon, STACKS):'),
+    "K4: the git rm/mv allowance widened to checkout and restore":
+        ('forge_refusal(f, rest[0] in ("rm", "mv"))', 'forge_refusal(f, True)'),
+    "K4: every write of the forge session allowed into the stack (forge_refusal)":
+        ('    if git_removal and kind == "home" and folder in map(canon, STACKS) and own_in_forge():',
+         '    if kind == "home" and folder in map(canon, STACKS) and own_in_forge():'),
+    "K4: git rm/mv operands not judged as harness files (the allowance would take config/guard)":
+        ('        return (next((t for t in targets if harness_word(t, harness)), None)\n                or next((f for f in git_files',
+         '        return (None\n                or next((f for f in git_files'),
     "K4: the forge session's refusal text for every project (it names the file tools)":
         ('    if kind == "home" and own_in_forge():', '    if kind == "home":'),
     "K4: a redirect into forge's own folders not refused":
