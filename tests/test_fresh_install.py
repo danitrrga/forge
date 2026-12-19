@@ -444,6 +444,7 @@ def main_world():
     prof = read_json(w.stack("config", "projects", "forge.claude.json")) or {}
     want("the checkout's own project", {k: prof.get(k) for k in ("project", "project_path", "servers", "writes_tracked_files")},
          {"project": "forge", "project_path": "<ROOT>", "servers": [], "writes_tracked_files": False})  # portable: `<ROOT>`
+    want("the checkout's own project asks for the command guard", prof.get("command_guard"), True)
     want("the registry is empty", (read_json(w.stack("config", "mcp-registry.json")) or {}).get("servers"), {})
     sec = w.machine("credentials", "secrets.json")
     want("credentials/secrets.json is `{}`, the user's alone (0600; a user-only ACL on Windows)",
@@ -545,10 +546,22 @@ def main_world():
     deny = (sl.get("permissions") or {}).get("deny") or []
     tool_deny = ["PowerShell"] if sysutil.WINDOWS else []
     edit_rules = [r for r in deny if r not in tool_deny]
-    want("the demo's settings.local.json holds only permissions.deny, of Edit rules on the toy engine, stack and machine folder",
+    # Red before forge project add wrote command_guard: "FAIL the demo project asks for the command guard -- None, want True" and
+    # "FAIL the demo's settings.local.json holds hooks beside permissions.deny ... (['permissions'], ['deny'], True), want (['hooks', 'permissions'], ...)".
+    want("the demo project asks for the command guard", dp.get("command_guard"), True)
+    want("the demo's settings.local.json holds hooks beside permissions.deny, of Edit rules on the toy engine, stack and machine folder",
          (sorted(sl), sorted(sl.get("permissions") or {}),
           set(tool_deny) <= set(deny) and bool(edit_rules) and all(r.startswith("Edit(//") and any(sysutil.rule_path(d) + "/**)" in r for d in (w.root, os.path.join(w.home, "forge"), os.path.join(w.home, ".forge"))) for r in edit_rules)),
-         (["permissions"], ["deny"], True))
+         (["hooks", "permissions"], ["deny"], True))
+    guard_entries = [h for g in (sl.get("hooks") or {}).get("PreToolUse") or [] for h in g.get("hooks") or []]
+    r = subprocess.run([sys.executable, "-c", "import json; from forge import skills; print(json.dumps(skills.canonical_hook(skills.guard_command('demo'))))"],
+                       cwd=w.root, env=w.env, capture_output=True, text=True, timeout=60)
+    want("the demo's PreToolUse holds the one guard entry skills.guard_command builds", (r.returncode, guard_entries),
+         (0, [json.loads(r.stdout)] if r.returncode == 0 else []))
+    code, dout = w.forge("doctor", "demo")
+    # The vacuous "PASS command guard  ... does not turn it on" row is no answer: the row is the project's own, `guard demo`.
+    check("forge doctor demo: the `guard demo` smoke row passes (the guard refused its canary, not a no-project row)",
+          any(l.startswith("PASS") and "guard demo" in l and "refused" in l for l in dout.splitlines()), tail(dout, 12))
     keys = (read_json(os.path.join(w.home, ".claude.json")) or {}).get("projects", {})
     check("forge new put the project's key in the world's ~/.claude.json", w.demo.replace("\\", "/") in keys, "keys: %s" % sorted(keys))
     check("the add output names the project it wrote", os.path.normpath("config/projects/demo.claude.json") in out, tail(out))

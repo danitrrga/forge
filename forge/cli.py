@@ -3033,6 +3033,7 @@ def build_parser():
     pa.add_argument("--team", action="store_true", help="team mode: team true, and the team's fields in the checkout's .claude/forge-project.json, which the project's file points at")
     pa.add_argument("--plugin", action="append", metavar="NAME", help="list a forge plugin of plugins/ in the project (repeat); each one's setup commands run with --apply")
     pa.add_argument("--no-guard", action="store_true", help="leave the guard out: no default_branch_protected, no review gate caller; the gate is listed under missing")
+    pa.add_argument("--no-command-guard", action="store_true", help="leave the command guard out: no command_guard in the project file, no PreToolUse guard hook (the review gate is --no-guard)")
     pa.add_argument("--no-guard-reason", metavar="WHY", help="with --no-guard: what `missing` says about the review gate")
     pa.add_argument("--no-git", action="store_true", help="making: no git init in the new folder")
     pa.add_argument("--apply", action="store_true", help="write; without it, only print the plan")
