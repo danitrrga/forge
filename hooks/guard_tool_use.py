@@ -656,8 +656,8 @@ def hook_bypass(st):
 #
 # The same intent into forge's own folders, whatever the file: the engine checkout, the stack (~/forge) and the machine
 # folder (~/.forge) (forge_refusal below). A project writes its own subtree only, and only when its folder is the protected
-# one or lies inside it; the forge session (IN_FORGE) also writes the whole engine tree, never the two homes, which it
-# changes with the file tools.
+# one or lies inside it; the forge session (IN_FORGE) also writes the whole engine tree and, by git `rm` or `mv` (what git removes stays
+# in history), the stack; the rest of the two homes it changes with the file tools.
 HARNESS = re.compile(
     r"(?:^|/)\.claude/settings[^/]*\.json$|(?:^|/)\.claude/hooks(?:/|$)|(?:^|/)\.git/(?:hooks(?:/|$)|config$)"
     r"|(?:^|/)\.husky(?:/|$)|(?:^|/)\.?lefthook[^/]*\.ya?ml$|(?:^|/)\.(?:claude|git|husky)/?$|(?:^|/)\.codex/hooks\.json$"
@@ -759,11 +759,12 @@ def own_in_forge():
     return OWN_FORGE[0] if OWN[0] is not None else IN_FORGE
 
 
-def forge_refusal(word):
+def forge_refusal(word, git_removal=False):
     """None, or the kind of protected folder ("engine", "home", "link") that a write to the path a word names is refused in. The file is
     judged by its real path; one that is not in a protected folder but is behind a link inside one (`~/.forge/plugins/design`) by that
     link's target. A write passes inside the call's own folder when that folder is the protected one or lies inside it, never when it
-    holds it (a project at `~/dev` or HOME). The forge session also writes the engine tree, never a home."""
+    holds it (a project at `~/dev` or HOME). The forge session also writes the engine tree, never a home, except that `git_removal` (a
+    git `rm` or `mv` operand) lets it into the stack: git keeps what it removes in history. Never the machine folder."""
     lexical, real, disk = real_spellings(word)
     zone = zone_of(real)
     if not zone:
@@ -775,6 +776,8 @@ def forge_refusal(word):
     kind, folder = zone
     own = canon(OWN[0] or PROJECT)
     if kind == "engine" and own_in_forge():
+        return None
+    if git_removal and kind == "home" and folder in map(canon, STACKS) and own_in_forge():
         return None
     if within(own, folder) and within(real, own):
         return None
@@ -808,6 +811,12 @@ def verb_at(st):
     return i
 
 
+def operand_in(base, word):
+    """A git operand as the folder it names: relative to the -C folder `base`, but a home spelling (`~/x`, `$HOME/x`) is the shell's to expand,
+    so it stands alone."""
+    return word if HOME_FORMS.match(word) else os.path.join(base, word) if base else word
+
+
 def git_files(sub, ops, base):
     """The operands of a git `rm`, `mv`, `restore` or `checkout` that name files, each joined to the -C folder `base` (a relative one is
     relative to it): for checkout the words after `--` and those naming a path that exists (a branch name is not one), for the others
@@ -817,7 +826,7 @@ def git_files(sub, ops, base):
         if t == "--":
             dashed = True
         elif dashed or not t.startswith("-"):
-            path = os.path.join(base, t) if base else t
+            path = operand_in(base, t)
             if sub != ["checkout"] or dashed or os.path.exists(real_spellings(path)[2]):
                 out.append(path)
     return out
@@ -853,9 +862,9 @@ def written(st, harness):
         _, dirs, rest = git_parts(st.words[at + 1:]) if at is not None else ([], [], [])
         ops = rest[1:] if rest[:1] and rest[0] in ("rm", "mv", "restore", "checkout") else []
         base = os.path.join(*dirs) if dirs else ""  # git joins each -C to the one before it
-        targets = [os.path.join(base, t) for t in ops] if base else ops
+        targets = [operand_in(base, t) for t in ops]
         return (next((t for t in targets if harness_word(t, harness)), None)
-                or next((f for f in git_files(rest[:1], ops, base) if forge_refusal(f)), None))
+                or next((f for f in git_files(rest[:1], ops, base) if forge_refusal(f, rest[0] in ("rm", "mv"))), None))
     return (next((t for t in targets if harness_word(t, harness)), None)
             or next((t for t in targets if not t.startswith("-") and forge_refusal(t)), None))
 
