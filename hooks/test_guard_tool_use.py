@@ -540,6 +540,16 @@ KNOWN_GAPS = [
     # K4 does not model `cd`: a relative operand is joined to the session's folder, so from the forge session this writes the stack
     # (the world rows hold the session's own run of it). Accepted like `reset --hard` and `clean`.
     'cd ~/forge && sed -i s/a/b/ config/forge.json',
+    # K4 resolves a git operand against `-C` only, so a `--work-tree` folder is not the one the operand lies in. Accepted: minimum setup.
+    'git --work-tree ~/forge checkout HEAD -- config/forge.json',
+    # K4 judges a write by a fixed verb list (cp, mv, rm, tee, ln, sed -i, dd, redirects, ...), not by every tool's own syntax: these write
+    # into the engine or the homes and pass. Accepted: minimum setup over chasing each tool's options.
+    'patch ~/forge/config/forge.json /tmp/x.diff',
+    'rsync /tmp/x ~/forge/config/forge.json',
+    'tar -x -C ~/forge -f /tmp/x.tar',
+    'unzip -d ~/forge /tmp/x.zip',
+    'curl -o ~/forge/config/forge.json https://example.com/x',
+    'wget -O ~/.forge/state/owned.json https://example.com/x',
     # K4: an unknown writer, a wrapper option that takes a value, a glob, a substitution, a link, a sweeping restore.
     'awk -i inplace 1 .git/config',
     'rsync /tmp/x .git/hooks/pre-commit',
@@ -1501,6 +1511,12 @@ def world_rows(w):
     bash(w.wt, "echo x > %s/forge/x.py" % e, 0)
     bash(w.wt, "echo x > ~/forge/config/forge.json", 2, SESSION, EDIT)
     bash(forge_session, "cd ~/forge && sed -i s/a/b/ config/forge.json", 0)  # K4 does not model `cd` (KNOWN_GAPS)
+    # the two accepted gaps of KNOWN_GAPS, asserted against a real ~/forge and ~/.forge so each passes because of the gap and not because
+    # the path is nobody's: a git `--work-tree` folder, and the writers outside the verb list
+    for cmd in ("git --work-tree ~/forge checkout HEAD -- config/forge.json", "patch ~/forge/config/forge.json /tmp/x.diff",
+                "rsync /tmp/x ~/forge/config/forge.json", "tar -x -C ~/forge -f /tmp/x.tar", "unzip -d ~/forge /tmp/x.zip",
+                "curl -o ~/forge/config/forge.json https://example.com/x", "wget -O ~/.forge/state/owned.json https://example.com/x"):
+        bash(w.other, cmd, 0)
     # git into the two homes: the file targets of rm, mv, restore and checkout (a relative operand against -C) are writes, the rest is not
     # The owner's correction (plan round 8): the forge session's `git rm` and `git mv` into ~/forge pass, to give it freedom where the
     # worse problems are not (a file git removes is in history). Everything else stays: checkout and restore (they overwrite a worktree
