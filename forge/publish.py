@@ -1,10 +1,10 @@
-"""Keeping personal data out of the public history, and committing to the right one.
+"""Keeping personal data out of the public history.
 
 `forge lint` scans text for what must not be published. Four sources, one per
 git moment: the staged files (pre-commit), a commit message file (commit-msg), a range of
 commits (pre-push) and the whole engine tree (CI, the merge gate). With `--root DIR` the
-files and commits are those of another repository (`--all` is then every file it tracks, the
-engine's allowlist not applied) and the lists are still this checkout's two.
+files and commits are those of another repository (`--all` is then every file it tracks) and the
+lists are still this checkout's two.
 
 Two lists run together:
   * the public list, below: home paths, email addresses, private IPv4 ranges, tailnet host
@@ -14,11 +14,6 @@ Two lists run together:
     addresses the owner of the checkout forbids. It is data and may be missing; a list that
     is there but holds no pattern, or an invalid one, is an error (exit 2), never a pass.
 
-`forge commit` puts each changed path in the history that owns it, when the checkout has two:
-the engine history (what the engine's .gitignore does not ignore) and the data history in
-.forge-data.git (everything else, same work tree). With one history it is `git add` plus
-`git commit`.
-
 Exit codes: 0 clean, 1 hits (or nothing checked by --all), 2 the check could not run.
 """
 import hashlib
@@ -26,14 +21,11 @@ import ipaddress
 import os
 import re
 import subprocess
-import tempfile
 import sys
 
 from forge import lib, sysutil
 
 DENY = os.path.join("config", "publish-deny.txt")
-ALLOWLIST = os.path.join("publish", "engine.gitignore")
-DATA_GIT = ".forge-data.git"
 MAX_BYTES = 1024 * 1024
 ASSET_EXT = {".woff", ".woff2", ".ttf", ".otf", ".eot", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico",
              ".bmp", ".tif", ".tiff", ".avif", ".heic", ".svg"}
@@ -254,17 +246,8 @@ def nul_list(out):
 
 
 def engine_files(root=None):
-    """The files lint --all covers. With one history that holds everything (before the split),
-    the allowlist picks the engine's; with two, the engine history tracks the engine and nothing else.
-    Another repository (`root`) has no allowlist of forge's: every file it tracks."""
-    files = nul_list(git(["ls-files", "-c", "-z"], root=root))
-    if root:
-        return files
-    allow = os.path.join(lib.ROOT, ALLOWLIST)
-    if os.path.exists(allow) and not os.path.isdir(os.path.join(lib.ROOT, DATA_GIT)):
-        out = set(nul_list(git(["ls-files", "-c", "-i", "-z", "--exclude-from=" + allow])))
-        files = [f for f in files if f not in out]
-    return files
+    """The files lint --all covers: every file git tracks in `root`, or in this checkout."""
+    return nul_list(git(["ls-files", "-c", "-z"], root=root))
 
 
 def source_staged(root=None):
@@ -422,167 +405,4 @@ def cmd_lint(a):
     print("PASS lint: %d file(s) checked (%s%s)" % (len(items), lists, where))
     if a.range and not ncommits:
         print("lint: no new commit in the range, so nothing was scanned (a range that cannot be listed is exit 2, not this)")
-    return 0
-
-
-# --- forge commit
-
-def history(data, literal=True):
-    """The argv prefix of one history: the engine's, or the data history over the same work tree.
-    Literal pathspecs, except for check-ignore, which refuses the option."""
-    lit = ["--literal-pathspecs"] if literal else []
-    if data:
-        return ["git"] + lit + ["--git-dir", os.path.join(lib.ROOT, DATA_GIT), "--work-tree", lib.ROOT]
-    return ["git"] + lit + ["-C", lib.ROOT]
-
-
-def run(argv, stdin=None):
-    # UTF-8 both ways, never the locale's code page (cp1252 on Windows): git writes paths and reads a pathspec file as UTF-8.
-    # surrogateescape keeps a path that is not UTF-8 (Linux allows any bytes) the same str that os.path gets.
-    return subprocess.run(argv, cwd=lib.ROOT, input=stdin, capture_output=True, encoding="utf-8", errors="surrogateescape")
-
-
-def pathspec_stdin(paths):
-    """(the argv tail, the stdin) that hand `paths` to git through --pathspec-from-file, NUL-separated, never on the command
-    line: Windows' limit is 32,767 characters and a list of 27,390 paths ended in WinError 206 (DTC-175).
-    --pathspec-from-file needs git 2.25 or newer."""
-    return ["--pathspec-from-file=-", "--pathspec-file-nul"], "".join(p + "\0" for p in paths)
-
-
-def status_paths(data, paths):
-    """[(XY, path)] of one history's changes, untracked files included, the git directories never.
-
-    The data history shares its work tree with the engine, so the engine's allowlist .gitignore
-    applies to it too: `/*` hides every untracked data file from its `git status`. Its untracked files
-    are listed from its own info/exclude alone, and `git add` needs -f for them (see commit_side)."""
-    pathspec = ["--"] + paths if paths else []
-    r = run(history(data) + ["status", "--porcelain=v1", "-z", "--no-renames",
-                             "--untracked-files=no" if data else "--untracked-files=all"] + pathspec)
-    if r.returncode:
-        raise CheckError("git status failed: %s" % r.stderr.strip())
-    entries = [(e[:2], e[3:]) for e in nul_list(r.stdout)]
-    if data:
-        exclude = os.path.join(lib.ROOT, DATA_GIT, "info", "exclude")
-        r = run(history(True) + ["ls-files", "-o", "-z"] + (["--exclude-from=" + exclude] if os.path.exists(exclude) else [])
-                + pathspec)
-        if r.returncode:
-            raise CheckError("git ls-files failed: %s" % r.stderr.strip())
-        entries += [("??", p) for p in nul_list(r.stdout)]
-    return [(xy, p) for xy, p in entries if p not in (".git", DATA_GIT) and not p.startswith((".git/", DATA_GIT + "/"))]
-
-
-def route(paths, two):
-    """({engine paths}, {data paths}, {untracked data paths}, how many untracked data files were left out) for the changed
-    paths. With no path named (--all) the data side is what its own status shows, its tracked changes: an untracked file
-    the engine ignores goes in only when a named path covers it (DTC-175: --all once swept in 27,390 of them)."""
-    eng = status_paths(False, paths)
-    if not two:
-        return {p for _, p in eng}, set(), set(), 0
-    tracked = set(nul_list(run(history(False) + ["ls-files", "-z"]).stdout))
-    cand, untracked, gone, left = {p for _, p in eng}, set(), set(), 0
-    for xy, p in status_paths(True, paths):
-        if p not in tracked:
-            if xy == "??" and not paths:
-                left += p not in cand  # in cand: a new engine file, which the engine's status shows
-                continue
-            cand.add(p)
-            if xy == "??":
-                untracked.add(p)
-            elif not os.path.lexists(os.path.join(lib.ROOT, p)):
-                gone.add(p)  # deleted, and only the data history tracks it: the engine has nothing to commit
-    ordered = sorted(cand)
-    if not ordered:
-        return set(), set(), set(), left
-    r = run(history(False, literal=False) + ["check-ignore", "--no-index", "-z", "--stdin"], "\0".join(ordered) + "\0")
-    if r.returncode not in (0, 1):  # 1 is "none ignored"
-        raise CheckError("git check-ignore failed: %s" % r.stderr.strip())
-    ignored = set(nul_list(r.stdout)) | gone
-    # A path the data history tracks is private whatever the engine ignores, unless the engine tracks it too or the working
-    # .gitignore un-ignores what the committed one ignored (a publish in progress).
-    data_tracked = set(nul_list(run(history(True) + ["ls-files", "-z"]).stdout))
-    held = [p for p in ordered if p in data_tracked and p not in tracked and p not in ignored]
-    ignored |= set(held) - published_now(held)
-    return {p for p in ordered if p not in ignored}, {p for p in ordered if p in ignored}, untracked & ignored, left
-
-
-def published_now(paths):
-    """The `paths` that the engine's committed .gitignore ignores and its working copy no longer does: a path the person is
-    publishing by un-ignoring it. With no committed .gitignore (or it ignores none of them) the set is empty."""
-    r = run(history(False) + ["show", "HEAD:.gitignore"])
-    if r.returncode or not paths:
-        return set()
-    fd, rules = tempfile.mkstemp(prefix="forge-ignore-")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(r.stdout)
-        # no pathspec: the paths on the command line ended in WinError 206 (DTC-175) and ls-files has no --pathspec-from-file
-        r = run(history(False) + ["ls-files", "-o", "-i", "-z", "--exclude-from=" + rules])
-    finally:
-        os.unlink(rules)
-    if r.returncode:
-        raise CheckError("git ls-files failed: %s" % r.stderr.strip())
-    return set(nul_list(r.stdout)) & set(paths)
-
-
-def commit_side(name, data, paths, msg):
-    """Stage and commit `paths` in one history. (exit code, line to print)."""
-    # -f on the data side: the engine's .gitignore, shared through the work tree, ignores these paths.
-    # A path already removed with `git rm` is gone from disk and index: `add` has nothing to match, `commit --only` takes it.
-    present = [p for p in paths if os.path.lexists(os.path.join(lib.ROOT, p))]
-    add = ["add", "-A"] + (["-f"] if data else []), present
-    for argv, names in ([add] if present else []) + [(["commit", "-q", "-m", msg, "--only"], paths)]:
-        tail, stdin = pathspec_stdin(names)
-        r = run(history(data) + argv + tail, stdin)
-        if r.returncode:
-            return 1, "forge commit: the %s commit failed:\n%s" % (name, (r.stdout + r.stderr).rstrip())
-    short = run(history(data) + ["rev-parse", "--short", "HEAD"]).stdout.strip()
-    return 0, "%-8s %s  %d file(s)" % (name, short, len(paths))
-
-
-def cmd_commit(a):
-    # A path the output's code page cannot spell (cp1252 into a pipe on Windows) is escaped, not a crash after the commit.
-    for stream in (sys.stdout, sys.stderr):
-        getattr(stream, "reconfigure", lambda **k: None)(errors="backslashreplace")
-    if not a.paths and not a.all:
-        print("forge commit: name the paths to commit, or pass --all for every change", file=sys.stderr)
-        return 2
-    paths = []
-    for p in a.paths:
-        # As written, not resolved: a tracked link inside the checkout is the checkout's, wherever it points.
-        if not sysutil.is_inside(os.path.abspath(p), os.path.abspath(lib.ROOT), pathmod=os.path):
-            print("forge commit: %s is outside the checkout (%s)" % (p, lib.ROOT), file=sys.stderr)
-            return 2
-        paths.append(os.path.relpath(os.path.abspath(p), lib.ROOT))
-    two = os.path.isdir(os.path.join(lib.ROOT, DATA_GIT))
-    # A path on disk, in an index or in a HEAD is a real one (a clean tracked path is "nothing to commit"); a typo is not.
-    for rel in paths:
-        if os.path.lexists(os.path.join(lib.ROOT, rel)) or any(
-                run(history(d) + argv + ["--", rel]).stdout.strip() for d in ((False, True) if two else (False,))
-                for argv in (["ls-files"], ["ls-tree", "HEAD"])):
-            continue
-        print("forge commit: %s matches no file and no tracked path" % rel, file=sys.stderr)
-        return 2
-    try:
-        eng, priv, fresh, left = route(paths, two)
-    except CheckError as e:
-        print("forge commit: %s" % e, file=sys.stderr)
-        return 2
-    if left:
-        print("note: --all left out %d untracked file(s) of the private history; name a path to commit a new file" % left)
-    if not eng and not priv:
-        print("nothing to commit")
-        return 0
-    # The engine first: a hook that refuses its message or content stops everything, before the
-    # data history has moved.
-    for name, data, group in (("engine", False, sorted(eng)), ("private", True, sorted(priv))):
-        if group:
-            code, line = commit_side(name, data, group, a.message)
-            print(line)
-            if code:
-                return code
-    if fresh:  # one line, not one per file: for the private folders (.fwx/, docs/, skills/) private is the point
-        first = sorted(fresh)[0]
-        top = first.split("/")[0]
-        print("note: %d new file(s) went to the private history; to publish one, add its line to .gitignore, as !/%s%s" % (
-            len(fresh), first, "" if "/" not in first else " (under an ignored directory, !/%s/ and /%s/* first)" % (top, top)))
     return 0

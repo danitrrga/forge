@@ -220,8 +220,7 @@ def render_kit(files_dir, addons_dir, var, branch, addons):
 
 
 def forge_git(*args, text=True):
-    """git over the engine's history, which holds this kit (repo-kit/ is an engine file: the data history of an installed
-    checkout, `.forge-data.git`, does not)."""
+    """git over the engine's history, which holds this kit (repo-kit/ is an engine file)."""
     return subprocess.run(["git", "-C", FORGE] + list(args), capture_output=True, text=text)
 
 

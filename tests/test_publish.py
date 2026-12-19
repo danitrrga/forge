@@ -512,7 +512,7 @@ def plain_gitignore_cases():
         lines = [l.strip() for l in fh if l.strip() and not l.startswith("#")]
     want(".gitignore: no allowlist line", [l for l in lines if l == "/*" or l.startswith("!")], [])
     want(".gitignore: no line for the second history", [l for l in lines if DATA_HISTORY in l], [])
-    for rel in ("plugins/fwx", "plugins/fwx/forge-plugin.json", ".fwx", ".fwx/x.md", "credentials/token.json", "config/" + "secrets.json",
+    for rel in ("plugins/fwx", "plugins/fwx/forge-plugin.json", ".fwx/x.md", "credentials/token.json", "config/" + "secrets.json",
                 ".mcp.json", ".claude/settings.local.json", "tests/__pycache__/x.pyc"):
         want("ignored by .gitignore, %s" % rel, ignored(rel), True)
     for rel in ("README.md", "install.sh", "docs/agent-guide.md", "forge/cli.py", "hooks/guard_tool_use.py", "repo-kit/kit.py"):

@@ -23,7 +23,7 @@ Controls, run every time in the same world and put back afterwards:
   (a) a user_hooks row whose script is not there: the hook-path assertion, over ~/.claude/settings.json and demo's
       settings.local.json, fails and names the missing script, then passes again once the row is taken out;
   (b) the real HOME in a project env: the no-real-HOME assertion fails and names the file, then passes again;
-  (c) on a machine that has the private data (config/projects/ beside publish/engine.gitignore or
+  (c) on a machine that has the private data (config/projects/ beside
       config/publish-deny.txt): a world built with sandbox.copy_checkout(untracked=True), which carries every
       project, fails the `only the forge and demo projects` assertion; elsewhere NOT RUN;
   (d) a user_hooks row that names no script: the integrations row is a FAIL (something is configured and
@@ -111,11 +111,6 @@ def _world_base():
         root, demo = os.path.join(base, "forge"), os.path.join(base, "demo")
         os.makedirs(demo)
         sandbox.copy_engine(root)
-        allow = os.path.join(sandbox.FORGE, "publish", "engine.gitignore")
-        if os.path.exists(allow):
-            # Before the split this checkout's own ignore file is not the engine's: the allowlist becomes it then, and
-            # a stranger's checkout has it from the start (it decides which history forge commit routes a path to).
-            shutil.copy(allow, os.path.join(root, "." + "gitignore"))
         sandbox.git(root, "init", "-q")
         sandbox.git(root, "add", "-A")
         sandbox.git(root, "commit", "-q", "-m", "engine")
@@ -653,8 +648,7 @@ def controls(w, before):
 
     # (c) a world with every project: only where the data is.
     root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-    have_data = os.path.isdir(os.path.join(root, "config", "projects")) and any(
-        os.path.exists(os.path.join(root, *p)) for p in (("config", "publish-deny.txt"), ("publish", "engine.gitignore")))
+    have_data = os.path.isdir(os.path.join(root, "config", "projects")) and os.path.exists(os.path.join(root, "config", "publish-deny.txt"))
     if not have_data:
         notrun.append("control (c): this checkout has no projects beside its data, so there is no full world to show the assertion on")
     else:
@@ -689,7 +683,7 @@ def controls(w, before):
 def track_world():
     """`--track` is gone: refused with exit 2, naming the stack's own git, and nothing is written.
     Red on the code before 14.2/T4: "FAIL init --track is refused with exit 2, naming the stack's own git, and writes nothing -- exit 0: PASS  hook
-    programs ..." (it made .forge-data.git). The same run: "FAIL the stack's .gitignore ignores config/secrets* -- no such line", "FAIL ~/.forge holds the
+    programs ..." (it made a second git history in the checkout). The same run: "FAIL the stack's .gitignore ignores config/secrets* -- no such line", "FAIL ~/.forge holds the
     machine folders -- ['credentials', 'state'], want [...]", "FAIL init --from a local bare repository exits 0 -- exit 2: usage: forge [-h] ...".
     Control of the refusal below: clone_stack's emptiness check turned off gives "FAIL init --from with <stack> holding another repository is refused, exit 1 ..."."""
     w = World("track")

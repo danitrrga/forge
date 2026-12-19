@@ -308,73 +308,24 @@ def _copy_files(rels, dst, left_out):
             shutil.copy2(src, out)
 
 
-DATA_GIT = ".forge-data.git"
-
-
-def histories():
-    """The git argv prefix of each history that owns this checkout's files: `.git`, and after the
-    split (in the data history: docs/portable-design.md section 11) `.forge-data.git` over the same work tree. Before the
-    split there is one. A prefix goes before the subcommand."""
-    out = [["-C", FORGE]]
-    if os.path.isdir(os.path.join(FORGE, DATA_GIT)):
-        out.append(["--git-dir", os.path.join(FORGE, DATA_GIT), "--work-tree", FORGE])
-    return out
-
-
-def data_history():
-    """The prefix of the history that holds the private files (repo-kit, skills, config, ...): the
-    data history after the split, the one `.git` before it."""
-    return histories()[-1]
-
-
 _LS_CACHE = {}
 
 
 def ls_files(*args):
-    """`git ls-files -z *args` over every history, as one sorted list of paths: before the split
-    the one `.git`, after it `.git` and `.forge-data.git`, so a copy built from this list holds the
-    private files too. A path both list (none does) comes out once."""
+    """`git ls-files -z *args` of this checkout, as one sorted list of paths."""
     key = tuple(args)
-    if key in _LS_CACHE:
-        return list(_LS_CACHE[key])
-    out = set()
-    for h in histories():
-        r = subprocess.run(["git"] + h + ["ls-files", "-z"] + list(args),
+    if key not in _LS_CACHE:
+        r = subprocess.run(["git", "-C", FORGE, "ls-files", "-z"] + list(args),
                            env=dict(os.environ, **GIT_ENV), capture_output=True, text=True, check=True)
-        out.update(f for f in r.stdout.split("\0") if f and f.split("/")[0] not in (".git", DATA_GIT))
-    res = sorted(out)
-    _LS_CACHE[key] = res
-    return list(res)
+        _LS_CACHE[key] = sorted({f for f in r.stdout.split("\0") if f and f.split("/")[0] != ".git"})
+    return list(_LS_CACHE[key])
 
 
 def copy_checkout(dst, untracked=True, skip=ASSETS):
-    """This checkout as it is on disk into dst: the tracked files of every history (ls_files), plus
-    with `untracked` the ones git does not ignore (uncommitted work), less the top-level directories
-    in `skip`. credentials/ and data/ are never copied."""
+    """This checkout as it is on disk into dst: its tracked files (ls_files), plus with `untracked` the ones git does not
+    ignore (uncommitted work), less the top-level directories in `skip`. credentials/ and data/ are never copied."""
     files = ls_files("--cached", *(["--others", "--exclude-standard"] if untracked else []))
     _copy_files(files, dst, NEVER_COPY | set(skip))
-    if len(histories()) > 1:  # a split checkout: this copy holds its private files too
-        _unsplit_gitignore(dst)
-
-
-# split.sh appends the .gitignore the checkout had before the split under this line, in the
-# engine's .gitignore (publish/engine.gitignore, which becomes the checkout's .gitignore).
-GITIGNORE_MARK = "# ---- today's .gitignore, verbatim ----\n"
-
-
-def _unsplit_gitignore(dst):
-    """A copy of a split checkout carries the engine's allowlist .gitignore, which ignores every
-    private file the copy holds: the sandbox's `git add -A` would commit the engine files only, and a
-    worktree made from it would lack config/forge.json. Put back the .gitignore the checkout had
-    before the split: what follows the mark. Not for an engine copy, which has no private files to keep."""
-    p = os.path.join(dst, ".gitignore")
-    if not os.path.isfile(p):
-        return
-    with open(p, encoding="utf-8") as f:
-        text = f.read()
-    if GITIGNORE_MARK in text:
-        with open(p, "w", encoding="utf-8") as f:
-            f.write(text.split(GITIGNORE_MARK, 1)[1])
 
 
 # Left out of a copy_engine world unless the suite names them in `trees`, for speed, not safety: about 85% of the
