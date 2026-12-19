@@ -730,7 +730,8 @@ def real_spellings(word):
     if not (lexical.startswith("/") or re.match(r"^[a-z]:/", lexical)):
         w = os.path.join(CWD[0], w)
         lexical = canon(w)
-    disk = lexical if os.name == "nt" else w
+    # off Windows a `C:/x` word is a relative name, in the folder the call runs in
+    disk = lexical if os.name == "nt" else w if os.path.isabs(w) else os.path.join(CWD[0], w)
     try:
         return lexical, canon(os.path.realpath(disk)), disk
     except (OSError, ValueError):  # a name the disk refuses (a glob on Windows): the path as written
