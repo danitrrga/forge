@@ -97,6 +97,7 @@ warns: list[str] = []
 backlog: list[str] = []      # failures declared in config/memory-known-empty.json
 known_map: dict[str, dict] = {}
 known_still_failing: set[str] = set()
+not_armed: list[bool] = []   # check_one_backend found no project granting a backend: the run looked at no memory
 
 
 def emit(level: str, name: str, detail: str) -> None:
@@ -214,7 +215,7 @@ def resolve_codex_hook_source(src: str) -> str | None:
     plugin form walks versions newest-first rather than taking the newest outright, because
     an update can drop a file that an older version still has and the record still names.
     """
-    if src.startswith("/"):
+    if src.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", src):  # a POSIX or a Windows absolute path, either slash
         return src if os.path.exists(src) else None
     m = re.match(r"^([^@]+)@([^:]+):(.+)$", src)
     if not m:
@@ -251,6 +252,7 @@ def check_one_backend(projects: list, unreadable: list, armed: bool) -> None:
     doctor on it and it must pass: that is NOT RUN, NOT ARMED, not a FAIL. Once anything is armed, a project without a backend
     is one that lost its memory."""
     if not armed:
+        not_armed.append(True)
         return note("memory-one-backend -> NOT RUN, NOT ARMED: no project "
                     "grants a backend, so there is nothing to look at")
     good = declared = failing = 0
@@ -495,8 +497,10 @@ def main() -> int:
                 print("%sKNOWN%s %s" % (COLOR["KNOWN"], OFF, b))
 
     if not QUIET:
-        print("%d unexpected failure(s), %d warning(s), %d known."
-              % (len(fails), len(warns), len(backlog)))
+        counts = "%d unexpected failure(s), %d warning(s), %d known." % (len(fails), len(warns), len(backlog))
+        # The last line is the one `forge doctor` shows as the memory row: a run that looked at no memory says so (rule 4).
+        print("%sno project grants a memory backend, so none was looked at (%s)" % (lib.NOT_ARMED, counts)
+              if not_armed and not fails else counts)
 
     # --hook always returns 0: a sick store must not stop a session from starting.
     # 0/1, not the count: an exit status is taken modulo 256, so 256 failures would read as 0.

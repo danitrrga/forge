@@ -2189,7 +2189,7 @@ def cmd_session_start(a):
 
 
 # Doctor rows of features that run on Linux only for now: elsewhere each is a SKIP saying so, and its check never runs.
-LINUX_ONLY = {"memory": "the memory checks", "consent": "the consent window", "profiles": "profiles"}
+LINUX_ONLY = {"consent": "the consent window"}
 
 
 def linux_only(name):
@@ -2236,7 +2236,9 @@ def cmd_doctor(a):
             continue
         r = lib.run(cmd, capture=True)
         last = ((r.stdout or r.stderr).strip().splitlines() or [""])[-1].strip()
-        results.append(lib.Result("PASS", name, last) if r.returncode == 0
+        # A script that looked at nothing ends in NOT RUN, NOT ARMED: neither a PASS nor a FAIL (a SKIP row).
+        level = "SKIP" if r.returncode == 0 and last.startswith(NOT_ARMED) else "PASS"
+        results.append(lib.Result(level, name, last) if r.returncode == 0
                        else lib.Result("FAIL", name, "%s -- %s" % (last, fix)))
     return lib.report(results)
 
