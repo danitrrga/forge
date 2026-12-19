@@ -543,7 +543,7 @@ check("framework on: a second apply is byte-identical -- %s" % [l for l in out.s
 # A project inside a home gets, at every level from the home down to it, a rule for each name a session of that folder loads or runs
 # (SENSITIVE_NAMES: AGENTS.local.md, AGENTS.override.md, .codex/ and .agents/ with the older ones) even when it is absent, and at the
 # machine folder's root alone a rule for each folder forge keeps there (state, data, logs, engine, plugins), except the one the
-# project lies in. `.forge-data.git` is not named: the engine is losing every reader of it.
+# project lies in. The data history's folder is not named: the engine is losing every reader of it.
 # Seen failing before the change: 'absent AGENTS.local.md at the machine folder's root is denied -- [Edit rules ...]' and
 # 'an absent ~/.forge/state is denied ...': both names were writable.
 NEW_NAMES = (("AGENTS.local.md", False), ("AGENTS.override.md", False), (".codex", True), (".agents", True))
