@@ -1750,7 +1750,7 @@ STALE_ROOT = re.compile(r"<ROOT>/(?:config|skills)/[^\s\"')]*")
 
 
 def stale_root_row():
-    """The `stale <ROOT> path` row: config/ and skills/ are the person's own stack (`<STACK>`, ~/stack), no longer folders of the
+    """The `stale engine path` row: config/ and skills/ are the person's own stack (`<STACK>`, ~/stack), no longer folders of the
     checkout (`<ROOT>`), so a `<ROOT>/config/...` or `<ROOT>/skills/...` in forge.json or a project file points at a folder that
     is gone. FAILs naming each reference and its `<STACK>` form; the detail says how many files it read."""
     docs = [("config/forge.json", lib.settings())] + [("config/projects/%s.claude.json" % n, d) for n, d in sorted(lib.projects(raw=True).items())]
@@ -1759,9 +1759,9 @@ def stale_root_row():
         for ref in sorted(set(STALE_ROOT.findall(json.dumps(doc, ensure_ascii=False).replace("\\\\", "/")))):
             hits.append("%s: %s -> %s" % (rel, ref, ref.replace("<ROOT>", "<STACK>", 1)))
     if hits:
-        return lib.Result("FAIL", "stale <ROOT> path", "%d reference(s) to a folder that moved to the stack in %d file(s) read: %s -- write <STACK> there"
+        return lib.Result("FAIL", "stale engine path", "%d reference(s) to a folder that moved to the stack in %d file(s) read: %s -- write <STACK> there"
                           % (len(hits), len(docs), "; ".join(hits[:10])))
-    return lib.Result("PASS", "stale <ROOT> path", "read %d file(s), no <ROOT>/config/ or <ROOT>/skills/ reference" % len(docs))
+    return lib.Result("PASS", "stale engine path", "read %d file(s), no <ROOT>/config/ or <ROOT>/skills/ reference" % len(docs))
 
 
 def prune_module():
@@ -1880,7 +1880,7 @@ CHECKS = [
     # Its failures name each file:key and the portable form, so the row's fix is empty.
     ("portable config", portable_config_row, ""),
     # Its failure names each file, reference and its <STACK> form, so the row's fix is empty.
-    ("stale <ROOT> path", stale_root_row, ""),
+    ("stale engine path", stale_root_row, ""),
     # Its warning names each server, its projects and the fix, so the row's fix is empty.
     ("server programs", server_programs_row, ""),
     # A SKIP naming the projects whose folder is not on this machine; nothing to fix when that is meant.

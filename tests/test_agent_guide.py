@@ -62,8 +62,10 @@ def read(path):
 
 
 def anchor(heading):
-    """GitHub's anchor of a heading: lower case, anything but a letter, digit, space, `_` or `-` dropped, spaces to `-`."""
-    return re.sub(r"[^a-z0-9_ -]", "", heading.lower().replace("`", "")).replace(" ", "-")
+    """GitHub's anchor of a heading: raw HTML tags outside backticks stripped, lower case, anything but a letter, digit, space,
+    `_` or `-` dropped, spaces to `-`."""
+    stripped = re.sub(r"`[^`]*`|<[^>]+>", lambda m: m.group(0) if m.group(0).startswith("`") else "", heading)
+    return re.sub(r"[^a-z0-9_ -]", "", stripped.lower().replace("`", "")).replace(" ", "-")
 
 
 def sections(text):
@@ -194,8 +196,8 @@ def main():
 
     # Controls of the parity check: it names each defect of a doctored copy of a good guide.
     good = "".join("### forge %s\n%s\n\n" % (c, "text of the section " * 3) for c in ("sync", "project add")) + \
-           "".join("### doctor: %s\n%s\n\n" % (r, "text of the section " * 3) for r in ("pr guard", "stale <ROOT> path"))
-    cmds, rws = ["sync", "project add"], ["pr guard", "stale <ROOT> path"]
+           "".join("### doctor: %s\n%s\n\n" % (r, "text of the section " * 3) for r in ("pr guard", "stale engine path"))
+    cmds, rws = ["sync", "project add"], ["pr guard", "stale engine path"]
     check("control: a good guide has no problem", parity_problems(good, cmds, rws) == [], parity_problems(good, cmds, rws))
     cut = good.replace("### doctor: pr guard", "### note: pr guard")
     check("control: a deleted doctor section is named", parity_problems(cut, cmds, rws) == ["doctor row pr guard has no section"],
@@ -225,6 +227,13 @@ def main():
         cut = "\n".join(l for l in lines if l != line)
         check("control: without its sentence the section %s" % msg[:40], deny_problems(cut) == ["the write-deny section " + msg], deny_problems(cut))
     check("control: no write-deny section is named", deny_problems("## 1. x\ny\n") == ["the guide has 0 write-deny sections, want 1"])
+
+    # Every doctor row's guide_pointer anchor matches GitHub's GFM anchor for `### doctor: <row>` (raw `<...>` is stripped as HTML).
+    bad_anchors = [(r, cli.guide_pointer(r).partition("#")[2], anchor("doctor: " + r))
+                   for r in rows if cli.guide_pointer(r).partition("#")[2] != anchor("doctor: " + r)]
+    check("every doctor row's guide_pointer matches GitHub's anchor for its heading", not bad_anchors, bad_anchors)
+    check("control: a raw <ROOT> heading differs from guide_pointer",
+          cli.guide_pointer("stale <ROOT> path").partition("#")[2] != anchor("doctor: stale <ROOT> path"))
 
     # A real doctor run over a toy world: what each line ends with.
     sandbox.seed(TOY, stack=sandbox.stack_of(HOME))

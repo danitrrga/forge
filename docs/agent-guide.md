@@ -402,7 +402,7 @@ For developers > Developer Mode, then a new shell. Always a PASS on Linux and ma
 One stack serves every machine, so the data holds no absolute home path, only `~/...` and `<STACK>/...`. A FAIL names each `file:key`, the value and its portable form. The count of files it read is in the line; zero is a FAIL.
 Fix: write the portable form in that file.
 
-### doctor: stale <ROOT> path
+### doctor: stale engine path
 `config/` and `skills/` are the person's stack (`<STACK>`, `~/stack`), not folders of the checkout (`<ROOT>`), so a `<ROOT>/config/...` or `<ROOT>/skills/...` in `forge.json` or a project file points at a folder that is gone.
 A FAIL names each reference and its `<STACK>` form. Fix: write the `<STACK>` form.
 
