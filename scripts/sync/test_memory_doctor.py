@@ -35,10 +35,6 @@ import os
 import sys
 import traceback
 
-if sys.platform == "win32":  # the memory doctor stays Linux-only for now; its trust records are not ported
-    print("NOT RUN, NOT ARMED: the memory doctor stays Linux-only for now, so its row is not looked at on Windows")
-    sys.exit(77)
-
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "tests"))
@@ -99,7 +95,7 @@ def run_full(manifest, trusted=False, known=None, hook=False, settings=None):
     home = sandbox.mkdtemp("memdoctor-test-")
     hooks = os.path.join(home, "hooks.json")
     config = os.path.join(home, "config.toml")
-    write(config, '[hooks.state]\n"%s:session_start:0:0" = "x"\n' % hooks if trusted else "")
+    write(config, '[hooks.state]\n%s = "x"\n' % json.dumps("%s:session_start:0:0" % hooks) if trusted else "")
     if manifest is not None:
         write(hooks, manifest)
     knownf = os.path.join(home, "known.json")
