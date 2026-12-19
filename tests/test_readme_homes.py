@@ -30,6 +30,8 @@ def judge(text):
     bad += ["README says `%s` for the engine" % m for m in re.findall(r"^cd (~/(?:forge|stack)|%USERPROFILE%\\(?:forge|stack))\s*(?:&&.*)?$", text, re.M)]
     if re.search(r"Put yours in `skills/", text):
         bad.append("README puts the skills inside the checkout")
+    if "~/forge" in text:
+        bad.append("README names ~/forge instead of ~/stack")
     return bad
 
 
@@ -43,12 +45,19 @@ if judge("The installer runs once.\n") != ["no `git clone` line and no ~/.forge/
     failures.append("control: the judge did not refuse a README that names no engine home")
 if judge("It clones the engine into `~/.forge/engine`.\n") != []:
     failures.append("control: the judge refused a README that names the engine's home and has no clone line")
-if len(judge(OLD)) != 4:
-    failures.append("control: the judge did not fail the old text four ways -- %s" % judge(OLD))
+if len(judge(OLD)) != 5:
+    failures.append("control: the judge did not fail the old text five ways -- %s" % judge(OLD))
 with open(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(HERE), "README.md"), encoding="utf-8") as fh:  # an argument: another README
     bad = judge(fh.read())
 if bad:
     failures.append("README: %s" % bad)
+if len(sys.argv) <= 1:
+    with open(os.path.join(os.path.dirname(HERE), "docs", "assets", "src", "transcript.json"), encoding="utf-8") as fh:
+        tr = fh.read()
+    if "~/forge" in tr:
+        failures.append("transcript.json still names ~/forge")
+    if "core.hooksPath githooks" in tr:
+        failures.append("transcript.json still has relative core.hooksPath githooks")
 if lib.STACK != os.path.join(lib.HOME, "stack") or lib.MACHINE != os.path.join(lib.HOME, ".forge"):
     failures.append("lib names other homes than the README's ~/stack and ~/.forge: %s, %s" % (lib.STACK, lib.MACHINE))
 
