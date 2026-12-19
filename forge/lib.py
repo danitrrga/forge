@@ -686,10 +686,10 @@ def project_error(prof):
         if mem["backend"] != "hindsight":
             return 'memory.backend is not "hindsight" (claude-mem-lite is `plugins_keep`, not a `memory` field)'
         parsed = urllib.parse.urlsplit(mem["url"])
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            return "memory.url %r is not an http:// or https:// address" % mem["url"]
         if parsed.username is not None or parsed.password is not None:
             return "memory.url must not carry a username or password -- put the credential in memory.token (${NAME})"
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return "memory.url %r is not an http:// or https:// address" % mem["url"]
         if "token" in mem and not SECRET_REF.match(mem["token"]):
             return "memory.token is not the name of a secret in the form ${NAME}"
     # The Dockerfile lives in config/factory-images/<project>/ of forge: a name inside it, never a way out.

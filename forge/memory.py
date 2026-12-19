@@ -74,10 +74,7 @@ def derive_hindsight(prof, project_file):
         return []
     if not sysutil.find_program("node"):
         return ["%s: its Hindsight hooks run `node`, which is on no PATH folder -- install it" % where]
-    try:
-        rows = hindsight_hooks()
-    except FileNotFoundError:
-        return ["%s: its Hindsight hooks run `node`, which is on no PATH folder -- install it" % where]
+    rows = hindsight_hooks()
     want = {"HINDSIGHT_API_URL": mem["url"], "HINDSIGHT_BANK_ID": mem["bank"], "HINDSIGHT_AUTO_INJECT": "recall", "HINDSIGHT_RETAIN_SESSIONS": "true"}
     if "token" in mem:
         want["HINDSIGHT_API_TOKEN"] = mem["token"]

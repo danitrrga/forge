@@ -215,6 +215,10 @@ for label, field, key in BAD:
     code, out = sync(w, only="--all")  # a refused project is no project by name: `sync NAME` says "unknown project"
     named = [l for l in out if key in l and "nothing written for this project" in l]
     want("a memory field with %s: the project is refused naming %s" % (label, key), (len(named), "hindsight" in written(w)[1]), (1, False))
+project_file(w, {"backend": "hindsight", "url": "ftp://user:ftp-secret-val@hindsight.example.org", "bank": "b"})
+code, out = sync(w, only="--all")
+want("non-http url with credentials: refused without echoing the password",
+     (any("memory.token" in l and "nothing written for this project" in l for l in out), any("ftp-secret-val" in l for l in out)), (True, False))
 project_file(w, {"backend": "hindsight", "url": port_url, "bank": "b", "token": "${HS_TOKEN}"})  # the control: the same file, valid, is accepted
 code, out = sync(w, only="--all")
 want("control: the valid field is no project error", [l for l in out if "nothing written for this project" in l], [])
