@@ -40,7 +40,7 @@ import sys
 import time
 import uuid
 
-from forge import lib, mcp, plugins, profiles, skills
+from forge import lib, mcp, plugins, profiles, skills, sysutil
 
 # claude's own flags that mean the session is not a new one, or already has the id the user chose: no `--session-id` of ours.
 NOT_NEW = ("-r", "--resume", "-c", "--continue", "--session-id", "--from-pr")
@@ -55,7 +55,6 @@ CARRY_VALUE = ("--model", "--permission-mode", "--effort", "--append-system-prom
 CARRY_BOOL = ("--dangerously-skip-permissions",)
 PRINT_FLAGS = ("-p", "--print")
 RESUME_FLAGS = ("-r", "--resume")  # the relaunch has its own --resume: the one the user gave is neither repeated nor named as dropped
-PR_SET_PDEATHSIG = 1  # linux/prctl.h
 POLL = 0.25  # seconds between two looks at the switch request while claude runs
 KILL_AFTER = 15  # seconds a claude asked to end by a switch has before it is killed
 SESSION_ID = "NEW-SESSION-UUID"  # what --dry-run prints where a start puts a fresh uuid4
@@ -236,19 +235,6 @@ def _describe(doc, from_secrets):
             "env: %s" % (", ".join("%s%s" % (k, " (a secret)" if k in from_secrets else "=" + v) for k, v in sorted(doc.get("env", {}).items())) or "none")]
 
 
-def _die_with_parent(parent):
-    """A `preexec_fn`: the child gets KILL when process `parent` ends, however it ends (a SIGKILL included, which nothing in `parent` can
-    answer). Linux's prctl; elsewhere nothing is set."""
-    def prepare():
-        if sys.platform.startswith("linux"):
-            import ctypes
-            libc = ctypes.CDLL(None)
-            libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL)
-            if os.getppid() != parent:  # the parent was already gone before the call above
-                os.kill(os.getpid(), signal.SIGKILL)
-    return prepare
-
-
 def _run(claude, argv, env, watch=None, stopped=None, headless=False, **popen):
     """claude as a child, to its end; the exit code it gave (128 + the signal when a signal ended it). Ctrl-C goes to the whole
     foreground group, so claude has it already and we stay; a TERM or HUP aimed at us is passed on, and noted in the list `stopped`
@@ -256,18 +242,23 @@ def _run(claude, argv, env, watch=None, stopped=None, headless=False, **popen):
     POLL seconds: once it says True the child is sent TERM (and KILL after KILL_AFTER seconds, so a claude that ignores it cannot
     keep the loop from going on). `popen` (stdin, stdout, cwd) goes to Popen as it is.
     `headless` is `forge run`'s: nobody is at a terminal, so the child gets a session of its own (a Ctrl-C reaches only us, once) and
-    every signal, INT too, is passed on to its whole group; and the child ends when we do (_die_with_parent), so that a `forge run`
-    killed by its caller leaves no claude running and billing behind it."""
+    every signal, INT too, is passed on to its whole group; and the child ends when we do (sysutil.spawn_group), so that a `forge run`
+    killed by its caller leaves no claude running and billing behind it. Everything that differs between systems is sysutil's: the
+    group, its signals and its death with us; on Windows a TERM or HUP aimed at us never arrives, and ending the child is a kill."""
     sys.stdout.flush()
     if headless:
-        popen = dict(popen, start_new_session=True, preexec_fn=_die_with_parent(os.getpid()))
-    child = subprocess.Popen([claude] + argv, env=env, **popen)
+        child = sysutil.spawn_group([claude] + argv, die_with_parent=True, env=env, **popen)
+    else:
+        child = subprocess.Popen([claude] + argv, env=env, **popen)
 
     def send(sig):
-        try:
-            os.killpg(child.pid, sig) if headless else child.send_signal(sig)
-        except ProcessLookupError:
-            pass  # already gone
+        if headless:
+            sysutil.signal_group(child, sig)
+        else:
+            try:
+                child.send_signal(sig)
+            except ProcessLookupError:
+                pass  # already gone
 
     mark = []  # headless: when a TERM or HUP of ours was passed on to the child's group; the KILL timer starts then, as at the deadline
 
@@ -280,20 +271,12 @@ def _run(claude, argv, env, watch=None, stopped=None, headless=False, **popen):
 
     def hard_kill():
         if headless:
-            send(signal.SIGKILL)
+            sysutil.kill_group(child)
         else:
             child.kill()
-
-    def group_alive():
-        try:
-            os.killpg(child.pid, 0)  # the group lives as long as one member does, claude's end or not
-        except ProcessLookupError:
-            return False
-        return True
-    saved = {sig: signal.signal(sig, handler) for sig, handler in (
-        (signal.SIGINT, (lambda s, _: send(s)) if headless else (lambda *_: None)),
-        (signal.SIGTERM, stop),
-        (signal.SIGHUP, stop))}
+    handlers = {sig: stop for sig in sysutil.stop_signals()}  # TERM, and HUP where the system has one
+    handlers[signal.SIGINT] = (lambda s, _: send(s)) if headless else (lambda *_: None)
+    saved = {sig: signal.signal(sig, handler) for sig, handler in handlers.items()}
     try:
         ended = None  # when the child was asked to end
         while True:
@@ -316,7 +299,7 @@ def _run(claude, argv, env, watch=None, stopped=None, headless=False, **popen):
         # Claude's end is not the group's: a member that ignores TERM (a tool claude started) is killed KILL_AFTER after the ask, and
         # the wait is bounded, so a member nobody reaps (a zombie under a parent that never collects it) cannot hold us.
         killed = None
-        while headless and ended is not None and group_alive():
+        while headless and ended is not None and sysutil.group_alive(child):
             now = time.monotonic()
             if now - ended > KILL_AFTER:
                 hard_kill()
@@ -542,13 +525,7 @@ def _launcher_above(sid):
     pid = rec.get("launcher_pid") if rec else None
     if not isinstance(pid, int) or os.environ.get("FORGE_LAUNCHER_PID") != str(pid):
         return None
-    try:
-        os.kill(pid, 0)  # signal 0 sends nothing: only whether the process exists
-    except ProcessLookupError:
-        return None
-    except OSError:
-        pass  # exists, not ours to signal: alive
-    return rec
+    return rec if sysutil.pid_alive(pid) else None
 
 
 def switch(a):
@@ -597,17 +574,20 @@ def switch(a):
 SESSION_VARS = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_CHILD_SESSION",
                 "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_MESSAGING_SOCKET",
                 "CLAUDE_CODE_MESSAGING_TOKEN", "FORGE_SESSION", "FORGE_LAUNCHER_PID")
+TERMINAL_LINUX = ("xdg-terminal-exec",)  # profiles.terminal when config/forge.json names none
+TERMINAL_WINDOWS = ("wt",)  # Windows Terminal, which opens a window in the folder it is started from
 TERMINAL_LOOK = 1.5  # seconds `forge switch` watches the new terminal's program: one that ends in that time with an error did not open
 
 
 def _terminal():
     """(the words of the command that opens a terminal, None), or (None, why not). They are `profiles.terminal` of config/forge.json
-    (a list of words, `xdg-terminal-exec` by default), the program looked up on this process's PATH."""
+    (a list of words, `xdg-terminal-exec` by default, `wt` on Windows), the program looked up on this process's PATH."""
+    default = list(TERMINAL_WINDOWS if sysutil.WINDOWS else TERMINAL_LINUX)
     table = lib.settings().get("profiles", {})
-    words = table.get("terminal", ["xdg-terminal-exec"]) if isinstance(table, dict) else None
+    words = table.get("terminal", default) if isinstance(table, dict) else None
     if not (isinstance(words, list) and words and all(isinstance(w, str) and w and "\0" not in w for w in words)):
-        return None, ("profiles.terminal of config/forge.json is not a list of words (the default is [\"xdg-terminal-exec\"]): "
-                      "set it to the command that opens a terminal, for example [\"xdg-terminal-exec\"]")
+        return None, ("profiles.terminal of config/forge.json is not a list of words (the default is %s): "
+                      "set it to the command that opens a terminal, for example %s" % (json.dumps(default), json.dumps(default)))
     program = shutil.which(words[0], path=os.environ.get("PATH", os.defpath))
     if not program:
         return None, "the terminal `%s` (profiles.terminal of config/forge.json) is not on PATH: set it to the command that opens one" % words[0]
@@ -638,8 +618,7 @@ def _fork_in_terminal(who, project, prof, profile):
     env = {k: v for k, v in os.environ.items() if k not in SESSION_VARS}
     argv = words + [sys.executable, os.path.join(lib.ROOT, "bin", "forge"), "start", "@" + profile, "--resume", sid, "--fork-session"]
     try:
-        child = subprocess.Popen(argv, cwd=os.getcwd(), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                 start_new_session=True)
+        child = sysutil.spawn_detached(argv, cwd=os.getcwd(), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError as e:
         return _refuse("cannot open the terminal %s: %s; run `%s` in a terminal" % (words[0], e.strerror or e, again), who)
     # A short look, never a wait for the window: a terminal program that ends in it with an error opened nothing. One that ends with 0
@@ -685,6 +664,8 @@ def cmd(a):
         return 127
     sys.stdout.flush()
     try:
+        if sysutil.WINDOWS:  # os.execvpe there starts a new process and ends this one at once, so the terminal gets its prompt back under a running claude
+            return _run(claude, list(a.args), env)
         os.execvpe(claude, ["claude"] + a.args, env)
     except OSError as e:
         return cannot_exec("forge start", claude, e)
