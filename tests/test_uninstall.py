@@ -591,6 +591,48 @@ check("user hook that only starts like forge's row, no record: stays -- %s" % ro
 check("control: forge's own row goes with no record -- %s" % rows,
       not any(r != audit and "bin/forge session-start" in lib.hook_text(lib.hook_fields(r)) for r in rows), rows)
 
+# T4 of 14.4: forge now writes its python rows `python3 -P ...`. A machine that updated forge and has not synced yet still holds the
+# session-start row before `-P`: uninstall takes it out too (it is forge's, by the record or by construction) and names nothing; a
+# row a person edited is still left in place (the "edited" world above, control). Red before (uninstall removes only the exact
+# current command): "pre--P row, no record: gone -- ...", "! ~/.claude/settings.json: a SessionStart row that runs forge's
+# session-start was edited, left in place" and the old row stays.
+def before_p(w, claim_too):
+    """Put the SessionStart row in ~/.claude/settings.json back to its spelling before `-P` (and, with `claim_too`, the record's claim of it:
+    what a forge that predates `-P` recorded). Returns the old row's identity."""
+    s = load(w.settings)
+    row = next(h for g in s["hooks"]["SessionStart"] for h in g["hooks"] if "bin/forge session-start" in lib.hook_text(h))
+    new = lib.hook_line(row)
+    if "args" in row:
+        row["args"] = [a for a in row["args"] if a != "-P"]
+    else:
+        row["command"] = row["command"].replace(" -P ", " ", 1)
+    old = lib.hook_line(row)
+    write_json(w.settings, s)
+    if claim_too:
+        reg = load(w.registry)
+        moved = 0
+        for cs in reg["claims"].values():
+            for c in cs:
+                if c["kind"] == "hook" and c["at"][-1] == new:
+                    c["at"][-1], c["sum"] = old, owned.digest(row)
+                    moved += 1
+        write_json(w.registry, reg)
+        check("control: the record's claim moved to the old spelling -- %d" % moved, moved == 1)
+    check("control: the row is now the one before -P -- %r" % old, old != new and "-P" not in old.replace("\\", "/").split(), old)
+    return old
+
+
+for tag, claim_too in (("with its claim", True), ("no record", False)):
+    w = World("beforep-%s" % tag.replace(" ", "-"))
+    old = before_p(w, claim_too)
+    if not claim_too:
+        os.remove(w.registry)
+    code, out = w.forge("uninstall", "--apply")
+    check("pre--P row, %s: exit 0 -- exit %d: %s" % (tag, code, sandbox.tail(out, 3)), code == 0, out)
+    check("pre--P row, %s: gone -- %s" % (tag, settings_rows(w)), old not in settings_rows(w), out)
+    check("pre--P row, %s: no 'edited, left in place' line -- %s" % (tag, bang_lines(out, "SessionStart", "edited")),
+          not bang_lines(out, "SessionStart", "edited"), out)
+
 # F6 and F8: the pointer block is forge's pair only when AGENTS.md holds exactly one BEGIN and one END, BEGIN first;
 # otherwise the file is left and named. Red on 34c191b: A: 'IMPORTANT USER NOTE' deleted and the sentence cut;
 # B: the first pair removed, the second pair left unnamed.

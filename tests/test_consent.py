@@ -87,7 +87,18 @@ CODEX = os.path.join(HOME, ".codex", "hooks.json")
 
 failures, n_cases = [], [0]
 MARKER = "guard_tool_use.py --consent"
-CMD = lib.hook_command("python3", hooks.HOOK_DIR + "/guard_tool_use.py", "--consent")
+OLD_CMD = lib.hook_command("python3", hooks.HOOK_DIR + "/guard_tool_use.py", "--consent")  # the row before `-P`: still taken out
+
+
+def with_p(cmd):
+    """`cmd` (python3, then its script) with `-P` after the interpreter, in the spelling of its system: forge's row now."""
+    parts = lib.hook_parts(cmd)
+    if parts:
+        return json.dumps(parts[:1] + ["-P"] + parts[1:], ensure_ascii=False)
+    return cmd.replace("python3 ", "python3 -P ", 1)
+
+
+CMD = with_p(OLD_CMD)
 MATCHER = "Bash|mcp__.*"
 PROJECT_CMD = "python3 %s/hooks/guard_tool_use.py --project toy" % lib.ROOT
 FOREIGN_CMD = "python3 /elsewhere/other_guard.py"
@@ -192,12 +203,14 @@ for tag, flag in (("off", False), ("absent", None)):
 
     h = world(flag)
     seed("PreToolUse", CMD, MATCHER, 300, {"onFailure": "block"})
+    seed("PreToolUse", OLD_CMD, MATCHER, 300, {"onFailure": "block"})
     seed("PreToolUse", PROJECT_CMD, "Bash", 10)
     seed("PreToolUse", "python3 /elsewhere/hooks/guard_tool_use.py --consent", "Bash", 5)
     seed("PreToolUse", FOREIGN_CMD, "Bash", 5)
     line = run(h)
     left = [lib.hook_line(e[2]) for e in entries(SETTINGS, "")]
     check("%s: the entry holding exactly the row's command is taken out (line: %s)" % (tag, line), CMD not in left, left)
+    check("%s: the entry of the pre--P spelling is taken out too" % tag, OLD_CMD not in left, left)
     check("%s: the note says it was dropped" % tag, "dropped" in str(line) and MARKER in str(line), line)
     check("%s: the `--project` guard entry stays" % tag, PROJECT_CMD in left, left)
     check("%s: an entry that only shares the marker (another path) stays: off rows go by exact command" % tag,
