@@ -92,7 +92,9 @@ else:
 # Red before: `echo x > %USERPROFILE%/forge/config/forge.json` and `echo x > /./c/<engine>/bin/forge` exited 0, and from the forge
 # session `echo x > %USERPROFILE%/forge/config/forge.json` exited 0.
 home_n = G.HOME.replace("\\", "/")
-homes = ["%USERPROFILE%", "$env:USERPROFILE", "${env:USERPROFILE}", "$HOME", "~", home_n]
+# `$USERPROFILE` and `${USERPROFILE}` are what Git Bash (Claude Code's Bash tool on Windows) expands. Red before: `echo x > $USERPROFILE/forge/config/forge.json`
+# and `echo x > ${USERPROFILE}/.forge/state/owned.json` "SHOULD BLOCK but allowed", from another project and from the forge session.
+homes = ["%USERPROFILE%", "$env:USERPROFILE", "${env:USERPROFILE}", "$USERPROFILE", "${USERPROFILE}", "$HOME", "~", home_n]
 for h in homes:
     for tail in ("forge/config/forge.json", ".forge/state/owned.json"):
         check("echo x > %s/%s" % (h, tail), True, "(a home, written %s)" % h)
@@ -331,6 +333,7 @@ MUTANTS = {
     "S3: $APPDATA not a store folder": ("|\\$\\{?appdata\\}?)/", ")/"),
     "T2: %USERPROFILE% and $env:USERPROFILE not read as HOME": ("    w = HOME + word[m.end():] if m else os.path.expanduser(word) if word.startswith(\"~\") else word",
                                                                   "    w = os.path.expanduser(word) if word.startswith(\"~\") else word"),
+    "T2: $USERPROFILE and ${USERPROFILE} not read as HOME": ("|\\$userprofile|\\$\\{userprofile\\})(?=[/\\\\]|$)", ")(?=[/\\\\]|$)"),
     "T2: the engine's MSYS spelling not a drive": ("    return _names(_MSYS_DRIVE.sub(lambda d: d.group(1) + \":\", _names(p)))",
                                                     "    return _names(p)"),
     "T2: the forge session exempt from the homes": ('    if kind == "engine" and own_in_forge():', '    if kind in ("engine", "home") and own_in_forge():'),

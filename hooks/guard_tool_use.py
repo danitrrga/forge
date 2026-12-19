@@ -717,7 +717,7 @@ OWN = [None]
 OWN_ROOT = [None]
 OWN_FORGE = [False]
 
-HOME_FORMS = re.compile(r"^(?:~|\$home|\$\{home\}|%userprofile%|\$env:userprofile|\$\{env:userprofile\})(?=[/\\]|$)", re.I)
+HOME_FORMS = re.compile(r"^(?:~|\$home|\$\{home\}|%userprofile%|\$env:userprofile|\$\{env:userprofile\}|\$userprofile|\$\{userprofile\})(?=[/\\]|$)", re.I)
 
 
 def within(path, folder):
@@ -726,7 +726,7 @@ def within(path, folder):
 
 def real_spellings(word):
     """(the path a word names, as canon() spells it; the same through its links; the path as the disk is asked): `~`, `$HOME`,
-    `${HOME}`, `%USERPROFILE%` and `$env:USERPROFILE` expanded, a relative path joined to the folder the call runs in."""
+    `${HOME}`, `%USERPROFILE%`, `$USERPROFILE`, `${USERPROFILE}` and `$env:USERPROFILE` expanded, a relative path joined to the folder the call runs in."""
     m = HOME_FORMS.match(word)
     w = HOME + word[m.end():] if m else os.path.expanduser(word) if word.startswith("~") else word
     lexical = canon(w)
