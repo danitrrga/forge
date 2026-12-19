@@ -174,16 +174,18 @@ def _kill_on_close(k32, job):
     return bool(k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)))  # JobObjectExtendedLimitInformation
 
 
-def spawn_group(argv, die_with_parent=False, **popen):
+def spawn_group(argv, die_with_parent=False, own_console=True, **popen):
     """subprocess.Popen(argv, **popen) in a group of its own, for kill_group: a new session on POSIX; on Windows a new job object
     the process joins while it is still suspended, so everything it ever starts is in the job, even after it exits. With
     `die_with_parent` the group ends when this process does, however it ends: the parent-death signal on Linux (a preexec_fn, which
-    only POSIX has), the job's kill-on-close on Windows (the job's handle dies with us); on macOS nothing."""
-    if not WINDOWS:
+    only POSIX has), the job's kill-on-close on Windows (the job's handle dies with us); on macOS nothing. With `own_console` False
+    the child stays in this terminal's foreground group (a Ctrl-C reaches it, as for any child): on POSIX that is a plain Popen, no
+    session of its own; on Windows the job is still made (a kill ends the whole tree: a claude behind a .cmd is two processes)."""
+    if os.name != "nt":  # the host's own, never the WINDOWS flag: a suite that fakes Windows on Linux has no ctypes
         if die_with_parent:
             popen["preexec_fn"] = _die_with_parent(os.getpid())
-        return subprocess.Popen(argv, start_new_session=True, **popen)
-    flags = popen.pop("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000004  # CREATE_SUSPENDED
+        return subprocess.Popen(argv, start_new_session=own_console, **popen)
+    flags = popen.pop("creationflags", 0) | (subprocess.CREATE_NEW_PROCESS_GROUP if own_console else 0) | 0x00000004  # CREATE_SUSPENDED
     proc = subprocess.Popen(argv, creationflags=flags, **popen)
     k32, ntdll = _kernel32(), ctypes.WinDLL("ntdll")
     ntdll.NtResumeProcess.restype = wintypes.LONG
@@ -222,7 +224,7 @@ def kill_group(proc):
     if not isinstance(getattr(proc, "pid", None), int) or proc.pid <= 0:
         raise ValueError("kill_group needs a process from spawn_group, not pid %r (0 or less names this process's own group)"
                          % getattr(proc, "pid", None))
-    if not WINDOWS:
+    if os.name != "nt":
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -247,13 +249,13 @@ def signal_group(proc, sig):
     """Passes `sig` on to `proc` (from spawn_group) and its group; no error when it is gone. POSIX: that signal to the group. Windows
     has no signals to send: INT is a Ctrl-Break to the group's console, and any other (TERM, the one that asks to end) ends the whole
     job, as kill_group does."""
-    if not WINDOWS:
+    if os.name != "nt":
         try:
             os.killpg(proc.pid, sig)
         except ProcessLookupError:
             pass
         return
-    if sig == signal_mod.SIGINT:
+    if sig == signal_mod.SIGINT:  # only a child that has a console group of its own can be told, and that is the child of a headless run
         try:
             os.kill(proc.pid, signal_mod.CTRL_BREAK_EVENT)
         except OSError:
@@ -265,7 +267,7 @@ def signal_group(proc, sig):
 def group_alive(proc):
     """Whether `proc`'s group (from spawn_group) still has a member: a POSIX group lives as long as one process does, the leader's end or
     not; a Windows job is asked how many processes it holds. A process spawn_group did not make has only itself."""
-    if not WINDOWS:
+    if os.name != "nt":
         try:
             os.killpg(proc.pid, 0)
         except ProcessLookupError:
@@ -289,7 +291,7 @@ def group_alive(proc):
 def spawn_detached(argv, **popen):
     """subprocess.Popen(argv, **popen) apart from this process's session and console, so a Ctrl-C or the end of this terminal does not
     reach it: a new session on POSIX, a detached process in a new group on Windows (0x00000008 DETACHED_PROCESS)."""
-    if not WINDOWS:
+    if os.name != "nt":
         return subprocess.Popen(argv, start_new_session=True, **popen)
     return subprocess.Popen(argv, creationflags=popen.pop("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000008, **popen)
 

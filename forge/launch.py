@@ -246,13 +246,11 @@ def _run(claude, argv, env, watch=None, stopped=None, headless=False, **popen):
     killed by its caller leaves no claude running and billing behind it. Everything that differs between systems is sysutil's: the
     group, its signals and its death with us; on Windows a TERM or HUP aimed at us never arrives, and ending the child is a kill."""
     sys.stdout.flush()
-    if headless:
-        child = sysutil.spawn_group([claude] + argv, die_with_parent=True, env=env, **popen)
-    else:
-        child = subprocess.Popen([claude] + argv, env=env, **popen)
+    grouped = headless or sysutil.WINDOWS  # POSIX signals the child alone (its group is the terminal's); Windows ends a tree, whose root may be a .cmd
+    child = sysutil.spawn_group([claude] + argv, die_with_parent=grouped, own_console=headless, env=env, **popen)
 
     def send(sig):
-        if headless:
+        if grouped:
             sysutil.signal_group(child, sig)
         else:
             try:
@@ -270,7 +268,7 @@ def _run(claude, argv, env, watch=None, stopped=None, headless=False, **popen):
         send(sig)
 
     def hard_kill():
-        if headless:
+        if grouped:
             sysutil.kill_group(child)
         else:
             child.kill()
@@ -288,10 +286,7 @@ def _run(claude, argv, env, watch=None, stopped=None, headless=False, **popen):
             except subprocess.TimeoutExpired:
                 if ended is None and watch and watch():
                     ended = time.monotonic()
-                    if headless:
-                        send(signal.SIGTERM)
-                    else:
-                        child.terminate()
+                    send(signal.SIGTERM)
                 elif ended is not None and time.monotonic() - ended > KILL_AFTER:
                     hard_kill()
         if headless and ended is None and mark:
