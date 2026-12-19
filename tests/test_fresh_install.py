@@ -591,6 +591,20 @@ def main_world():
         check("%s is refused with exit %d, saying why, and writes nothing" % (label, want_code),
               code == want_code and needle in out and changed_since(snap, w.snapshot()) == [], "exit %d: %s" % (code, tail(out)))
 
+    # An initialised machine whose core.hooksPath is not the checkout's githooks (every install from before the setting existed: the
+    # `git hooks` row of forge doctor FAILs on it and names `forge init`): init sets that one value and nothing else, exit 0; with the
+    # path right the refusal above stands. Red on the code that refused first: "FAIL init on an initialised machine with core.hooksPath
+    # unset: (exit, hooksPath set, files changed) -- (1, False, []), want (0, True, [])".
+    own = os.path.join(w.root, "githooks")
+    subprocess.run(["git", "-C", w.root, "config", "--unset", "core.hooksPath"], capture_output=True, text=True)
+    snap = w.snapshot()
+    code, out = w.forge("init", "--yes", "--without", "codex")
+    set_now = same_path(git_out("-C", w.root, "config", "core.hooksPath").strip()) == same_path(own)
+    want("init on an initialised machine with core.hooksPath unset: (exit, hooksPath set, files changed)",
+         (code, set_now, changed_since(snap, w.snapshot())), (0, True, []))
+    code, out = w.forge("init", "--yes", "--without", "codex")
+    want("init on an initialised machine with core.hooksPath right: refused as before", (code, "already initialised -- run forge doctor" in out), (1, True))
+
     controls(w, before)
 
 
