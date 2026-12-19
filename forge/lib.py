@@ -1451,14 +1451,19 @@ def resolve_project(path):
 # guard rows) compares hook_line(entry) with that identity; a marker is searched in hook_text(entry).
 
 
-def hook_command(program, *args, shell_tail="", windows=None):
+def hook_command(program, *args, shell_tail="", windows=None, isolate=False):
     """The identity of the hook that runs `program` with `args`. Not on Windows: the shell line `program args... shell_tail`, each
     word quoted for the shell where it needs it (shlex.quote: a path with a space or a quote), as forge always wrote it otherwise. On
     Windows (`windows` None is this host) the exec form: `python3` is the interpreter running forge (sysutil.interpreter), any other
     program the one an absolute PATH folder holds (sysutil.program: never the current directory, which `shutil.which` searches first
     on Windows), every part with forward slashes, `shell_tail` (a shell's fallback) dropped. FileNotFoundError when no such program
-    exists: a bare name would be resolved by Windows against the current directory."""
+    exists: a bare name would be resolved by Windows against the current directory. `isolate` puts `-P` after `python3` (the script's
+    folder is not put on sys.path, so a `json.py` planted beside a hook cannot shadow the standard library): the callers that render
+    forge's own rows ask for it; the owner's rows (`user_hooks`, a project's `hooks`) do not, since a hook may import a module beside
+    it. A program that is not `python3` gets none."""
     windows = sysutil.WINDOWS if windows is None else windows
+    if isolate and program == "python3":
+        args = ("-P",) + args
     if not windows:
         return " ".join(shlex.quote("%s" % a) for a in (program,) + args) + (" " + shell_tail if shell_tail else "")
     prog = sysutil.interpreter() if program == "python3" else sysutil.program(program)

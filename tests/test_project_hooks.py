@@ -50,6 +50,7 @@ Case 6 now holds the audit hook, not the guard: a guard entry in the file is for
 import copy
 import json
 import os
+import shlex
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -278,7 +279,7 @@ p = project(today)
 hooked_project = {"project": "hooked-app", "project_path": p, "hooks": hooked.get("hooks"), "command_guard": hooked.get("command_guard")}
 skills.write_settings_local(APPLY, hooked_project)
 got = json.loads(read(p)).get("hooks") or {}
-want_guard = [{"hooks": [dict({"type": "command", "timeout": 10}, **lib.hook_fields(lib.hook_command("python3", live_guard, "--project", "hooked-app")))]}]
+want_guard = [{"hooks": [dict({"type": "command", "timeout": 10}, **lib.hook_fields(skills.guard_command("hooked-app")))]}]
 check("fixture project over its pre-T4 file: the guard is the canonical entry only", got.get("PreToolUse") == want_guard,
       "PreToolUse was %r" % got.get("PreToolUse"))
 check("fixture project over its pre-T4 file: the rest is untouched", got.get("PostToolUse") == today["hooks"]["PostToolUse"],
@@ -296,7 +297,7 @@ GUARD_PY = os.path.join(lib.ROOT, "hooks", "guard_tool_use.py")
 
 
 def canon(name="toy"):
-    return dict({"type": "command", "timeout": 10}, **lib.hook_fields(lib.hook_command("python3", GUARD_PY, "--project", name)))
+    return dict({"type": "command", "timeout": 10}, **lib.hook_fields(skills.guard_command(name)))
 
 
 LEGACY = {"type": "command", "command": "python3 %s" % GUARD_PY, "timeout": 10}   # the hooked app's today: no argument
@@ -445,7 +446,7 @@ WT_MATCHER = "Write|Edit|MultiEdit|NotebookEdit|Bash"
 
 def wt_canon(name="toy"):
     return {"matcher": WT_MATCHER,
-            "hooks": [dict({"type": "command", "timeout": 10}, **lib.hook_fields(lib.hook_command("python3", WT_PY, "--project", name)))]}
+            "hooks": [dict({"type": "command", "timeout": 10}, **lib.hook_fields(skills.guard_command(name, "worktree_guard.py")))]}
 
 
 WT_PARAMS = {"write_roots": [{"path": "~/notes", "why": "w"}], "worktree_dirs": [{"path": "/x", "why": "w"}]}
@@ -535,6 +536,34 @@ for value, expected in ((True, True), (False, False), (None, False), ({}, True),
                         ({"on": False, "worktree_dirs": []}, False)):
     prof = {} if value is None else {"worktree_guard": value}
     check("worktree_guard_on(%r)" % (value,), on_of(prof) is expected, "got %r" % (on_of(prof),))
+
+# T4 of 14.4: the guards start `python3 -P` (the hook's folder is not put on sys.path), and a file that holds the pre-`-P` entries
+# (what every project written before holds) ends with one entry per row, with `-P`, and none of the old, after two applies.
+# Red before the code (11e610c2): "guard on: the written entry starts python3 -P -- ['<ROOT>/hooks/guard_tool_use.py', '--project', 'toy']"
+# (the entry has no -P); the replacement itself already works (_runs_forge_guard knows forge's guard by its script, whatever the
+# arguments), and goes red only if the guard were matched by its exact command (planted: two entries remain).
+def words_of(h):
+    parts = lib.hook_parts(lib.hook_line(h))
+    return parts[1:] if parts else shlex.split(h["command"])[1:]
+
+
+for label, script, flags, entry_of in (
+        ("guard", "guard_tool_use.py", {"command_guard": True}, lambda name: {"hooks": [canon(name)]}),
+        ("worktree guard", "worktree_guard.py", {"worktree_guard": True}, lambda name: wt_canon(name))):
+    old = dict({"type": "command", "timeout": 10}, **lib.hook_fields(lib.hook_command("python3", os.path.join(lib.ROOT, "hooks", script), "--project", "toy")))
+    group = {"hooks": [old]}
+    if script == "worktree_guard.py":
+        group["matcher"] = WT_MATCHER
+    p = project({"hooks": {"PreToolUse": [group]}})
+    run(p, **flags)
+    run(p, **flags)
+    entries = [h for g in (hooks_of(p) or {}).get("PreToolUse", []) for h in g["hooks"]]
+    check("%s over the pre--P entry, twice: one entry" % label, len(entries) == 1, entries)
+    check("%s: the written entry starts python3 -P" % label, bool(entries) and words_of(entries[0])[:1] == ["-P"],
+          [words_of(h) for h in entries])
+    check("%s: the pre--P entry is gone" % label, lib.hook_line(old) not in [lib.hook_line(h) for h in entries], entries)
+    check("%s: the file holds exactly the canonical group" % label, (hooks_of(p) or {}).get("PreToolUse") == [entry_of("toy")],
+          (hooks_of(p) or {}).get("PreToolUse"))
 
 sandbox.cleanup(bool(failures))
 if failures:
