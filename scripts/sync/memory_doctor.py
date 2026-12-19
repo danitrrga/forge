@@ -57,8 +57,6 @@ IT NEVER WRITES A MEMORY. Every check here is a read or a stat.
 Exits 1 on any unexpected failure (the count is printed), 0 otherwise. Known-backlog entries
 and warnings do not fail.
 """
-from __future__ import annotations
-
 import os, sys
 # Run as `python <this file>` the script's own folder is first on sys.path, so a stdlib-named file beside it would run in place of the stdlib's.
 # `forge` is loaded by path from ROOT: neither ROOT nor a `forge` elsewhere on sys.path is ever imported.
