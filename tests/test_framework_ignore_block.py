@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The `.gitignore` block of the framework step (forge/ignoreblock.py, forge/gitblock.py, called from forge/framework.py).
+"""The `.gitignore` block of the framework step (forge/ignoreblock.py, forge/gitblock.py, called from the old framework module).
 
 The framework keeps a project's working documents (markdown and tsv) under <project>/.fwx/, and they must be tracked. A
 project's own `*.md` rule ignores every one of them, nothing ignores the worktrees the framework creates under

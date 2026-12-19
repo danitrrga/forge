@@ -1269,7 +1269,7 @@ def pending_cases():
               "  ~ p                    copy:AGENT-SYSTEM.md, SKIP-agents-md(no CLAUDE.md to point at):AGENTS.md",
               # A deletion or a registration is a pending change as much as a write. Red on 444f9ee, these four counted 0:
               # "FAIL each write line = [1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0], want [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]".
-              # forge/framework.py _drop_stale, forge/ignoreblock.py drop, forge/marketplace.py register, forge/mcp.py's .bak.
+              # the old framework module's _drop_stale, forge/ignoreblock.py drop, forge/marketplace.py register, forge/mcp.py's .bak.
               "   framework -> ~/p/.claude/old.json (would remove)",
               "   framework -> ~/p/.gitignore FORGE-FWX block (would remove)",
               "   framework -> would run `claude plugin marketplace add ~/fwx --scope local` in ~/p: the marketplace is not in the machine's registry",

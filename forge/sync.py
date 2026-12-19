@@ -63,7 +63,7 @@ SENSITIVE_NAMES = (("CLAUDE.md", False), ("CLAUDE.local.md", False), ("AGENTS.md
                    ("AGENTS.override.md", False), (".mcp.json", False), (".claude", True), (".codex", True), (".agents", True),
                    ("mise.toml", False), (".envrc", False), ("credentials", True))
 # What forge keeps at the machine folder's root, denied there whether or not it exists yet (a fresh machine has no logs/ until the
-# first run); the project's own ancestor is left out like any sibling. Not `.forge-data.git`: the engine is losing every reader of it.
+# first run); the project's own ancestor is left out like any sibling. Not the data history's folder: the engine is losing every reader of it.
 MACHINE_ROOT = (("state", True), ("data", True), ("logs", True), ("engine", True), ("plugins", True))
 
 
