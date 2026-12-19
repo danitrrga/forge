@@ -167,21 +167,24 @@ def doc_checks():
     quick = section_of(readme, "## Quickstart")
     install = quick.split("### Your first skill")[0]
     check("Quickstart is there to look at", len(install) > 200, len(install))
-    pos = [install.find(x) for x in ("install.sh", "install.ps1", "forge plugin add")]
-    check("Quickstart names install.sh and install.ps1, then forge plugin add", min(pos) >= 0 and pos[2] > max(pos[:2]), pos)
+    pos = [install.find(x) for x in ("install.sh", "install.ps1")]
+    check("Quickstart names install.sh and install.ps1, each followed by forge plugin add",
+          min(pos) >= 0 and all(install.find("forge plugin add", p) > p for p in pos), pos)
     check("Quickstart has no git clone and no bin\\forge.cmd step", "git clone" not in install and "forge.cmd" not in install, install[:300])
 
-    linux = [p for p in re.split(r"\n\s*\n", readme) if "Linux-only" in p]
-    check("README says what stays Linux-only (a paragraph to look at)", len(linux) == 1, len(linux))
-    para = linux[0] if linux else ""
-    check("README no longer says profiles or the toolchain stay Linux-only", not re.search(r"(?i)profiles|toolchain", para), para[:300])
+    linux = re.findall(r"[^.]*Linux-only[^.]*\.", readme)
+    check("README says what stays Linux-only (one sentence to look at)", len(linux) == 1, len(linux))
+    sentence = " ".join(linux[0].split()) if linux else ""
+    check("README no longer says profiles or the toolchain stay Linux-only", not re.search(r"(?i)profiles|toolchain", sentence), sentence)
     check("README names what stays Linux-only: the consent window, skill-bench, shell completion and the prune timer",
-          all(w in para for w in ("consent window", "skill-bench", "completion", "prune timer")), para[:400])
+          all(w in sentence for w in ("consent window", "skill-bench", "completion", "prune timer")), sentence)
+    check("control: the old sentence is refused", re.search(r"(?i)profiles|toolchain",
+          "Profiles, the consent window and the toolchain stay Linux-only for now.") is not None)
 
-    memory = [l for l in readme.splitlines() if "claude-mem-lite" in l and "Retired" in l]
+    memory = [" ".join(m.group(0).split()) for m in re.finditer(r"^- \*\*Memory:\*\*.*(?:\n  .*)*", readme, re.M)]
     check("README's memory line is there", len(memory) == 1, memory)
     check("README's memory line names claude-mem-lite and Hindsight as a project's `memory` backend",
-          bool(memory) and all(w in memory[0] for w in ("Hindsight", "`memory`")) and "was removed" not in memory[0], memory)
+          bool(memory) and all(w in memory[0] for w in ("claude-mem-lite", "Hindsight", "`memory`")) and "removed" not in memory[0], memory)
 
     security = section_of(readme, "## Security")
     check("README's Security section is there to look at", len(security) > 500, len(security))

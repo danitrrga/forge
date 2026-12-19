@@ -134,8 +134,9 @@ source in a `referent:` line.
   security reviewer; the gate is GitHub CI when it can answer and the project's `checks` here when not, and a check CI cannot run goes in `checks_quick`); the project's state under `.fwx/`; the stage table; the Linear
   client and the `factory-issue` skill that offers work to the factory; the `premortem` and `execute` commands that carry a work item from the close of the discuss to the close of the phase (fwx's `skills/premortem/` and `skills/execute/`); and forge's
   framework step that installs all of it. No real session has closed yet.
-- **Retired:** MemPalace, a memory store that was tried and removed. Every project keeps claude-mem-lite; Hindsight, tried as a second memory,
-  was removed.
+- **Memory:** a project's `memory` backend is claude-mem-lite (a plugin in its `plugins_keep`) or Hindsight (a `memory` field holding its server's URL and bank,
+  wired by forge where Hindsight's client is staged); the doctor's `memory` row checks whichever the project has.
+- **Retired:** MemPalace, a memory store that was tried and removed.
 - **Planned, not built:** the factory's unattended runner, the weekly improvement, and an interactive version of the
   tree.
 
@@ -147,51 +148,64 @@ fwx's own README has the command list, the configuration file and the install st
 
 ## Quickstart
 
-### Linux and macOS
+The agent you already have (Claude Code, in Orca) installs forge: ask it to, or run the same commands yourself. Each script is in this repository;
+download it and read it before you run it, since forge never pipes a download into a shell. It checks git and Python (and says the command that installs
+a missing one), fetches mise at a pinned version and checks its SHA-256, clones the engine into `~/.forge/engine`, makes `forge` resolve in every shell
+the agent types in (Git Bash and PowerShell on Windows) and runs `forge init`, which makes your stack at `~/stack`. It does not install Claude Code, and a
+second run changes nothing and says so. `--from REPO` (Windows: `-From REPO`) clones your own stack repository into `~/stack`.
+
+### Linux
 
 ```sh
-git clone https://github.com/danitrrga/forge ~/.forge/engine
-cd ~/.forge/engine
-python3 bin/forge init                  # checks your tools, writes your data, syncs, runs doctor
-python3 bin/forge project add ~/code/myproject --apply   # adopts an existing project: registers it, syncs it
-python3 bin/forge project add myproject --template generic --apply   # or makes one in projects_dir, then syncs it
-python3 bin/forge doctor                # what is broken, and how to fix it
-python3 bin/forge sync                  # dry-run: what would change
-python3 bin/forge sync --apply --all    # write it
+curl -fsSLO https://raw.githubusercontent.com/danitrrga/forge/master/install.sh
+sh install.sh                      # ends by saying what it set up and what is missing
+forge plugin add <owner>/fwx       # fwx, the agentic workflow, is a repository of its own
+forge doctor                       # what is broken, and how to fix it
 ```
 
-To type `forge` instead, link it onto your PATH: `ln -s ~/.forge/engine/bin/forge ~/.local/bin/forge`.
+macOS: the installer does not support it yet.
 
 ### Windows 11
 
 1. Turn on Developer Mode first: Settings > System > For developers > Developer Mode. forge links skills with symbolic links,
-   which Windows refuses without it; `forge init` and `forge doctor` fail and say so until it is on. Nothing else needs an admin.
-2. Install Python 3.11 or newer from python.org, Git for Windows (its Bash is what Claude Code runs commands in), Orca and its
-   command line (`orca` on `PATH`; `fwx wave run` needs it) and Claude Code.
-3. In a terminal (cmd or PowerShell), `bin\forge.cmd` runs forge through `python` or the `py` launcher:
+   which Windows refuses without it; `install.ps1` stops before it clones anything and says so until it is on. Nothing else needs an admin.
+2. Have Python 3.11 or newer, Git for Windows (its Bash is what Claude Code runs commands in), Orca and its command line (`orca` on `PATH`;
+   `fwx wave run` needs it) and Claude Code. When git or Python is missing, the script prints the `winget install` line.
+3. In PowerShell:
 
-```bat
-git clone https://github.com/danitrrga/forge %USERPROFILE%\.forge\engine
-cd %USERPROFILE%\.forge\engine
-bin\forge.cmd init
-git clone <the team's project repository> %USERPROFILE%\code\myproject
-bin\forge.cmd project add %USERPROFILE%\code\myproject --apply
-bin\forge.cmd doctor
+```powershell
+Invoke-WebRequest https://raw.githubusercontent.com/danitrrga/forge/master/install.ps1 -OutFile install.ps1
+powershell -ExecutionPolicy Bypass -File install.ps1
+forge plugin add <owner>/fwx       # in a new shell: install.ps1 put ~/.local/bin on your PATH
+forge doctor
+```
+
+The scripts and forge's own commands do every write the install needs in the two homes, `~/stack` and `~/.forge`. Any other change there is made with the
+agent's file tools, from a session of the forge project (`~/.forge/engine`): the guard refuses a shell write into them.
+
+Then, per project:
+
+```sh
+forge project add ~/code/myproject --apply                          # adopts an existing project: registers it, syncs it
+forge project add myproject --template generic --apply              # or makes one in projects_dir, then syncs it
+forge doctor myproject                                              # each check scoped to it
 ```
 
 `forge project add` on a clone that holds `.claude/forge-project.json` reads the team's setup from that file (it says so and registers the
 project with `shared` pointing at it), so a `git pull` brings later changes of the team's setup to you; the file is the team's,
 not yours to edit through forge.
 
-4. Put your Linear key in `~/.forge/credentials/secrets.json`, as `LINEAR_API_KEY` (never paste it into a chat or a
-   project file). A project that reaches a second Linear workspace names its own secret in its project file with `linear_key`
-   (`"linear_key": "LINEAR_API_KEY_TEAM"`, a name of letters, digits and `_`) and the value goes under that name in the same file;
-   `forge sync` prints `NOT RUN, NOT ARMED` naming the secret while it is missing.
+Put your Linear key in `~/.forge/credentials/secrets.json`, as `LINEAR_API_KEY` (never paste it into a chat or a
+project file). A project that reaches a second Linear workspace names its own secret in its project file with `linear_key`
+(`"linear_key": "LINEAR_API_KEY_TEAM"`, a name of letters, digits and `_`) and the value goes under that name in the same file;
+`forge sync` prints `NOT RUN, NOT ARMED` naming the secret while it is missing.
 
 On Windows forge writes Claude Code's hooks in exec form (the Python that runs forge, no shell), renders its deny rules in the form
 Windows' Claude Code honours, denies Claude Code's PowerShell tool in every project it manages (Claude uses Git Bash, whose commands
-the guard reads) and keeps secret files private to your account. Profiles, the consent window and the toolchain
-stay Linux-only for now, and `forge doctor` says so. What each harness gets is in `docs/harness-support.md`.
+the guard reads) and keeps secret files private to your account. Profiles (`forge start @NAME`), the toolchain and the memory check run there too.
+What stays Linux-only for now: the consent window, skill-bench, the shell completion and the prune timer (on Windows a scheduled task, see
+[Cleaning up](#cleaning-up)); `forge doctor` says so. What each harness gets is in `docs/harness-support.md`, and every command and doctor row is
+in [`docs/agent-guide.md`](docs/agent-guide.md).
 
 ### Your first skill and server
 
@@ -199,20 +213,20 @@ A skill is a folder in your stack's `skills/` (`~/stack/skills/`) with a `SKILL.
 
 ```sh
 mkdir -p ~/stack/skills/hello && printf -- '---\nname: hello\ndescription: Say hello.\n---\nSay hello.\n' > ~/stack/skills/hello/SKILL.md
-python3 bin/forge skills --apply        # links skills/hello into ~/.claude/skills (Windows: bin\forge.cmd skills --apply)
+forge skills --apply                    # links skills/hello into ~/.claude/skills
 ```
 
 A server is one entry in `config/mcp-registry.json` (a secret as `${NAME}`, its value in `credentials/secrets.json`), listed in the
-`servers` of a project's file `config/projects/NAME.claude.json`; then `python3 bin/forge sync --apply NAME` writes it for that
+`servers` of a project's file `config/projects/NAME.claude.json`; then `forge sync --apply NAME` writes it for that
 project, and `forge doctor NAME` checks it.
 
 ### Updating forge
 
 ```sh
-cd ~/.forge/engine && git pull           # Windows: cd %USERPROFILE%\.forge\engine && git pull
-python3 bin/forge skills --apply        # Windows: bin\forge.cmd skills --apply
-python3 bin/forge sync --apply --all    # Windows: bin\forge.cmd sync --apply --all
-python3 bin/forge doctor
+git -C "$HOME/.forge/engine" pull --ff-only    # the same line in Git Bash and PowerShell
+forge skills --apply
+forge sync --apply --all
+forge doctor
 ```
 
 Your setup is in two homes, outside the engine's checkout, so a pull never touches it: the stack `~/stack` holds your `config/`
@@ -378,6 +392,11 @@ Secrets are kept from an agent by two layers:
   and agy). It reads the words of a command or the path of a file tool and refuses a credential store, a git-hook
   bypass, a write to the harness's own files and a keyring dump. A call it cannot read, or a crash, is refused.
 
+The `Edit` deny rules are native to Claude Code and cover the built-in file tools only; a shell command is not one. K4 in `hooks/guard_tool_use.py`
+is the word-matching extra layer for Bash, on while a project's `command_guard` is true: the default for new projects, and
+`--no-command-guard` of `forge project add` opts out. A session of the forge project writes `~/stack` and `~/.forge` with the file tools only: K4 refuses a
+shell write into them, and forge's own commands (`forge init`, `forge sync`, `forge plugin add`) do the writes a setup needs.
+
 The two layers overlap only for Claude Code's file tools. For a shell command (a read in Bash or PowerShell), for
 every Codex and agy call, and for the Windows stores that have no deny rule yet (the GitHub CLI's and Vercel's under
 `%APPDATA%`), the guard is the only layer.
@@ -394,8 +413,8 @@ What the guard cannot stop, on purpose: it matches words, it does not run or ful
 PowerShell or .NET (`[IO.File]::ReadAllText($p)` with a path built at run time), obfuscation (a path built from
 pieces, a glob, `-EncodedCommand`, base64), an interpreter one-liner that computes its path (`python -c`,
 `node -e`), and a script written in one call and run in the next all get past it. Its test suite lists the known
-cases (`KNOWN_GAPS` in `hooks/test_guard_tool_use.py`). On Linux a sandbox can hide the stores too; on Windows and
-macOS the deny rules and the guard are the protection, so keep the deny rules on.
+cases (`KNOWN_GAPS` in `hooks/test_guard_tool_use.py`). Full shell containment needs an OS sandbox, which Claude Code
+runs on Linux and macOS and not on native Windows; there the deny rules and the guard are the protection, so keep the deny rules on.
 
 ## Commands
 
@@ -407,6 +426,7 @@ forge sync [NAME | --all] [--apply]                         what would change (o
 forge skills [--apply]                                      online skills from the manifest, the skill links in ~/.claude/skills, each plugin's bin/ in ~/.local/bin
 forge doctor [NAME]                                         one line per check; exit 1 on a FAIL
 forge prune [--apply]                                       the worktrees whose pull request merged and Orca's hidden throwaway rows: what would go, or remove them (see Cleaning up)
+forge plugin add OWNER/REPO | list | remove NAME | update NAME   add, list, remove or update a forge plugin (fwx is one): a pin of a GitHub repository, or `add NAME --edit PATH` a link to a folder of your own
 forge guard [NAME | --all] [--apply]                        set up the PR guard (auto-merge, the ruleset, the gate's caller PR, and for a public repository the Actions policy that allows `pull_request_target`) in each repository whose settings say `default_branch_protected`: a dry-run unless `--apply`; `forge doctor` has the `pr guard` row (a FAIL names `forge guard NAME --apply`; a private repository out of Actions minutes holds every PR)
 forge test [--mutants]                                      every tracked test_*.py, up to 4 at once at nice 19 (--jobs N; 1 is serial; --expect-not-run P,..); a group argument is refused: fwx's suite runs in its own repository
 forge toolchain [--fix]                                     the third-party tools config/toolchain.json pins, installed by mise
@@ -422,13 +442,12 @@ forge completion fish|zsh|bash                          print the completion scr
 forge lock [--apply]                                        record the versions mise does not install (plugins, outside skills, MCP packages)
 forge update --check [--md]                                 the toolchain pins and the lock as they are now, for release notes (asks upstream nothing)
 forge update [NAME... | --all] [--apply]                    what each `track: latest` entry of config/toolchain.json would move to (tools by `mise latest`, online-skill archives by `git ls-remote`, pip libraries by PyPI, only with a wheel for the pinned python); `--apply` writes the file, then runs `forge toolchain --fix`, `forge skills --apply` (when an archive changed) and `forge lock --apply`, stopping at the first failure; a frozen entry is skipped with its why
-forge commit -m MESSAGE (PATH... | --all)                   commit each changed path to the history that owns it
 forge lint [--root DIR] --all                               personal data in the files the engine publishes (--root: another repository's)
 forge metrics NAME [--baseline]                             a project's harness cost, from its Claude Code transcripts
 forge uninstall [NAME | --integration N] [--apply]          take out what forge wrote (see Uninstall)
 ```
 
-Every command takes `--help`. A doctor check with nothing to look at (no skills, an integration that is off,
+Every command takes `--help`, and `docs/agent-guide.md` has a section for each. A doctor check with nothing to look at (no skills, an integration that is off,
 no toolchain file) prints `SKIP ... NOT RUN, NOT ARMED`, which is neither a pass nor a failure. A check that is
 on and broken is a FAIL that names the fix. `forge doctor NAME` shows only the rows that concern one project.
 The `project roots` row fails a project that has skills of its own and sits inside another project's git
@@ -440,11 +459,6 @@ repository: Claude Code applies the outer project's settings there too, and the 
 variable and the others do not. It replaces itself with `claude`, passes every argument after NAME untouched
 (`forge start orq --model opus -c`), and lists the launchers when given no name. An unknown name or a malformed
 table exits 2; no `claude` on PATH exits 127.
-
-`forge commit` stages each changed path in the history that owns it: a path the engine's `.gitignore` does not
-ignore goes to the engine history, every other path to your data history when you keep one. `--all`
-takes what the two statuses show: a new engine file goes in, a new file of the data history only when you name it or a
-folder holding it.
 
 ## Cleaning up
 
@@ -464,7 +478,7 @@ schtasks /create /tn "forge prune" /sc hourly /tr "python <checkout>\bin\forge p
 
 ## Requirements
 
-- Linux, macOS, or Windows 11 with Developer Mode on.
+- Linux, or Windows 11 with Developer Mode on (the installer does not support macOS yet).
 - Python 3.11 or newer, git, and Claude Code (`claude`).
 - Optional: `codex` for the Codex integration, `node` for the read-injection scanner hook.
 
@@ -492,7 +506,7 @@ forge is a per-machine registry. If you want configuration that travels with eac
 
 ## Contributing
 
-`CLAUDE.md` (also `AGENTS.md`) is the guide for working on the engine. Before you open a pull request:
+[`CONTRIBUTING.md`](CONTRIBUTING.md) says how to propose a change and `AGENTS.md` is the guide for working on the engine. Commit with plain git. Before you open a pull request:
 
 ```sh
 python3 bin/forge test                    # every test, in sandboxes that never touch your HOME (fwx's suite runs in fwx's own repository)
