@@ -142,6 +142,7 @@ def write(dest, want, have, modes):
     for rel, data in want.items():
         if have.get(rel) != data:
             path = os.path.join(dest, rel)
+            lib.check_store_write(path)
             lib.makedirs(os.path.dirname(path))
             with open(path, "wb") as fh:
                 fh.write(data)
@@ -149,6 +150,7 @@ def write(dest, want, have, modes):
                 os.chmod(path, modes[rel])
             lib.record("wrote", path)
     for rel in have.keys() - want.keys():
+        lib.check_store_write(os.path.join(dest, rel))
         os.remove(os.path.join(dest, rel))
         lib.record("unlink", os.path.join(dest, rel))
 

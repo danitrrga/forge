@@ -521,6 +521,8 @@ def _profile(a):
         _write_files(settings, mcp_file, settings_path, mcp_path, prompt)
         if record:
             profiles.write_session(sid, record)
+    except lib.StoreRefused as e:  # a PermissionError, so before OSError: the guard's own words, not "the folder has to be writable"
+        return _refuse(str(e))
     except OSError as e:
         return _refuse("cannot write the session's files under %s: %s%s" % (lib.STATE, e.strerror or e, profiles.state_hint()))
     try:
@@ -580,6 +582,8 @@ def switch(a):
         return _refuse(str(e) + profiles.doctor_hint(project), who)
     try:
         profiles.write_switch(sid, profile, rec["launcher_pid"], _resume_id({"resume": os.environ.get("CLAUDE_CODE_SESSION_ID")}, sid))
+    except lib.StoreRefused as e:
+        return _refuse(str(e), who)
     except OSError as e:
         return _refuse("cannot write the request under %s: %s%s" % (lib.STATE, e.strerror or e, profiles.state_hint()), who)
     print("forge switch: @%s requested; claude restarts in a moment and resumes this conversation" % profile)

@@ -105,6 +105,8 @@ def cmd(a):
     try:
         launch._write_files(settings, mcp_file, settings_path, mcp_path, instructions)
         profiles.write_session(sid, record)
+    except lib.StoreRefused as e:
+        return launch._refuse(str(e), WHO)
     except OSError as e:
         return launch._refuse("cannot write the session's files under %s: %s%s" % (lib.STATE, e.strerror or e, profiles.state_hint()), WHO)
     with tempfile.TemporaryFile() as fin, tempfile.TemporaryFile() as fout:  # files, not pipes: nothing to deadlock on, however long

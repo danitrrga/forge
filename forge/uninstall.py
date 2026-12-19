@@ -169,6 +169,7 @@ class Run:
                     self.changes.append(("unlink", path))
                 elif os.path.isdir(path):
                     try:
+                        lib.check_store_write(path, link=False)
                         shutil.rmtree(path)
                     except OSError as e:
                         self.fail("%s could not be removed (%s)" % (lib.short(path), e))
