@@ -183,16 +183,16 @@ MUTANTS = {
     "K4: the rule off":
         ('        target = written(st, harness)\n', '        target = None\n'),
     "K4: a redirect target ignored":
-        ('        if ">" in op and target and harness_word(target, harness):', '        if False:'),
+        ('        if ">" in op and target and (harness_word(target, harness) or forge_refusal(target)):', '        if False:'),
     "K4: >| and &> not taken as writes":
-        ('        if ">" in op and target and harness_word(target, harness):',
-         '        if op in (">", ">>") and target and harness_word(target, harness):'),
+        ('        if ">" in op and target and (harness_word(target, harness) or forge_refusal(target)):',
+         '        if op in (">", ">>") and target and (harness_word(target, harness) or forge_refusal(target)):'),
     "K4: rm dropped from the write verbs":
         ('WRITE_VERBS = {"cp", "mv", "rm", ', 'WRITE_VERBS = {"cp", "mv", '),
     "K4: sed -i not taken as a write":
         ('    elif verb == "sed":\n        targets = operands if', '    elif verb == "sed":\n        targets = [] if'),
     "K4: git rm, mv, restore and checkout not taken as writes":
-        ('        targets = rest[1:] if rest[:1] and rest[0] in ("rm", "mv", "restore", "checkout") else []', '        targets = []'),
+        ('        ops = rest[1:] if rest[:1] and rest[0] in ("rm", "mv", "restore", "checkout") else []', '        ops = []'),
     "K4: git mv not taken as a write (item 6)":
         ('rest[0] in ("rm", "mv", "restore", "checkout")', 'rest[0] in ("rm", "restore", "checkout")'),
     "K4: unlink and touch dropped from the write verbs (item 6)":
@@ -211,6 +211,54 @@ MUTANTS = {
     "K4: the linked-worktree detection off":
         ('    if os.path.realpath(project) == FORGE:\n        return True\n',
          '    if os.path.realpath(project) == FORGE:\n        return True\n    return False\n'),
+    # ---- K4 into forge's own folders (T2): the engine checkout, ~/forge and ~/.forge, by the world rows of test_guard_tool_use.py
+    "K4: the engine checkout not a protected folder":
+        ('[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS + MACHINES]', '[("home", canon(h)) for h in STACKS + MACHINES]'),
+    "K4: ~/forge not a protected folder":
+        ('[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS + MACHINES]', '[("engine", canon(FORGE))] + [("home", canon(h)) for h in MACHINES]'),
+    "K4: ~/.forge not a protected folder":
+        ('[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS + MACHINES]', '[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS]'),
+    "K4: the real path of a linked ~/forge and ~/.forge not protected":
+        ('[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS + MACHINES]',
+         '[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS[:1] + MACHINES[:1]]'),
+    "K4: a file judged by its spelling, not its real path (a link into a folder passes, and out of it is refused)":
+        ('    zone = zone_of(real)\n', '    zone = zone_of(lexical)\n'),
+    "K4: a link inside a protected folder to a clone judged as the folder itself":
+        ('        target = zone and link_target(disk, zone[1])\n        if not target:\n            return None\n        zone = ("link", target)\n',
+         '        if not zone:\n            return None\n'),
+    "K4: a git operand not resolved against -C":
+        ('        base = os.path.join(*dirs) if dirs else ""  # git joins each -C to the one before it', '        base = ""'),
+    "K4: the project's own subtree refused too":
+        ('    if within(own, folder) and within(real, own):\n        return None\n', '    if False:\n        return None\n'),
+    "K4: the exemption widened to a project whose folder holds the protected one (the ancestor direction)":
+        ('    if within(own, folder) and within(real, own):\n', '    if within(real, own):\n'),
+    "K4: the exemption widened to a project whose folder holds or lies in the protected one":
+        ('    if within(own, folder) and within(real, own):\n', '    if (within(own, folder) or within(folder, own)) and within(real, own):\n'),
+    "K4: the forge session exempt from the two homes (Option A)":
+        ('    if kind == "engine" and own_in_forge():', '    if kind in ("engine", "home") and own_in_forge():'),
+    "K4: the forge session refused its engine tree":
+        ('    if kind == "engine" and own_in_forge():', '    if False:'),
+    "K4: the engine tree of the forge session judged by the call's folder, not by the repository": 
+        ('    return OWN_FORGE[0] if OWN[0] is not None else IN_FORGE', '    return IN_FORGE'),
+    "K4: forge_root_of walks past a nested repository's .git":
+        ('        if os.path.exists(os.path.join(here, ".git")):\n            return None\n', ''),
+    "K4: every git command naming a home refused":
+        ('        ops = rest[1:] if rest[:1] and rest[0] in ("rm", "mv", "restore", "checkout") else []', '        ops = rest[1:]'),
+    "K4: every checkout operand taken as a file":
+        ('            if sub != ["checkout"] or dashed or os.path.exists(real_spellings(path)[2]):', '            if True:'),
+    "K4: one refusal text for every project (the forge session's names no file tool)":
+        ('    if kind == "home" and own_in_forge():', '    if False:'),
+    "K4: the forge session's refusal text for every project (it names the file tools)":
+        ('    if kind == "home" and own_in_forge():', '    if kind == "home":'),
+    "K4: a redirect into forge's own folders not refused":
+        ('        if ">" in op and target and (harness_word(target, harness) or forge_refusal(target)):', '        if ">" in op and target and harness_word(target, harness):'),
+    "K4: a patch into forge's own folders not refused":
+        ('if harness_word(p, harness) or forge_refusal(p)), None)', 'if harness_word(p, harness)), None)'),
+    "K4: the write verbs' operands not judged against forge's own folders":
+        ('            or next((t for t in targets if not t.startswith("-") and forge_refusal(t)), None))', '            or None)'),
+    "K4: $HOME, ${HOME}, %USERPROFILE% and $env:USERPROFILE not expanded":
+        ('    w = HOME + word[m.end():] if m else os.path.expanduser(word) if word.startswith("~") else word',
+         '    w = os.path.expanduser(word) if word.startswith("~") else word'),
     # ---- K5: keyring printed to stdout
     "K5: the rule off":
         ('        if keyring_dump(st):', '        if False:'),
@@ -309,7 +357,7 @@ MUTANTS = {
         ('    if "tool_name" in payload or "tool_input" in payload:\n        return None',
          '    if False:\n        return None'),
     "Codex: a patch onto the harness not refused":
-        ('        target = next((p for p, _ in opened(tool, tool_input) if harness_word(p, harness)), None)',
+        ('        target = next((p for p, _ in opened(tool, tool_input) if harness_word(p, harness) or forge_refusal(p)), None)',
          '        target = None'),
     "Codex: a patch that is not text read as it can be":
         ('        if tool == "apply_patch" and not all(', '        if False and not all('),
@@ -336,6 +384,11 @@ MUTANTS = {
 # The mutant below is one half of a fix (Gemini pass 3), enough alone: the coarse text is split at `:` before canon(), and
 # canon() now strips a stream from every name too, so no command tells the split's mutant apart.
 MAY_SURVIVE = {"Windows: the coarse text split only on spaces before canon()"}
+# On Windows the coarse rules read every command of Codex and agy as text before the word rules do, and refuse what these two mutants
+# stop the word rules from refusing (a store named in an argv; the project's harness path): only Linux tells them apart.
+if os.name == "nt":
+    MAY_SURVIVE |= {"Codex: an argv's items read with the metadata exception",
+                    "harness_paths: resolved under the project only, not every root agy names"}
 
 
 def place(tmp, label, text):
