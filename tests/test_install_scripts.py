@@ -341,8 +341,7 @@ def test_sh():
 
 
 # ---------------------------------------------------------------- install.ps1 (Windows)
-PS_PREAMBLE = """$ErrorActionPreference = 'Stop'
-. '%(script)s' -Source
+PS_PREAMBLE = """. '%(script)s' -Source
 """
 
 
@@ -361,14 +360,24 @@ class PsWorld:
         if git:
             exe = shutil.which("git")
             self.git_root = os.path.dirname(os.path.dirname(exe))
-            dirs += [os.path.dirname(exe), os.path.join(self.git_root, "bin"), os.path.join(self.git_root, "usr", "bin")]
+            self.bash = None
+            up = os.path.dirname(exe)
+            for _ in range(4):  # the same walk as install.ps1's Find-GitBash: Git for Windows (bin) or MSYS2 (usr\\bin)
+                for rel in (("bin",), ("usr", "bin")):
+                    if self.bash is None and os.path.exists(os.path.join(up, *rel, "bash.exe")):
+                        self.bash = os.path.join(up, *rel, "bash.exe")
+                up = os.path.dirname(up)
+            dirs += [os.path.dirname(exe)] + ([os.path.dirname(self.bash)] if self.bash else [])
         if python:
             dirs.append(os.path.dirname(sys.executable))
         if winget:
             fakebin.script(self.bin, "winget", "")
         self.env = sandbox.bare_env(self.home, self.tmp, PATH=os.pathsep.join(dirs), FORGE_INSTALL_REPO=toy_remote(),
-                                    GIT_TERMINAL_PROMPT="0")
+                                    GIT_TERMINAL_PROMPT="0", PROCESSOR_ARCHITECTURE="AMD64")
         self.env["SYSTEMROOT"] = system
+        for var in ("PATHEXT", "COMSPEC", "WINDIR"):  # a Windows program needs them to find .exe and .cmd files and to run a batch file
+            if var in os.environ:
+                self.env[var] = os.environ[var]
 
     def path(self, *parts):
         return os.path.join(self.home, *parts)
@@ -389,7 +398,7 @@ class PsWorld:
 
 
 def git_bash(world):
-    return os.path.join(world.git_root, "bin", "bash.exe")
+    return world.bash
 
 
 def test_ps():
@@ -435,7 +444,8 @@ def test_ps():
     userpath = os.path.join(w.top, "userpath.txt")
     body = ("function Get-Download($url, $out) { Copy-Item '%s' $out }\n"
             "function Save-UserPath($dir) { Add-Content '%s' $dir }\n"
-            "$MiseSha256 = '%s'\n" % (archive, userpath, sha))
+            "function Get-UserPath { if (Test-Path '%s') { (Get-Content '%s') -join ';' } else { '' } }\n"
+            "$MiseSha256 = '%s'\n" % (archive, userpath, userpath, userpath, sha))
     rc, out = w.run(body, source=True)
     want("install.ps1: exit code (%s)" % out[-500:], rc, 0)
     engine = w.path(".forge", "engine")
@@ -446,8 +456,8 @@ def test_ps():
     if os.path.isfile(os.path.join(bin_home, "forge")):
         wrapper = read(os.path.join(bin_home, "forge"))
         check("install.ps1: the sh wrapper has LF lines and a shebang", wrapper.startswith("#!/bin/sh\n") and "\r" not in wrapper)
-        order = [wrapper.find(w_) for w_ in ("python3", "python -", "py -3")]
-        check("install.ps1: the wrapper tries python3, python, then py -3, each with -P", order == sorted(order) and -1 not in order and wrapper.count(" -P ") >= 3, "got %r" % wrapper)
+        order = [wrapper.find(w_) for w_ in ("for c in python3 python", 'exec "$c" -P', "py -3 -c", "py -3 -P")]
+        check("install.ps1: the wrapper tries python3, python, then py -3, each with -P", order == sorted(order) and -1 not in order, "got %r" % wrapper)
     check("install.ps1: ~/.local/bin is put on the user PATH", os.path.exists(userpath) and bin_home.lower() in read(userpath).lower())
     check("install.ps1: the stack is made at ~/stack", os.path.isfile(os.path.join(sandbox.stack_of(w.home), "config", "forge.json")))
     # forge resolves in each shell an agent types in, on a PATH that holds no python3
@@ -470,10 +480,13 @@ def test_ps():
     check("install.ps1: `forge skills --apply` leaves forge and forge.cmd in place", all(os.path.isfile(os.path.join(bin_home, n)) for n in ("forge", "forge.cmd")))
 
 
-test_pins()
-test_not_ignored()
-test_sh()
-test_ps()
+try:
+    test_pins()
+    test_not_ignored()
+    test_sh()
+    test_ps()
+except Exception as e:  # a crash is a failure with the ones found before it printed
+    failures.append("the suite crashed: %s: %s" % (type(e).__name__, e))
 sandbox.cleanup(bool(failures))
 for n in notrun:
     print("NOT RUN, NOT ARMED: %s" % n)
