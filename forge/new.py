@@ -659,6 +659,8 @@ def add(a, gh=None):  # noqa: C901
     from forge import cli
     project = json.loads(cli.example_text("project.claude.json"))
     project.update(project=name, project_path=lib.portable(target), writes_tracked_files=bool(a.writes_tracked_files))
+    if a.no_command_guard:
+        project.pop("command_guard", None)
     fields = {} if shared else project_fields(a, template)
     bad = plugins.list_error(fields.get("plugins", [])) or next(filter(None, (plugins.load(n)[1] for n in fields.get("plugins", []))), None)
     if bad:
