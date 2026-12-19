@@ -527,6 +527,12 @@ def profile_cases():
         want("9: %s: the terminal gets the resume command as its program's words" % label,
              got and got["argv"][-5:], ["start", "@toy-b", "--resume", session, "--fork-session"])
         want("9: %s: the terminal opens in the session's folder" % label, got and os.path.realpath(got["cwd"]), os.path.realpath(multi))
+        # Windows Terminal starts in the profile's folder (%USERPROFILE%), not in its caller's, so its default says the folder itself.
+        # Red on `("wt",)`: "FAIL 9: this system's default terminal: wt is told the folder with -d: ['<python>', '<forge>/bin/forge'], want ['-d', '.']".
+        if name == "wt":
+            want("9: %s: wt is told the folder with -d" % label, got and got["argv"][:2], ["-d", "."])
+        else:
+            want("9: %s: no -d for a terminal that is not wt" % label, got and "-d" in got["argv"], False)
         e["PATH"] = fakebin.path_with(os.path.join(w.root, "no-term"))
         r = subprocess.run(argv, cwd=multi, env=e, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=60)
         want("9: %s: no terminal on PATH: exit 2, the program named, the command to run by hand" % label,

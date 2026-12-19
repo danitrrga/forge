@@ -20,7 +20,7 @@ forge switch @NAME  inside a session started by `forge start @A`: the profile of
 TERM (claude leaves a whole transcript, measured in 4.3 U0), and starts `claude --resume <id>` with NAME's flags, so the
 conversation goes on with the new skills, plugins and servers. It signals nobody: a `forge switch` outside such a session, or
 whose launcher is gone, has nobody to restart claude: it opens a new terminal that runs `forge start @NAME --resume ID --fork-session`
-(ID is CLAUDE_CODE_SESSION_ID; `profiles.terminal` of config/forge.json is the command that opens it: `xdg-terminal-exec`, or `wt` on Windows, when it names none) and leaves the old session open, or
+(ID is CLAUDE_CODE_SESSION_ID; `profiles.terminal` of config/forge.json is the command that opens it: `xdg-terminal-exec`, or `wt -d .` on Windows, when it names none) and leaves the old session open, or
 refuses with the command to run by hand when there is no id, no terminal, or a terminal program that ends at once with an error. That fork
 is a session of ours like any other (its own record, under an id forge picks and passes as `--session-id`), so a `forge switch` inside it
 restarts it in place. One that was started with -p (a relaunch would come back
@@ -571,13 +571,13 @@ SESSION_VARS = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDECODE", "CLAUDE_CO
                 "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_MESSAGING_SOCKET",
                 "CLAUDE_CODE_MESSAGING_TOKEN", "FORGE_SESSION", "FORGE_LAUNCHER_PID")
 TERMINAL_LINUX = ("xdg-terminal-exec",)  # profiles.terminal when config/forge.json names none
-TERMINAL_WINDOWS = ("wt",)  # Windows Terminal, which opens a window in the folder it is started from
+TERMINAL_WINDOWS = ("wt", "-d", ".")  # Windows Terminal starts in its profile's folder (%USERPROFILE%), not its caller's: -d says the folder, which is the cwd it is started in
 TERMINAL_LOOK = 1.5  # seconds `forge switch` watches the new terminal's program: one that ends in that time with an error did not open
 
 
 def _terminal():
     """(the words of the command that opens a terminal, None), or (None, why not). They are `profiles.terminal` of config/forge.json
-    (a list of words, `xdg-terminal-exec` by default, `wt` on Windows), the program looked up on this process's PATH."""
+    (a list of words, `xdg-terminal-exec` by default, `wt -d .` on Windows), the program looked up on this process's PATH."""
     default = list(TERMINAL_WINDOWS if sysutil.WINDOWS else TERMINAL_LINUX)
     table = lib.settings().get("profiles", {})
     words = table.get("terminal", default) if isinstance(table, dict) else None

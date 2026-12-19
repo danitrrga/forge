@@ -85,7 +85,7 @@ def _invoke(hook=False):
     """main() once, with its state cleared and colour off. Returns (exit code or the traceback's last line, lines)."""
     md.COLOR = {k: "" for k in md.COLOR}
     md.DIM = md.OFF = ""
-    for state in (md.fails, md.warns, md.backlog, md.known_still_failing):
+    for state in (md.fails, md.warns, md.backlog, md.known_still_failing, md.not_armed, md.looked, md.unstaged):
         state.clear()
     sys.argv = ["memory_doctor.py"] + (["--hook"] if hook else [])
     out = io.StringIO()
@@ -333,6 +333,16 @@ def hindsight_cases(failures, cases):
                    and has(lines, "", "hindsight", "npx @vectorize-io/hindsight-coding-agents install claude-code")
                    and not has(lines, "PASS", "hindsight") and not has(lines, "FAIL", ""), rc, lines)
             expect("no client staged: the server is not asked", len(srv.seen) == n, rc, [repr(srv.seen)])
+            # The row `forge doctor` shows is the LAST line, and only one that starts NOT RUN, NOT ARMED is a SKIP; a middle line is not enough.
+            # Red on the code that ended with the counts line: "FAIL no client staged: the last line, the memory row, is NOT RUN, NOT ARMED,
+            # not a PASS-looking count: exit 0; output ['memory-last-line: 0 unexpected failure(s), 0 warning(s), 0 known.']".
+            expect("no client staged: the last line, the memory row, is NOT RUN, NOT ARMED, not a PASS-looking count",
+                   bool(lines) and lines[-1].startswith("NOT RUN, NOT ARMED: "), rc, ["memory-last-line: " + (lines[-1] if lines else "")])
+            rc, lines = run(srv.url, rows(*BOTH), plugins=[LITE], staged=False)
+            expect("no client staged but claude-mem-lite looked at beside it: two backends FAIL, the last line is the count, not NOT ARMED",
+                   rc == 1 and bool(lines) and not lines[-1].startswith("NOT RUN, NOT ARMED"), rc, ["memory-last-line: " + (lines[-1] if lines else "")])
+            rc, lines = run(srv.url, rows(*BOTH))
+            expect("the client staged again: the last line is the count", bool(lines) and not lines[-1].startswith("NOT RUN, NOT ARMED"), rc, ["memory-last-line: " + (lines[-1] if lines else "")])
             rc, lines = run(srv.url, None, here=False)
             expect("a project folder that is not on this machine keeps the not-here note, no FAIL",
                    rc == 0 and has(lines, "", "hs is not on this machine") and not has(lines, "FAIL", ""), rc, lines)

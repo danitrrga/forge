@@ -514,7 +514,7 @@ python3 bin/forge lint --all      # no personal data in the engine
 python3 bin/forge init                    # sets core.hooksPath to this checkout's githooks (absolute): the personal-data guard on every commit and push
 ```
 
-`forge init` sets `core.hooksPath` for you. CI runs `lint`, a fresh-install test and the tests that read the documentation
+`forge init` sets `core.hooksPath` for you, also on a machine that is already initialised (it then sets only that path). CI runs `lint`, a fresh-install test and the tests that read the documentation
 on every push and pull request, and the engine suite on every push to the default branch. A pull request runs
 the suite unless every path it changes is documentation (`.github/scripts/select_suites.py` holds the rules).
 

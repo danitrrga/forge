@@ -2706,15 +2706,20 @@ def init_write(integrations):
             os.makedirs(folder, mode=0o700 if name == "credentials" else 0o777, exist_ok=True)
             print("made   %s/" % rel(folder))
     put(lib.machine_dir("credentials", "secrets.json"), "{}\n", mode=0o600)  # every reader opens it directly (mcp.secrets_file)
-    if lib.in_git_repo(lib.ROOT):
-        # The personal-data guard of githooks/ then protects a fork of this checkout as well.
-        # Absolute: git reads a relative path from the folder a hook runs in, and a linked worktree of another branch has no githooks/.
-        hooks = os.path.join(lib.ROOT, "githooks").replace("\\", "/")
-        r = subprocess.run(["git", "-C", lib.ROOT, "config", "core.hooksPath", hooks], capture_output=True, text=True,
-                           env=lib.git_env())
-        print("set    git config core.hooksPath %s" % hooks if r.returncode == 0 else "!      git config core.hooksPath failed: %s" % r.stderr.strip())
-    else:
+    set_hooks_path()
+
+
+def set_hooks_path():
+    """core.hooksPath of this checkout = the absolute path of its githooks/; True when it is set (or there is no repository to set it in)."""
+    if not lib.in_git_repo(lib.ROOT):
         print("note   %s is not a git repository, so core.hooksPath is not set" % lib.ROOT)
+        return True
+    # The personal-data guard of githooks/ then protects a fork of this checkout as well.
+    # Absolute: git reads a relative path from the folder a hook runs in, and a linked worktree of another branch has no githooks/.
+    hooks = os.path.join(lib.ROOT, "githooks").replace("\\", "/")
+    r = subprocess.run(["git", "-C", lib.ROOT, "config", "core.hooksPath", hooks], capture_output=True, text=True, env=lib.git_env())
+    print("set    git config core.hooksPath %s" % hooks if r.returncode == 0 else "!      git config core.hooksPath failed: %s" % r.stderr.strip())
+    return r.returncode == 0
 
 
 def clone_stack(repo):
@@ -2747,6 +2752,10 @@ def cmd_init(a):
         print("! forge init: a required tool or setting is missing (its FAIL line says how) -- nothing written")
         return 1
     if os.path.exists(lib.SETTINGS):
+        # What a machine initialised before the setting existed lacks, and the `git hooks` row of forge doctor names `forge init` for it:
+        # init then sets that one value. With nothing to set it is the refusal.
+        if lib.may_write()[0] and _publish().git_hooks_row().level == "FAIL":
+            return 0 if set_hooks_path() else 1
         print("! forge init: already initialised -- run forge doctor")
         return 1
     ok, why = lib.may_write()
