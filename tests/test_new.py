@@ -360,6 +360,77 @@ def a_no_guard(w):
     check("no-guard caller", not os.path.exists(os.path.join(d, ".github", "workflows", "review-gate.yml")), "a gate caller was written")
 
 
+def guard_hooks(w, folder):
+    """(the PreToolUse hook entries of the project's settings.local.json that run hooks/guard_tool_use.py, the entry forge writes for
+    `myapp` as the world's own engine builds it): compared with skills.guard_command, never a literal line."""
+    sl = read_json(os.path.join(folder, ".claude", "settings.local.json")) or {}
+    found = [h for g in (sl.get("hooks") or {}).get("PreToolUse") or [] for h in g.get("hooks") or [] if "guard_tool_use.py" in json.dumps(h)]
+    r = subprocess.run([sys.executable, "-c", "import json; from forge import skills; print(json.dumps(skills.canonical_hook(skills.guard_command('myapp'))))"],
+                       cwd=w.root, env=w.env, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    return found, json.loads(r.stdout) if r.returncode == 0 else r.stderr
+
+
+def a_command_guard(w):
+    """A new project asks for the command guard: its file says so, the add output names it and sync wires one PreToolUse entry.
+    Red (seen, before forge/new.py wrote it): "command_guard on: project file" -- project file had no command_guard; the entry
+    check found no guard hook.
+    Control: `--no-guard` alone (the review gate) still writes command_guard, and the flag `--no-command-guard` alone leaves
+    default_branch_protected as it was."""
+    d = w.existing()
+    code, out = w.forge("project", "add", d, "--apply")
+    doc = w.project_file() or {}
+    check("command_guard on: project file", doc.get("command_guard") is True, "project file %s: %s" % (doc, tail(out)))
+    check("command_guard on: the output names it", "guards       command_guard" in out, tail(section(out, "hooks and guards")))
+    found, want = guard_hooks(w, d)
+    check("command_guard on: one guard entry, the canonical one", found == [want], "found %s, want %s" % (found, want))
+
+
+def a_command_guard_team(w):
+    """The same for --team: command_guard is not a shared field, so it is in the project file and not in the shared file."""
+    d = w.existing()
+    code, out = w.forge("project", "add", d, "--team", "--apply")
+    doc = w.project_file() or {}
+    shared = read_json(os.path.join(d, ".claude", "forge-project.json")) or {}
+    check("command_guard team: in the project file only", doc.get("command_guard") is True and "command_guard" not in shared,
+          "project file %s, shared %s: %s" % (doc, shared, tail(out)))
+    found, want = guard_hooks(w, d)
+    check("command_guard team: the guard entry", found == [want], "found %s, want %s" % (found, want))
+
+
+def a_command_guard_shared(w):
+    """A checkout that already holds the shared file: the member's project file gets command_guard all the same."""
+    d = w.existing()
+    write_json(os.path.join(d, ".claude", "forge-project.json"), {"team": True, "default_branch_protected": True})
+    sandbox.git(d, "add", "-A")
+    sandbox.git(d, "commit", "-q", "-m", "shared")
+    code, out = w.forge("project", "add", d, "--apply")
+    doc = w.project_file() or {}
+    check("command_guard shared checkout: project file", doc.get("command_guard") is True, "exit %d, project file %s: %s" % (code, doc, tail(out)))
+    found, want = guard_hooks(w, d)
+    check("command_guard shared checkout: the guard entry", found == [want], "found %s, want %s" % (found, want))
+
+
+def a_no_command_guard(w):
+    """`--no-command-guard` leaves the guard out and the review gate as it was; `--no-guard` leaves the review gate out and keeps the guard.
+    Red (seen): "no-command-guard exits 0" -- exit 2, unrecognized arguments: --no-command-guard."""
+    d = w.existing()
+    code, out = w.forge("project", "add", d, "--no-command-guard", "--apply")
+    doc = w.project_file() or {}
+    check("no-command-guard exits 0", code in (0, 1) and doc, "exit %d: %s" % (code, tail(out)))
+    check("no-command-guard: no field", "command_guard" not in doc and doc.get("default_branch_protected") is True, "project file %s" % doc)
+    check("no-command-guard: prints no guard", "guards       none asked" in out and "guards       command_guard" not in out, tail(section(out, "hooks and guards")))
+    check("no-command-guard: no guard hook", guard_hooks(w, d)[0] == [], "hooks %s" % guard_hooks(w, d)[0])
+
+
+def a_no_guard_keeps_command_guard(w):
+    d = w.existing()
+    code, out = w.forge("project", "add", d, "--no-guard", "--no-guard-reason", "toy", "--apply")
+    doc = w.project_file() or {}
+    check("no-guard alone: command_guard stays", doc.get("command_guard") is True and "default_branch_protected" not in doc, "project file %s: %s" % (doc, tail(out)))
+    found, want = guard_hooks(w, d)
+    check("no-guard alone: the guard entry", found == [want], "found %s, want %s" % (found, want))
+
+
 def a_refused(w):
     d = w.existing()
     w.refuse_writes()
@@ -456,7 +527,9 @@ CONTROLS = [
 
 def main():
     for label, fn in (("the old command", a_old_command), ("plan", a_plan), ("make", a_make), ("adopt", a_adopt), ("team", a_team),
-                      ("setup env", a_setup_env), ("no guard", a_no_guard), ("a refused guard", a_refused),
+                      ("setup env", a_setup_env), ("no guard", a_no_guard), ("command guard", a_command_guard),
+                      ("command guard, team", a_command_guard_team), ("command guard, shared", a_command_guard_shared),
+                      ("no command guard", a_no_command_guard), ("no guard keeps the guard", a_no_guard_keeps_command_guard), ("a refused guard", a_refused),
                       ("a folder that is not empty", a_not_empty), ("a link", a_link), ("GIT_DIR", a_git_dir), ("a failed step", a_rollback),
                       ("the lock", a_lock), ("names and paths", a_names)):
         w = World("w")

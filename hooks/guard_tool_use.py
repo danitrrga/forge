@@ -12,7 +12,8 @@ The rules, each one on the words of a command (one shlex tokenizer, no model of 
   K1  a credential store named in a shell command, the store directories included;
   K2  a file tool on a protected path, as given, joined to the cwd and through links;
   K3  a git-hook bypass, and every `git config` call that is not a plain read (the config is shared by every worktree);
-  K4  a shell write to the guard's wiring or the git hooks, judged by write intent (a `>` redirect or a write verb);
+  K4  a shell write to the guard's wiring or the git hooks, or into the engine checkout, ~/forge or ~/.forge, judged by write
+      intent (a `>` redirect or a write verb);
   K5  a keyring dump to stdout.
 
 This is an EXTRA layer that steers agents, not the boundary. The credential stores have real boundaries elsewhere:
@@ -415,7 +416,7 @@ class Stage:
         # word: the substitution runs.
         w, (at, name) = self.words, self.verb()
         subs, values, message = MESSAGE_TABLE.get(name, ([None], "", ""))
-        rest = git_parts(w[at + 1:])[1] if name == "git" else w[at + 1:]
+        rest = git_parts(w[at + 1:])[2] if name == "git" else w[at + 1:]
         if len(rest) < len(subs) or any(s is None or r.lower() not in s for r, s in zip(rest, subs)):
             return set()
         # `-m x`, `-am x` and `--body x` take the next word; `-mx` and `--body=x` are their own value.
@@ -429,7 +430,7 @@ class Stage:
         when every option before it is a flag cluster that takes no value. None after `--` or with a substitution."""
         w, (at, name) = self.words, self.verb()
         if name == "git":
-            rest = git_parts(w[at + 1:])[1]
+            rest = git_parts(w[at + 1:])[2]
             at = len(w) - len(rest) if rest[:1] == ["grep"] else len(w)
         if name not in GREP_VALUES or any(SUBSTITUTION.search(a) for a in w):
             return set()
@@ -558,7 +559,7 @@ def metadata(st, cmd):
         return True  # a stage of redirects alone runs no command
     name = program(st.words[i])
     if name == "git":
-        return git_parts(st.words[i + 1:])[1][:1] in [[g] for g in METADATA_GIT]
+        return git_parts(st.words[i + 1:])[2][:1] in [[g] for g in METADATA_GIT]
     return name in METADATA
 
 
@@ -590,14 +591,17 @@ FIX_THE_HOOK = "Instead, fix what the hook reports, or ask the user to run it th
 
 
 def git_parts(args):
-    """(global config values, the rest from the subcommand on) of the words after `git`. The global options are
-    stepped over; -c and --config-env without `=` take the next word, and their values are what K3 reads."""
-    configs, i = [], 0
+    """(global config values, the -C folders, the rest from the subcommand on) of the words after `git`. The global options
+    are stepped over; -c and --config-env without `=` take the next word, and their values are what K3 reads; the -C folders
+    are what a relative operand of the subcommand is resolved against (K4)."""
+    configs, dirs, i = [], [], 0
     while i < len(args) and args[i].startswith("-"):
         a = args[i]
         if a in GIT_VALUE_OPTS and i + 1 < len(args):
             if a in ("-c", "--config-env"):
                 configs.append(args[i + 1])
+            elif a == "-C":
+                dirs.append(args[i + 1])
             i += 2
             continue
         if a.startswith("--config-env="):
@@ -605,7 +609,7 @@ def git_parts(args):
         elif a.startswith("-c") and not a.startswith("--"):
             configs.append(a[2:])
         i += 1
-    return configs, args[i:]
+    return configs, dirs, args[i:]
 
 
 def hook_bypass(st):
@@ -617,7 +621,7 @@ def hook_bypass(st):
     at = st.find({"git"})
     if at is None:
         return None
-    configs, rest = git_parts(st.words[at + 1:])
+    configs, _, rest = git_parts(st.words[at + 1:])
     # An alias defined with -c (`-c alias.ci='commit --no-verify'`) carries the flag inside its value.
     if any(NO_VERIFY.match(p) for c in configs for p in norm(c).split()):
         return "--no-verify bypasses the git hooks (pre-commit, pre-push). " + FIX_THE_HOOK
@@ -649,6 +653,11 @@ def hook_bypass(st):
 # Every reading command needs no list. forge's own paths count written relatively only in forge (its checkout or a
 # linked worktree), never `src/hooks/` elsewhere, and written absolutely from any project. The Edit and Write tools
 # stay allowed, so the change is a diff in the transcript.
+#
+# The same intent into forge's own folders, whatever the file: the engine checkout, the stack (~/forge) and the machine
+# folder (~/.forge) (forge_refusal below). A project writes its own subtree only, and only when its folder is the protected
+# one or lies inside it; the forge session (IN_FORGE) also writes the whole engine tree and, by git `rm` or `mv` (what git removes stays
+# in history), the stack; the rest of the two homes it changes with the file tools.
 HARNESS = re.compile(
     r"(?:^|/)\.claude/settings[^/]*\.json$|(?:^|/)\.claude/hooks(?:/|$)|(?:^|/)\.git/(?:hooks(?:/|$)|config$)"
     r"|(?:^|/)\.husky(?:/|$)|(?:^|/)\.?lefthook[^/]*\.ya?ml$|(?:^|/)\.(?:claude|git|husky)/?$|(?:^|/)\.codex/hooks\.json$"
@@ -675,7 +684,7 @@ WRAPPERS = {"env", "timeout", "nice", "sudo", "command", "exec", "xargs"}
 WRAPPER_VALUES = {"nice": ("-n", "--adjustment"), "timeout": ("-s", "--signal", "-k", "--kill-after")}
 WRITE_VERBS = {"cp", "mv", "rm", "unlink", "touch", "tee", "chmod", "ln", "install", "truncate", "dd", "set-content",
                "add-content", "out-file", "remove-item", "move-item", "copy-item", "new-item", "del", "copy", "move"}
-LAST_OPERAND = {"cp", "install", "copy", "copy-item"}
+LAST_OPERAND = {"cp", "install", "copy", "copy-item", "ln"}  # the written path is the last operand or the -t folder; a source is only read
 INTERPRETERS = re.compile(r"^(?:python[\d.]*|node|perl|ruby)$")
 
 
@@ -700,6 +709,97 @@ def harness_word(word, harness):
 # Every folder an agy call names (its Cwd, cwd and workspace roots), set by read_call(): a project's harness_paths
 # hold under each of them.
 ROOTS = []
+# What an agy call's own folder is and whether that is forge: the allowances of forge_refusal follow the call's own folder, while a
+# workspace naming forge only switches forge's relative rules on (IN_FORGE). The folder is a Cwd or the harness's cwd that lies inside a
+# workspace root, OWN_ROOT being the innermost root that holds it: the model picks Cwd for each call, so a Cwd outside the workspace
+# names no folder of the session's. Claude Code and Codex: PROJECT.
+OWN = [None]
+OWN_ROOT = [None]
+OWN_FORGE = [False]
+
+HOME_FORMS = re.compile(r"^(?:~|\$home|\$\{home\}|%userprofile%|\$env:userprofile|\$\{env:userprofile\}|\$userprofile|\$\{userprofile\})(?=[/\\]|$)", re.I)
+
+
+def within(path, folder):
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
+
+
+def real_spellings(word):
+    """(the path a word names, as canon() spells it; the same through its links; the path as the disk is asked): `~`, `$HOME`,
+    `${HOME}`, `%USERPROFILE%`, `$USERPROFILE`, `${USERPROFILE}` and `$env:USERPROFILE` expanded, a relative path joined to the folder the call runs in."""
+    m = HOME_FORMS.match(word)
+    w = HOME + word[m.end():] if m else os.path.expanduser(word) if word.startswith("~") else word
+    lexical = canon(w)
+    if not (lexical.startswith("/") or re.match(r"^[a-z]:/", lexical)):
+        w = os.path.join(CWD[0], w)
+        lexical = canon(w)
+    # off Windows a `C:/x` word is a relative name, in the folder the call runs in
+    disk = lexical if os.name == "nt" else w if os.path.isabs(w) else os.path.join(CWD[0], w)
+    try:
+        return lexical, canon(os.path.realpath(disk)), disk
+    except (OSError, ValueError):  # a name the disk refuses (a glob on Windows): the path as written
+        return lexical, lexical, disk
+
+
+def zone_of(path):
+    """(kind, folder) of the innermost protected folder `path` is in, or None: the engine checkout, then the stack and the machine folder
+    by each of their two spellings (the engine may lie in the machine folder, and is then judged as the engine)."""
+    hits = [(k, f) for k, f in [("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS + MACHINES] if within(path, f)]
+    return max(hits, key=lambda h: len(h[1]), default=None)
+
+
+def link_target(disk, folder):
+    """The real folder of the first link met on the way down from the protected `folder` to `disk` (`~/.forge/plugins/design`, a clone
+    in the projects folder), or None."""
+    chain, here = [], disk
+    while within(canon(here), folder) and canon(here) != folder and os.path.dirname(here) != here:
+        chain.append(here)
+        here = os.path.dirname(here)
+    return next((canon(os.path.realpath(c)) for c in reversed(chain) if canon(os.path.realpath(c)) != canon(c)), None)
+
+
+def own_in_forge():
+    return OWN_FORGE[0] if OWN[0] is not None else IN_FORGE
+
+
+def forge_refusal(word, git_removal=False):
+    """None, or the kind of protected folder ("engine", "home", "link") that a write to the path a word names is refused in. The file is
+    judged by its real path; one that is not in a protected folder but is behind a link inside one (`~/.forge/plugins/design`) by that
+    link's target. A write passes inside the call's own folder when that folder is the protected one or lies inside it, never when it
+    holds it (a project at `~/dev` or HOME). The forge session also writes the engine tree, never a home, except that `git_removal` (a
+    git `rm` or `mv` operand) lets it into the stack: git keeps what it removes in history. Never the machine folder."""
+    lexical, real, disk = real_spellings(word)
+    zone = zone_of(real)
+    if not zone:
+        zone = zone_of(lexical)
+        target = zone and link_target(disk, zone[1])
+        if not target:
+            return None
+        zone = ("link", target)
+    kind, folder = zone
+    own = canon(OWN[0] or PROJECT)
+    if kind == "engine" and own_in_forge():
+        return None
+    if git_removal and kind == "home" and folder in map(canon, STACKS) and own_in_forge():
+        return None
+    if within(canon(OWN_ROOT[0] or own), folder) and within(real, own):
+        return None
+    return kind
+
+
+def forge_text(target, harness, what):
+    """The refusal of a write to `target` (the `what` of the call: "this command", "this patch") when it is in a protected folder, else None."""
+    kind = forge_refusal(target)
+    if not kind:
+        return None
+    file = "a harness file" if harness_word(target, harness) else "a file"
+    if kind == "home" and own_in_forge():
+        return ("%s writes to %s (%s) in the stack or the machine folder, which a forge session changes with the file tools only. Instead, "
+                "use Claude Code's Edit or Write tool, so the change is a reviewable diff; forge's own commands (forge sync, forge skills) "
+                "write those folders as runs." % (what, file, target))
+    return ("%s writes to %s (%s) in forge's own folders (the engine checkout, ~/forge, ~/.forge), which an agent of this project does "
+            "not write. Instead, ask the user to make the change, or run it from the session of the project that owns that folder."
+            % (what, file, target))
 
 
 def verb_at(st):
@@ -714,13 +814,34 @@ def verb_at(st):
     return i
 
 
+def operand_in(base, word):
+    """A git operand as the folder it names: relative to the -C folder `base`, but a home spelling (`~/x`, `$HOME/x`) is the shell's to expand,
+    so it stands alone."""
+    return word if HOME_FORMS.match(word) else os.path.join(base, word) if base else word
+
+
+def git_files(sub, ops, base):
+    """The operands of a git `rm`, `mv`, `restore` or `checkout` that name files, each joined to the -C folder `base` (a relative one is
+    relative to it): for checkout the words after `--` and those naming a path that exists (a branch name is not one), for the others
+    every word that is not an option."""
+    out, dashed = [], False
+    for t in ops:
+        if t == "--":
+            dashed = True
+        elif dashed or not t.startswith("-"):
+            path = operand_in(base, t)
+            if sub != ["checkout"] or dashed or os.path.exists(real_spellings(path)[2]):
+                out.append(path)
+    return out
+
+
 def written(st, harness):
-    """The harness word the stage writes, or None."""
+    """The word the stage writes that is a harness file or in forge's own folders (forge_refusal), or None."""
     for op, fd, target in st.redirects:
-        if ">" in op and target and harness_word(target, harness):
+        if ">" in op and target and (harness_word(target, harness) or forge_refusal(target)):
             return target
     if st.raw:
-        return next((w for w in st.words if harness_word(w, harness)), None)
+        return next((w for w in st.words if harness_word(w, harness) or forge_refusal(w)), None)
     i = verb_at(st)
     if i >= len(st.words):
         return None
@@ -741,9 +862,14 @@ def written(st, harness):
         targets = [t for a in args for t in re.findall(r"[^\s'\"(),;=\[\]{}]+", a) if "/" in t or t.startswith(".")]
     else:
         at = st.find({"git"})
-        rest = git_parts(st.words[at + 1:])[1] if at is not None else []
-        targets = rest[1:] if rest[:1] and rest[0] in ("rm", "mv", "restore", "checkout") else []
-    return next((t for t in targets if harness_word(t, harness)), None)
+        _, dirs, rest = git_parts(st.words[at + 1:]) if at is not None else ([], [], [])
+        ops = rest[1:] if rest[:1] and rest[0] in ("rm", "mv", "restore", "checkout") else []
+        base = os.path.join(*dirs) if dirs else ""  # git joins each -C to the one before it
+        targets = [operand_in(base, t) for t in ops]
+        return (next((t for t in targets if harness_word(t, harness)), None)
+                or next((f for f in git_files(rest[:1], ops, base) if forge_refusal(f, rest[0] in ("rm", "mv"))), None))
+    return (next((t for t in targets if harness_word(t, harness)), None)
+            or next((t for t in targets if not t.startswith("-") and forge_refusal(t)), None))
 
 
 # ------------------------------------------------------------------ K5: keyring printed to stdout
@@ -921,11 +1047,11 @@ def shell_refusal(cmd, secrets, harness):
     for st in stages + extra:
         target = written(st, harness)
         if target:
-            return "harness_write", (
+            return "harness_write", (forge_text(target, harness, "this command") or (
                 "this command writes to a harness file (%s). Instead, edit harness files with the Edit or Write tool, "
                 "so the change is a reviewable diff; deleting or renaming one is the user's to run. To only read it "
-                "(python -c code), use cat, git show or the Read tool; after a cd elsewhere, give the absolute path.%s"
-                % (target, heredoc))
+                "(python -c code), use cat, git show or the Read tool; after a cd elsewhere, give the absolute path."
+                % target)) + heredoc
     pat = store_named(stages + extra, cmd, secrets)
     if pat:
         return "secret_dump_blocked", (
@@ -977,10 +1103,11 @@ def evaluate(tool, tool_input, cwd, config):
             if refusal:
                 return refusal
     if tool == "apply_patch":
-        target = next((p for p, _ in opened(tool, tool_input) if harness_word(p, harness)), None)
+        target = next((p for p, _ in opened(tool, tool_input) if harness_word(p, harness) or forge_refusal(p)), None)
         if target:
-            return "harness_write", ("this patch writes to a harness file (%s). Instead, edit harness files with "
-                                     "Claude Code's Edit or Write tool, or ask the user to make the change." % target)
+            return "harness_write", (forge_text(target, harness, "this patch") or (
+                "this patch writes to a harness file (%s). Instead, edit harness files with "
+                "Claude Code's Edit or Write tool, or ask the user to make the change." % target))
     # For the file tools the native Read deny rules are the primary control and this is the extra layer.
     for path, glob in opened(tool, tool_input):
         hit = windows_shells() and (short_name(path) or short_name(glob))
@@ -1139,6 +1266,7 @@ def read_call(payload):
     if not places:
         return None
     ROOTS[:] = [os.path.realpath(p) for p in places]
+    set_own(run_in, cwd, [p for p in (ws if isinstance(ws, list) else [ws]) if isinstance(p, str) and p])
     in_forge = next((f for f in map(forge_root_of, places) if f), None)
     if in_forge or not os.environ.get("CLAUDE_PROJECT_DIR"):
         set_project(in_forge or places[0])  # the call's own folder first (Cwd, then cwd), never a workspace's order
@@ -1150,12 +1278,33 @@ def read_call(payload):
     return AGY + name, args, cwd
 
 
+def set_own(run_in, cwd, workspaces):
+    """The call's own folder (OWN, OWN_ROOT, OWN_FORGE): the first of Cwd and the harness's cwd that lies inside a workspace root, held by
+    the innermost root; with no workspace, the cwd. It is forge when both it and that root are (fwx, nested in the engine, is not). When
+    nothing qualifies the call has no folder of its own, and OWN is the root of the disk: it holds no protected folder and lies in none."""
+    roots = [os.path.realpath(w) for w in workspaces]
+    for path, harness in ((run_in, False), (cwd, True)):
+        if not isinstance(path, str) or not path:
+            continue
+        real = os.path.realpath(path)
+        held = [r for r in roots if within(canon(real), canon(r))]
+        if held or (harness and not roots):
+            root = max(held, key=len, default=real)
+            OWN[0], OWN_ROOT[0], OWN_FORGE[0] = real, root, bool(forge_root_of(real) and forge_root_of(root))
+            return
+    OWN[0] = OWN_ROOT[0] = os.path.abspath(os.sep)
+    OWN_FORGE[0] = False
+
+
 def forge_root_of(path):
-    """The forge checkout (or linked worktree) that path is in, or None."""
+    """The forge checkout (or linked worktree) that path is in, or None. The walk up stops at the first folder holding its own `.git`:
+    a repository nested in the engine (fwx's clone) is its own project, not the engine."""
     here = os.path.realpath(path)
     for _ in range(64):
         if is_forge(here):
             return here
+        if os.path.exists(os.path.join(here, ".git")):
+            return None
         up = os.path.dirname(here)
         if up == here:
             return None
@@ -1198,6 +1347,7 @@ def main(argv=None):
 def guard_main(args):
     FROM_AGY[0] = RUN_BY_OTHER_SHELL[0] = False
     ROOTS[:] = []
+    OWN[0], OWN_ROOT[0], OWN_FORGE[0] = None, None, False
     # Bytes, decoded as UTF-8: on Windows sys.stdin.read() uses the locale's code page, and a non-ASCII payload
     # would raise and be refused.
     raw = sys.stdin.buffer.read().decode("utf-8", "replace")

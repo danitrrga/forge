@@ -21,12 +21,19 @@ consuming project's .claude/skills (e.g. Tauri skills -> an-app/.claude/skills).
 
 (Ported from relink_skills.ps1 for Linux: Windows junctions -> POSIX symlinks.)
 """
-import errno
-import os
-import sys
+import os, sys
+# Run as `python <this file>` the script's own folder is first on sys.path, so a stdlib-named file beside it would run in place of the stdlib's.
+# `forge` is loaded by path from ROOT: neither ROOT nor a `forge` elsewhere on sys.path is ever imported.
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+if __name__ == "__main__":
+    sys.path[:] = [p for p in sys.path if not (p and os.path.realpath(p) == os.path.dirname(os.path.realpath(__file__)))]
+if "forge" not in sys.modules:
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location("forge", os.path.join(ROOT, "forge", "__init__.py"), submodule_search_locations=[os.path.join(ROOT, "forge")])
+    sys.modules["forge"] = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(sys.modules["forge"])
+import errno  # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, ROOT)
 from forge import adapters, lib, marketplace, plugins, skills, sysutil  # noqa: E402
 HOME = lib.HOME
 SRC = os.path.join(lib.STACK, "skills")

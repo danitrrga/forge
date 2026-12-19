@@ -766,11 +766,13 @@ def guard_world(tmp, name, entry="canonical", config=None, guard=STUB_GUARD, hoo
         os.makedirs(os.path.join(root, "config", "guard"), exist_ok=True)
         with open(os.path.join(root, "config", "guard", name + ".json"), "w") as fh:
             fh.write(config)
-    canonical = lib.hook_command("python3", os.path.join(root, "hooks", "guard_tool_use.py"), "--project", name)
+    with toy(root):
+        canonical = skills.guard_command(name)
+    before_p = lib.hook_command("python3", os.path.join(root, "hooks", "guard_tool_use.py"), "--project", name)  # the entry before `-P`
     group = lambda c: dict({"matcher": matcher} if matcher else {},  # noqa: E731
                            hooks=[dict({"type": "command", "timeout": 10}, **lib.hook_fields(c), **(hook_extra or {}))])
     pre = {"canonical": [group(canonical)], "none": [group("python3 /elsewhere/audit.py")],
-           "twice": [group(canonical), group(canonical)]}.get(entry) or [group(entry)]
+           "twice": [group(canonical), group(canonical)], "before -P": [group(before_p)]}.get(entry) or [group(entry)]
     if entry != "missing":
         with open(os.path.join(project, ".claude", "settings.local.json"), "w") as fh:
             json.dump({"hooks": {"PreToolUse": pre}}, fh)
@@ -831,6 +833,12 @@ def guard_cases(tmp):
     # Control: the matcher Claude Code reads as every tool still passes (the sync would rewrite it to none).
     want("a guard behind matcher *", levels(smoke(guard_world(tmp, "matcher_star", matcher="*"), "command_guard_smoke")), ["PASS"])
     want("two guard entries", levels(smoke(guard_world(tmp, "twice", entry="twice"), "command_guard_smoke")), ["FAIL"])
+    # T4 of 14.4: forge renders the guard `python3 -P ...`; a project still holding the entry before `-P` is not canonical, and the row
+    # says to run forge sync --apply NAME (the sync replaces it). Red before (the entry before `-P` was the canonical one): "a project
+    # still holding the pre--P guard entry = (['PASS'], ...), want (['FAIL'], True)".
+    rows = smoke(guard_world(tmp, "beforep", entry="before -P"), "command_guard_smoke")
+    want("a project still holding the pre--P guard entry", (levels(rows), "want exactly one" in rows[0][2]), (["FAIL"], True))
+    want("the guard row's fix names forge sync --apply NAME", "forge sync --apply NAME" in dict((c[0], c[2]) for c in cli.CHECKS)["command guard"], True)
     want("a guard entry with another command", levels(smoke(guard_world(
         tmp, "other", entry="python3 /elsewhere/hooks/guard_tool_use.py"), "command_guard_smoke")), ["FAIL"])
     want("no settings.local.json", levels(smoke(guard_world(tmp, "nofile", entry="missing"), "command_guard_smoke")), ["FAIL"])
@@ -921,12 +929,14 @@ def wtguard_world(tmp, name, entry="canonical", guard=STUB_WT_GUARD, value=True,
     if frozen:
         prof["frozen"] = True
     put_project(root, name, prof)
-    canonical = lib.hook_command("python3", os.path.join(root, "hooks", "worktree_guard.py"), "--project", name)
+    with toy(root):
+        canonical = skills.guard_command(name, "worktree_guard.py")
+    before_p = lib.hook_command("python3", os.path.join(root, "hooks", "worktree_guard.py"), "--project", name)  # the entry before `-P`
     hook = lambda c: dict({"type": "command", "timeout": 10}, **lib.hook_fields(c), **(hook_extra or {}))  # noqa: E731
     group = lambda c, m=WT_MATCHER: dict({"matcher": m} if m else {}, hooks=[hook(c)])  # noqa: E731
     pre = {"canonical": [group(canonical)], "none": [group("python3 /elsewhere/audit.py")],
            "twice": [group(canonical), group(canonical)], "nomatcher": [group(canonical, None)],
-           "matcher Write": [group(canonical, "Write")]}.get(entry) or [group(entry)]
+           "matcher Write": [group(canonical, "Write")], "before -P": [group(before_p)]}.get(entry) or [group(entry)]
     if entry != "missing":
         with open(os.path.join(project, ".claude", "settings.local.json"), "w") as fh:
             json.dump({"hooks": {"PreToolUse": pre}}, fh)
@@ -955,6 +965,10 @@ def wtguard_cases(tmp):
     # The negative control of the design: the same world with the entry removed is a FAIL.
     rows = smoke(wtguard_world(tmp, "noentry", entry="none"), "worktree_guard_smoke")
     want("worktree guard: the entry removed", (levels(rows), "settings.local.json" in rows[0][2]), (["FAIL"], True))
+    rows = smoke(wtguard_world(tmp, "beforep", entry="before -P"), "worktree_guard_smoke")
+    want("worktree guard: a project still holding the pre--P entry", (levels(rows), "want exactly one" in rows[0][2]), (["FAIL"], True))
+    want("worktree guard: the row's fix names forge sync --apply NAME",
+         "forge sync --apply NAME" in dict((c[0], c[2]) for c in cli.CHECKS)["worktree guard"], True)
     for label, entry in (("two entries", "twice"), ("no matcher", "nomatcher"), ("matcher Write", "matcher Write"),
                          ("another command", "python3 /elsewhere/hooks/worktree_guard.py"), ("no file", "missing")):
         want("worktree guard: %s" % label, levels(smoke(wtguard_world(tmp, "e" + label.replace(" ", ""), entry=entry), "worktree_guard_smoke")), ["FAIL"])
@@ -1255,7 +1269,7 @@ def pending_cases():
               "  ~ p                    copy:AGENT-SYSTEM.md, SKIP-agents-md(no CLAUDE.md to point at):AGENTS.md",
               # A deletion or a registration is a pending change as much as a write. Red on 444f9ee, these four counted 0:
               # "FAIL each write line = [1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0], want [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]".
-              # forge/framework.py _drop_stale, forge/ignoreblock.py drop, forge/marketplace.py register, forge/mcp.py's .bak.
+              # the old framework module's _drop_stale, forge/ignoreblock.py drop, forge/marketplace.py register, forge/mcp.py's .bak.
               "   framework -> ~/p/.claude/old.json (would remove)",
               "   framework -> ~/p/.gitignore FORGE-FWX block (would remove)",
               "   framework -> would run `claude plugin marketplace add ~/fwx --scope local` in ~/p: the marketplace is not in the machine's registry",

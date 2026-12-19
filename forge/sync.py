@@ -49,16 +49,22 @@ CFG = os.path.join(lib.STACK, "config")
 # permission pattern cannot leave a folder out of itself (measured, tests/test_forge_write_deny.py), so a project inside a home gets no rule
 # for that home but one for each sibling along the way down to it, plus the names an agent session loads or runs (SENSITIVE_NAMES) even
 # when absent: a one-level wildcard would refuse the project's own folder too (measured). Forge's own project gets none; a project that is
-# the stack (d-stack registered as a project) none for the stack.
+# the stack (`stack`, the registered project whose path is `~/forge`) none for the stack.
 FORGE_PROJECT = "forge"
 # `Edit` alone: an Edit rule covers every built-in file-writing tool, and Claude Code 2.1.308 prints a warning at each session start for a
-# `Write` rule ("never matches, use Edit"); with the Edit rules alone Write was denied too (tests/test_forge_write_deny.py).
+# `Write` rule ("never matches, use Edit"); with the Edit rules alone Write was denied too (tests/test_forge_write_deny.py). It covers the
+# built-in file tools only, never Bash: a shell write into a home is refused by the command guard (hooks/guard_tool_use.py, K4), which
+# only a project with `command_guard` runs.
 FORGE_DENY_TOOLS = ("Edit",)
-FORGE_DENY_WHY = "agents of a project do not write in forge"
+FORGE_DENY_WHY = "agents of a project do not write in forge"  # the file tools; a shell write is the command guard's
 # (name, is a folder): what a session started in or below a folder loads or runs, and the secrets folder. Denied at each level from a
 # home down to a project inside it whether or not it exists yet, since a name no rule names is writable.
-SENSITIVE_NAMES = (("CLAUDE.md", False), ("CLAUDE.local.md", False), ("AGENTS.md", False), (".mcp.json", False), (".claude", True),
+SENSITIVE_NAMES = (("CLAUDE.md", False), ("CLAUDE.local.md", False), ("AGENTS.md", False), ("AGENTS.local.md", False),
+                   ("AGENTS.override.md", False), (".mcp.json", False), (".claude", True), (".codex", True), (".agents", True),
                    ("mise.toml", False), (".envrc", False), ("credentials", True))
+# What forge keeps at the machine folder's root, denied there whether or not it exists yet (a fresh machine has no logs/ until the
+# first run); the project's own ancestor is left out like any sibling. Not the data history's folder: the engine is losing every reader of it.
+MACHINE_ROOT = (("state", True), ("data", True), ("logs", True), ("engine", True), ("plugins", True))
 
 
 def _within(path, folder):
@@ -68,23 +74,27 @@ def _within(path, folder):
 
 
 def _denied_paths(home, ppath):
-    """[(path, is a folder)] a rule names for one home: the home itself when the project lies outside it; when the project lies
-    inside it, at every level from the home down to the project each sibling there is (and each of SENSITIVE_NAMES that is not),
-    so the project's own folder (and what is below it) stays writable and the rest of the home does not."""
+    """([(path, is a folder)], notes) a rule names for one home: the home itself when the project lies outside it; when the project
+    lies inside it, at every level from the home down to the project each sibling there is (and each of SENSITIVE_NAMES that is not,
+    and at the machine folder's root each of MACHINE_ROOT that is not), so the project's own folder (and what is below it) stays
+    writable and the rest of the home does not. A level that cannot be listed gets the names that are not siblings and one `!` note."""
     root = os.path.realpath(home)
     if not _within(ppath, root):
-        return [(home, True)]
+        return [(home, True)], []
     parts = os.path.relpath(os.path.realpath(ppath), root).split(os.sep) if not sysutil.same(ppath, root) else []
-    out, cur, named = [], root, home  # `cur` is read, `named` is the spelling the rule carries (the link's when `home` is one)
-    for part in parts:
+    out, notes, cur, named = [], [], root, home  # `cur` is read, `named` is the spelling the rule carries (the link's when `home` is one)
+    for i, part in enumerate(parts):
+        always = SENSITIVE_NAMES + (MACHINE_ROOT if i == 0 and sysutil.same(home, lib.MACHINE) else ())
         try:
             have = {n: os.path.isdir(os.path.join(cur, n)) for n in os.listdir(cur)}
-        except OSError:
-            break
-        names = dict(have, **{n: d for n, d in SENSITIVE_NAMES if n not in have})
+        except OSError as err:
+            have = {}
+            notes.append("   ! forge write deny -> %s cannot be listed (%s) -- its siblings are left writable, the names a session loads are denied "
+                         "and the other rules are written; fix its permissions" % (cur, err.strerror or err))
+        names = dict(have, **{n: d for n, d in always if n not in have})
         out += [(os.path.join(named, n), names[n]) for n in sorted(names) if n != part]
         cur, named = os.path.join(cur, part), os.path.join(named, part)
-    return out
+    return out, notes
 
 
 def forge_deny(name, prof):
@@ -93,7 +103,7 @@ def forge_deny(name, prof):
     the engine only when no machine rule covers it), minus the exempt ones of the comment above. Forge's own project (by name, or
     whose project is the engine) gets none, and so does a project whose folder does not exist. `error` is the `!` line of a home
     whose path no rule can name: nothing is written for the project. `notes` are the `!` lines of the siblings inside a home that
-    no rule can name (a ')' in the name): the other rules are written."""
+    no rule can name (a ')' in the name) and of the levels that cannot be listed: the other rules are written."""
     engine = os.path.realpath(lib.ROOT)
     ppath = prof.get("project_path") or ""
     if name == FORGE_PROJECT or sysutil.same(ppath or os.curdir, engine) or not os.path.isdir(ppath):
@@ -114,7 +124,9 @@ def forge_deny(name, prof):
             return [], "   ! forge write deny -> %s cannot be named in a deny rule (%s) -- nothing written for this project; move it" % (folder, err), []
     targets = []
     for folder in dict.fromkeys(folders):
-        targets += _denied_paths(folder, ppath)
+        found, listing = _denied_paths(folder, ppath)
+        targets += found
+        notes += listing
     for target, is_dir in dict.fromkeys(targets):
         try:
             path = sysutil.rule_path(target)
@@ -122,7 +134,7 @@ def forge_deny(name, prof):
             notes.append("   ! forge write deny -> %s cannot be named in a deny rule (%s) -- left writable, the other rules are written; rename it" % (target, err))
             continue
         rules += ["%s(%s%s)" % (t, path, "/**" if is_dir else "") for t in FORGE_DENY_TOOLS]
-    return rules, None, notes
+    return rules, None, list(dict.fromkeys(notes))
 
 
 def with_forge_deny(prof, rules):

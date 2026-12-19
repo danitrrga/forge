@@ -83,6 +83,12 @@ def _session_row():
     return next((row[1] for row in hooks.USER_HOOKS if row[3] == "forge session-start"), None)
 
 
+def _session_rows():
+    """The row of _session_row and its spelling before `-P`, which a machine updated and not yet synced still holds."""
+    row = _session_row()
+    return {row, hooks._PRE_P.get(row)} - {None}
+
+
 def _get(doc, path):
     for k in path:
         doc = doc[k]
@@ -483,8 +489,8 @@ def _last(run, scope, deferred):
         if not deferred:  # the claims above named it
             run.fail("%s could not be read (%s): forge's SessionStart row is left in place" % (lib.short(USER_SETTINGS), e.reason))
         return 0
-    row = _session_row()
-    k = 0 if deferred or doc is None or row is None else _drop_hooks(doc, lambda g, h: lib.hook_line(h) == row)
+    rows = _session_rows()
+    k = 0 if deferred or doc is None or not rows else _drop_hooks(doc, lambda g, h: lib.hook_line(h) in rows)
     if k:
         run.say("   %s -> %s forge's SessionStart row" % (lib.short(USER_SETTINGS), run.verb("remove")))
     if doc is not None and any(_session_start(h) for *_, h in lib.hook_entries(doc)[0]):

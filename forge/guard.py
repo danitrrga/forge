@@ -21,6 +21,7 @@ run finds nothing to change.
 import ast
 import base64
 import importlib
+import importlib.util
 import json
 import os
 import re
@@ -317,10 +318,16 @@ def _catalogue_code(provider):
     if len(packages) != 1:
         raise GuardError("plugin %s: the library folder %s holds %d package(s) (%s), the guard reads the catalogue code from exactly one"
                          % (provider.name, provider.gate["lib"], len(packages), ", ".join(packages) or "none"))
-    if path not in sys.path:
-        sys.path.append(path)
+    # By path, never by sys.path: the provider's folder on sys.path would let any module beside its package be imported by name for the rest of
+    # the process. The package's own absolute imports (`from <pkg>.core import globs`) resolve through its entry in sys.modules.
+    name, pkg_dir = packages[0], os.path.join(path, packages[0])
+    for loaded in [m for m in sys.modules if m == name or m.startswith(name + ".")]:
+        del sys.modules[loaded]
     try:
-        return importlib.import_module(packages[0] + ".core.tags"), importlib.import_module(packages[0] + ".core.globs")
+        spec = importlib.util.spec_from_file_location(name, os.path.join(pkg_dir, "__init__.py"), submodule_search_locations=[pkg_dir])
+        sys.modules[name] = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sys.modules[name])
+        return importlib.import_module(name + ".core.tags"), importlib.import_module(name + ".core.globs")
     except ImportError as e:
         raise GuardError("plugin %s: the catalogue code cannot be imported from %s (%s)" % (provider.name, provider.gate["lib"], e))
 

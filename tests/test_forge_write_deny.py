@@ -10,7 +10,7 @@ not hold yet:
   * the machine folder, likewise;
   * the engine checkout (`lib.ROOT`), when it is not inside the machine folder (a clone at `~/.forge/engine` is covered by the second).
 The rules do not read git (they once listed each tracked entry of the engine, so a new folder was open until the next sync).
-Exempt, each from its own rule only: a project whose path is the stack (d-stack registered as a project) from the stack rule; one whose
+Exempt, each from its own rule only: a project whose path is the stack (`stack`, the registered project whose path is `~/forge`) from the stack rule; one whose
 path is inside the machine folder or the engine (a plugin's own clone) from that rule, so its own folder stays writable; forge's own
 project (by name, or whose path is the engine) from all of them. A deny beats any allow and the pattern cannot leave a folder out of
 itself (measured on Claude Code 2.1.308, see git history of this file), so a project is exempt by not getting the rule.
@@ -339,12 +339,12 @@ if linked_b:
 # ------------------------------------------------------------------------------------------ 4. exemptions
 H4 = Homes()
 w4 = World()
-# d-stack registered as a project: exempt from the stack rule only
+# `stack` (the registered project whose path is ~/forge): exempt from the stack rule only
 w4.put(project_file(H4.stack, "dstack"))
 code, out = w4.run(H4)
 d = deny_of(H4.stack) or []
-check("d-stack as a project: no stack rule, the machine and engine rules stay -- %s" % d, d == [rule(H4.machine), rule(H4.engine)] + TOOL_DENY, (d, out))
-check("d-stack as a project: its own files are writable, the machine folder is not",
+check("stack as a project: no stack rule, the machine and engine rules stay -- %s" % d, d == [rule(H4.machine), rule(H4.engine)] + TOOL_DENY, (d, out))
+check("stack as a project: its own files are writable, the machine folder is not",
       not denied(d, os.path.join(H4.stack, "config", "forge.json")) and bool(denied(d, os.path.join(H4.machine, "credentials", "x"))), d)
 # forge's own project: by name, and one whose path is the engine
 ppf = project()
@@ -538,6 +538,137 @@ check("framework on: the deny rules are written too -- %s" % pf.get("deny"),
 before = raw(slp(ppf2))
 code, out = sandbox_cfg.run(H9)
 check("framework on: a second apply is byte-identical -- %s" % [l for l in out.splitlines() if l.startswith("  + ")], raw(slp(ppf2)) == before, out)
+
+# ------------------------------------------------------------------ 7. names a session loads and the machine folder's own folders, absent
+# A project inside a home gets, at every level from the home down to it, a rule for each name a session of that folder loads or runs
+# (SENSITIVE_NAMES: AGENTS.local.md, AGENTS.override.md, .codex/ and .agents/ with the older ones) even when it is absent, and at the
+# machine folder's root alone a rule for each folder forge keeps there (state, data, logs, engine, plugins), except the one the
+# project lies in. The data history's folder is not named: the engine is losing every reader of it.
+# Seen failing before the change: 'absent AGENTS.local.md at the machine folder's root is denied -- [Edit rules ...]' and
+# 'an absent ~/.forge/state is denied ...': both names were writable.
+NEW_NAMES = (("AGENTS.local.md", False), ("AGENTS.override.md", False), (".codex", True), (".agents", True))
+H11 = Homes()
+clone11 = os.path.join(H11.machine, "plugins", "toyplug")
+os.makedirs(clone11)
+os.makedirs(os.path.join(H11.machine, "plugins", "other"))
+w11 = World()
+w11.put(project_file(clone11, "toyplug11"))
+code, out = w11.run(H11)
+d = deny_of(clone11) or []
+check("a clone under the machine folder: exit 0 and no `!` -- %s" % bang(out), code == 0 and not bang(out), out)
+for level, base in (("the machine folder's root", H11.machine), ("its plugins/ folder", os.path.join(H11.machine, "plugins"))):
+    for n, is_dir in NEW_NAMES:
+        path = os.path.join(base, n, "x") if is_dir else os.path.join(base, n)
+        check("absent %s at %s is denied -- %s" % (n, level, d), bool(denied(d, path)), d)
+for n, is_dir in NEW_NAMES:
+    path = os.path.join(clone11, n, "x") if is_dir else os.path.join(clone11, n)
+    check("control: the project's own %s stays writable -- %s" % (n, d), not denied(d, path), d)
+for n in ("state", "data", "logs", "engine"):
+    check("absent ~/.forge/%s is denied at the machine folder's root -- %s" % (n, d), bool(denied(d, os.path.join(H11.machine, n, "x")))
+          and rule(os.path.join(H11.machine, n)) in d, d)
+check("control: ~/.forge/plugins, the project's ancestor, is not denied as a whole", rule(os.path.join(H11.machine, "plugins")) not in d
+      and not denied(d, os.path.join(clone11, "x.py")), d)
+check("control: those folders are named at the root only, not at the plugins/ level -- %s" % d,
+      not denied(d, os.path.join(H11.machine, "plugins", "state", "x")) and not denied(d, os.path.join(H11.machine, "plugins", "logs", "x")), d)
+check("no machine-folder rule for a project outside the home: the three whole-home rules, as before -- %s" % deny_of(pp),
+      deny_of(pp) == WANT1 + TOOL_DENY, deny_of(pp))
+
+# the engine inside the machine folder: a project registered inside it keeps `engine` and is denied the machine folder's others (a
+# project whose path is the engine itself gets no rule, section 4), another project (a clone under plugins/) is denied the engine itself
+H12 = Homes(engine_in_machine=True)
+inengine12 = os.path.join(H12.engine, "plugins", "toy")
+os.makedirs(inengine12)
+os.makedirs(os.path.join(H12.engine, "hooks"))
+os.makedirs(os.path.join(H12.machine, "plugins", "toyplug"))
+w12 = World()
+w12.put(project_file(inengine12, "inengine12"))
+w12.put(project_file(os.path.join(H12.machine, "plugins", "toyplug"), "toyplug12"))
+w12.run(H12)
+d = deny_of(inengine12) or []
+check("the engine at ~/.forge/engine, a project in it: its siblings state, data, logs and plugins are denied -- %s" % d,
+      all(denied(d, os.path.join(H12.machine, n, "x")) for n in ("state", "data", "logs", "plugins")), d)
+check("the engine at ~/.forge/engine, a project in it: its own folder is writable, the rest of the engine is not",
+      not denied(d, os.path.join(inengine12, "x.py")) and bool(denied(d, os.path.join(H12.engine, "hooks", "x.py"))), d)
+d = deny_of(os.path.join(H12.machine, "plugins", "toyplug")) or []
+check("the engine at ~/.forge/engine, another project: ~/.forge/engine itself is denied -- %s" % d, bool(denied(d, os.path.join(H12.engine, "x"))), d)
+# a nested project: <engine>/plugins/toy, the engine outside the homes
+H13 = Homes()
+toy13 = os.path.join(H13.engine, "plugins", "toy")
+os.makedirs(toy13)
+w13 = World()
+w13.put(project_file(toy13, "toy13"))
+w13.run(H13)
+d = deny_of(toy13) or []
+for n, is_dir in NEW_NAMES:
+    for label, base in (("the engine's root", H13.engine), ("the engine's plugins/", os.path.join(H13.engine, "plugins"))):
+        path = os.path.join(base, n, "x") if is_dir else os.path.join(base, n)
+        check("a project at <engine>/plugins/toy: absent %s at %s is denied -- %s" % (n, label, d), bool(denied(d, path)), d)
+    path = os.path.join(toy13, n, "x") if is_dir else os.path.join(toy13, n)
+    check("a project at <engine>/plugins/toy: its own %s stays writable" % n, not denied(d, path), d)
+check("a project at <engine>/plugins/toy: the machine folder's absent state/ is denied by the home's rule -- %s" % d,
+      bool(denied(d, os.path.join(H13.machine, "state", "x"))), d)
+
+# A folder a level cannot be listed in: that level still gets the names a session loads, and one `!` line says the siblings are not
+# named; the other levels are written. Negative control: the same run with the folder readable has no `!` line (checks above).
+# Seen failing before the change: 'an unreadable level: one `!` line naming it, exit 1 -- [] (code 0, nothing said)' and the deeper
+# levels and this level's names missing.
+H14 = Homes()
+clone14 = os.path.join(H14.machine, "plugins", "toyplug")
+os.makedirs(clone14)
+w14 = World()
+w14.put(project_file(clone14, "toyplug14"))
+broken = os.path.realpath(os.path.join(H14.machine, "plugins"))
+real_listdir = os.listdir
+
+
+def listdir_but(path="."):
+    if os.path.realpath(os.fspath(path)) == broken:
+        raise PermissionError(13, "Permission denied", os.fspath(path))
+    return real_listdir(path)
+
+
+os.listdir = listdir_but
+try:
+    code, out = w14.run(H14)
+finally:
+    os.listdir = real_listdir
+d = deny_of(clone14) or []
+check("an unreadable level: one `!` line naming it, exit 1 -- %s" % bang(out),
+      code == 1 and len([l for l in bang(out) if "forge write deny" in l and "plugins" in l]) == 1, (code, out))
+check("an unreadable level: its absent names are denied all the same -- %s" % d,
+      all(denied(d, os.path.join(broken, n)) for n in ("CLAUDE.md", "AGENTS.md", "AGENTS.local.md", ".mcp.json")), d)
+check("an unreadable level: the machine folder's own folders (the level above) are still denied -- %s" % d,
+      all(denied(d, os.path.join(H14.machine, n, "x")) for n in ("state", "credentials")), d)
+check("an unreadable level: the project's own folder stays writable", not denied(d, os.path.join(clone14, "x.py")), d)
+
+# a `forge plugin add --edit` link: ~/.forge/plugins/design points at a clone in the projects folder. forge_deny reads the project's
+# real path (outside both homes), so it writes the three whole-home rules and none over the clone's own folder; pinned as measured
+# before this change, so a rule over the clone fails here.
+H15 = Homes()
+clone15 = os.path.join(H15.base, "projects", "design")
+os.makedirs(clone15)
+os.makedirs(os.path.join(H15.machine, "plugins"))
+linked15 = True
+try:
+    os.symlink(clone15, os.path.join(H15.machine, "plugins", "design"), target_is_directory=True)
+except (OSError, NotImplementedError) as e:
+    linked15 = False
+    print("NOT RUN, NOT ARMED: symlinks (%s)" % e)
+if linked15:
+    w15 = World()
+    w15.put(project_file(os.path.join(H15.machine, "plugins", "design"), "design15"))
+    w15.run(H15)
+    d = deny_of(os.path.join(H15.machine, "plugins", "design")) or []
+    check("an --edit link: the rules are the three whole-home rules, none over the clone -- %s" % d,
+          d == [rule(H15.stack), rule(H15.machine), rule(H15.engine)] + TOOL_DENY and not denied(d, os.path.join(clone15, "x.py")), d)
+
+# the forge project, with the engine in the machine folder: still no rule (its file tools are how it writes the two homes, D56 Option B)
+H16 = Homes(engine_in_machine=True)
+wf16 = World()
+wf16.put(project_file(H16.engine, "forge"))
+code, out = wf16.run(H16)
+check("the forge project: no rule, whatever its path -- %s" % deny_of(H16.engine), (deny_of(H16.engine) or []) == TOOL_DENY and "+ deny" not in out, out)
+
 
 sandbox.cleanup(bool(failures))
 for f in failures:

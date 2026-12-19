@@ -23,6 +23,8 @@ says), 7 of 14 checks:
 import copy
 import json
 import os
+import shlex
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -167,7 +169,78 @@ def main():
         sysutil.WINDOWS, lib.ROOT = saved_win, saved_root
     council_cases()
     recheck_cases()
+    isolation_cases()
     sandbox.cleanup(failed=bool(failures))
+
+
+def isolation_cases():
+    """forge's own python rows start `python3 -P` (the hook's folder is not put on sys.path: a `json.py` beside the script
+    cannot shadow the standard library), and nothing the owner wrote does (-P would break a hook that imports a module beside
+    it). Red before (11e610c2, no `-P` anywhere):
+      FAIL the consent row starts python3 -P -- ['<ROOT>/hooks/guard_tool_use.py', '--consent']
+      FAIL the session-start row starts python3 -P -- [...]
+      FAIL the project guards start python3 -P -- ...
+      FAIL hook_command asked for isolation renders -P after the interpreter -- TypeError: unexpected keyword 'isolate'
+      FAIL a planted json.py beside a hook script does not run under the rendered command -- marker written
+    Under a naive `-P` for every python3 call in hook_command the owner-row checks go red:
+      FAIL a Windows user_hooks <ROOT> command gets no -P -- ["/usr/bin/python3", "-P", ".../custom.py", "--flag"]
+      FAIL a project hook given as command and args gets no -P -- the same through lib._resolved_hooks"""
+    def words(command):
+        parts = lib.hook_parts(command)
+        return parts[1:] if parts else shlex.split(command)[1:]
+
+    rows = {r[3]: r[1] for r in hooks._CODE_ROWS}
+    for marker, label in (("guard_tool_use.py --consent", "the consent row"), ("forge session-start", "the session-start row")):
+        got = words(rows[marker])
+        check("%s starts python3 -P" % label, got[:1] == ["-P"], got)
+    scanner = words(rows["hooks/read-injection-scanner.js"])
+    check("the node row has no -P (control)", "-P" not in scanner, scanner)
+    for script in (skills.GUARD_SCRIPT, "worktree_guard.py"):
+        got = words(skills.guard_command("toy", script))
+        check("the project guard %s starts python3 -P" % script, got[:1] == ["-P"], got)
+
+    try:
+        posix = lib.hook_command("python3", "/x/my forge/bin/forge", "session-start", isolate=True, windows=False)
+        exec_form = lib.hook_parts(lib.hook_command("python3", "/x/my forge/bin/forge", "session-start", isolate=True, windows=True))
+        node = lib.hook_command("node", "/x/s.js", isolate=True, windows=False)
+    except TypeError as e:
+        posix = exec_form = node = "TypeError: %s" % e
+    check("hook_command asked for isolation renders -P after the interpreter (POSIX)",
+          posix == "python3 -P '/x/my forge/bin/forge' session-start", posix)
+    check("hook_command asked for isolation renders -P after the interpreter (exec form)",
+          exec_form == [PY, "-P", "/x/my forge/bin/forge", "session-start"], exec_form)
+    check("hook_command renders no -P for a program that is not python3 (control)", node == "node /x/s.js", node)
+
+    saved_win, saved_root, saved_lib_root = sysutil.WINDOWS, hooks.ROOT, lib.ROOT
+    try:
+        sysutil.WINDOWS, hooks.ROOT, lib.ROOT = True, "C:\\work\\my forge", "C:\\work\\my forge"
+        owner = hooks._expand("python3 <ROOT>/hooks/custom.py --flag")
+        resolved = lib._resolved_hooks({"SessionStart": [{"hooks": [{"type": "command", "command": "python3",
+                                                                      "args": ["<ROOT>/hooks/custom.py", "--flag"]}]}]})
+    finally:
+        sysutil.WINDOWS, hooks.ROOT, lib.ROOT = saved_win, saved_root, saved_lib_root
+    check("a Windows user_hooks <ROOT> command gets no -P", lib.hook_fields(owner).get("args") == ["C:/work/my forge/hooks/custom.py", "--flag"], owner)
+    entry = resolved["SessionStart"][0]["hooks"][0]
+    check("a project hook given as command and args gets no -P", entry.get("args") == ["C:/work/my forge/hooks/custom.py", "--flag"], entry)
+
+    def planted(isolate):
+        """Whether `import json` in a hook script run as the rendered command ran the json.py planted beside it."""
+        folder = os.path.join(TOY, "planted-%s" % isolate)
+        os.makedirs(folder)
+        with open(os.path.join(folder, "hook.py"), "w", encoding="utf-8") as fh:
+            fh.write("import json\n")
+        with open(os.path.join(folder, "json.py"), "w", encoding="utf-8") as fh:
+            fh.write("import os\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ran'), 'w').close()\n")
+        try:
+            argv, _ = lib.hook_argv(lib.hook_command("python3", os.path.join(folder, "hook.py"), isolate=isolate, windows=True))
+        except TypeError:
+            argv, _ = lib.hook_argv(lib.hook_command("python3", os.path.join(folder, "hook.py"), windows=True))
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONSAFEPATH")}
+        subprocess.run(argv, cwd=TOY, env=env, capture_output=True, text=True, timeout=60)
+        return os.path.exists(os.path.join(folder, "ran"))
+
+    check("a planted json.py beside a hook script does not run under the rendered command", planted(True) is False, "marker written")
+    check("a planted json.py runs without -P (negative control: the test can fail)", planted(False) is True, "no marker")
 
 
 def recheck_cases():

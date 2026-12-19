@@ -56,6 +56,18 @@ def _node_hook(script):
         return lib.hook_command("node", script, windows=False)
 
 
+# forge's own python rows start `python3 -P`; _PRE_P maps each to the spelling forge wrote before, which reconcile() takes out by exact
+# command when its row is off (an old row would otherwise stay for ever), and uninstall recognises as its own.
+_PRE_P = {}
+
+
+def _python_hook(script, *args, shell_tail=""):
+    """The identity of forge's own row that runs `script` with python3 -P (recorded in _PRE_P with its spelling before `-P`)."""
+    new = lib.hook_command("python3", script, *args, shell_tail=shell_tail, isolate=True)
+    _PRE_P[new] = lib.hook_command("python3", script, *args, shell_tail=shell_tail)
+    return new
+
+
 _CODE_ROWS = [
     # Prompt-injection guard: the read scanner is forge's own (derived from GSD's, MIT, see NOTICE) and a core row.
     # Scanning files read into agent context catches prompt injection from untrusted repositories or
@@ -77,7 +89,7 @@ _CODE_ROWS = [
     # hook lets the call through). Written only with integrations.consent true (ROW_INTEGRATION); with it off
     # reconcile() takes the entry out by exact command, and forge sync never reads gateway.json, so a broken
     # gateway.json cannot stop that rollback.
-    ("PreToolUse", lib.hook_command("python3", HOOK_DIR + "/guard_tool_use.py", "--consent"), 300,
+    ("PreToolUse", _python_hook(HOOK_DIR + "/guard_tool_use.py", "--consent"), 300,
      "guard_tool_use.py --consent", "Bash|mcp__.*", (CLAUDE,)),
 
     # Session sync. A session brings its OWN project's generated config up to date and nothing
@@ -86,8 +98,8 @@ _CODE_ROWS = [
     # projects and hot-reload other running sessions. Silent unless it wrote something, never
     # fails the session.
     # On Windows the row is exec form (lib.hook_command): no shell, so no fallback line, and the interpreter is the one running forge.
-    ("SessionStart", lib.hook_command("python3", ROOT + "/bin/forge", "session-start", shell_tail="|| printf '%s\\n' "
-                                      "'{\"systemMessage\": \"forge session-start could not run (is python3 on PATH?)\"}'"),
+    ("SessionStart", _python_hook(ROOT + "/bin/forge", "session-start", shell_tail="|| printf '%s\\n' "
+                                   "'{\"systemMessage\": \"forge session-start could not run (is python3 on PATH?)\"}'"),
      lib.SESSION_START_TIMEOUT,
      "forge session-start", "startup", (CLAUDE,)),
 
@@ -275,10 +287,14 @@ def _split():
     for row in _RETIRED_ROWS:
         OFF_WHY[row[1]] = "retired"
     for row in _CODE_ROWS:
-        (live if _row_on(row[3]) else off).append(row)
+        on = _row_on(row[3])
+        (live if on else off).append(row)
+        if not on and row[1] in _PRE_P:  # the spelling before `-P` is taken out too
+            off.append(row[:1] + (_PRE_P[row[1]],) + row[2:])
         names = _integrations(row[3])
         if names and not any(lib.on(n) for n in names) and any(lib.switched_on(n) for n in names):
-            OFF_WHY[row[1]] = "Linux-only for now, off on %s" % sys.platform
+            for cmd in filter(None, (row[1], _PRE_P.get(row[1]))):
+                OFF_WHY[cmd] = "Linux-only for now, off on %s" % sys.platform
     needs = []
     for (row, on), lacks in zip(_config_rows(needs), needs):
         if lacks:

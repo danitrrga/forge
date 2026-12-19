@@ -1065,7 +1065,7 @@ def settings_cases(tmp):
     # `agent-browser`) may appear again, and `agent_browser` only as the integration switch that stays gone. What only the old walk's
     # plumbing used stays banned, and `demo-state.json` too: the new walk's login file is login.json. Red with the new code and row,
     # the old guard: "no engine file still names a deleted UI-walk leftover: want [], got ['examples/toolchain.json: agent-browser',
-    # 'forge/framework.py: app_run', 'forge/lib.py: app_run', ...]".
+    # '<the old framework module>: app_run', 'forge/lib.py: app_run', ...]".
     gone_words = re.compile(r"integrations\.agent_browser|APP_RUN_KEYS|RETIRED_ROLES|_drop_retired|walk selftest|demo-state\.json")
     named = []
     for top in ("README.md", "bin", "forge", "scripts", "hooks", "examples"):
