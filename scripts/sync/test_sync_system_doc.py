@@ -207,7 +207,7 @@ def run(t, *args):
     Every run is held to forge/sync.py agent_config's exit rule, which this step keeps too: a line
     whose first non-space character is '!' means exit 1, and no other line does. Red on 0ad2214,
     whose main() always returned None: "exit rule: malformed: exit 0, first '!' line
-    '  ! could not read <t>/home/stack/config/projects/broken.claude.json: Expecting property name
+    '  ! could not read <stack>/config/projects/broken.claude.json: Expecting property name
     enclosed in double quotes: line 1 column 2 (char 1)'", the same for the malformed --apply."""
     r = subprocess.run([sys.executable, os.path.join(t, "forge", SCRIPT), "--all"] + list(args), cwd=t,
                        env=sandbox.bare_env(os.path.join(t, "home"), t), capture_output=True, text=True, timeout=120)
