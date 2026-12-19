@@ -19,7 +19,7 @@ hooks/               the shared hooks that user-scope settings point at, with th
 examples/            what `forge init` copies for a new user (forge.json, AGENT-SYSTEM.md, ...)
                      (no plugin lives here: fwx, the agentic-workflow framework, is a repository of its own that a machine installs with
                      `forge plugin add`; its suite and CI are there, and the engine holds no code of it)
-githooks/            the personal-data guard, enabled with `core.hooksPath githooks`
+githooks/            the personal-data guard, enabled by `forge init` (an absolute `core.hooksPath`)
 tests/               the suites; tests/sandbox.py builds a toy world
 ```
 

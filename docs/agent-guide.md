@@ -185,9 +185,10 @@ prints the pins and the lock as they are, asking upstream nothing.
 `forge session-start` is the SessionStart hook: it syncs only the project the session opened in, reports only what changed or failed and always exits 0.
 
 ### forge lint
-`forge lint (--staged | --all | --range A..B | --message FILE) [--root DIR]` scans for personal data that must not be published: home paths, addresses, private IP ranges, tailnet names,
+`forge lint (--staged | --all | --range A..B | --message FILE) [--root DIR] [--docs]` scans for personal data that must not be published: home paths, addresses, private IP ranges, tailnet names,
 private-key headers, files over 1 MiB, fonts and unpinned images. `--all` is every engine file, `--range` the commits of a push (messages too), `--root` another repository's. The git hooks
-in `githooks/` run it on every commit, message and push.
+in `githooks/` run it on every commit, message and push. `--docs` is the docs branch's mode: a bare date is not flagged (the text there records decisions by date) and every other pattern is;
+the hooks pick it for the branch `fwx-docs` (a push to that ref, a commit on that branch), so a date in an engine commit is still refused.
 
 ### forge commit
 `forge commit -m MESSAGE (PATH... | --all)` commits each path to the history that owns it. It is being removed: commit with plain git (`git add PATH`, `git commit`), and the hooks in `githooks/`
@@ -429,6 +430,11 @@ Windows: a WARN names each repository where a worktree would put a tracked file 
 ### doctor: hook programs
 Every hook of `~/.claude/settings.json` can start: a FAIL names each whose program is not an existing file (the interpreter of a deleted virtualenv or an older Python) or whose first word no PATH folder holds. Claude Code lets a call through when its hook cannot
 start, and SessionStart cannot repair itself. Fix: `forge sync --apply --all` rewrites forge's own rows with the current interpreter; remove or repair a row that is not forge's.
+
+### doctor: git hooks
+`core.hooksPath` of forge's own checkout is the absolute path of its `githooks/` (in a linked worktree, the main checkout's, where the shared config lives). A FAIL names the cause: unset, relative (the old `githooks`, which git reads
+from the folder a hook runs in, so a worktree of a branch with no `githooks/`, such as the `.fwx/` worktree of `fwx-docs`, ran no personal-data check at all), or another folder. Fix: run `forge init` (it keeps what it finds and sets the path).
+The hooks find `bin/forge` from their own folder. A SKIP (NOT RUN, NOT ARMED) when the checkout is not a git repository.
 
 ### doctor: orca leftovers
 How many worktrees and hidden Orca rows `forge prune` would remove, counted offline (a merge is judged by the local `origin/<default>`). A WARN with the count: run `forge prune`. A SKIP when `orca` is missing or will not answer;

@@ -471,7 +471,9 @@ def main_world():
          ["credentials", "data", "logs", "plugins", "state"])
     want("the engine got no data folder of its own", [n for n in ("config", "skills", "credentials", "data", "logs") if os.path.exists(w.path(n))], [])
     want("an empty skills/ exists", os.listdir(w.stack("skills")) if os.path.isdir(w.stack("skills")) else None, [])
-    want("git config core.hooksPath", git_out("-C", w.root, "config", "core.hooksPath").strip(), "githooks")
+    # Red on the relative path: "FAIL git config core.hooksPath = 'githooks', want '<checkout>/githooks'": git reads a relative hooks
+    # path from the folder a hook runs in, so a worktree without githooks/ (the docs branch's) never ran the hook.
+    want("git config core.hooksPath", same_path(git_out("-C", w.root, "config", "core.hooksPath").strip()), same_path(os.path.join(w.root, "githooks")))
 
     checked, missing = hook_check(w.home)
     print("%d hook command(s) checked" % checked)
@@ -765,6 +767,11 @@ def from_world():
           "now %s" % sorted(os.listdir(other.stack())))
 
 
+def same_path(p):
+    """`p` in one comparable spelling (git writes a Windows path with slashes); '' stays ''."""
+    return os.path.normcase(os.path.normpath(p)) if p else p
+
+
 def gitdir_world():
     """init from inside a git hook of another repository (GIT_DIR set, so git ignores -C) sets the checkout's
     core.hooksPath, never the other repository's. Red on 444f9ee: "FAIL init under a decoy's GIT_DIR: the hooksPath of
@@ -779,7 +786,8 @@ def gitdir_world():
           "exit %d: %s" % (r.returncode, tail(r.stdout + r.stderr)))
     hooks_path = [subprocess.run(["git", "--git-dir", g, "config", "core.hooksPath"], capture_output=True, text=True).stdout.strip()
                   for g in (os.path.join(w.root, ".git"), os.path.join(decoy, ".git"))]
-    want("init under a decoy's GIT_DIR: the hooksPath of (the checkout, the decoy)", tuple(hooks_path), ("githooks", ""))
+    want("init under a decoy's GIT_DIR: the hooksPath of (the checkout, the decoy)", tuple(same_path(h) for h in hooks_path),
+         (same_path(os.path.join(w.root, "githooks")), ""))
 
 
 def kept_world():

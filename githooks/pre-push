@@ -4,12 +4,16 @@
 # commits reachable from the pushed tip that the remote pushed to does not advertise (git ls-remote).
 # A range from the remote's old sha would re-scan what a merged-in default branch already made public.
 # A branch deletion is not checked.
-root=$(git rev-parse --show-toplevel) || exit 1
-forge="$root/bin/forge"
-# bin/forge through the first of python3 and python that runs: a stock Windows has no python3, or only the Store's stub.
+# The engine is found from this file's own folder, never from the repository the hook was started in: core.hooksPath is absolute, and a
+# linked worktree (the docs branch's) has no bin/forge. `top` is the repository being committed to or pushed from.
+here=$(cd "$(dirname "$0")" && pwd) || exit 1
+engine=$(cd "$here/.." && pwd) || exit 1
+forge="$engine/bin/forge"
+top=$(git rev-parse --show-toplevel) || exit 1
+# bin/forge through the first of python3 and python that runs with -P (as bin/forge.cmd does): a stock Windows has no python3, or only the Store's stub.
 py=
 for c in python3 python; do
-    if command -v "$c" >/dev/null 2>&1 && "$c" -c '' >/dev/null 2>&1; then py=$c; break; fi
+    if command -v "$c" >/dev/null 2>&1 && "$c" -P -c '' >/dev/null 2>&1; then py=$c; break; fi
 done
 if [ ! -f "$forge" ] || [ -z "$py" ]; then
     echo "pre-push: refused: $forge is missing or neither python3 nor python runs, so the personal-data check cannot run" >&2
@@ -20,7 +24,10 @@ while read -r local_ref local_sha remote_ref _remote_sha; do
     case "$local_sha" in *[!0]*) ;; *) continue ;; esac
     # "remote:URL..TIP": TIP's commits that the destination does not advertise. Tracking refs prove nothing
     # about it: another remote can write under the same name and a changed URL leaves the old ones behind.
-    "$py" "$forge" lint --range "remote:$2..$local_sha" || rc=1
+    # The docs branch lints in docs mode: a bare date is not flagged there; every other pattern is.
+    docs=
+    [ "$remote_ref" = refs/heads/fwx-docs ] && docs=--docs
+    "$py" -P "$forge" lint $docs --root "$top" --range "remote:$2..$local_sha" || rc=1
 done
 if [ "$rc" -ne 0 ]; then
     echo "pre-push: refused: personal data in the commits being pushed, listed above" >&2

@@ -200,9 +200,10 @@ def load_deny(root):
     return pats
 
 
-def scan(path, data, deny):
+def scan(path, data, deny, docs=False):
     """[(line or 0, rule, text)] for one file's bytes. LICENSE is exempt from the private list: it
-    must name a holder. A file under DATED_DATA is exempt from its date patterns only."""
+    must name a holder. A file under DATED_DATA, or any file with `docs` (the docs branch's mode: its text records
+    decisions by date), is exempt from its date patterns only."""
     out = []
     if os.path.splitext(path)[1].lower() in ASSET_EXT and PUBLIC_ASSETS.get(path) != hashlib.sha256(data).hexdigest():
         out.append((0, "binary asset", os.path.splitext(path)[1].lower()))
@@ -211,7 +212,7 @@ def scan(path, data, deny):
     if b"\0" in data:
         return out
     private = None if path == "LICENSE" else deny
-    if private and path.startswith(DATED_DATA):
+    if private and (docs or path.startswith(DATED_DATA)):
         private = [(n, pat) for n, pat in private if not pat.search(SAMPLE_DATE)]
     for n, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
         for rule, text in public_hits(line):
@@ -291,7 +292,7 @@ def remote_has(url, root=None):
         return []
     try:
         r = subprocess.run(["git", "-C", root or lib.ROOT, "ls-remote", "--", url], capture_output=True, text=True, timeout=60,
-                           stdin=subprocess.DEVNULL, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+                           stdin=subprocess.DEVNULL, env=lib.git_env(GIT_TERMINAL_PROMPT="0"))
     except (OSError, subprocess.TimeoutExpired):
         return []
     if r.returncode:
@@ -300,7 +301,7 @@ def remote_has(url, root=None):
     if not shas:
         return []
     c = subprocess.run(["git", "-C", root or lib.ROOT, "cat-file", "--batch-check=%(objecttype) %(objectname)"],
-                       input="\n".join(shas) + "\n", capture_output=True, text=True)
+                       input="\n".join(shas) + "\n", capture_output=True, text=True, env=lib.git_env())
     return sorted({l.split()[1] for l in c.stdout.splitlines() if l.split()[:1] in (["commit"], ["tag"])})
 
 
@@ -348,6 +349,33 @@ def read(src, root=None):
     return git(["cat-file", "blob", v], binary=True, root=root)
 
 
+def git_hooks_row(root=None):
+    """The `git hooks` row: the repository's core.hooksPath is the absolute path of the checkout's own githooks. A relative path
+    is read from the folder a hook runs in, so a linked worktree whose branch has no githooks/ (the docs branch's `.fwx/`) ran no
+    hook at all, and a path to another folder runs another checkout's. A linked worktree of the repository expects the main
+    checkout's folder, where `forge init` wrote it into the shared config. SKIP (NOT RUN, NOT ARMED) outside a git repository."""
+    root = root or lib.ROOT
+    if not lib.in_git_repo(root):
+        return lib.Result("SKIP", "git hooks", lib.NOT_ARMED + "%s is not a git repository, so no core.hooksPath was looked at" % root)
+    try:
+        top = main_checkout(root) or root
+    except CheckError:
+        top = root
+    want = os.path.join(top, "githooks")
+    r = subprocess.run(["git", "-C", root, "config", "--get", "core.hooksPath"], capture_output=True, text=True, env=lib.git_env())
+    have = r.stdout.strip()
+    if not have:
+        why = "core.hooksPath is not set"
+    elif not os.path.isabs(have):
+        why = "core.hooksPath is the relative %s, which git reads from the folder a hook runs in" % have
+    elif not sysutil.same(have, want):
+        why = "core.hooksPath is %s, not this checkout's githooks" % have
+    else:
+        return lib.Result("PASS", "git hooks", "looked at core.hooksPath of %s: %s" % (root, have))
+    return lib.Result("FAIL", "git hooks", "%s, so a worktree without githooks/ (the docs branch's) runs no personal-data check: "
+                      "run forge init, which sets it to %s" % (why, want))
+
+
 def cmd_lint(a):
     try:
         # --root: another repository's files and commits, scanned with this checkout's two lists.
@@ -368,7 +396,7 @@ def cmd_lint(a):
             key = (src[1], path) if src[0] == "blob" else None  # a range names one blob in many commits
             found = cache.get(key) if key else None
             if found is None:
-                found = scan(path, read(src, root), deny)
+                found = scan(path, read(src, root), deny, docs=a.docs)
                 if key:
                     cache[key] = found
             label = (tag + ":" if tag else "") + path

@@ -511,7 +511,7 @@ forge is a per-machine registry. If you want configuration that travels with eac
 ```sh
 python3 bin/forge test                    # every test, in sandboxes that never touch your HOME (fwx's suite runs in fwx's own repository)
 python3 bin/forge lint --all      # no personal data in the engine
-git config core.hooksPath githooks        # run the personal-data guard on every commit and push
+python3 bin/forge init                    # sets core.hooksPath to this checkout's githooks (absolute): the personal-data guard on every commit and push
 ```
 
 `forge init` sets `core.hooksPath` for you. CI runs `lint`, a fresh-install test and the tests that read the documentation
