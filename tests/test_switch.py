@@ -68,18 +68,14 @@ import time
 import threading
 import uuid
 
-if os.name == "nt":
-    print("NOT RUN, NOT ARMED: profile switching is Linux-only (SIGHUP, a session's process tree, fake programs as shell scripts); it did not run on Windows")
-    sys.exit(77)
-
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fakebin  # noqa: E402
 import sandbox  # noqa: E402
 import test_profiles as tp  # noqa: E402
 
-FAKE = """#!%s
-import json, os, signal, subprocess, sys, time
+FAKE = """import json, os, signal, subprocess, sys, time
 log, plan_file = os.environ["FAKE_LOG"], os.environ["FAKE_PLAN"]
 with open(plan_file) as fh:
     plan = json.load(fh)
@@ -89,7 +85,8 @@ def put(doc):
     with open(log, "a") as fh:
         fh.write(json.dumps(doc) + "\\n")
 env = os.environ
-put({"run": n, "argv": sys.argv[1:], "ppid": os.getppid(), "profile": env.get("FORGE_PROFILE"), "session": env.get("FORGE_SESSION"),
+launcher = int(env["FORGE_LAUNCHER_PID"]) if "FORGE_LAUNCHER_PID" in env else None  # claude's parent on POSIX; on Windows its parent is the .cmd
+put({"run": n, "argv": sys.argv[1:], "ppid": launcher, "profile": env.get("FORGE_PROFILE"), "session": env.get("FORGE_SESSION"),
      "launcher": env.get("FORGE_LAUNCHER_PID")})
 def read_peer(path):
     with open(path) as fh:
@@ -98,29 +95,34 @@ for act in step.get("do", []):
     kind = act[0]
     if kind == "info":  # tell the peer who this is
         with open(act[1] + ".tmp", "w") as fh:  # atomic: a peer that reads it while it is written would get half a JSON (CodeRabbit, 446)
-            json.dump({"session": env["FORGE_SESSION"], "ppid": os.getppid()}, fh)
+            json.dump({"session": env["FORGE_SESSION"], "ppid": launcher}, fh)
         os.replace(act[1] + ".tmp", act[1])
     elif kind == "wait":
         t0 = time.time()
-        while not os.path.exists(act[1]) and time.time() - t0 < 30:
+        while not os.path.exists(act[1]) and time.time() - t0 < 80:  # a cold first launch on Windows took over 30 s when the machine was scanning files
             time.sleep(0.05)
     elif kind == "switch":
         e = dict(env, **(act[2] if len(act) > 2 else {}))
         # The launcher may end this process the moment the request is made, before its result is logged: TERM and HUP wait (the
         # handlers the plan set, or the default end, act when they are let through) until it is. `forge switch` itself gets them back.
-        ends = {signal.SIGTERM, signal.SIGHUP}
-        signal.pthread_sigmask(signal.SIG_BLOCK, ends)
+        # Windows has neither signals nor a mask: the launcher ends the whole job at once, so the line below may not be written when the
+        # request was honoured (the cases that read it are the ones whose request is refused, or that tolerate a missing line).
+        masked = hasattr(signal, "pthread_sigmask")
+        ends = {signal.SIGTERM, signal.SIGHUP} if masked else set()
+        if masked:
+            signal.pthread_sigmask(signal.SIG_BLOCK, ends)
         try:
             r = subprocess.run([sys.executable, env["FAKE_FORGE"], "switch"] + act[1], env=e, capture_output=True, text=True, timeout=60,
-                               preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, ends))
+                               encoding="utf-8", **({"preexec_fn": lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, ends)} if masked else {}))
             put({"switch": act[1], "rc": r.returncode, "out": r.stdout, "err": r.stderr})
         finally:
-            signal.pthread_sigmask(signal.SIG_UNBLOCK, ends)
+            if masked:
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, ends)
     elif kind == "request":  # a request file by hand: {"for": "own"|<peer info file>, "to", "age", "pid": "ppid"|"peer"|int}
         spec = act[1]
         peer = read_peer(spec["peer"]) if spec.get("peer") else None
         sid = peer["session"] if spec.get("for") == "peer" else env["FORGE_SESSION"]
-        pid = {"ppid": os.getppid(), "peer": peer and peer["ppid"]}.get(spec["pid"], spec["pid"])
+        pid = {"ppid": launcher, "peer": peer and peer["ppid"]}.get(spec["pid"], spec["pid"])
         d = os.path.join(env["HOME"], ".forge", "state", "profile-switch")
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, sid + ".json"), "w") as fh:
@@ -186,14 +188,9 @@ class Ctx:
                       {"enabledPlugins": {"p-def@m": True, "p-only-default@m": True, "toy-plugin@x": True, "p-other@m": True}})
         tp.write_json(os.path.join(w.home, ".claude.json"), {"projects": {}, "mcpServers": {}})
         self.multi = w.pp("multi")
-        self.fakebin = os.path.join(w.root, "fakebin")
-        os.makedirs(self.fakebin)
-        with open(os.path.join(self.fakebin, "claude"), "w") as fh:
-            fh.write(FAKE % sys.executable)
-        os.chmod(os.path.join(self.fakebin, "claude"), 0o755)
-        os.symlink(sys.executable, os.path.join(self.fakebin, "python3"))
-        import shutil
-        os.symlink(shutil.which("git"), os.path.join(self.fakebin, "git"))
+        fake_dir = os.path.join(w.root, "fakebin")
+        fakebin.script(fake_dir, "claude", FAKE)
+        self.fakebin = fakebin.path_with(fake_dir)  # the PATH
         self.state = os.path.join(w.machine, "state")
         self.scratch = sandbox.mkdtemp("forge-switch-")  # the fakes' logs and plans stay out of the world the tests compare
         self.n = 0
@@ -201,8 +198,7 @@ class Ctx:
     def env(self, log, plan, extra=None):
         self.n += 1
         e = sandbox.bare_env(self.w.home, self.w.root, FAKE_LOG=log, FAKE_PLAN=plan,
-                             FAKE_FORGE=os.path.join(self.w.forge, "bin", "forge"), FAKE_STACK=sandbox.stack_of(self.w.home),
-                             **(extra or {}))
+                             FAKE_FORGE=os.path.join(self.w.forge, "bin", "forge"), FAKE_STACK=self.w.stack, **(extra or {}))
         e["PATH"] = self.fakebin
         return e
 
@@ -217,7 +213,8 @@ class Ctx:
         """Popen of `forge start ARGS` whose fake claude follows `steps`; (process, log path)."""
         plan, log = self.plan(steps)
         p = subprocess.Popen([sys.executable, os.path.join(self.w.forge, "bin", "forge"), "start"] + list(args), cwd=cwd or self.multi,
-                             env=self.env(log, plan, extra), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                             env=self.env(log, plan, extra), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             encoding="utf-8")
         return p, log
 
     def run(self, steps, args=("@toy-b",), cwd=None, extra=None, timeout=90):
@@ -231,7 +228,7 @@ class Ctx:
         e = sandbox.bare_env(self.w.home, self.w.root, **(extra or {}))
         e["PATH"] = self.fakebin
         r = subprocess.run([sys.executable, os.path.join(self.w.forge, "bin", "forge")] + list(args), cwd=cwd or self.multi, env=e,
-                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+                           capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=60)
         return r.returncode, r.stdout, r.stderr
 
     def switch_files(self):

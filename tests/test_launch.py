@@ -24,19 +24,23 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
-if sys.platform != "linux":  # Windows and macOS: SKIP (phase 10 context, decisions)
-    print("NOT RUN, NOT ARMED: forge launch (profiles) is Linux-only until phase 11: its fakes are POSIX scripts and it reads /proc")
+if sys.platform == "darwin":  # Linux and Windows run it (14.5); macOS is listed in full-suites.yml as not run
+    print("NOT RUN, NOT ARMED: forge start (profiles) is not ported to macOS: its fakes and its parent-death cases were written for Linux and Windows")
     sys.exit(77)
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fakebin  # noqa: E402
 import sandbox  # noqa: E402
+from forge import sysutil  # noqa: E402
 
 failures = []
 CHILD = ("import sys; from forge import cli, lib; lib.SETTINGS = sys.argv[1]; sys.exit(cli.main(sys.argv[2:]))")
-FAKE = "#!%s\nimport json, os, sys\njson.dump({'argv': sys.argv[1:], 'orq': os.environ.get('CACHE_TAX_AUTOWARM'), " \
-       "'other': os.environ.get('OTHER_VAR'), 'kept': os.environ.get('CALLER_VAR')}, open(sys.argv[0] + '.out', 'w'))\n" % sys.executable
+FAKE = "import json, os, sys\njson.dump({'argv': sys.argv[1:], 'orq': os.environ.get('CACHE_TAX_AUTOWARM'), " \
+       "'other': os.environ.get('OTHER_VAR'), 'kept': os.environ.get('CALLER_VAR')}, " \
+       "open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), 'claude.out'), 'w'))\n"
 LAUNCHERS = {"orq": {"env": {"CACHE_TAX_AUTOWARM": "on"}}, "plain": {"env": {"OTHER_VAR": "x"}},
              "tok": {"env": {"SECRET_VAR": "hunter2"}}}
 
@@ -46,28 +50,35 @@ def want(label, got, expected):
         failures.append("%s: %s, want %s" % (label, got, expected))
 
 
-def launch(tmp, launchers, args, with_claude=True):
-    """(exit code, stdout, stderr, what the fake claude recorded or None)."""
+def launch(tmp, launchers, args, with_claude=True, win=False):
+    """(exit code, stdout, stderr, what the fake claude recorded or None); with `win`, a fifth: what forge/launch.py used of POSIX
+    on a host that is not Windows with the platform faked as Windows (WIN32_CHILD), or None."""
     bin_dir = os.path.join(tmp, "bin")
     os.makedirs(bin_dir, exist_ok=True)
-    fake = os.path.join(bin_dir, "claude")
+    out_file = os.path.join(bin_dir, "claude.out")
     if with_claude:
-        with open(fake, "w") as fh:
-            fh.write(FAKE)
-        os.chmod(fake, 0o755)
+        fakebin.script(bin_dir, "claude", FAKE)
     doc = {"integrations": {}}
     if launchers is not None:
         doc["launchers"] = launchers
     settings = os.path.join(tmp, "forge.json")
     with open(settings, "w") as fh:
         json.dump(doc, fh)
-    env = {"PATH": bin_dir, "HOME": tmp, "PYTHONDONTWRITEBYTECODE": "1", "CALLER_VAR": "mine"}
-    r = subprocess.run([sys.executable, "-c", CHILD, settings] + args, cwd=sandbox.FORGE, env=env,
-                       capture_output=True, text=True, timeout=60)
+    env = sandbox.bare_env(tmp, tmp, PATH=bin_dir, CALLER_VAR="mine")
+    win_log = os.path.join(tmp, "win.log")
+    if win:
+        argv = [sys.executable, "-c", WIN32_CHILD, sandbox.FORGE, win_log] + args
+        env["FORGE_TEST_SETTINGS"] = settings
+    else:
+        argv = [sys.executable, "-c", CHILD, settings] + args
+    r = subprocess.run(argv, cwd=sandbox.FORGE, env=env, capture_output=True, text=True, timeout=60)
     out = None
-    if os.path.exists(fake + ".out"):
-        with open(fake + ".out") as fh:
+    if os.path.exists(out_file):
+        with open(out_file) as fh:
             out = json.load(fh)
+    if win:
+        used = json.load(open(win_log)) if os.path.exists(win_log) else None
+        return r.returncode, r.stdout, r.stderr, out, used
     return r.returncode, r.stdout, r.stderr, out
 
 
@@ -76,8 +87,7 @@ def launch(tmp, launchers, args, with_claude=True):
 # whose profiles each fail to resolve, `none` without `profiles`, `frozen-p`), and a PATH that holds only a fake directory
 # (claude, python3, git): the fake claude dumps what it was started with, reads the two files the profile gave it (they must
 # exist when claude starts).
-FAKE_PROFILE = """#!%s
-import json, os, sys
+FAKE_PROFILE = """import json, os, sys
 argv = sys.argv[1:]
 def take(flag):
     return argv[argv.index(flag) + 1] if flag in argv else None
@@ -94,6 +104,49 @@ with open(os.environ["FAKE_OUT"], "w") as fh:
 sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 """
 SECRET = "fake-secret-value-123"
+# Windows faked on a POSIX host: the child runs the command with sysutil.WINDOWS set and every POSIX way of ending or replacing a process
+# watched, and writes down each use of one by forge/launch.py or forge/run.py themselves (a call from sysutil is the platform module's
+# own, which the Windows job of CI runs for real): the file named by argv[2] holds the list, empty when the code is clean.
+WIN32_CHILD = r"""
+import json, os, signal, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+from forge import cli, lib, sysutil
+log = sys.argv[2]
+if os.environ.get("FORGE_TEST_SETTINGS"):
+    lib.SETTINGS = os.environ["FORGE_TEST_SETTINGS"]
+sysutil.WINDOWS = True
+MINE = ("forge.launch", "forge.run")
+bad = []
+
+def spy(mod, name):
+    real = getattr(mod, name)
+    def wrapper(*a, **k):
+        if sys._getframe(1).f_globals.get("__name__") in MINE:
+            bad.append("%s.%s" % (mod.__name__, name) + (" %s" % a[1] if mod is signal and len(a) > 1 else ""))
+        return real(*a, **k)
+    setattr(mod, name, wrapper)
+
+for n in ("killpg", "execv", "execve", "execvp", "execvpe"):
+    spy(os, n)
+real_popen = subprocess.Popen
+class Popen(real_popen):
+    def __init__(self, *a, **k):
+        if sys._getframe(1).f_globals.get("__name__") in MINE:
+            bad.extend("Popen %s" % key for key in ("preexec_fn", "start_new_session") if k.get(key))
+        super().__init__(*a, **k)
+subprocess.Popen = Popen
+real_signal = signal.signal
+def signal_signal(num, handler):
+    if sys._getframe(1).f_globals.get("__name__") in MINE and num == getattr(signal, "SIGHUP", None):
+        bad.append("signal.signal SIGHUP")
+    return real_signal(num, handler)
+signal.signal = signal_signal
+code = cli.main(sys.argv[3:])
+sys.stdout.flush()
+with open(log, "w") as fh:
+    json.dump(bad, fh)
+sys.exit(code)
+"""
 
 
 def flag(argv, name):
@@ -139,14 +192,10 @@ def profile_cases():
     sandbox.git(multi, "commit", "-q", "--allow-empty", "-m", "c")
     tree = os.path.join(w.root, "linked")
     sandbox.git(multi, "worktree", "add", "-q", tree)
-    fakebin = os.path.join(w.root, "fakebin")
-    os.makedirs(fakebin)
-    with open(os.path.join(fakebin, "claude"), "w") as fh:
-        fh.write(FAKE_PROFILE % sys.executable)
-    os.chmod(os.path.join(fakebin, "claude"), 0o755)
-    os.symlink(sys.executable, os.path.join(fakebin, "python3"))
+    fake_dir = os.path.join(w.root, "fakebin")
+    fakebin.script(fake_dir, "claude", FAKE_PROFILE)
+    fake_path = fakebin.path_with(fake_dir)
     import shutil
-    os.symlink(shutil.which("git"), os.path.join(fakebin, "git"))
     state = os.path.join(home, ".forge", "state")
     outs = [0]
     dumps = sandbox.mkdtemp("forge-dumps-")  # what the fake claude dumps stays out of the world the tests compare
@@ -154,17 +203,24 @@ def profile_cases():
     def env(extra=None, fake=True):
         outs[0] += 1
         e = sandbox.bare_env(home, w.root, **dict(dict(FAKE_OUT=os.path.join(dumps, "dump-%d.json" % outs[0])), **(extra or {})))
-        e["PATH"] = fakebin if fake else os.path.join(w.root, "nobin")
+        e["PATH"] = fake_path if fake else os.path.join(w.root, "nobin")
         return e
 
-    def popen(args, cwd, extra=None, fake=True):
-        e = env(extra, fake)
-        return subprocess.Popen([sys.executable, os.path.join(w.forge, "bin", "forge"), "start"] + args, cwd=cwd, env=e,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True), e["FAKE_OUT"]
+    win_logs = []
 
-    def start(args, cwd=multi, extra=None, fake=True):
+    def popen(args, cwd, extra=None, fake=True, win=False):
+        e = env(extra, fake)
+        if win:
+            win_logs.append(os.path.join(dumps, "win-%d.log" % len(win_logs)))
+            argv = [sys.executable, "-c", WIN32_CHILD, w.forge, win_logs[-1], "start"] + args
+        else:
+            argv = [sys.executable, os.path.join(w.forge, "bin", "forge"), "start"] + args
+        return subprocess.Popen(argv, cwd=cwd, env=e, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True), e["FAKE_OUT"]
+
+    def start(args, cwd=multi, extra=None, fake=True, win=False):
         """(exit code, stdout, stderr, the fake's dump or None, the launcher's pid)."""
-        p, out = popen(args, cwd, extra, fake)
+        p, out = popen(args, cwd, extra, fake, win)
         so, se = p.communicate(timeout=120)
         dump = None
         if os.path.exists(out):
@@ -221,7 +277,9 @@ def profile_cases():
     rec = tp.read_json(rec_path) if os.path.exists(rec_path) else None
     want("1: a session record, keyed by the session id", rec and (rec["profile"], rec["project"], rec["launcher_pid"], "parent" in rec),
          ("toy-b", "multi", pid, False))
-    want("1: the record's launcher is claude's parent", d and d["ppid"], pid)
+    want("1: the record's launcher is the pid claude is told it runs under", d and d["env"].get("FORGE_LAUNCHER_PID"), str(pid))
+    if os.name != "nt":  # the Windows fake runs behind a .cmd, so its parent is cmd.exe
+        want("1: the record's launcher is claude's parent", d and d["ppid"], pid)
     want("1: the record has a time", rec and isinstance(rec.get("at"), (int, float)), True)
     after = {p: sha(p) for p in (local, claude_json)}
     want("2: settings.local.json is the same after the launch", after[local], before[local])
@@ -229,9 +287,9 @@ def profile_cases():
     world_after = tree_of()
     changed = sorted(k for k in set(world_after) | set(world_before) if world_after.get(k) != world_before.get(k))
     want("2: the only files the launch wrote are under lib.STATE/profile-settings and profile-sessions",
-         [c for c in changed if not c.startswith(os.path.join("home", ".forge", "state", "profile-"))], [])
+         [c for c in changed if not c.startswith("home/.forge/state/profile-")], [])
     for x in under_state:
-        want("2: %s is private (0600), it can hold a secret" % os.path.basename(x), oct(os.stat(x).st_mode & 0o777), "0o600")
+        want("2: %s is private (only the user), it can hold a secret" % os.path.basename(x), sysutil.is_private(x), True)
 
     want("1: a profile without instructions adds no --append-system-prompt-file", argv and [a for a in argv if a.startswith("--append-system-prompt")], [])
     # (7) A profile's instructions reach that session only, as one --append-system-prompt: the lines joined, `~` as this machine's home.
@@ -250,7 +308,7 @@ def profile_cases():
     want("7: toy-ins: --append-system-prompt-file names a file under lib.STATE",
          pfile and os.path.relpath(pfile, state), os.path.join("profile-settings", "multi", "toy-ins.prompt.md"))
     want("7: toy-ins: the file holds the instructions, joined, `~/` as the home", d and d.get("prompt"), ins + "\n")
-    want("7: toy-ins: the file is private (0600)", pfile and os.path.exists(pfile) and oct(os.stat(pfile).st_mode & 0o777), "0o600")
+    want("7: toy-ins: the file is private (only the user)", pfile and os.path.exists(pfile) and sysutil.is_private(pfile), True)
     want("7: toy-ins: the text is in no argument", argv and [a for a in argv if "Line one" in a], [])
     # Every resume or continue through forge start rebuilds the system prompt (review of PR 419): the conversation's recorded one may
     # hold another profile's instructions, whatever this one has, the default label included (and the fork of a `forge switch` with no
@@ -415,7 +473,7 @@ def profile_cases():
         for label, parts in (("the arguments", ("--settings", "--strict-mcp-config", "--mcp-config", "--session-id", "--model haiku")),
                              ("the environment it would set", ("FORGE_PROFILE=toy-sec", "FORGE_PROJECT=multi")),
                              ("the files it would write", ("profile-settings/multi/toy-sec.json", "profile-settings/multi/toy-sec.mcp.json", "profile-sessions/"))):
-            want("6: %s: %s" % (args, label), [x for x in parts if x not in so], [])
+            want("6: %s: %s" % (args, label), [x for x in parts if x not in so.replace(os.sep, "/")], [])
         want("6: %s: no secret printed" % args, SECRET in so + se, False)
     code, so, se, d, _ = start(["@toy-b", "--dry-run", "--model", "haiku"], fake=False)
     want("6: claude not on PATH, dry-run: exit 127", code, 127)
@@ -423,6 +481,54 @@ def profile_cases():
     want("6: --dry-run is for @NAME: with a launcher name it is exit 2", (code, d, "--dry-run" in se), (2, None, True))
     code, so, se, d, _ = start(["--dry-run"])
     want("6: --dry-run alone is exit 2", (code, d), (2, None))
+
+    # (8) Windows, faked on a host that is not one (on Windows itself every case above is the real thing): a profile start runs claude as a
+    # child the launcher waits on, with no preexec_fn, no killpg, no exec and no SIGHUP handler of its own, and gives claude's exit code
+    # and the same arguments. Red before the code: "FAIL 8: ... exit: (1, 'Traceback ...'", the fake never ran.
+    if os.name != "nt":
+        for label, args, extra, exit_want in (("a profile start", ["@toy-b", "hello"], None, 0), ("claude's exit code", ["@toy-b"], dict(FAKE_EXIT="7"), 7),
+                                              ("a prompt first", ["@toy-b", "the prompt", "--resume", "abc"], None, 0)):
+            code, so, se, d, _ = start(args, extra=extra, win=True)
+            used = json.load(open(win_logs[-1])) if os.path.exists(win_logs[-1]) else None
+            want("8: win32 faked, %s: exit, arguments reach claude" % label, (code, bool(d) and args[-1] in d["argv"]), (exit_want, True))
+            want("8: win32 faked, %s: no POSIX call of forge/launch.py (killpg, exec, preexec_fn, a session, SIGHUP)" % label, used, [])
+        code, so, se, d, _ = start(["@toy-b", "--dry-run"], win=True)
+        want("8: win32 faked, --dry-run: exit 0, claude not run", (code, d), (0, None))
+
+    # (9) `forge switch @NAME` in a session no launcher started opens a terminal that runs the resume command, and prints that command.
+    # The terminal is the default of the system when config/forge.json names none: Windows Terminal (`wt`) on Windows, `xdg-terminal-exec`
+    # elsewhere; the fake one records what it was started with. Red on the code that had the one default: "FAIL 9: Windows default
+    # terminal: ... (2, False)": `the terminal xdg-terminal-exec is not on PATH`.
+    term_dir = os.path.join(w.root, "term")
+    term_out = os.path.join(dumps, "terminal.json")
+    session = str(uuid.uuid4())
+    for label, name, win in (("this system's default terminal", "wt" if os.name == "nt" else "xdg-terminal-exec", False),
+                             ("the Windows default terminal, faked", "wt", True)):
+        if win and os.name == "nt":
+            continue  # the case above is that one
+        if os.path.exists(term_out):
+            os.remove(term_out)
+        fakebin.script(term_dir, name, "import json, os, sys\njson.dump({'argv': sys.argv[1:], 'cwd': os.getcwd()}, open(os.environ['FAKE_TERM_OUT'], 'w'))\n")
+        extra = dict(FAKE_TERM_OUT=term_out, CLAUDE_CODE_SESSION_ID=session)
+        e = env(extra)
+        e["PATH"] = fakebin.path_with(term_dir) + os.pathsep + e["PATH"]
+        argv = ([sys.executable, "-c", WIN32_CHILD, w.forge, os.path.join(dumps, "win-term.log"), "switch"] if win
+                else [sys.executable, os.path.join(w.forge, "bin", "forge"), "switch"]) + ["@toy-b"]
+        r = subprocess.run(argv, cwd=multi, env=e, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=60)
+        deadline = time.time() + 30
+        while not os.path.exists(term_out) and time.time() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.2)  # the fake closes the file after the last byte
+        got = json.load(open(term_out)) if os.path.exists(term_out) else None
+        again = "forge start @toy-b --resume %s --fork-session" % session
+        want("9: %s: exit 0 and the resume command printed" % label, (r.returncode, again in r.stdout), (0, True))
+        want("9: %s: the terminal gets the resume command as its program's words" % label,
+             got and got["argv"][-5:], ["start", "@toy-b", "--resume", session, "--fork-session"])
+        want("9: %s: the terminal opens in the session's folder" % label, got and os.path.realpath(got["cwd"]), os.path.realpath(multi))
+        e["PATH"] = fakebin.path_with(os.path.join(w.root, "no-term"))
+        r = subprocess.run(argv, cwd=multi, env=e, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=60)
+        want("9: %s: no terminal on PATH: exit 2, the program named, the command to run by hand" % label,
+             (r.returncode, name in r.stderr, again in r.stderr), (2, True, True))
 
 
 def main():
@@ -481,6 +587,14 @@ def run_all():
                      (code, out, key in err), (2, None, True))
         code, _, err, out = run(LAUNCHERS, ["start", "orq"], with_claude=False)
         want("claude not on PATH: (exit, says so)", (code, "claude" in err and "PATH" in err), (127, True))
+        if os.name != "nt":
+            # Windows faked: the process is not replaced (os.execvpe is not there to call) but waited on; every launcher case holds.
+            code, _, err, out, used = run(LAUNCHERS, ["start", "orq"] + argv, win=True)
+            want("8: win32 faked, a named launcher: exit, its variable, the caller's, the arguments untouched",
+                 (code, err, out and (out["orq"], out["kept"], out["argv"])), (0, "", ("on", "mine", argv)))
+            want("8: win32 faked, a named launcher: no POSIX call of forge/launch.py (exec among them)", used, [])
+            code, _, err, out, used = run(LAUNCHERS, ["start", "orq"], with_claude=False, win=True)
+            want("8: win32 faked, claude not on PATH: (exit, says so)", (code, "claude" in err and "PATH" in err), (127, True))
     if failures:
         print("\n".join("FAIL " + f for f in failures))
         return 1

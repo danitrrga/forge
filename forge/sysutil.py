@@ -51,7 +51,13 @@ DEV_MODE = ("Windows refused to make a symbolic link: forge needs Developer Mode
 ERROR_PRIVILEGE_NOT_HELD = 1314
 # The signals that ask a run to stop, for a handler that undoes what it made. Windows has no SIGHUP: a closed console ends the
 # process with nothing Python can catch.
-STOP_SIGNALS = (signal_mod.SIGTERM, signal_mod.SIGINT) + (() if WINDOWS else (signal_mod.SIGHUP,))
+def stop_signals():
+    """The signals that ask a run to stop on this platform, read when called (a suite that fakes Windows sets WINDOWS after import)."""
+    return (signal_mod.SIGTERM, signal_mod.SIGINT) + (() if WINDOWS else (signal_mod.SIGHUP,))
+
+
+STOP_SIGNALS = stop_signals()
+PR_SET_PDEATHSIG = 1  # linux/prctl.h
 
 
 class SymlinkError(OSError):
@@ -138,12 +144,48 @@ def _zombie(pid):
     return bool(r) and r.stdout.strip().startswith("Z")
 
 
-def spawn_group(argv, **popen):
+def _die_with_parent(parent):
+    """A `preexec_fn`: the child gets KILL when process `parent` ends, however it ends (a SIGKILL included, which nothing in `parent` can
+    answer). Linux's prctl; elsewhere nothing is set."""
+    def prepare():
+        if sys.platform.startswith("linux"):
+            import ctypes as c  # the module's own `ctypes` exists only where WINDOWS was true at import
+            libc = c.CDLL(None)
+            libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL)
+            if os.getppid() != parent:  # the parent was already gone before the call above
+                os.kill(os.getpid(), signal.SIGKILL)
+    return prepare
+
+
+def _kill_on_close(k32, job):
+    """The job `job` ends every process in it when its last handle closes, which is when the process that holds it ends, however it ends."""
+    class Basic(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64), ("LimitFlags", wintypes.DWORD),
+                    ("MinimumWorkingSetSize", ctypes.c_size_t), ("MaximumWorkingSetSize", ctypes.c_size_t),
+                    ("ActiveProcessLimit", wintypes.DWORD), ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class Extended(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", ctypes.c_uint64 * 6), ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+    info = Extended()
+    info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    k32.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    return bool(k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)))  # JobObjectExtendedLimitInformation
+
+
+def spawn_group(argv, die_with_parent=False, own_console=True, **popen):
     """subprocess.Popen(argv, **popen) in a group of its own, for kill_group: a new session on POSIX; on Windows a new job object
-    the process joins while it is still suspended, so everything it ever starts is in the job, even after it exits."""
-    if not WINDOWS:
-        return subprocess.Popen(argv, start_new_session=True, **popen)
-    flags = popen.pop("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000004  # CREATE_SUSPENDED
+    the process joins while it is still suspended, so everything it ever starts is in the job, even after it exits. With
+    `die_with_parent` the group ends when this process does, however it ends: the parent-death signal on Linux (a preexec_fn, which
+    only POSIX has), the job's kill-on-close on Windows (the job's handle dies with us); on macOS nothing. With `own_console` False
+    the child stays in this terminal's foreground group (a Ctrl-C reaches it, as for any child): on POSIX that is a plain Popen, no
+    session of its own; on Windows the job is still made (a kill ends the whole tree: a claude behind a .cmd is two processes)."""
+    if os.name != "nt":  # the host's own, never the WINDOWS flag: a suite that fakes Windows on Linux has no ctypes
+        if die_with_parent:
+            popen["preexec_fn"] = _die_with_parent(os.getpid())
+        return subprocess.Popen(argv, start_new_session=own_console, **popen)
+    flags = popen.pop("creationflags", 0) | (subprocess.CREATE_NEW_PROCESS_GROUP if own_console else 0) | 0x00000004  # CREATE_SUSPENDED
     proc = subprocess.Popen(argv, creationflags=flags, **popen)
     k32, ntdll = _kernel32(), ctypes.WinDLL("ntdll")
     ntdll.NtResumeProcess.restype = wintypes.LONG
@@ -155,7 +197,7 @@ def spawn_group(argv, **popen):
         raise ctypes.WinError(ctypes.get_last_error())
     try:
         job = k32.CreateJobObjectW(None, None)
-        if not job or not k32.AssignProcessToJobObject(job, h):
+        if not job or not k32.AssignProcessToJobObject(job, h) or (die_with_parent and not _kill_on_close(k32, job)):
             err = ctypes.get_last_error()
             if job:
                 k32.CloseHandle(job)
@@ -182,7 +224,7 @@ def kill_group(proc):
     if not isinstance(getattr(proc, "pid", None), int) or proc.pid <= 0:
         raise ValueError("kill_group needs a process from spawn_group, not pid %r (0 or less names this process's own group)"
                          % getattr(proc, "pid", None))
-    if not WINDOWS:
+    if os.name != "nt":
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -201,6 +243,57 @@ def kill_group(proc):
                 k32.CloseHandle(h)
     else:
         proc.kill()
+
+
+def signal_group(proc, sig):
+    """Passes `sig` on to `proc` (from spawn_group) and its group; no error when it is gone. POSIX: that signal to the group. Windows
+    has no signals to send: INT is a Ctrl-Break to the group's console, and any other (TERM, the one that asks to end) ends the whole
+    job, as kill_group does."""
+    if os.name != "nt":
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            pass
+        return
+    if sig == signal_mod.SIGINT:  # only a child that has a console group of its own can be told, and that is the child of a headless run
+        try:
+            os.kill(proc.pid, signal_mod.CTRL_BREAK_EVENT)
+        except OSError:
+            pass
+        return
+    kill_group(proc)
+
+
+def group_alive(proc):
+    """Whether `proc`'s group (from spawn_group) still has a member: a POSIX group lives as long as one process does, the leader's end or
+    not; a Windows job is asked how many processes it holds. A process spawn_group did not make has only itself."""
+    if os.name != "nt":
+        try:
+            os.killpg(proc.pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+    job = getattr(proc, "sysutil_job", None)
+    if job is None:
+        return proc.poll() is None
+    with job[1]:
+        h = job[0]
+        if not h:
+            return False
+        info = (ctypes.c_char * 48)()  # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION: ActiveProcesses is the 11th DWORD, at 40
+        k32 = _kernel32()
+        k32.QueryInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p)
+        if not k32.QueryInformationJobObject(h, 1, info, 48, None):
+            return proc.poll() is None
+        return ctypes.c_uint32.from_buffer(info, 40).value > 0
+
+
+def spawn_detached(argv, **popen):
+    """subprocess.Popen(argv, **popen) apart from this process's session and console, so a Ctrl-C or the end of this terminal does not
+    reach it: a new session on POSIX, a detached process in a new group on Windows (0x00000008 DETACHED_PROCESS)."""
+    if os.name != "nt":
+        return subprocess.Popen(argv, start_new_session=True, **popen)
+    return subprocess.Popen(argv, creationflags=popen.pop("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000008, **popen)
 
 
 def _close_job(job):
