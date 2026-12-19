@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """relink_skills.py — keep global skill dirs synced to the single source of truth.
 
-Source of truth:  forge/skills/    (every global skill is FULLY written here; a folder without a SKILL.md is a
+Source of truth:  <stack>/skills/    (every global skill is FULLY written here; a folder without a SKILL.md is a
                   group (skills/web/defuddle) and its skills are linked flat, by their own name)
 Mirrors (links):  ~/.claude/skills   (Claude Code — every skill in skills/, then each installed forge
                   plugin's plugins/<name>/skills/<skill>; skills/ wins a name both hold)

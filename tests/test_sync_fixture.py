@@ -100,7 +100,7 @@ class Sandbox:
     def __init__(self):
         self.root = sandbox.mkdtemp("forge-s0-")  # removed at exit however the run ends, unless FORGE_TEST_KEEP=1 or --keep
         self.forge, self.home, self.projects = (os.path.join(self.root, d) for d in ("forge", "home", "projects"))
-        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")  # lib.STACK and lib.MACHINE
+        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".forge")  # lib.STACK and lib.MACHINE
         self.cjp = os.path.join(self.home, ".claude.json")
         self.settings = os.path.join(self.home, ".claude", "settings.json")
         self.log = os.path.join(self.root, "systemctl.log")
@@ -398,7 +398,7 @@ def exercise(sb, check):
     git(sb.forge, "worktree", "add", "-q", wt)
     for d in NEVER_COPY:  # as in a real forge worktree
         os.symlink(os.path.join("..", "forge", d), os.path.join(wt, d))
-    # The config is the stack's (~/forge), not the checkout's, so the worktree needs no copy of config/forge.json.
+    # The config is the stack's (<stack>), not the checkout's, so the worktree needs no copy of config/forge.json.
     d = read_json(cjp)
     d["projects"][sb.key(OLD_KEY)] = {"mcpServers": {"old": {"command": "old"}}}
     write_json(cjp, d, 0o644)

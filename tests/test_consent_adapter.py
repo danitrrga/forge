@@ -74,8 +74,8 @@ sys.exit(int(os.environ.get("FAKE_GUM_RC", "0")))
 
 
 def world(tmp, timeout_s=4, gateway=True):
-    # Two roots: the adapter in the toy engine, the gateway in the toy stack (~/forge, HOME being tmp).
-    root, stack = os.path.join(tmp, "engine"), os.path.join(tmp, "forge")
+    # Two roots: the adapter in the toy engine, the gateway in the toy stack (<stack>, HOME being tmp).
+    root, stack = os.path.join(tmp, "engine"), sandbox.stack_of(tmp)
     os.makedirs(os.path.join(root, "scripts", "consent"))
     os.makedirs(os.path.join(stack, "config"))
     adapter = os.path.join(root, "scripts", "consent", "omarchy")

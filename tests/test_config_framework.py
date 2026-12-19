@@ -84,7 +84,7 @@ class World:
             assert text.count(old) == 1, "the control's anchor is not in %s: %r" % (rel, old)
             with open(p, "w", encoding="utf-8") as fh:
                 fh.write(text.replace(old, new))
-        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")  # the toy ~/forge and ~/.forge
+        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".forge")  # the toy <stack> and ~/.forge
         cfg = os.path.join(self.stack, "config")
         os.makedirs(os.path.join(cfg, "projects"))
         doc = read_json(os.path.join(self.root, "examples", "forge.json"))

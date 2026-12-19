@@ -345,7 +345,7 @@ def toy_root(name, integrations, *scripts, skill_keep=None):
     """A toy checkout with a config/forge.json, next to its own empty HOME; returns (root, home)."""
     base = os.path.join(TOY, name)
     root, home = os.path.join(base, "forge"), os.path.join(base, "home")
-    stack = os.path.join(home, "forge")  # lib.STACK of that HOME: config/ and skills/
+    stack = sandbox.stack_of(home)  # lib.STACK of that HOME: config/ and skills/
     os.makedirs(os.path.join(stack, "config", "projects"))
     sandbox.mini_root(root, *scripts, stack=stack)
     doc = {"integrations": dict({k: False for k in lib.INTEGRATIONS}, **integrations)}
@@ -363,7 +363,7 @@ def run_script(root, home, script, *args):
 
 
 def alpha(home):
-    seed(os.path.join(home, "forge", "skills", "alpha", "SKILL.md"), "---\nname: alpha\n---\n")
+    seed(os.path.join(sandbox.stack_of(home), "skills", "alpha", "SKILL.md"), "---\nname: alpha\n---\n")
 
 
 root, home = toy_root("relink-none", {"codex": True}, RELINK)
@@ -373,8 +373,9 @@ check("relink_skills, no skills/: no mirror is made", not os.path.lexists(os.pat
       "~/.claude/skills was created")
 
 root, home = toy_root("relink-empty", {"codex": True}, RELINK)
-os.makedirs(os.path.join(home, "forge", "skills"))
-seed(os.path.join(home, "forge", "skills", "README.md"), "not a skill\n")  # a file is not a skill
+skills = os.path.join(sandbox.stack_of(home), "skills")
+os.makedirs(skills)
+seed(os.path.join(skills, "README.md"), "not a skill\n")  # a file is not a skill
 code, out = run_script(root, home, RELINK)
 made = [m for m in (".claude", ".codex") if os.path.lexists(os.path.join(home, m, "skills"))]
 check("relink_skills, empty skills/: exit 0 and the SKIP line", code == 0 and "relink_skills: SKIP" in out, "exit %r, %r" % (code, out))
@@ -396,7 +397,7 @@ MEMORY = (DOCTOR, os.path.join("forge", "memory.py"), os.path.join("forge", "mcp
           os.path.join("forge", "owned.py"))  # mcp.py imports it
 for label, integrations in (("both off", {}), ("both on", {"codex": True})):
     root, home = toy_root("doctor-" + label.replace(" ", "-"), integrations, *MEMORY)
-    seed(os.path.join(home, "forge", "config", "memory-known-empty.json"), '{"known": {}}')
+    seed(os.path.join(sandbox.stack_of(home), "config", "memory-known-empty.json"), '{"known": {}}')
     code, out = run_script(root, home, DOCTOR)
     shown = {k: k in out for k in ("codex-trust", "codex-untrusted")}
     if integrations:

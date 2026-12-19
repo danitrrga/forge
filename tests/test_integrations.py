@@ -542,7 +542,7 @@ import subprocess  # noqa: E402
 ENGINE = os.path.join(TOY, "engine")
 sandbox.copy_engine(ENGINE)
 ENGINE_HOME = os.path.join(TOY, "engine-home")
-ENGINE_STACK = os.path.join(ENGINE_HOME, "forge")  # lib.STACK of ENGINE_HOME: forge.json is read there
+ENGINE_STACK = sandbox.stack_of(ENGINE_HOME)  # lib.STACK of ENGINE_HOME: forge.json is read there
 os.makedirs(ENGINE_HOME)
 sandbox.seed(ENGINE, stack=ENGINE_STACK)
 for value in (True, False):

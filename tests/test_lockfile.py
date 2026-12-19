@@ -45,9 +45,9 @@ def put(path, text):
 
 
 top = sandbox.mkdtemp("lockfile-test-")
-# The two homes (14.2): the lock is the stack's file, `root` is the stack `~/forge`; the engine is `~/.forge/engine`.
+# The two homes (14.2): the lock is the stack's file, `root` is the stack `<stack>`; the engine is `~/.forge/engine`.
 home = os.path.join(top, "home")
-root = os.path.join(home, "forge")
+root = sandbox.stack_of(home)
 lib.ROOT, lib.HOME = os.path.join(home, ".forge", "engine"), home
 lib.STACK, lib.MACHINE = root, os.path.join(home, ".forge")
 toolchain.MANIFEST = os.path.join(root, "config", "toolchain.json")
@@ -85,7 +85,7 @@ put(os.path.join(root, "config", "mcp-registry.json"), json.dumps({"servers": {
     "remote": {"command": "npx", "args": ["-y", "mcp-remote", "https://example.invalid/mcp"]},
     "script": {"command": "python", "args": ["x.py"]}, "url": {"url": "https://example.invalid"}}}))
 # the lock is the stack's own file and never published: every installed plugin is in it, and `lock_exclude` is gone
-# Red before the move: "want ~/forge/config/forge.lock.json, got <engine>/config/forge.lock.json" (the first lock case)
+# Red before the move: "want <stack>/config/forge.lock.json, got <engine>/config/forge.lock.json" (the first lock case)
 put(lib.SETTINGS, json.dumps({}))
 put(toolchain.MANIFEST, json.dumps({"tools": [{"name": "node", "version": "26.12.1", "why": "runtime"},
                                               {"name": "pipx:optional", "version": "1.0", "why": "w", "when": {"integration": "agy"}}],

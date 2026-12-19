@@ -71,7 +71,7 @@ def settings(doc):
 
 
 def with_root(root, fn):
-    """fn run with `root` as the checkout and as the stack (`~/forge`, which holds config/ and skills/ and which the rows read)."""
+    """fn run with `root` as the checkout and as the stack (`<stack>`, which holds config/ and skills/ and which the rows read)."""
     saved = lib.ROOT, lib.STACK, lib.PROJECTS, hooks.ROOT
     lib.ROOT, lib.STACK, lib.PROJECTS, hooks.ROOT = root, root, os.path.join(root, "config", "projects"), root
     try:
@@ -95,7 +95,7 @@ def portable_config():
     put(os.path.join(root, "config", "projects", "app.claude.json"),
         {"project_path": "~/dev/Projects/app", "hooks": {"Stop": [{"hooks": [{"command": "python3 <ROOT>/hooks/x.py"}]}]}})
     put(os.path.join(root, "skills", "toy", "SKILL.md"),
-        "---\nname: toy\nallowed-tools: Bash(python3 %s/dev/forge/skills/toy/run.py:*)\n---\nbody\n" % POSIX_HOME)
+        "---\nname: toy\nallowed-tools: Bash(python3 %s/dev/engine/skills/toy/run.py:*)\n---\nbody\n" % POSIX_HOME)
     r = with_root(root, row)
     want("planted: the level", r.level, "FAIL")
     for part in ('config/forge.json:skill_keep.design_permissions.allow[0]', "config/mcp-registry.json:servers.s.args[0]",

@@ -5,9 +5,8 @@ never in the stack's folder (lib.STACK: config/ and skills/), and a skill goes i
 Seen failing on the README before the change (the quickstart cloned into the stack):
   FAIL README clones the engine into the stack: 'git clone https://github.com/<owner>/forge <the stack>' (and 'cd <the stack>' ...)
 and, once the stack's folder is <HOME>/stack:
-  FAIL lib names other homes than the README's ~/stack and ~/.forge: <HOME>/forge, <HOME>/.forge
-Negative control: the same judge over the old quickstart text (the stack as ~/forge) fails it, and so does a `cd` into the stack under its new name;
-over the new one passes.
+  FAIL lib names other homes than the README's: <HOME>/forge, <HOME>/.forge
+Negative control: the same judge over the old quickstart text fails it, and so does a `cd` into the stack under its new name; over the new one passes.
 Reads README.md only."""
 import os
 import re
@@ -33,8 +32,9 @@ def judge(text):
     return bad
 
 
-OLD = ("git clone https://github.com/example/forge ~/forge\ncd ~/forge\npython3 bin/forge init\n"
-       "cd ~/forge && git pull\nPut yours in `skills/<name>/SKILL.md` inside the checkout\n")
+OLD_STACK = "~/forge"  # where the old quickstart put the stack
+OLD = ("git clone https://github.com/example/forge %s\ncd %s\npython3 bin/forge init\n"
+       "cd %s && git pull\nPut yours in `skills/<name>/SKILL.md` inside the checkout\n") % ((OLD_STACK,) * 3)
 failures = []
 if len(judge("git clone https://github.com/example/forge ~/.forge/engine\ncd ~/stack\n")) != 1:
     failures.append("control: the judge did not refuse a cd into the stack")

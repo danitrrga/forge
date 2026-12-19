@@ -450,7 +450,7 @@ def _cli():
 
 
 def guard_setup(forge_root):
-    """(guard config, None) for a run with a consent guard command: {gateway, projects}, what the guard reads under $HOME/forge/config
+    """(guard config, None) for a run with a consent guard command: {gateway, projects}, what the guard reads under $HOME/stack/config
     (the stack of the real HOME, which an engine checkout does not hold) as forge_root's consent_config validates it; or
     (None, one line) when there is no usable gateway.json to copy: every cell would then be refused by the guard, and a run of
     refused cells is no result."""
@@ -468,7 +468,7 @@ def build_world(base, flavor, forge_root, guard_cfg=None):
     """The toy world of one cell under `base`: {repo, wt, bin, wrappers, state, home, notes}. Nothing in it can reach a network. `home`
     is the HOME the consent guard runs under (cell_settings), None without `guard_cfg` (guard_setup's): a copy of the stack's
     gateway.json and project files (forge.cli.consent_probe_home), since the guard writes its consent.log under $HOME/.forge/state and
-    reads $HOME/forge/config, so no cell leaves a line in the real consent log. `state` is the session's XDG_STATE_HOME."""
+    reads $HOME/stack/config, so no cell leaves a line in the real consent log. `state` is the session's XDG_STATE_HOME."""
     repo, bare, wt = (os.path.join(base, n) for n in ("repo", "origin.git", "own-wt"))
     bindir, wrappers = os.path.join(base, "bin"), os.path.join(base, "wrappers.log")
     os.makedirs(repo)

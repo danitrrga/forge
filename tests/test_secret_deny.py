@@ -81,8 +81,8 @@ def spelled(cred, secrets):
 
 
 # 1. Linux and macOS: a POSIX root is `/` + root, as `"/%s/credentials/**" % ROOT` gave: byte for byte.
-posix = build("/srv/a/forge", False)
-check("posix form", posix == spelled("Read(//srv/a/forge/credentials/**)", "Read(//srv/a/forge/config/secrets*)"), posix)
+posix = build("/srv/a/engine", False)
+check("posix form", posix == spelled("Read(//srv/a/engine/credentials/**)", "Read(//srv/a/engine/config/secrets*)"), posix)
 def this_machine():
     try:
         return hooks.secret_deny(hooks.ROOT, os.name == "nt", stack=lib.home_paths(lib.STACK), machine=lib.home_paths(lib.MACHINE))
@@ -94,22 +94,22 @@ check("the module's SECRET_DENY is the builder's output for this machine", hooks
       (hooks.SECRET_DENY[:5], this_machine() if isinstance(this_machine(), str) else ""))
 
 # 2. Windows: //<drive lower-case>/<rest with forward slashes>.
-want_win = spelled("Read(//c/work/a/forge/credentials/**)", "Read(//c/work/a/forge/config/secrets*)") + hooks.WINDOWS_STORES
-for label, root in (("backslashes", "C:\\work\\a\\forge"), ("forward slashes", "C:/work/a/forge"),
-                    ("lower-case drive", "c:\\work\\a\\forge"), ("trailing separator", "C:\\work\\a\\forge\\"),
-                    ("mixed separators", "C:\\work/a\\forge")):
+want_win = spelled("Read(//c/work/a/engine/credentials/**)", "Read(//c/work/a/engine/config/secrets*)") + hooks.WINDOWS_STORES
+for label, root in (("backslashes", "C:\\work\\a\\engine"), ("forward slashes", "C:/work/a/engine"),
+                    ("lower-case drive", "c:\\work\\a\\engine"), ("trailing separator", "C:\\work\\a\\engine\\"),
+                    ("mixed separators", "C:\\work/a\\engine")):
     got = build(root, True)
     check("windows form: %s" % label, got == want_win, got if isinstance(got, str) else got[:2])
-got = build("D:\\work\\forge", True)
+got = build("D:\\work\\engine", True)
 check("windows form: another drive, upper-case letter lowered",
-      isinstance(got, list) and got[:2] == ["Read(//d/work/forge/credentials/**)", "Read(//d/work/forge/config/secrets*)"], got)
-got = build("C:\\work\\a\\forge", True)
+      isinstance(got, list) and got[:2] == ["Read(//d/work/engine/credentials/**)", "Read(//d/work/engine/config/secrets*)"], got)
+got = build("C:\\work\\a\\engine", True)
 bad = [r for r in got if "\\" in r or "C:" in r or r.startswith("Read(/C")] if isinstance(got, list) else got
 check("windows form: no backslash, no drive colon, no upper-case drive in any rule (the forms Claude Code does not refuse)",
       bad == [], bad)
-old = "Read(/%s/credentials/**)" % "C:\\work\\a\\forge"
+old = "Read(/%s/credentials/**)" % "C:\\work\\a\\engine"
 check("control: the old formula on a Windows root is the form Claude Code does not refuse, and not the builder's",
-      old == "Read(/C:\\work\\a\\forge/credentials/**)" and old not in (got if isinstance(got, list) else []), old)
+      old == "Read(/C:\\work\\a\\engine/credentials/**)" and old not in (got if isinstance(got, list) else []), old)
 # `~/` and `//**/` rules are the same on both platforms, and so are their order and number; Windows then adds its stores
 # (tests/test_deny_paths.py holds that they are Windows-only).
 if isinstance(posix, list) and isinstance(got, list):
@@ -199,7 +199,7 @@ r = row()
 check("doctor row: no settings.json is a FAIL naming the fix", r.level == "FAIL" and "forge sync --apply --all" in r.detail,
       (r.level, r.detail))
 
-# 5. The two homes (14.2): the secrets are in `~/.forge/credentials` and `~/forge/config/secrets*`, whatever the engine's path is.
+# 5. The two homes (14.2): the secrets are in `~/.forge/credentials` and `<stack>/config/secrets*`, whatever the engine's path is.
 # Seen failing before the change (this section against the previous hooks.py, codex.py and agy.py):
 #   FAIL two homes, posix: no rule for ~/.forge/credentials/** -- raised TypeError: secret_deny() got an unexpected keyword argument 'stack'
 #   FAIL codex rules: no pattern for ~/.forge/credentials -- (the paths name <engine>/credentials only)
@@ -211,24 +211,25 @@ def homes(root, stack, machine, windows):
         return "raised %s: %s" % (type(e).__name__, e)
 
 
-got = homes("/srv/a/engine", "/srv/h/forge", "/srv/h/.forge", False)
-want = ["Read(//srv/h/.forge/credentials/**)", "Read(//srv/h/forge/config/secrets*)"]
-check("two homes, posix: no rule for ~/.forge/credentials/** and ~/forge/config/secrets* -- %s" % (got if isinstance(got, str) else ""),
+SN = "stack"  # the stack's folder name in a path these rules name
+got = homes("/srv/a/engine", "/srv/h/" + SN, "/srv/h/.forge", False)
+want = ["Read(//srv/h/.forge/credentials/**)", "Read(//srv/h/%s/config/secrets*)" % SN]
+check("two homes, posix: no rule for the machine folder's credentials and the stack's secrets -- %s" % (got if isinstance(got, str) else ""),
       isinstance(got, list) and all(r in got for r in want), got)
 check("two homes, posix: the engine's own two rules stay while the move is not done (old checkouts keep their secrets there)",
       isinstance(got, list) and "Read(//srv/a/engine/credentials/**)" in got and "Read(//srv/a/engine/config/secrets*)" in got, got)
-got_w = homes("C:\\src\\a\\engine", "C:\\Users\\user\\forge", "C:\\Users\\user\\.forge", True)
-want_w = ["Read(//c/Users/user/.forge/credentials/**)", "Read(//c/Users/user/forge/config/secrets*)"]
+got_w = homes("C:\\src\\a\\engine", "C:\\Users\\user\\" + SN, "C:\\Users\\user\\.forge", True)
+want_w = ["Read(//c/Users/user/.forge/credentials/**)", "Read(//c/Users/user/%s/config/secrets*)" % SN]
 check("two homes, windows: //c/ forms -- %s" % (got_w if isinstance(got_w, str) else ""),
       isinstance(got_w, list) and all(r in got_w for r in want_w), got_w)
 check("two homes, windows: no backslash and no upper-case drive in any rule",
       isinstance(got_w, list) and not [r for r in got_w if "\\" in r or "C:" in r], got_w)
 try:
-    both = hooks.secret_deny("/srv/a/engine", windows=False, stack=["/srv/h/forge", "/srv/real/stack"], machine=["/srv/h/.forge"])
+    both = hooks.secret_deny("/srv/a/engine", windows=False, stack=["/srv/h/" + SN, "/srv/real/kept"], machine=["/srv/h/.forge"])
 except Exception as e:
     both = "raised %s: %s" % (type(e).__name__, e)
 check("two homes, a symlinked stack: the link's path and its real path both get the secrets rule -- %s" % (both if isinstance(both, str) else ""),
-      isinstance(both, list) and "Read(//srv/h/forge/config/secrets*)" in both and "Read(//srv/real/stack/config/secrets*)" in both, both)
+      isinstance(both, list) and "Read(//srv/h/%s/config/secrets*)" % SN in both and "Read(//srv/real/kept/config/secrets*)" in both, both)
 check("control: with no home given, no rule names a home (the list a bare call gave is unchanged)",
       build("/srv/a/engine", False) == spelled("Read(//srv/a/engine/credentials/**)", "Read(//srv/a/engine/config/secrets*)"), "")
 try:

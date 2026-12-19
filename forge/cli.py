@@ -958,7 +958,7 @@ def _consent_guard():
 
 
 def consent_probe_home(gateway, projects, parent=None):
-    """A toy HOME (a new directory, under `parent` when given) for the consent guard: its `forge/config/` holds a copy of
+    """A toy HOME (a new directory, under `parent` when given) for the consent guard: its `stack/config/` holds a copy of
     `gateway` (the gateway.json path) and one file per entry of `projects` (consent_config's list; project_path as the guard
     read it, so a `~` or `<STACK>` there does not move under the toy HOME; only the keys the guard reads), which is all the
     guard reads from HOME besides the place it writes its consent.log to (`~/.forge/state`). The caller removes it; when

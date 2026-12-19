@@ -21,7 +21,7 @@ import sandbox  # noqa: E402
 sandbox.need_symlinks()
 top = sandbox.mkdtemp("skill-groups-")
 root, home = os.path.join(top, "engine"), os.path.join(top, "home")
-stack = os.path.join(home, "forge")  # the toy `~/forge`: config/ and skills/ (lib.STACK)
+stack = sandbox.stack_of(home)  # the toy `<stack>`: config/ and skills/ (lib.STACK)
 os.makedirs(os.path.join(stack, "config", "projects"))
 sandbox.set_home(home)
 sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"), stack=stack)

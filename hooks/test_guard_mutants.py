@@ -103,10 +103,10 @@ MUTANTS = {
          "FORGE_CONFIG_SECRETS_PATH, STACK_CONFIG_SECRETS_PATH,"),
     "S1: the profile sessions' servers files dropped from the paths a file tool names":
         ("    MACHINE_PROFILE_SETTINGS_PATH,\n", "\n"),
-    "K1: ~/forge/config/secrets* dropped from the words of a command":
+    "K1: <stack>/config/secrets* dropped from the words of a command":
         ("FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, MACHINE_PROFILE_SETTINGS, STACK_CONFIG_SECRETS, STORE_DIRS,",
          "FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, MACHINE_PROFILE_SETTINGS, STORE_DIRS,"),
-    "K1: ~/forge/config/secrets* dropped from the paths a file tool names":
+    "K1: <stack>/config/secrets* dropped from the paths a file tool names":
         ("FORGE_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH, STACK_CONFIG_SECRETS_PATH,",
          "FORGE_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH,"),
     "K1: the real path of a linked ~/.forge not a name for its credentials (paths)":
@@ -211,14 +211,14 @@ MUTANTS = {
     "K4: the linked-worktree detection off":
         ('    if os.path.realpath(project) == FORGE:\n        return True\n',
          '    if os.path.realpath(project) == FORGE:\n        return True\n    return False\n'),
-    # ---- K4 into forge's own folders (T2): the engine checkout, ~/forge and ~/.forge, by the world rows of test_guard_tool_use.py
+    # ---- K4 into forge's own folders (T2): the engine checkout, <stack> and ~/.forge, by the world rows of test_guard_tool_use.py
     "K4: the engine checkout not a protected folder":
         ('[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS + MACHINES]', '[("home", canon(h)) for h in STACKS + MACHINES]'),
-    "K4: ~/forge not a protected folder":
+    "K4: <stack> not a protected folder":
         ('[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS + MACHINES]', '[("engine", canon(FORGE))] + [("home", canon(h)) for h in MACHINES]'),
     "K4: ~/.forge not a protected folder":
         ('[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS + MACHINES]', '[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS]'),
-    "K4: the real path of a linked ~/forge and ~/.forge not protected":
+    "K4: the real path of a linked <stack> and ~/.forge not protected":
         ('[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS + MACHINES]',
          '[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS[:1] + MACHINES[:1]]'),
     "K4: a file judged by its spelling, not its real path (a link into a folder passes, and out of it is refused)":

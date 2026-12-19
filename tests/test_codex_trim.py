@@ -86,7 +86,7 @@ def build_relink_world(tag, codex=True, common=("common-a",)):
     tmp = os.path.join(base, "tmp")
     for d in (home, tmp):
         os.makedirs(d, exist_ok=True)
-    stack = os.path.join(home, "forge")  # the toy ~/forge: config/ and skills/ are the stack's
+    stack = sandbox.stack_of(home)  # the toy <stack>: config/ and skills/ are the stack's
     os.makedirs(os.path.join(stack, "config", "projects"), exist_ok=True)
     sandbox.mini_root(root, RELINK, stack=stack)
     with open(FIXTURE_JSON, encoding="utf-8") as fh:
@@ -122,7 +122,7 @@ def build_full_world(tag, common=("common-a",)):
     tmp = os.path.join(base, "tmp")
     for d in (home, app, extras_only, tmp):
         os.makedirs(d, exist_ok=True)
-    stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")  # the toy ~/forge and ~/.forge
+    stack, machine = sandbox.stack_of(home), os.path.join(home, ".forge")  # the toy <stack> and ~/.forge
     sandbox.copy_engine(root)
     sandbox.seed(root, stack=stack)
     for n in ALL_SKILLS:
@@ -306,12 +306,13 @@ def run_symlink_cases():
     # B1. $CODEX_HOME/skills holds ONLY common_skills; Claude holds ALL; stale non-common links pruned;
     #     unowned real dirs and foreign symlinks in $CODEX_HOME/skills stay untouched.
     base, root, home, ch, tmp = build_relink_world("sym-relink", codex=True, common=("common-a",))
+    stack = sandbox.stack_of(home)
     codex_skills = os.path.join(ch, "skills")
     claude_skills = os.path.join(home, ".claude", "skills")
     os.makedirs(codex_skills, exist_ok=True)
     # Pre-seed stale forge links to non-common skills, an unowned real dir, and a foreign symlink
-    sandbox.link(os.path.join(home, "forge", "skills", "extra-b"), os.path.join(codex_skills, "extra-b"))
-    sandbox.link(os.path.join(home, "forge", "skills", "other-d"), os.path.join(codex_skills, "other-d"))
+    sandbox.link(os.path.join(stack, "skills", "extra-b"), os.path.join(codex_skills, "extra-b"))
+    sandbox.link(os.path.join(stack, "skills", "other-d"), os.path.join(codex_skills, "other-d"))
     write(os.path.join(codex_skills, "user-dir", "SKILL.md"), "user owned\n")
     foreign_src = os.path.join(base, "elsewhere", "foreign-skill")
     make_skill(os.path.join(base, "elsewhere"), "foreign-skill")
@@ -333,7 +334,7 @@ def run_symlink_cases():
     check("relink --apply: $CODEX_HOME/skills holds ONLY common-a (+ untouched user-dir & foreign-link), non-common absent",
           codex_entries == ["common-a", "foreign-link", "user-dir"]
           and os.path.islink(os.path.join(codex_skills, "common-a"))
-          and sysutil.same(os.path.join(codex_skills, "common-a"), os.path.join(home, "forge", "skills", "common-a"))
+          and sysutil.same(os.path.join(codex_skills, "common-a"), os.path.join(stack, "skills", "common-a"))
           and not os.path.lexists(os.path.join(codex_skills, "extra-b"))
           and not os.path.lexists(os.path.join(codex_skills, "other-d")),
           repr(codex_entries))
@@ -349,6 +350,7 @@ def run_symlink_cases():
 
     # B2. Full world sync: .agents/skills holds own skills AND skill_keep extras as real symlinks
     base, root, home, ch, app, extras_only, env = build_full_world("sym-full")
+    stack = sandbox.stack_of(home)
     rc, out = run_forge(root, env, "sync", "--all", "--apply")
     check("full world sync --all --apply exits 0", rc == 0, sandbox.tail(out, 8))
     rc_sk, out_sk = run_relink(root, home, ch, os.path.join(base, "tmp"), "--apply")
@@ -361,13 +363,13 @@ def run_symlink_cases():
           and os.path.islink(os.path.join(app_agents, "own-s"))
           and os.path.islink(os.path.join(app_agents, "extra-b"))
           and sysutil.same(os.path.join(app_agents, "own-s"), os.path.join(app, ".claude", "skills", "own-s"))
-          and sysutil.same(os.path.join(app_agents, "extra-b"), os.path.join(home, "forge", "skills", "extra-b")),
+          and sysutil.same(os.path.join(app_agents, "extra-b"), os.path.join(stack, "skills", "extra-b")),
           sorted(os.listdir(app_agents)) if os.path.isdir(app_agents) else "missing")
     check("extras-only/.agents/skills (no .claude/skills/) holds extra-b and extra-c as real symlinks",
           os.path.isdir(eo_agents) and sorted(os.listdir(eo_agents)) == ["extra-b", "extra-c"]
           and all(os.path.islink(os.path.join(eo_agents, n)) for n in ("extra-b", "extra-c"))
-          and sysutil.same(os.path.join(eo_agents, "extra-b"), os.path.join(home, "forge", "skills", "extra-b"))
-          and sysutil.same(os.path.join(eo_agents, "extra-c"), os.path.join(home, "forge", "skills", "extra-c")),
+          and sysutil.same(os.path.join(eo_agents, "extra-b"), os.path.join(stack, "skills", "extra-b"))
+          and sysutil.same(os.path.join(eo_agents, "extra-c"), os.path.join(stack, "skills", "extra-c")),
           sorted(os.listdir(eo_agents)) if os.path.isdir(eo_agents) else "missing")
 
     # B3. Unowned real directory and regular file in .agents/skills/ are NEVER replaced and ARE named
@@ -375,7 +377,7 @@ def run_symlink_cases():
     #     and also test collision when extra-c is added to app's skills_keep!
     write(os.path.join(app_agents, "extra-c", "SENTINEL.txt"), "do-not-replace-dir\n")
     write(os.path.join(app_agents, "other-d"), "do-not-replace-file\n")
-    app_cfg = os.path.join(home, "forge", "config", "projects", "app.claude.json")
+    app_cfg = os.path.join(stack, "config", "projects", "app.claude.json")
     doc = json.loads(read(app_cfg))
     doc["skills_keep"] = ["common-a", "extra-b", "extra-c", "other-d"]
     write_json(app_cfg, doc)
@@ -398,7 +400,7 @@ def run_symlink_cases():
     sandbox.link(eo_foreign_src, os.path.join(eo_agents, "eo-foreign"))
     write(os.path.join(eo_agents, "eo-real-dir", "NOTE.txt"), "mine\n")
 
-    eo_cfg = os.path.join(home, "forge", "config", "projects", "extras-only.claude.json")
+    eo_cfg = os.path.join(stack, "config", "projects", "extras-only.claude.json")
     eo_doc = json.loads(read(eo_cfg))
     eo_doc["skills_keep"] = ["common-a", "extra-c"]  # drop extra-b
     write_json(eo_cfg, eo_doc)
@@ -435,7 +437,7 @@ def run_symlink_cases():
           sorted(os.listdir(app_agents)))
     # Also ensure an extra-link into forge's skills/ exists before uninstall so uninstall itself is tested even on base
     if not os.path.lexists(os.path.join(app_agents, "extra-b")):
-        sandbox.link(os.path.join(home, "forge", "skills", "extra-b"), os.path.join(app_agents, "extra-b"))
+        sandbox.link(os.path.join(stack, "skills", "extra-b"), os.path.join(app_agents, "extra-b"))
 
     rc_dry, out_dry = run_forge(root, env, "uninstall")
     check("uninstall dry-run: exits 0 and leaves both own-s and extra-b intact",
@@ -458,22 +460,23 @@ def run_symlink_cases():
           and read(os.path.join(app_agents, "other-d")) == "do-not-replace-file\n"
           and os.path.islink(os.path.join(app_agents, "app-foreign"))
           and sysutil.same(os.path.join(app_agents, "app-foreign"), app_foreign_src)
-          and os.path.isfile(os.path.join(home, "forge", "skills", "extra-b", "SKILL.md")),
+          and os.path.isfile(os.path.join(stack, "skills", "extra-b", "SKILL.md")),
           sorted(os.listdir(app_agents)))
 
     # B6. Scoped `forge uninstall --integration codex --apply` removes own + extra links + $CODEX_HOME/skills,
     #     leaving ~/.claude/skills/ intact!
     base2, root2, home2, ch2, app2, _, env2 = build_full_world("sym-uninstall-codex")
+    stack2 = sandbox.stack_of(home2)
     run_forge(root2, env2, "sync", "--all", "--apply")
     run_relink(root2, home2, ch2, os.path.join(base2, "tmp"), "--apply")
-    cfg2_path = os.path.join(home2, "forge", "config", "forge.json")
+    cfg2_path = os.path.join(stack2, "config", "forge.json")
     cfg2 = json.loads(read(cfg2_path))
     cfg2["integrations"]["codex"] = False
     write_json(cfg2_path, cfg2)
     app2_agents = os.path.join(app2, ".agents", "skills")
     os.makedirs(app2_agents, exist_ok=True)
     if not os.path.lexists(os.path.join(app2_agents, "extra-b")):
-        sandbox.link(os.path.join(home2, "forge", "skills", "extra-b"), os.path.join(app2_agents, "extra-b"))
+        sandbox.link(os.path.join(stack2, "skills", "extra-b"), os.path.join(app2_agents, "extra-b"))
     rc, out = run_forge(root2, env2, "uninstall", "--integration", "codex", "--apply")
     check("uninstall --integration codex --apply: removes own-s, extra-b, and $CODEX_HOME/skills/common-a; keeps ~/.claude/skills",
           rc == 0

@@ -41,8 +41,8 @@ LOGS = sandbox.mkdtemp("guard-test-logs-")
 LOG_AS_FILE = os.path.join(LOGS, "not-a-dir")
 open(LOG_AS_FILE, "w").close()
 HOME = os.path.expanduser("~")
-STACK_DIR = "stack"  # the stack's folder under HOME, spelled once here and never read from the guard under test
-SN, ST = STACK_DIR, "~/" + STACK_DIR
+STACK_DIR = SN = "stack"  # the stack's folder under HOME, spelled once here and never read from the guard under test
+ST = "~/" + SN
 # The forge checkout of the guard under test, found from the guard's own location, so a mutant copy protects its own copy.
 GF = lambda *parts: os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(GUARD))), *parts)
 WIN_FORGE = GF().replace("/", "\\")

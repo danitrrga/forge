@@ -51,7 +51,7 @@ def main():
     ui_app = os.path.join(dev, "Projects", "ui-app")
     # The doc is the fixture's, not config/AGENT-SYSTEM.md of this checkout: a copy_engine copy has none. Red there
     # before (M1): "FileNotFoundError" copying .../docs/AGENT-SYSTEM.md (its path before it moved to config/) from sandbox.mini_root.
-    stack = os.path.join(home, "forge")  # the canonical doc and the projects are the stack's (lib.STACK), not the checkout's
+    stack = sandbox.stack_of(home)  # the canonical doc and the projects are the stack's (lib.STACK), not the checkout's
     sandbox.mini_root(root, SCRIPT, os.path.join("forge", "mcp.py"), os.path.join("forge", "owned.py"),
                       MODULE, os.path.join("forge", "profiles.py"), os.path.join("forge", "suggest.py"), stack=stack)  # the script claims what it creates
     os.makedirs(os.path.join(stack, "config"), exist_ok=True)
@@ -118,7 +118,7 @@ def main():
           and not os.path.lexists(os.path.join(dev, "CLAUDE.md"))
           and got.startswith(plain[:-len(END)]) and got.endswith(END + "\n")
           and "frozen" in note and "frozen-app" in note
-          and "`~/forge/config/projects/frozen-app.claude.json`" in note, got)  # the stack is under HOME, so the note says `~`
+          and "`~/%s/config/projects/frozen-app.claude.json`" % os.path.basename(stack) in note, got)  # the stack is under HOME, so the note says `~`
     got = read(os.path.join(app, "AGENTS.md"))
     check("app's AGENTS.md is the plain pointer, byte for byte", got == plain + "\n", got)
     got = read(os.path.join(prof_app, "AGENTS.md"))
@@ -140,7 +140,7 @@ def main():
     # SessionStart before the owner moves the file, so the doc in docs/ is read until config/ has one, and the banner names it.
     # Seen failing on 97d1b97: "FAIL with only docs/AGENT-SYSTEM.md, the canonical doc is that one and the banner names it: got
     # "got ('config/AGENT-SYSTEM.md', False)"" and "FAIL with only docs/AGENT-SYSTEM.md, --apply exits 0: got '! canonical doc
-    # missing: .../forge/config/AGENT-SYSTEM.md'". With both files, config/ wins (Gemini's review of PR 281: a mutant where docs/
+    # missing: .../config/AGENT-SYSTEM.md'". With both files, config/ wins (Gemini's review of PR 281: a mutant where docs/
     # shadowed config/ passed every suite). Seen failing on that mutant: "FAIL with both docs/ and config/AGENT-SYSTEM.md, the
     # canonical doc is config/'s: got "got ('docs/AGENT-SYSTEM.md', False)"".
     os.makedirs(os.path.join(root, "docs"), exist_ok=True)

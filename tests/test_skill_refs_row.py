@@ -44,7 +44,7 @@ def world(keeps, raw=None, installed=("alpha", "beta")):
     tmp = sandbox.mkdtemp("skill-refs-row-")
     tmps.append(tmp)
     root, home = os.path.join(tmp, "forge"), os.path.join(tmp, "home")
-    stack = os.path.join(home, "forge")
+    stack = sandbox.stack_of(home)
     os.makedirs(os.path.join(stack, "config", "projects"))
     sandbox.mini_root(root, os.path.join("scripts", "sync", "verify_skill_refs.py"), stack=stack)
     for s in installed:
