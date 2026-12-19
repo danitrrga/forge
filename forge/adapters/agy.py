@@ -20,7 +20,7 @@ When enabled in config/forge.json (`integrations.agy: true`), forge configures:
 When `integrations.agy` is off, forge writes nothing in a clean environment (keeping default Linux dry-runs
 byte-identical) and removes only forge-owned entries/files if previously written.
 
-Can also be invoked as a CLI shim (`python "<forge>/forge/adapters/agy.py" --guard-hook`) from
+Can also be invoked as a CLI shim (`python -P "<forge>/forge/adapters/agy.py" --guard-hook`) from
 `~/.gemini/config/hooks.json`: wraps `hooks/guard_tool_use.py` and translates its exit-2 deny / empty allow
 into `agy 1.5.25`'s exit-0 JSON contract (`{"decision": "allow"|"deny"}`).
 """
@@ -33,12 +33,10 @@ import subprocess
 import sys
 import tempfile
 
-try:
+if __name__ == "__main__":
+    lib = owned = None  # run as a script (the `--guard-hook` shim) it needs neither, and a `forge` on PYTHONPATH or in site-packages must not run in a security hook
+else:
     from forge import lib, owned
-except ModuleNotFoundError as e:  # run as `python agy.py --guard-hook`: the folder of this file is the path, `forge` is not on it, and the shim needs neither
-    if e.name != "forge":
-        raise
-    lib = owned = None
 
 TITLE = "Antigravity"
 OPTIONAL = True
@@ -221,13 +219,13 @@ def drop_skills(ctx):
 # -------------------------------------------------------------------------------------- 2. Global hooks.json
 
 def guard_hook_command(root=None, python_exe=None):
-    """Quoted shell command for agy's PreToolUse guard hook (`"<python>" "<root>/forge/adapters/agy.py" --guard-hook`).
-    Quotes both interpreter and script path with forward slashes so spaced paths work in both `cmd /c` and `sh -c`."""
+    """Quoted shell command for agy's PreToolUse guard hook (`"<python>" -P "<root>/forge/adapters/agy.py" --guard-hook`).
+    -P keeps the script's folder off sys.path (a planted stdlib-named file beside it would run in a security hook). Quotes both interpreter and script path with forward slashes so spaced paths work in both `cmd /c` and `sh -c`."""
     from forge import lib, sysutil
     base = lib.ROOT if root is None else root
     interp = sysutil.interpreter() if python_exe is None else python_exe
     script = os.path.join(base, "forge", "adapters", "agy.py")
-    return '"%s" "%s" --guard-hook' % (_norm_slash(interp), _norm_slash(script))
+    return '"%s" -P "%s" --guard-hook' % (_norm_slash(interp), _norm_slash(script))
 
 
 def _hook_spec(root=None, python_exe=None):
@@ -1452,7 +1450,7 @@ def _guard_hook_core():
     # Shorter than the hook's own timeout: agy 1.5.25 kills a hook at HOOK_TIMEOUT and then lets the call through.
     inner = max(1, HOOK_TIMEOUT - 5)
     try:
-        r = subprocess.run([sys.executable, guard], input=raw, capture_output=True, timeout=inner)
+        r = subprocess.run([sys.executable, "-P", guard], input=raw, capture_output=True, timeout=inner)
     except Exception as e:
         return _say("deny", "forge guard failed to run: %s" % e)
     out_text = r.stdout.decode("utf-8", "replace").strip()
