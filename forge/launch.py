@@ -1,8 +1,9 @@
 """forge start: claude started for one kind of session.
 
 forge start NAME [ARGS...]  claude started with the environment a named launcher declares in config/forge.json
-(`launchers`: {name: {"env": {VAR: value}}}). The process is replaced (os.execvpe), so the terminal that ran it holds
-claude and nothing of forge stays behind.
+(`launchers`: {name: {"env": {VAR: value}}}). On POSIX the process is replaced (os.execvpe), so the terminal that ran it holds
+claude and nothing of forge stays behind; on Windows, which has no exec (os.execvpe there starts a new process and ends this one at
+once), claude runs as a child that the launcher waits on and whose exit code is its own.
 
 forge start @NAME [--dry-run] [ARGS...]  claude started in the project of the current directory with its session profile
 NAME (forge/profiles.py), through per-process flags and no shared file: `--settings` carries the skills, plugins,
@@ -19,7 +20,7 @@ forge switch @NAME  inside a session started by `forge start @A`: the profile of
 TERM (claude leaves a whole transcript, measured in 4.3 U0), and starts `claude --resume <id>` with NAME's flags, so the
 conversation goes on with the new skills, plugins and servers. It signals nobody: a `forge switch` outside such a session, or
 whose launcher is gone, has nobody to restart claude: it opens a new terminal that runs `forge start @NAME --resume ID --fork-session`
-(ID is CLAUDE_CODE_SESSION_ID; `profiles.terminal` of config/forge.json is the command that opens it) and leaves the old session open, or
+(ID is CLAUDE_CODE_SESSION_ID; `profiles.terminal` of config/forge.json is the command that opens it: `xdg-terminal-exec`, or `wt` on Windows, when it names none) and leaves the old session open, or
 refuses with the command to run by hand when there is no id, no terminal, or a terminal program that ends at once with an error. That fork
 is a session of ours like any other (its own record, under an id forge picks and passes as `--session-id`), so a `forge switch` inside it
 restarts it in place. One that was started with -p (a relaunch would come back

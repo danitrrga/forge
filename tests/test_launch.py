@@ -26,6 +26,10 @@ import sys
 import tempfile
 import time
 
+if sys.platform == "darwin":  # Linux and Windows run it (14.5); macOS is listed in full-suites.yml as not run
+    print("NOT RUN, NOT ARMED: forge start (profiles) is not ported to macOS: its fakes and its parent-death cases were written for Linux and Windows")
+    sys.exit(77)
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fakebin  # noqa: E402
