@@ -14,6 +14,8 @@ Red before (githooks/pre-commit ran "$forge" directly), Linux:
   (its stderr: /usr/bin/env: 'python3': No such file or directory)
 Red on the hooks before 14.5/T5 (no -P, no --root, the engine from `git rev-parse --show-toplevel`), the same files, run with the new
 expectation: the stub's arguments = ['<toy>/bin/forge', 'lint', '--staged'], want ['-P', '<toy>/bin/forge', 'lint', '--root', '<toy>', '--staged'].
+Red in CI at 4c6ca956, Windows (the Portable job; sh found in Git\\bin, which holds no cygpath): "FileNotFoundError: [WinError 2] The system cannot
+find the file specified" in native(); reproduced here with Git\\bin first on PATH.
 Red in CI at 04e35830, Windows (the toy folder under /tmp, which a Windows shell spells that way): the stub's arguments =
 ['-P', '/tmp/a repo python/bin/forge', 'lint', ...], want ['-P', 'C:/.../a repo python/bin/forge', 'lint', ...]; reproduced here with TMPDIR
 under the Temp folder. Linux and macOS (the toy PATH linked no dirname): 'githooks/pre-commit: 6: dirname: not found', exit code 1.
@@ -81,11 +83,12 @@ def tool_path(tmp, tools):
 
 
 def native(sh, line):
-    """The path a Windows shell spells /c/... or /tmp/... as the native Python is given it (C:/...): through cygpath, which MSYS
-    ships beside sh. A line that is not an absolute path is returned as it is."""
+    """The path a Windows shell spells /c/... or /tmp/... as the native Python is given it (C:/...): through cygpath, which the shell
+    itself finds (Git for Windows puts sh in Git\\bin and cygpath in Git\\usr\\bin, so no folder of sh holds both). A line that is not an
+    absolute path is returned as it is."""
     if not WINDOWS or not line.startswith("/"):
         return line
-    r = subprocess.run([os.path.join(os.path.dirname(sh), "cygpath"), "-m", line], capture_output=True, text=True)
+    r = subprocess.run([sh, "-c", 'cygpath -m "$1"', "sh", line], capture_output=True, text=True)
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else line
 
 
