@@ -1274,6 +1274,142 @@ def push_scope_cases():
     lacks("a tip git cannot list", out, "PASS", "no new commit")
 
 
+def docs_push_cases():
+    """The docs branch's push check (14.5/T5, DTC-383 U5). `core.hooksPath` was the relative `githooks`, which git reads from the folder
+    a hook runs in: a linked worktree whose branch has no githooks/ (the .fwx/ worktree of fwx-docs) ran no hook, and a planted name
+    went through. The path is now absolute, the hook finds bin/forge from its own folder (a worktree has none), and the ref
+    fwx-docs lints in docs mode: a bare date is not flagged there and nowhere else; every other pattern still is.
+    Red before, with the absolute path but the old hook: "docs push: a clean commit = exit = 1, want 0" and the output
+    "pre-push: refused: <worktree>/bin/forge is missing or neither python3 nor python runs"; with that fixed but no docs mode:
+    "docs push: a bare date in a file and a message = exit = 1, want 0" with "[private list]"; with the relative path: "docs push: a
+    planted name = exit = 0, want 1" (the hook never ran). Controls held before and after: the planted name, home path and address,
+    and a bare date in an engine branch or pushed to another ref, are refused."""
+    word = j("zq", "xv-docs")
+    date = j("2026-", "12-", "19")
+    root = toy("docs-push")
+    write(root, "config/publish-deny.txt", word + "\n" + j("\\b\\d{4}-\\d{2}", "-\\d{2}\\b") + "\n")
+    remote = os.path.join(TMP, "docs-push-remote-%d.git" % _n[0])
+    run(["git", "init", "-q", "--bare", remote], TMP)
+    git_out(root, "add", "bin", "forge", "githooks")
+    git_out(root, "commit", "-q", "-m", "base")
+    git_out(root, "remote", "add", "origin", remote)
+    git_out(root, "push", "-q", "origin", "master")
+    git_out(root, "config", "core.hooksPath", os.path.join(root, "githooks"))
+    wt = os.path.join(TMP, "docs-push-wt-%d" % _n[0])
+    git_out(root, "worktree", "add", "-q", "-b", "fwx-docs", wt, "master")
+    git_out(wt, "rm", "-rq", "bin", "forge", "githooks")
+    write(wt, "notes/a.md", "clean\n")
+    git_out(wt, "add", "notes/a.md")
+    git_out(wt, "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "-m", "docs: base")
+    want("docs push: the docs branch holds no githooks/", os.path.exists(os.path.join(wt, "githooks")), False)
+
+    def tip(branch):
+        return run(["git", "--git-dir", remote, "rev-parse", "--verify", "-q", branch], TMP)[1].strip()
+
+    def add(where, rel, text, msg, hooks=False):
+        write(where, rel, text)
+        git_out(where, "add", rel)
+        skip = [] if hooks else ["-c", "core.hooksPath=" + os.devnull]  # a setup commit: the guard under test is the push's
+        return g(where, *(skip + ["commit", "-q", "-m", msg]))
+
+    add(wt, "notes/b.md", "clean too\n", "docs: clean")
+    code, out = g(wt, "push", "origin", "fwx-docs")
+    want("docs push: a clean commit = exit", code, 0)
+    has("docs push: a clean commit (the hook ran from the worktree)", out, "PASS lint")
+    add(wt, "notes/c.md", "decided on %s\n" % date, "docs: decided on %s" % date)
+    code, out = g(wt, "push", "origin", "fwx-docs")
+    want("docs push: a bare date in a file and a message = exit", code, 0)
+    has("docs push: a bare date", out, "PASS lint")
+    want("docs push: the date arrived", tip("fwx-docs"), head(wt))
+    pushed = tip("fwx-docs")
+    for label, text, rule in (("a planted name", "about " + word + "\n", "[private list]"),
+                              ("a home path", "# " + HOME_DIR + "alice/dev\n", "[home path]"),
+                              ("an address", "mail bob@" + j("acme", ".io") + "\n", "[email]")):
+        add(wt, "notes/d.md", text, "docs: more")
+        code, out = g(wt, "push", "origin", "fwx-docs")
+        want("docs push: %s = exit" % label, code, 1)
+        has("docs push: %s" % label, out, "notes/d.md:1 " + rule, "pre-push: refused")
+        want("docs push: %s: the remote did not move" % label, tip("fwx-docs"), pushed)
+        git_out(wt, "reset", "-q", "--hard", pushed)
+    # the date is exempt for the ref fwx-docs only
+    add(wt, "notes/e.md", "decided on %s\n" % date, "docs: again")
+    code, out = g(wt, "push", "origin", "fwx-docs:other")
+    want("docs push: a bare date pushed to another ref = exit", code, 1)
+    has("docs push: a bare date pushed to another ref", out, "notes/e.md:1 [private list]")
+    git_out(wt, "reset", "-q", "--hard", pushed)
+    git_out(root, "checkout", "-q", "-b", "feat")
+    add(root, "forge/dated.py", "# decided on %s\n" % date, "feat: dated")
+    code, out = g(root, "push", "origin", "feat")
+    want("docs push: a bare date in an engine commit = exit", code, 1)
+    has("docs push: a bare date in an engine commit", out, "forge/dated.py:1 [private list]")
+    want("docs push: an engine commit with a date: the remote did not move", tip("feat"), "")
+    # the worktree's own commit hooks run too (the same absolute path): the docs branch takes a date, a name is refused
+    code, out = add(wt, "notes/f.md", "decided on %s\n" % date, "docs: decided on %s" % date, hooks=True)
+    want("docs commit: a bare date in a file and a message = exit", code, 0)
+    code, out = add(wt, "notes/g.md", "about " + word + "\n", "docs: name", hooks=True)
+    want("docs commit: a planted name = exit", code, 1)
+    has("docs commit: a planted name", out, "notes/g.md:1 [private list]", "pre-commit: refused")
+    git_out(wt, "reset", "-q", "--hard", "HEAD")
+    code, out = add(wt, "notes/h.md", "clean\n", "docs: about " + word, hooks=True)
+    want("docs commit: a planted name in the message = exit", code, 1)
+    has("docs commit: a planted name in the message", out, "(message):1 [private list]", "commit-msg: refused")
+
+
+def hooks_path_row_cases():
+    """The doctor's `git hooks` row (14.5/T5): FAIL on the checkout's own repository when core.hooksPath is unset, relative or
+    another folder, naming `forge init`; PASS on the checkout's own githooks in either spelling git keeps (slashes or backslashes),
+    saying what it looked at; SKIP, NOT RUN, NOT ARMED, outside a git repository. Red before: "AttributeError: module 'forge.publish'
+    has no attribute 'git_hooks_row'"."""
+    root = toy("hooks-row")
+    own = os.path.join(root, "githooks")
+    spellings = [("slashes", own.replace("\\", "/")), ("backslashes", own.replace("/", "\\") if forge_sysutil.WINDOWS else own)]
+    cases = [("unset", None, "FAIL"), ("relative", "githooks", "FAIL"), ("another folder", os.path.join(TMP, "elsewhere"), "FAIL")]
+    cases += [("the checkout's, " + label, value, "PASS") for label, value in spellings]
+    for label, value, level in cases:
+        if value is None:
+            run(["git", "-C", root, "config", "--unset", "core.hooksPath"], root)
+        else:
+            git_out(root, "config", "core.hooksPath", value)
+        r = forge_publish.git_hooks_row(root)
+        want("git hooks row, %s = (level, name)" % label, (r.level, r.name), (level, "git hooks"))
+        if level == "FAIL":
+            has("git hooks row, %s" % label, r.detail, "forge init")
+        else:
+            has("git hooks row, %s" % label, r.detail, "looked at")
+    bare = os.path.join(TMP, "hooks-row-nogit")
+    os.makedirs(bare)
+    r = forge_publish.git_hooks_row(bare)
+    want("git hooks row, not a repository = level", r.level, "SKIP")
+    has("git hooks row, not a repository", r.detail, "NOT RUN, NOT ARMED")
+
+
+def remote_has_env_cases():
+    """DTC-383 U5: a git hook's environment can carry GIT_DIR, which makes git ignore `-C`; `remote_has` takes the repository
+    variables out of the environment for both calls. Red before: "remote_has with GIT_DIR at another repository = [], want
+    ['<sha>']" (cat-file looked in the decoy, which lacks the commit)."""
+    target = toy("remote-has")
+    git_out(target, "add", "bin", "forge")
+    git_out(target, "commit", "-q", "-m", "base")
+    remote = os.path.join(TMP, "remote-has-%d.git" % _n[0])
+    run(["git", "init", "-q", "--bare", remote], TMP)
+    git_out(target, "push", "-q", remote, "master")
+    sha = head(target)
+    decoy = os.path.join(TMP, "remote-has-decoy-%d" % _n[0])
+    os.makedirs(decoy)
+    run(["git", "init", "-q"], decoy)
+    old = os.environ.get("GIT_DIR")
+    try:
+        os.environ.pop("GIT_DIR", None)
+        want("remote_has without GIT_DIR (control)", forge_publish.remote_has(remote, root=target), [sha])
+        os.environ["GIT_DIR"] = os.path.join(decoy, ".git")
+        want("remote_has with GIT_DIR at another repository", forge_publish.remote_has(remote, root=target), [sha])
+    finally:
+        if old is None:
+            os.environ.pop("GIT_DIR", None)
+        else:
+            os.environ["GIT_DIR"] = old
+
+
 def commit_long_cases():
     """A commit of many paths hands them to `git add` and `git commit` through --pathspec-from-file on stdin, never on the
     command line: Windows' limit is 32,767 characters and a list of 27,390 paths ended in WinError 206 (DTC-175). The trace
@@ -1392,6 +1528,9 @@ def main():
     published_now_cases()
     hook_cases()
     push_scope_cases()
+    docs_push_cases()
+    hooks_path_row_cases()
+    remote_has_env_cases()
     for msg in failures:
         print("FAIL", msg)
     for msg in notrun:
