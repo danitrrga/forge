@@ -172,13 +172,33 @@ if os.environ.get("FAKE_ARCHIVE"):
 else:
     open(a[a.index("-o") + 1], "w").write("not an archive\\n")
 """
-FAKE_UNAME = """import sys
-print("aarch64" if "-m" in sys.argv else "Linux")
+FAKE_UNAME = """import os, sys
+print(os.environ.get("FAKE_UNAME_M", "x86_64") if "-m" in sys.argv else "Linux")
 """
 
 
+def sh_fake(bin_dir, name, source):
+    """A command `name` that a POSIX shell runs, Git Bash on Windows included (fakebin.script's .cmd is not one): an `sh` wrapper over
+    a Python program."""
+    py = os.path.join(bin_dir, name + ".py")
+    with open(py, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(source)
+    sh_exec(bin_dir, name, '"%s"' % py.replace("\\", "/"))
+
+
+def sh_exec(bin_dir, name, tail=""):
+    """`name` in bin_dir: an `sh` script that runs this interpreter on `tail` and the arguments."""
+    wrapper = os.path.join(bin_dir, name)
+    with open(wrapper, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('#!/bin/sh\nexec "%s" %s "$@"\n' % (sys.executable.replace("\\", "/"), tail))
+    os.chmod(wrapper, 0o755)
+
+
 class ShWorld:
-    def __init__(self, tag, tools=SH_TOOLS, uname=None, extra=()):
+    """A toy HOME and a PATH of only the given tools. Git Bash reports MINGW, so on Windows `uname` is a fake that says Linux
+    x86_64, and python3 a wrapper over this interpreter (a stock Windows has none): that runs install.sh's Linux path there."""
+
+    def __init__(self, tag, tools=SH_TOOLS, arch="x86_64", extra=()):
         self.top = sandbox.mkdtemp("install-%s-" % tag)
         self.home = os.path.join(self.top, "home")
         self.bin = os.path.join(self.top, "bin")
@@ -186,15 +206,18 @@ class ShWorld:
         self.log = os.path.join(self.top, "curl.log")
         for d in (self.home, self.tmp):
             os.makedirs(d)
-        have = [t for t in tools if shutil.which(t) and not (uname and t == "uname")]
+        fake = ("uname",) if WINDOWS or arch != "x86_64" else ()
+        have = [t for t in tools if t not in fake and not (WINDOWS and t == "python3") and shutil.which(t)]
         path = fakebin.path_with(self.bin, tuple(have))
-        fakebin.script(self.bin, "curl", FAKE_CURL)
-        if uname:
-            fakebin.script(self.bin, "uname", FAKE_UNAME)
+        sh_fake(self.bin, "curl", FAKE_CURL)
+        if fake:
+            sh_fake(self.bin, "uname", FAKE_UNAME)
+        if WINDOWS and "python3" in tools:
+            sh_exec(self.bin, "python3")
         for name in extra:
-            fakebin.script(self.bin, name, "")
+            sh_fake(self.bin, name, "")
         self.env = sandbox.bare_env(self.home, self.tmp, PATH=path, FORGE_INSTALL_REPO=toy_remote(), FAKE_CURL_LOG=self.log,
-                                    GIT_TERMINAL_PROMPT="0", MSYS="winsymlinks:nativestrict")
+                                    GIT_TERMINAL_PROMPT="0", MSYS="winsymlinks:nativestrict", FAKE_UNAME_M=arch)
 
     def run(self, *args, script=SH_SCRIPT, archive=None):
         env = dict(self.env)
@@ -273,7 +296,7 @@ def test_sh():
     w = ShWorld("nopy", tools=[t for t in SH_TOOLS if t != "python3"], extra=("dnf",))
     rc, out = w.run()
     one_line_stop("install.sh without python3", w, out, rc, "dnf install python3")
-    w = ShWorld("arm", uname=True)
+    w = ShWorld("arm", arch="aarch64")
     rc, out = w.run()
     one_line_stop("install.sh on aarch64", w, out, rc, "x64")
     # a wrong archive: the checksum stops it before anything is unpacked
@@ -300,7 +323,9 @@ def test_sh():
     check("install.sh: the stack is made at ~/stack", os.path.isfile(os.path.join(sandbox.stack_of(w.home), "config", "forge.json")))
     profile = read(w.path(".profile")) if os.path.exists(w.path(".profile")) else ""
     check("install.sh: ~/.local/bin is put on PATH in ~/.profile", ".local/bin" in profile, "got %r" % profile)
-    check("install.sh: neither script installs Claude Code", "claude" not in " ".join(re.findall(r"install \S+", read(SH_SCRIPT))).lower())
+    for script_path in (SH_SCRIPT, PS_SCRIPT):
+        code = [l for l in read(script_path).splitlines() if not l.lstrip().startswith("#")] if os.path.exists(script_path) else []
+        check("%s does not install Claude Code" % os.path.basename(script_path), not any("claude" in l.lower() for l in code))
     check_option_b("install.sh", w, out)
     # a second run changes nothing and says so
     before = sandbox.manifest(w.home, skip=(w.path(".forge", "state"),), mask=True)
@@ -310,7 +335,7 @@ def test_sh():
     after = sandbox.manifest(w.home, skip=(w.path(".forge", "state"),), mask=True)
     check("install.sh second run: no file of the home differs", before == after, "differs: %s" % sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))[:5])
     # forge skills --apply writes plugin shims into ~/.local/bin and leaves forge alone
-    r = subprocess.run([link, "skills", "--apply"], env=w.env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    r = subprocess.run([SH, "-c", "forge skills --apply"], env=dict(w.env, PATH=os.pathsep.join([os.path.dirname(link), w.env["PATH"]])), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     check("install.sh: `forge skills --apply` runs through the link (rc %s)" % r.returncode, r.returncode == 0, (r.stdout + r.stderr)[-300:])
     check("install.sh: `forge skills --apply` leaves the forge link in place", os.path.islink(link))
 
