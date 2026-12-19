@@ -19,6 +19,8 @@ find the file specified" in native(); reproduced here with Git\\bin first on PAT
 Red in CI at 04e35830, Windows (the toy folder under /tmp, which a Windows shell spells that way): the stub's arguments =
 ['-P', '/tmp/a repo python/bin/forge', 'lint', ...], want ['-P', 'C:/.../a repo python/bin/forge', 'lint', ...]; reproduced here with TMPDIR
 under the Temp folder. Linux and macOS (the toy PATH linked no dirname): 'githooks/pre-commit: 6: dirname: not found', exit code 1.
+Red in CI at 4457291a, Windows (cygpath ran in the runner's environment, not the hook's): "the stub's arguments = ['-P', 'C:/Users/<8.3 short
+name>/AppData/Local/Temp/a repo python/bin/forge', ...], want ['-P', 'C:/Users/<long name>/AppData/Local/Temp/launchers-xxxx/a repo python/bin/forge', ...]".
 """
 import json
 import os
@@ -82,13 +84,14 @@ def tool_path(tmp, tools):
     return dirs
 
 
-def native(sh, line):
+def native(sh, line, env):
     """The path a Windows shell spells /c/... or /tmp/... as the native Python is given it (C:/...): through cygpath, which the shell
-    itself finds (Git for Windows puts sh in Git\\bin and cygpath in Git\\usr\\bin, so no folder of sh holds both). A line that is not an
-    absolute path is returned as it is."""
+    itself finds (Git for Windows puts sh in Git\\bin and cygpath in Git\\usr\\bin, so no folder of sh holds both), run in the
+    environment the hook ran in: /tmp is that environment's temp folder, so the runner's own (a short RUNNER~1 spelling, no toy
+    folder) is another place. A line that is not an absolute path is returned as it is."""
     if not WINDOWS or not line.startswith("/"):
         return line
-    r = subprocess.run([sh, "-c", 'cygpath -m "$1"', "sh", line], capture_output=True, text=True)
+    r = subprocess.run([sh, "-c", 'cygpath -m "$1"', "sh", line], capture_output=True, text=True, env=env)
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else line
 
 
@@ -133,7 +136,7 @@ def githook_cases(tmp):
             r = subprocess.run([shutil.which("sh"), os.path.join("githooks", hook)] + args, cwd=top, env=env,
                                input=stdin or "", capture_output=True, text=True)
             got = read(log)
-            lines = None if got is None else [native(shutil.which("sh"), l) for l in got.splitlines()]
+            lines = None if got is None else [native(shutil.which("sh"), l, env) for l in got.splitlines()]
             want("%s, %s only: the stub's arguments (its stderr: %s)" % (hook, py, r.stderr.strip()[-200:]),
                  lines, ["-P", forge.replace("\\", "/") if WINDOWS else forge] + rest)
             want("%s, %s only: exit code" % (hook, py), r.returncode, 0)
