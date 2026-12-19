@@ -86,6 +86,69 @@ if fm:
 else:
     print("NOT RUN, NOT ARMED: the MSYS-drive forms of the forge checkout (it has no drive letter on this system)")
 
+# ---------------------------------------------------------------- T2: the engine and the two homes, written by Bash
+# K4 refuses a shell write into the engine checkout, ~/forge and ~/.forge in every spelling of the path (MSYS, `/./c/`, `/mnt/c/`,
+# backslashes, %USERPROFILE%, $env:USERPROFILE), whichever the project, and the forge session too for the two homes (D56 Option B).
+# Red before: `echo x > %USERPROFILE%/forge/config/forge.json` and `echo x > /./c/<engine>/bin/forge` exited 0, and from the forge
+# session `echo x > %USERPROFILE%/forge/config/forge.json` exited 0.
+home_n = G.HOME.replace("\\", "/")
+homes = ["%USERPROFILE%", "$env:USERPROFILE", "${env:USERPROFILE}", "$HOME", "~", home_n]
+for h in homes:
+    for tail in ("forge/config/forge.json", ".forge/state/owned.json"):
+        check("echo x > %s/%s" % (h, tail), True, "(a home, written %s)" % h)
+check("echo x > %USERPROFILE%\\forge\\config\\forge.json", True, "(a home, backslashes)")
+check("cp x %USERPROFILE%\\.forge\\state\\owned.json", True, "(a home, backslashes)")
+check("git -C %USERPROFILE%/forge restore config/forge.json", True, "(git into a home)")
+check("git -C %USERPROFILE%/forge commit -m x", False)
+check("git -C $env:USERPROFILE/.forge rm state/owned.json", True, "(git into a home)")
+check("cat %USERPROFILE%/forge/config/forge.json", False)
+check("python3 %s/bin/forge doctor" % G.FORGE.replace("\\", "/"), False)
+check("echo x > %s/bin/forge" % G.FORGE.replace("\\", "/"), True, "(the engine)")
+check("cp x %s\\forge\\cli.py" % G.FORGE, True, "(the engine, backslashes)")
+for given in (msys(G.FORGE), msys(G.HOME)):
+    if given:
+        for pre in ("", "/.", "/tmp/..", "/mnt"):
+            word = (pre + given) if pre != "/mnt" else "/mnt" + given
+            check("echo x > %s/bin/forge" % word if given == msys(G.FORGE) else "echo x > %s/forge/config/forge.json" % word, True,
+                  "(as %s)" % word)
+            if given == msys(G.HOME):
+                check("echo x > %s/.forge/state/owned.json" % word, True, "(as %s)" % word)
+        check("cat %s/bin/forge" % given if given == msys(G.FORGE) else "cat %s/forge/config/forge.json" % given, False)
+    else:
+        print("NOT RUN, NOT ARMED: the MSYS-drive forms of the engine and HOME (they have no drive letter on this system)")
+        break
+# the forge session: a second guard, started as the engine's own session
+os.environ["CLAUDE_PROJECT_DIR"] = G.FORGE
+spec2 = importlib.util.spec_from_file_location("guard_under_test_forge", GUARD)
+GF2 = importlib.util.module_from_spec(spec2)
+spec2.loader.exec_module(GF2)
+os.environ["CLAUDE_PROJECT_DIR"] = REPO
+
+
+def check_session(cmd, block, why=""):
+    looked[0] += 1
+    got = GF2.evaluate("Bash", {"command": cmd}, GF2.PROJECT, ([], []))
+    if block and not got:
+        fails.append("forge session: SHOULD BLOCK but allowed: %r %s" % (cmd, why))
+    if not block and got:
+        fails.append("forge session: SHOULD ALLOW but refused (%s): %r" % (got[0], cmd))
+    return got
+
+
+if GF2.IN_FORGE:
+    for h in homes:
+        got = check_session("echo x > %s/forge/config/forge.json" % h, True, "(the stack, written %s)" % h)
+        if got and "Edit" not in got[1]:
+            fails.append("forge session: the refusal does not name the file tools: %r" % (got[1],))
+    check_session("echo x > %USERPROFILE%/.forge/state/owned.json", True, "(the machine folder)")
+    check_session("git -C %USERPROFILE%/forge restore config/forge.json", True, "(git into a home)")
+    check_session("git -C %USERPROFILE%/forge commit -m x", False)
+    check_session("echo x > %s/forge/x.py" % G.FORGE.replace("\\", "/"), False)
+    check_session("echo x > /./%s/forge/x.py" % msys(G.FORGE)[1:], False) if msys(G.FORGE) else None
+    check_session("python3 %s/bin/forge sync --apply" % G.FORGE.replace("\\", "/"), False)
+else:
+    fails.append("the second guard, started in the engine, is not the forge session")
+
 # ---------------------------------------------------------------- S3: Git Bash's $APPDATA
 for cmd in ['grep -r oauth "$APPDATA/GitHub CLI"', 'cat "$APPDATA/com.vercel.cli/Data/auth.json"',
             'cat ${APPDATA}/com.vercel.cli/Data/x', 'cat "${APPDATA}/GitHub CLI/hosts.yml"', 'tar -cf - $APPDATA/GitHub\\ CLI',
