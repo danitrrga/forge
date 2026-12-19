@@ -21,7 +21,7 @@ unsets the variable defeats it on purpose, not by accident).
 
 The child is bounded: after --timeout seconds (default 1800) it gets TERM, KILL after launch.KILL_AFTER, and forge run exits 124; an
 INT, TERM or HUP sent to forge run is passed on to the child's whole group (launch._run, headless); and a forge run that dies, SIGKILL
-included, takes claude with it (the parent-death signal of launch._die_with_parent, Linux only)."""
+included, takes claude with it (sysutil.spawn_group: the parent-death signal on Linux, the job's kill-on-close on Windows, nothing on macOS)."""
 import json
 import os
 import shlex
