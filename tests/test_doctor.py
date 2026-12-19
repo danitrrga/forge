@@ -130,7 +130,6 @@ toy forge.json (`settings_world`, `toy_settings`), never the real one. Seen fail
   session_wait: "session_wait with the key absent = ('raised', ...), want None", "a session in the configured
   project waits = '', want 'memory is starting'", "another project is not special = 'memory is starting', want ''";
   forge sync: "gsd off: forge sync says NOT RUN = False" and "gsd off: the step did not run = False";
-  forge test: "forge test lists the data history's tests = (0, False, ...), want (0, True, ...)";
   forge doctor NAME: "a healthy project's rows = {..., 'hindsight': 'SKIP'}, want {...}" and "a healthy project has
   no hindsight row = True, want False".
 

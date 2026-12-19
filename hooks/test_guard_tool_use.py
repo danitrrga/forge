@@ -221,19 +221,18 @@ BASH_ALLOW = [
     'cat docs/credentials.md', 'grep -rn credentials docs', 'cat src/valid_dsa.py', 'cat config/mcp-registry.json',
     'cat config/projects/app.claude.json', 'cat .vercel/project.json', 'cat docker/.dockerignore',
     "python3 -c \"print(x.replace('.claude.json', ''))\"",
-    # NEW. Message values of git, forge, gh and orca are skipped. Red on master:
+    # NEW. Message values of git, forge, gh and orca were skipped (forge's row went with `forge commit`; the git row below is its
+    # control, and the `forge commit` rows are gone). Red on master:
     #   "SHOULD ALLOW but rc=2 (credential store ...): 'forge commit -m \"rotate the secrets.json handling\" docs/x.md'"
     #   "SHOULD ALLOW but rc=2 (credential store ...): 'gh pr create --title t --body \"never cat ~/.claude.json\"'"
     #   "SHOULD ALLOW but rc=2 (credential store ...): 'orca orchestration send --body \"the .env.local file\"'"
     'git commit -m "fix: don\'t read .env.local"',
-    'forge commit -m "rotate the secrets.json handling" docs/x.md',
+    'git commit -m "rotate the secrets.json handling" docs/x.md',
     'gh pr create --title t --body "never cat ~/.claude.json"',
     'orca orchestration send --body "the .env.local file"',
     'git commit --message="see .env.local" docs/x.md',
     # `-m` outside those programs is an ordinary flag.
     'python3 -m json.tool x.json', 'grep -m 1 x f',
-    # forge run through its interpreter is still forge's verb (control for item 4: passes before and after).
-    'python3 bin/forge commit -m "rotate the secrets.json handling" docs/x.md',
     # FIX ROUND (item 7): -b, -t, a short cluster ending in m, and the attached -m form. Red before:
     #   "SHOULD ALLOW but rc=2 (this command names a credential store (matched (?<!process)(?<!pro): 'git commit -am ...'"
     #   (and the same for each row below)
@@ -335,8 +334,8 @@ BASH_BLOCK += [
 BASH_ALLOW += [
     'git commit -m "docs: never use --no-verify"', 'git log --no-verbose', 'git merge --no-verify-signatures x',
     'git commit -m x && git log -n 3', 'git commit -F msg 2>&1 | tail -n 3', 'echo $LEFTHOOK_BIN',
-    'grep -rn LEFTHOOK docs', "grep 'HUSKY=\"0\"' docs", 'forge commit -m "no LEFTHOOK=0 here" docs/x.md',
-    'git config --get core.hooksPath 2>&1', "git --git-dir=.forge-data.git config --get-regexp '^remote\\.'",
+    'grep -rn LEFTHOOK docs', "grep 'HUSKY=\"0\"' docs", 'git commit -m "no LEFTHOOK=0 here" docs/x.md',
+    'git config --get core.hooksPath 2>&1', "git --git-dir=.toy.git config --get-regexp '^remote\\.'",
     'git config --list', 'git config -l', 'git config get k', 'git config --get-all remote.origin.url',
     'git -C /tmp/toy -c user.name=test -c user.email=t@example.test commit -m x',
     # FIX ROUND (item 9). Red before: "SHOULD ALLOW but rc=2 (this switches the git hooks off (LEFTHOOK, HUSKY,
@@ -433,6 +432,14 @@ BASH_ALLOW += [
     'orca agent launch --agent claude --prompt x',
 ]
 
+# `forge commit` is gone and the guard keeps no special case for it: its message is an ordinary word, so a store name in it is read
+# like any other. Red on the guard that skipped forge's message values: "SHOULD BLOCK but rc=0: 'forge commit -m \"rotate the
+# secrets.json handling\" docs/x.md'" (and the same for the `python3 bin/forge` spelling).
+BASH_BLOCK += [
+    ('forge commit -m "rotate the secrets.json handling" docs/x.md', STORE),
+    ('python3 bin/forge commit -m "rotate the secrets.json handling" docs/x.md', STORE),
+]
+
 # ------------------------------------------------------------------ K5: keyring printed to stdout
 KEYRING = "keyring"
 BASH_BLOCK += [
@@ -467,11 +474,11 @@ NO_WRITE_HINT = ['cat .env.local', 'git commit --no-verify -m x']
 #   "the refusal of \"cat > /tmp/m.txt <<'EOF'\\ngit commit --no-verify\\nEOF\" must say 'heredoc body', rc=2: BLOCKED -
 #   --no-verify bypasses the git hooks (pre-commit, pre-push). Instead, fix what the hook reports, ..."
 #   "the refusal of \"forge commit -m \\\"$(cat <<'EOF'\\nsee .env.local\\nEOF\\n)\\\" docs/x.md\" must say 'literal
-#   multi-line -m', rc=2: ..."
+#   multi-line -m', rc=2: ..." (that command is gone; the git row below asks for the file, as the hint of any other command does)
 SAYS = [("python3 -c \"print(open('.git/hooks/pre-commit').read())\"", "git show"),
         ("cd /tmp/x && sed -i s/a/b/ .git/config", "absolute path"),
         ("cat > /tmp/m.txt <<'EOF'\ngit commit --no-verify\nEOF", "heredoc body"),
-        ("forge commit -m \"$(cat <<'EOF'\nsee .env.local\nEOF\n)\" docs/x.md", "literal multi-line -m")]
+        ("git commit -m \"$(cat <<'EOF'\nsee .env.local\nEOF\n)\" docs/x.md", "pass the file")]
 
 # A project that IS forge, or a linked worktree of it: forge's relative paths count there, and only there.
 # (project, command, rc, reason substring)
@@ -491,7 +498,7 @@ PROJECT_CASES = [
     (GF(), 'cat config/secrets.yaml', 2, STORE),
     (FORGE_WT, 'jq . config/secrets.json', 2, STORE),
     # The ordinary work of forge passes: commit, lint, test, review.
-    (GF(), 'forge commit -m x hooks/guard_tool_use.py', 0, ""),
+    (GF(), 'git commit -m x hooks/guard_tool_use.py', 0, ""),
     (GF(), 'python3 bin/forge lint hooks/x.py', 0, ""),
     (GF(), 'python3 -u hooks/test_x.py', 0, ""),
     (GF(), 'python3 -m py_compile hooks/x.py', 0, ""),

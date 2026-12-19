@@ -190,10 +190,6 @@ private-key headers, files over 1 MiB, fonts and unpinned images. `--all` is eve
 in `githooks/` run it on every commit, message and push. `--docs` is the docs branch's mode: a bare date is not flagged (the text there records decisions by date) and every other pattern is;
 the hooks pick it for the branch `fwx-docs` (a push to that ref, a commit on that branch), so a date in an engine commit is still refused.
 
-### forge commit
-`forge commit -m MESSAGE (PATH... | --all)` commits each path to the history that owns it. It is being removed: commit with plain git (`git add PATH`, `git commit`), and the hooks in `githooks/`
-lint the staged files, the message and the pushed range.
-
 ### forge init
 `forge init [--yes] [--with a,b] [--without a,b] [--from REPO]` is the first run. It checks python, git, `claude`, `pnpm` and `codex`, then writes the two homes: `~/stack` (`config/forge.json`,
 a project file for the engine's checkout, an empty registry, `config/AGENT-SYSTEM.md`, an empty `skills/`; `--from REPO` clones a repository there as the stack, refused when `~/stack` holds anything) and

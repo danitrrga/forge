@@ -345,7 +345,7 @@ SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 MESSAGE_OPTS = {"--message", "--body", "--title", "--subject", "--notes"}
 # Per program, when it is the stage's verb: the subcommands that carry a message (`gh pr create` is two words), its
 # short options that take a value, and those of them that are a message.
-MESSAGE_TABLE = {"git": ([{"commit", "tag", "notes"}], "mFCct", "m"), "forge": ([{"commit"}], "m", "m"),
+MESSAGE_TABLE = {"git": ([{"commit", "tag", "notes"}], "mFCct", "m"),
                  "gh": ([{"pr", "issue"}, {"create", "comment", "edit"}], "btBFHRalmp", "bt"),
                  "orca": ([{"orchestration"}, {"send", "reply"}], "", "")}
 # A grep's short options that take a value; its pattern operand is skipped, never a file it reads.
@@ -407,9 +407,8 @@ class Stage:
             i += 1
         return i
 
-    def verb(self):  # (index, program) of the stage's verb; `python3 bin/forge` is forge's
+    def verb(self):  # (index, program) of the stage's verb
         w, at = self.words, verb_at(self)
-        at += at + 1 < len(w) and bool(INTERPRETERS.match(program(w[at]))) and program(w[at + 1]) == "forge"
         return at, program(w[at]) if at < len(w) else ""
 
     def message_values(self):
@@ -1022,10 +1021,8 @@ def file_tool_paths(path):
 def shell_refusal(cmd, secrets, harness):
     stages, extra = parse(cmd)
     # A heredoc body is more words, and one with an apostrophe makes the command unparseable (the raw fallback).
-    # forge commit has no -F, so its message goes in -m as literal text.
-    heredoc = "" if "<<" not in cmd else " If it is named in a heredoc body, " + (
-        "give forge commit a literal multi-line -m '...' (it has no -F)." if any(st.verb()[1] == "forge" for st in stages)
-        else "write that text with the Write tool and pass the file (-F FILE, --body-file FILE).")
+    heredoc = "" if "<<" not in cmd else (
+        " If it is named in a heredoc body, write that text with the Write tool and pass the file (-F FILE, --body-file FILE).")
     # The Windows pass too: the POSIX pass reads `C:\Git\bin\git.exe` as one word, `C:Gitbingit.exe`.
     for st in stages + extra:
         reason = hook_bypass(st)

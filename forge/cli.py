@@ -26,7 +26,6 @@
   forge session-start    the SessionStart hook: this session's project only, then a note if the toolchain is off;
                          silent unless it wrote or has one
   forge lint             [--root DIR] [--docs] --staged | --all | --range A..B | --message FILE: personal data that must not be published
-  forge commit -m MSG (PATH... | --all)  each changed path to the history that owns it (forge/publish.py)
   forge uninstall [NAME | --integration N] [--apply]  take out what forge wrote (forge/uninstall.py)
 
 Every step is still the script it was (scripts/sync/*.py and the doctors); this is the one place
@@ -2341,24 +2340,13 @@ def cmd_test(a):
         return 2
     # A git that fails (not a repository, not installed) or a list with no tests is a FAIL: until
     # an attack round either ran zero tests and printed "0 failures" with exit 0.
-    # Two histories own the files once the engine and the private data are split (forge/publish.py): the
-    # engine's, and .forge-data.git over the same work tree. Before the split only the first exists, and
-    # the second is no failure, just absent.
-    from forge import publish
-    histories = [("git ls-files", ["git"])]
-    if os.path.isdir(os.path.join(lib.ROOT, publish.DATA_GIT)):
-        histories.append(("git ls-files (data history)",
-                          ["git", "--git-dir", os.path.join(lib.ROOT, publish.DATA_GIT), "--work-tree", lib.ROOT]))
-    listed = set()
-    for label, git in histories:
-        try:
-            r = lib.run_low(git + ["ls-files", "-z", "*test_*.py"], cwd=lib.ROOT, text=True, capture_output=True, env=testgroup.clean_env())
-        except OSError as e:
-            return lib.report([lib.Result("FAIL", label, "git could not run: %s" % e)])
-        if r.returncode:
-            return lib.report([lib.Result("FAIL", label, "exit %d: %s" % (
-                r.returncode, r.stderr.strip() or "(no stderr)"))])
-        listed.update(r.stdout.split("\0"))
+    try:
+        r = lib.run_low(["git", "ls-files", "-z", "*test_*.py"], cwd=lib.ROOT, text=True, capture_output=True, env=testgroup.clean_env())
+    except OSError as e:
+        return lib.report([lib.Result("FAIL", "git ls-files", "git could not run: %s" % e)])
+    if r.returncode:
+        return lib.report([lib.Result("FAIL", "git ls-files", "exit %d: %s" % (r.returncode, r.stderr.strip() or "(no stderr)"))])
+    listed = set(r.stdout.split("\0"))
     # The pathspec's leading * also matches a prefix (contest_helper.py), so the basename is checked here.
     found = sorted(f for f in listed if not f.startswith("benchmarks/")
                    and os.path.basename(f).startswith("test_") and f.endswith(".py"))
@@ -3004,11 +2992,6 @@ def build_parser():
     c.add_argument("--docs", action="store_true", help="the docs branch's mode (the git hooks pick it for fwx-docs): a bare date is not flagged, every other pattern is")
     c.add_argument("--root", help="scan this other git repository instead of the checkout (its tracked files, forge's lists)")
     c.set_defaults(fn=lambda a: _publish().cmd_lint(a))
-    c = sub.add_parser("commit", help="commit each changed path to the history that owns it")
-    c.add_argument("-m", "--message", required=True)
-    c.add_argument("paths", nargs="*", help="only these paths")
-    c.add_argument("--all", action="store_true", help="every change the two statuses show, when no path is named (a new data file goes in only when named)")
-    c.set_defaults(fn=lambda a: _publish().cmd_commit(a))
     i = sub.add_parser("init", help="first run: the two homes (~/stack, your setup; ~/.forge, forge's machine folder), sync --apply --all, doctor")
     i.add_argument("--yes", action="store_true", help="take what init found (Codex) without asking")
     i.add_argument("--with", dest="with_names", type=names_list, default=[], metavar="a,b", help="switch these integrations on")
