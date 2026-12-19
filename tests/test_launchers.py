@@ -12,9 +12,12 @@ The bin/forge.cmd cases need cmd.exe: elsewhere they print NOT RUN and the githo
 Red before (githooks/pre-commit ran "$forge" directly), Linux:
   FAIL pre-commit, python only: the stub's arguments = None, want ['<toy>/bin/forge', 'lint', '--staged']
   (its stderr: /usr/bin/env: 'python3': No such file or directory)
+Red on the hooks before 14.5/T5 (no -P, no --root, the engine from `git rev-parse --show-toplevel`), the same files, run with the new
+expectation: the stub's arguments = ['<toy>/bin/forge', 'lint', '--staged'], want ['-P', '<toy>/bin/forge', 'lint', '--root', '<toy>', '--staged'].
 """
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -38,15 +41,15 @@ def want(label, got, expected):
 
 
 def stub(bin_dir, name, log, code):
-    """`name` on PATH: logs its arguments one per line and exits `code`; `-c ...` (the launchers' probe) exits 0."""
+    """`name` on PATH: logs its arguments one per line and exits `code`; `-c ...` and `-P -c ...` (the launchers' probe) exit 0."""
     p = os.path.join(bin_dir, name)
     with open(p, "w", newline="\n") as fh:
-        fh.write('#!/bin/sh\n[ "$1" = "-c" ] && exit 0\n[ "$1" = "-3" ] && shift\n'
+        fh.write('#!/bin/sh\n[ "$1" = "-c" ] && exit 0\n[ "$1" = "-P" ] && [ "$2" = "-c" ] && exit 0\n[ "$1" = "-3" ] && shift\n'
                  'for a in "$@"; do printf "%%s\\n" "$a"; done > "%s"\nexit %d\n' % (log.replace("\\", "/"), code))
     os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     if WINDOWS:  # cmd.exe finds a command through PATHEXT: the raw command line, as the launcher passed it
         with open(p + ".cmd", "w", newline="\r\n") as fh:
-            fh.write('@echo off\nif "%%~1"=="-c" exit /b 0\nif "%%~1"=="-3" if "%%~2"=="-c" exit /b 0\n'
+            fh.write('@echo off\nif "%%~1"=="-c" exit /b 0\nif "%%~1"=="-P" if "%%~2"=="-c" exit /b 0\nif "%%~1"=="-3" if "%%~2"=="-c" exit /b 0\n'
                      'echo %%*> "%s"\nexit /b %d\n' % (log, code))
 
 
@@ -103,18 +106,23 @@ def githook_cases(tmp):
         env = sandbox.bare_env(os.path.join(tmp, "home"), tmp, PATH=os.pathsep.join([bin_dir] + dirs))
         forge = os.path.join(top, "bin", "forge")
         tip = "1" * 40
+        # The hooks run `python -P bin/forge lint ...` (the engine found from the hook's own folder) and name the repository they
+        # are in with --root; a Windows shell spells the engine's path /c/..., which a native Python is given converted.
+        root = top.replace("\\", "/") if WINDOWS else top
         for hook, args, rest, stdin in (
-                ("pre-commit", [], ["lint", "--staged"], None),
+                ("pre-commit", [], ["lint", "--root", root, "--staged"], None),
                 ("commit-msg", ["msg file"], ["lint", "--message", "msg file"], None),
-                ("pre-push", ["origin", "https://example.test/repo.git"], ["lint", "--range", "remote:https://example.test/repo.git.." + tip],
+                ("pre-push", ["origin", "https://example.test/repo.git"], ["lint", "--root", root, "--range", "remote:https://example.test/repo.git.." + tip],
                  "refs/heads/x %s refs/heads/x %s\n" % (tip, "0" * 40))):
             if os.path.exists(log):
                 os.remove(log)
             r = subprocess.run([shutil.which("sh"), os.path.join("githooks", hook)] + args, cwd=top, env=env,
                                input=stdin or "", capture_output=True, text=True)
             got = read(log)
+            lines = None if got is None else [re.sub(r"^/([a-z])/", lambda m: m.group(1).upper() + ":/", l) if WINDOWS else l
+                                              for l in got.splitlines()]
             want("%s, %s only: the stub's arguments (its stderr: %s)" % (hook, py, r.stderr.strip()[-200:]),
-                 got.splitlines() if got is not None else None, [forge.replace("\\", "/") if WINDOWS else forge] + rest)
+                 lines, ["-P", forge.replace("\\", "/") if WINDOWS else forge] + rest)
             want("%s, %s only: exit code" % (hook, py), r.returncode, 0)
     # Neither runs: the hook refuses and says why.
     top = os.path.join(tmp, "a repo python")
