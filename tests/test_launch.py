@@ -485,12 +485,14 @@ def profile_cases():
     # (8) Windows, faked on a host that is not one (on Windows itself every case above is the real thing): a profile start runs claude as a
     # child the launcher waits on, with no preexec_fn, no killpg, no exec and no SIGHUP handler of its own, and gives claude's exit code
     # and the same arguments. Red before the code: "FAIL 8: ... exit: (1, 'Traceback ...'", the fake never ran.
+    # Red in CI at 4457291a, Linux (the check asked for the label @toy-b among claude's arguments, which a launcher never passes on):
+    # "FAIL 8: win32 faked, claude's exit code: exit, arguments reach claude: (7, False), want (7, True)".
     if os.name != "nt":
         for label, args, extra, exit_want in (("a profile start", ["@toy-b", "hello"], None, 0), ("claude's exit code", ["@toy-b"], dict(FAKE_EXIT="7"), 7),
                                               ("a prompt first", ["@toy-b", "the prompt", "--resume", "abc"], None, 0)):
             code, so, se, d, _ = start(args, extra=extra, win=True)
             used = json.load(open(win_logs[-1])) if os.path.exists(win_logs[-1]) else None
-            want("8: win32 faked, %s: exit, arguments reach claude" % label, (code, bool(d) and args[-1] in d["argv"]), (exit_want, True))
+            want("8: win32 faked, %s: exit, arguments reach claude" % label, (code, bool(d) and all(a in d["argv"] for a in args[1:])), (exit_want, True))
             want("8: win32 faked, %s: no POSIX call of forge/launch.py (killpg, exec, preexec_fn, a session, SIGHUP)" % label, used, [])
         code, so, se, d, _ = start(["@toy-b", "--dry-run"], win=True)
         want("8: win32 faked, --dry-run: exit 0, claude not run", (code, d), (0, None))
