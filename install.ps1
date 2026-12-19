@@ -158,19 +158,27 @@ function Install-Forge {
     $cmd = "@`"%~dp0..\..\.forge\engine\bin\forge.cmd`" %*`r`n"
     $wrapper = @'
 #!/bin/sh
-# forge for Git Bash, written by install.ps1: bin/forge of the engine through the first Python that runs.
+# forge for Git Bash, written by install.ps1: bin/forge of the engine through the first Python 3.11+ that runs.
 here=$(cd "$(dirname "$0")" && pwd)
 forge="$here/../../.forge/engine/bin/forge"
 for c in python3 python; do
-    if command -v "$c" >/dev/null 2>&1 && "$c" -c '' >/dev/null 2>&1; then exec "$c" -P "$forge" "$@"; fi
+    if command -v "$c" >/dev/null 2>&1 && "$c" -P -c "import sys; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1; then exec "$c" -P "$forge" "$@"; fi
 done
-if command -v py >/dev/null 2>&1 && py -3 -c '' >/dev/null 2>&1; then exec py -3 -P "$forge" "$@"; fi
-echo "forge: neither python3, python nor the py launcher runs Python 3; install it from https://www.python.org/downloads/" >&2
+if command -v py >/dev/null 2>&1 && py -3 -P -c "import sys; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1; then exec py -3 -P "$forge" "$@"; fi
+echo "forge: neither python3, python nor the py launcher runs Python 3.11 or newer; install it from https://www.python.org/downloads/" >&2
 exit 1
 '@
     $wrapper = ($wrapper -replace "`r`n", "`n") + "`n"
-    $wroteCmd = Write-Exact (Join-Path $bin 'forge.cmd') $cmd
-    $wroteSh = Write-Exact (Join-Path $bin 'forge') $wrapper
+    $cmdPath = Join-Path $bin 'forge.cmd'
+    $shPath = Join-Path $bin 'forge'
+    if ((Test-Path -LiteralPath $cmdPath) -and ((Read-Exact $cmdPath) -cne $cmd) -and ((Read-Exact $cmdPath) -notmatch '\.forge\\engine\\bin\\forge\.cmd')) {
+        Stop-Install "$cmdPath exists and is not the engine's: move it away and run install.ps1 again"
+    }
+    if ((Test-Path -LiteralPath $shPath) -and ((Read-Exact $shPath) -cne $wrapper) -and ((Read-Exact $shPath) -notmatch '# forge for Git Bash, written by install\.ps1')) {
+        Stop-Install "$shPath exists and is not the engine's: move it away and run install.ps1 again"
+    }
+    $wroteCmd = Write-Exact $cmdPath $cmd
+    $wroteSh = Write-Exact $shPath $wrapper
     if ($wroteCmd -or $wroteSh) { Say "wrote $bin\forge.cmd and $bin\forge"; $changed = $true } else { Say "$bin\forge.cmd and $bin\forge are in place, kept" }
 
     # ~/.local/bin on the user PATH for every later shell, and on this session's.

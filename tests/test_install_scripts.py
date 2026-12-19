@@ -462,8 +462,9 @@ def test_ps():
     if os.path.isfile(os.path.join(bin_home, "forge")):
         wrapper = read(os.path.join(bin_home, "forge"))
         check("install.ps1: the sh wrapper has LF lines and a shebang", wrapper.startswith("#!/bin/sh\n") and "\r" not in wrapper)
-        order = [wrapper.find(w_) for w_ in ("for c in python3 python", 'exec "$c" -P', "py -3 -c", "py -3 -P")]
-        check("install.ps1: the wrapper tries python3, python, then py -3, each with -P", order == sorted(order) and -1 not in order, "got %r" % wrapper)
+        order = [wrapper.find(w_) for w_ in ("for c in python3 python", '"$c" -P -c', 'exec "$c" -P', "py -3 -P -c", "py -3 -P")]
+        check("install.ps1: the wrapper probes -P and >= 3.11 for python3, python, then py -3",
+              order == sorted(order) and -1 not in order and "sys.version_info < (3, 11)" in wrapper, "got %r" % wrapper)
     check("install.ps1: ~/.local/bin is put on the user PATH", os.path.exists(userpath) and bin_home.lower() in read(userpath).lower())
     check("install.ps1: the stack is made at ~/stack", os.path.isfile(os.path.join(sandbox.stack_of(w.home), "config", "forge.json")))
     # forge resolves in each shell an agent types in, on a PATH that holds no python3
@@ -473,6 +474,15 @@ def test_ps():
         notrun.append("install.ps1: the Python's folder holds a python3 (%s), so a PATH without one is not tested" % shutil.which("python3", path=path))
     r = subprocess.run([git_bash(w), "-c", "forge --help"], cwd=w.top, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     check("Git Bash `forge --help` prints the usage (exit %s, %r)" % (r.returncode, (r.stdout + r.stderr)[-200:]), r.returncode == 0 and "usage" in (r.stdout + r.stderr).lower())
+    # a pre-3.11 python3 stub (accepts -c, rejects -P) on PATH ahead of real python: the wrapper skips it instead of crashing on -P
+    old_py = os.path.join(w.top, "oldpy")
+    os.makedirs(old_py)
+    with open(os.path.join(old_py, "python3"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('#!/bin/sh\nfor a in "$@"; do [ "$a" = "-P" ] && exit 2; done\nexit 0\n')
+    r = subprocess.run([git_bash(w), "-c", "forge --help"], cwd=w.top, env=dict(env, PATH=os.pathsep.join([bin_home, old_py, w.env["PATH"]])),
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    check("Git Bash wrapper skips a pre-3.11 python3 that rejects -P", r.returncode == 0 and "usage" in (r.stdout + r.stderr).lower(),
+          "exit %s: %r" % (r.returncode, (r.stdout + r.stderr)[-200:]))
     r = subprocess.run([PS, "-NoProfile", "-Command", "forge --help"], cwd=w.top, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     check("PowerShell `forge --help` prints the usage (exit %s, %r)" % (r.returncode, (r.stdout + r.stderr)[-200:]), r.returncode == 0 and "usage" in (r.stdout + r.stderr).lower())
     check_option_b("install.ps1", w, out)
@@ -485,6 +495,19 @@ def test_ps():
     r = subprocess.run([os.path.join(bin_home, "forge.cmd"), "skills", "--apply"], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     check("install.ps1: `forge skills --apply` runs (rc %s)" % r.returncode, r.returncode == 0, (r.stdout + r.stderr)[-300:])
     check("install.ps1: `forge skills --apply` leaves forge and forge.cmd in place", all(os.path.isfile(os.path.join(bin_home, n)) for n in ("forge", "forge.cmd")))
+    # an existing foreign ~/.local/bin/forge or forge.cmd is refused and kept untouched, as install.sh does
+    for foreign, marker in (("forge", "foreign-sh-tool\n"), ("forge.cmd", "@echo foreign-cmd-tool\r\n")):
+        wf = PsWorld("foreign-" + foreign.replace(".", "-"))
+        os.makedirs(wf.path(".local", "bin"), exist_ok=True)
+        with open(wf.path(".local", "bin", "mise.exe"), "wb") as fh:
+            fh.write(b"MZ toy")
+        target = wf.path(".local", "bin", foreign)
+        with open(target, "w", encoding="utf-8", newline="") as fh:
+            fh.write(marker)
+        rcf, outf = wf.run("function Save-UserPath($dir) {}\nfunction Get-UserPath { '' }\n", source=True)
+        check("install.ps1 refuses to overwrite foreign ~/.local/bin/%s" % foreign,
+              rcf == 1 and "not the engine's" in outf and read(target) == marker,
+              "rc %s, kept=%s, out=%r" % (rcf, read(target) == marker, outf[-250:]))
 
 
 try:
