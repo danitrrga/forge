@@ -53,18 +53,18 @@ import subprocess
 import sys
 import uuid
 
-if sys.platform != "linux":  # Windows and macOS: SKIP (phase 10 context, decisions)
-    print("NOT RUN, NOT ARMED: forge run (profiles) is Linux-only until phase 11: its fakes are POSIX scripts and it needs prctl")
+if sys.platform == "darwin":  # Linux and Windows run it (14.5); macOS is listed in full-suites.yml as not run
+    print("NOT RUN, NOT ARMED: forge run (profiles) is not ported to macOS: its fakes and its parent-death cases were written for Linux and Windows")
     sys.exit(77)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fakebin  # noqa: E402
 import sandbox  # noqa: E402
 import test_profiles as tp  # noqa: E402
 
-FAKE = """#!%s
-import json, os, sys
+FAKE = """import json, os, sys
 with open(os.environ["FAKE_OUT"], "w") as fh:
     json.dump({"argv": sys.argv[1:], "stdin": sys.stdin.read(), "env": dict(os.environ), "cwd": os.getcwd(), "ppid": os.getppid(),
                "pid": os.getpid()}, fh)
@@ -104,13 +104,9 @@ def cases():
     tp.write_json(os.path.join(home, ".claude.json"), {"projects": {}, "mcpServers": {}})
     sandbox.git(multi, "add", "-A")
     sandbox.git(multi, "commit", "-q", "--allow-empty", "-m", "c")
-    fakebin = os.path.join(w.root, "fakebin")
-    os.makedirs(fakebin)
-    with open(os.path.join(fakebin, "claude"), "w") as fh:
-        fh.write(FAKE % sys.executable)
-    os.chmod(os.path.join(fakebin, "claude"), 0o755)
-    os.symlink(sys.executable, os.path.join(fakebin, "python3"))
-    os.symlink(shutil.which("git"), os.path.join(fakebin, "git"))
+    fake_dir = os.path.join(w.root, "fakebin")
+    fakebin.script(fake_dir, "claude", FAKE)
+    fake_path = fakebin.path_with(fake_dir)
     dumps = sandbox.mkdtemp("forge-dumps-")
     state = os.path.join(w.machine, "state")
     n = [0]
@@ -120,7 +116,7 @@ def cases():
         n[0] += 1
         out = os.path.join(dumps, "dump-%d.json" % n[0])
         e = sandbox.bare_env(home, w.root, **dict(dict(FAKE_OUT=out), **(extra or {})))
-        e["PATH"] = fakebin if fake is True else os.path.join(w.root, "nobin") if fake is False else fake  # a directory: that is the PATH
+        e["PATH"] = fake_path if fake is True else os.path.join(w.root, "nobin") if fake is False else fake  # a directory: that is the PATH
         return e, out
 
     def forge(verb, args, cwd=multi, extra=None, fake=True):
@@ -233,18 +229,21 @@ def cases():
              (code, d, tree() == before, "forge run" in se and ("usage" in se or "prompt" in se)), (2, None, True, True))
     code, so, se, d = run(["@toy-b", "hi"], fake=False)
     want("4: claude not on PATH: exit 127 naming it, nothing written", (code, "claude" in se and "PATH" in se, tree() == before), (127, True, True))
-    badbin = os.path.join(w.root, "badbin")  # a claude that is executable and cannot start (its interpreter is not there)
+    badbin = os.path.join(w.root, "badbin")  # a claude that is found on PATH and cannot start: a script whose interpreter is not there, an .exe that is no program
     os.makedirs(badbin)
-    with open(os.path.join(badbin, "claude"), "w") as fh:
-        fh.write("#!/nonexistent/interpreter\n")
-    os.chmod(os.path.join(badbin, "claude"), 0o755)
+    bad = os.path.join(badbin, "claude.exe" if os.name == "nt" else "claude")
+    with open(bad, "w") as fh:
+        fh.write("not a program\n" if os.name == "nt" else "#!/nonexistent/interpreter\n")
+    os.chmod(bad, 0o755)
     before_records = records()
     code, so, se, d = run(["@toy-b", "hi"], fake=badbin)
     want("4: a claude that cannot be started: exit 127, one line naming it, no traceback, the session record it wrote removed",
          (code, len(se.strip().splitlines()), "claude" in se, "Traceback" in se, records() == before_records), (127, 1, True, False, True))
     shut = os.path.join(w.root, "shut")
     os.mkdir(shut, 0o000)  # a folder that exists and cannot be entered: one line, never a traceback (red before the guard: "(1, ... Traceback")
-    if os.access(shut, os.X_OK):  # root, or CAP_DAC_OVERRIDE: the folder can be entered, so the handler under test is never reached
+    if os.name == "nt":  # no mode bit refuses a folder there, and an ACL that does is not what this case is about
+        print("NOT RUN, NOT ARMED: the --cwd that cannot be entered case: Windows has no mode-000 folder (the rest of the file ran)")
+    elif os.access(shut, os.X_OK):  # root, or CAP_DAC_OVERRIDE: the folder can be entered, so the handler under test is never reached
         NOT_ARMED.add("a mode-000 folder can be entered by this process (root or CAP_DAC_OVERRIDE): the --cwd that cannot be entered case did not run")
     else:
         code, so, se, d = run(["@toy-b", "hi", "--cwd", shut])
@@ -291,7 +290,9 @@ def cases():
     want("6: the record: profile, project, print, a launcher pid", rec and (rec["profile"], rec["project"], rec.get("print"), isinstance(rec["launcher_pid"], int)),
          ("toy-b", "multi", True, True))
     want("6: the record names the parent session", rec and rec.get("parent"), "outer-session-7")
-    want("6: the record's launcher is the child's parent", rec and d and rec["launcher_pid"], d and d["ppid"])
+    want("6: the record's launcher is the pid the child is told it runs under", rec and d and rec["launcher_pid"], d and int(d["env"].get("FORGE_LAUNCHER_PID", 0)))
+    if os.name != "nt":  # the Windows fake runs behind a .cmd, so its parent is cmd.exe
+        want("6: the record's launcher is the child's parent", rec and d and rec["launcher_pid"], d and d["ppid"])
     code, so, se, d = run(["@toy-b", "do the thing"])
     rec = json.loads(read(os.path.join(state, "profile-sessions", "%s.json" % (d and flag(d["argv"], "--session-id")))) or "null")
     want("6: with no outer session there is no parent", rec and "parent" in rec, False)
@@ -334,7 +335,7 @@ def cases():
 
     # 11 what the caller may ask: a refusal is exit 2 with one line, the child not run, nothing written.
     before = tree()
-    for label, p in (("a Latin-1 byte", "caf\udce9"), ("a stray 0xff", "a\udcffb")):  # argv bytes that are no UTF-8, as python decodes them
+    for label, p in (("a Latin-1 byte", "caf\udce9"), ("a stray 0xff", "a\udcffb")) if os.name != "nt" else ():  # argv bytes that are no UTF-8, as python decodes them; Windows argv is UTF-16: no such byte
         code, so, se, d = run(["@toy-b", p])
         want("11: a prompt that is not UTF-8 (%s): exit 2, one line, the child not run, nothing written, no traceback" % label,
              (code, d, tree() == before, len(se.strip().splitlines()), "Traceback" in se), (2, None, True, 1, False))

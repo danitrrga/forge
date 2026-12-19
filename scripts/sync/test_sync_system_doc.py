@@ -92,7 +92,7 @@ def world(case):
     t = sandbox.mkdtemp("sysdoc-test-")
     WORLDS[t] = case
     root, home, projects = (os.path.join(t, d) for d in ("forge", "home", "projects"))
-    stack = os.path.join(home, "forge")  # config/ is the stack's (lib.STACK), under the toy HOME
+    stack = sandbox.stack_of(home)  # config/ is the stack's (lib.STACK), under the toy HOME
     sandbox.mini_root(root, SCRIPT, os.path.join("forge", "owned.py"), os.path.join("forge", "system_doc.py"), os.path.join("forge", "plugins.py"), stack=stack)  # the script claims what it creates
     # The canonical doc is the fixture's, never this checkout's config/AGENT-SYSTEM.md, which a copy_engine copy lacks:
     # red before, on a copy_engine copy in a toy HOME (M1), "FileNotFoundError: [Errno 2] No such
@@ -207,7 +207,7 @@ def run(t, *args):
     Every run is held to forge/sync.py agent_config's exit rule, which this step keeps too: a line
     whose first non-space character is '!' means exit 1, and no other line does. Red on 0ad2214,
     whose main() always returned None: "exit rule: malformed: exit 0, first '!' line
-    '  ! could not read <t>/forge/config/projects/broken.claude.json: Expecting property name
+    '  ! could not read <stack>/config/projects/broken.claude.json: Expecting property name
     enclosed in double quotes: line 1 column 2 (char 1)'", the same for the malformed --apply."""
     r = subprocess.run([sys.executable, os.path.join(t, "forge", SCRIPT), "--all"] + list(args), cwd=t,
                        env=sandbox.bare_env(os.path.join(t, "home"), t), capture_output=True, text=True, timeout=120)
@@ -463,7 +463,7 @@ def main():
     toy_md = os.path.join(projects(t), "toy", "AGENTS.md")
     write(toy_md, "# mine\n\n" + (text(toy_md) or "") + "\n" + NOTE)
     bare_block = text(toy_md)
-    write(os.path.join(t, "home", "forge", "config", "projects", "toy.claude.json"), json.dumps(
+    write(os.path.join(sandbox.stack_of(os.path.join(t, "home")), "config", "projects", "toy.claude.json"), json.dumps(
         {"project": "toy", "project_path": os.path.join(projects(t), "toy"), "ui": True, "verdict_command": VERDICT_CMD}))
     rc, out = run(t, "--apply")
     got = text(toy_md) or ""

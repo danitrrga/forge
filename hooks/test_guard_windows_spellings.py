@@ -25,6 +25,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "tests"))
 import sandbox  # noqa: E402
 
+STACK_DIR = SD = "stack"  # the stack's folder under HOME: spelled here once, never read from the guard under test
+
 GUARD = os.environ.get("GUARD_UNDER_TEST") or os.path.join(HERE, "guard_tool_use.py")
 REPO = sandbox.mkdtemp("guard-winspell-repo-")
 os.environ["CLAUDE_PROJECT_DIR"] = REPO
@@ -87,23 +89,23 @@ else:
     print("NOT RUN, NOT ARMED: the MSYS-drive forms of the forge checkout (it has no drive letter on this system)")
 
 # ---------------------------------------------------------------- T2: the engine and the two homes, written by Bash
-# K4 refuses a shell write into the engine checkout, ~/forge and ~/.forge in every spelling of the path (MSYS, `/./c/`, `/mnt/c/`,
+# K4 refuses a shell write into the engine checkout, <stack> and ~/.forge in every spelling of the path (MSYS, `/./c/`, `/mnt/c/`,
 # backslashes, %USERPROFILE%, $env:USERPROFILE), whichever the project, and the forge session too for the two homes (D56 Option B).
-# Red before: `echo x > %USERPROFILE%/forge/config/forge.json` and `echo x > /./c/<engine>/bin/forge` exited 0, and from the forge
-# session `echo x > %USERPROFILE%/forge/config/forge.json` exited 0.
+# Red before: a write into the stack through `%USERPROFILE%` and `echo x > /./c/<engine>/bin/forge` exited 0, and so did the same write from the forge
+# session.
 home_n = G.HOME.replace("\\", "/")
-# `$USERPROFILE` and `${USERPROFILE}` are what Git Bash (Claude Code's Bash tool on Windows) expands. Red before: `echo x > $USERPROFILE/forge/config/forge.json`
+# `$USERPROFILE` and `${USERPROFILE}` are what Git Bash (Claude Code's Bash tool on Windows) expands. Red before: a write into the stack through `$USERPROFILE`
 # and `echo x > ${USERPROFILE}/.forge/state/owned.json` "SHOULD BLOCK but allowed", from another project and from the forge session.
 homes = ["%USERPROFILE%", "$env:USERPROFILE", "${env:USERPROFILE}", "$USERPROFILE", "${USERPROFILE}", "$HOME", "~", home_n]
 for h in homes:
-    for tail in ("forge/config/forge.json", ".forge/state/owned.json"):
+    for tail in (SD + "/config/forge.json", ".forge/state/owned.json"):
         check("echo x > %s/%s" % (h, tail), True, "(a home, written %s)" % h)
-check("echo x > %USERPROFILE%\\forge\\config\\forge.json", True, "(a home, backslashes)")
+check("echo x > %%USERPROFILE%%\\%s\\config\\forge.json" % SD, True, "(a home, backslashes)")
 check("cp x %USERPROFILE%\\.forge\\state\\owned.json", True, "(a home, backslashes)")
-check("git -C %USERPROFILE%/forge restore config/forge.json", True, "(git into a home)")
-check("git -C %USERPROFILE%/forge commit -m x", False)
+check("git -C %%USERPROFILE%%/%s restore config/forge.json" % SD, True, "(git into a home)")
+check("git -C %%USERPROFILE%%/%s commit -m x" % SD, False)
 check("git -C $env:USERPROFILE/.forge rm state/owned.json", True, "(git into a home)")
-check("cat %USERPROFILE%/forge/config/forge.json", False)
+check("cat %%USERPROFILE%%/%s/config/forge.json" % SD, False)
 check("python3 %s/bin/forge doctor" % G.FORGE.replace("\\", "/"), False)
 check("echo x > %s/bin/forge" % G.FORGE.replace("\\", "/"), True, "(the engine)")
 check("cp x %s\\forge\\cli.py" % G.FORGE, True, "(the engine, backslashes)")
@@ -111,11 +113,11 @@ for given in (msys(G.FORGE), msys(G.HOME)):
     if given:
         for pre in ("", "/.", "/tmp/..", "/mnt"):
             word = (pre + given) if pre != "/mnt" else "/mnt" + given
-            check("echo x > %s/bin/forge" % word if given == msys(G.FORGE) else "echo x > %s/forge/config/forge.json" % word, True,
+            check("echo x > %s/bin/forge" % word if given == msys(G.FORGE) else "echo x > %s/%s/config/forge.json" % (word, SD), True,
                   "(as %s)" % word)
             if given == msys(G.HOME):
                 check("echo x > %s/.forge/state/owned.json" % word, True, "(as %s)" % word)
-        check("cat %s/bin/forge" % given if given == msys(G.FORGE) else "cat %s/forge/config/forge.json" % given, False)
+        check("cat %s/bin/forge" % given if given == msys(G.FORGE) else "cat %s/%s/config/forge.json" % (given, SD), False)
     else:
         print("NOT RUN, NOT ARMED: the MSYS-drive forms of the engine and HOME (they have no drive letter on this system)")
         break
@@ -139,12 +141,12 @@ def check_session(cmd, block, why=""):
 
 if GF2.IN_FORGE:
     for h in homes:
-        got = check_session("echo x > %s/forge/config/forge.json" % h, True, "(the stack, written %s)" % h)
+        got = check_session("echo x > %s/%s/config/forge.json" % (h, SD), True, "(the stack, written %s)" % h)
         if got and "Edit" not in got[1]:
             fails.append("forge session: the refusal does not name the file tools: %r" % (got[1],))
     check_session("echo x > %USERPROFILE%/.forge/state/owned.json", True, "(the machine folder)")
-    check_session("git -C %USERPROFILE%/forge restore config/forge.json", True, "(git into a home)")
-    check_session("git -C %USERPROFILE%/forge commit -m x", False)
+    check_session("git -C %%USERPROFILE%%/%s restore config/forge.json" % SD, True, "(git into a home)")
+    check_session("git -C %%USERPROFILE%%/%s commit -m x" % SD, False)
     check_session("echo x > %s/forge/x.py" % G.FORGE.replace("\\", "/"), False)
     check_session("echo x > /./%s/forge/x.py" % msys(G.FORGE)[1:], False) if msys(G.FORGE) else None
     check_session("python3 %s/bin/forge sync --apply" % G.FORGE.replace("\\", "/"), False)

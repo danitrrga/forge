@@ -223,7 +223,7 @@ def standalone_cases():
     root, home = os.path.join(w, "forge"), os.path.join(w, "home")
     os.makedirs(home)
     sandbox.copy_engine(root)
-    sandbox.seed(root, stack=os.path.join(home, "forge"))  # the toy ~/forge: config/ is the stack's
+    sandbox.seed(root, stack=sandbox.stack_of(home))  # the toy <stack>: config/ is the stack's
     r = subprocess.run([sys.executable, "-c", CHILD, root, os.path.join(w, "work"), "1" if CAN_LINK else "0"], cwd=root,
                        env=sandbox.bare_env(home, os.path.join(w, "tmp")), capture_output=True, text=True, timeout=300)
     rows = [l.split("\t", 3) for l in r.stdout.splitlines() if l.startswith("RESULT\t")]
@@ -253,7 +253,7 @@ def _world_base():
     if _WORLD_BASE is None:
         base = os.path.join(TOP, "_base")
         root, app = os.path.join(base, "forge"), os.path.join(base, "app")
-        stack, machine = os.path.join(base, "stack"), os.path.join(base, "machine")  # a World's ~/forge and ~/.forge
+        stack, machine = os.path.join(base, "stack"), os.path.join(base, "machine")  # a World's <stack> and ~/.forge
         os.makedirs(app)
         sandbox.copy_engine(root)
         sandbox.seed(root, stack=stack)
@@ -281,7 +281,7 @@ class World:
         self.top = os.path.join(TOP, tag)
         self.root, self.home, self.app = (os.path.join(self.top, d) for d in ("forge", "home", os.path.join("projects", "app")))
         self.tmp = os.path.join(self.top, "tmp")
-        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")  # lib.STACK and lib.MACHINE
+        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".forge")  # lib.STACK and lib.MACHINE
         for d in (self.home, os.path.dirname(self.app), self.tmp):
             os.makedirs(d)
         shutil.copytree(os.path.join(base, "forge"), self.root)

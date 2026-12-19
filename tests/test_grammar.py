@@ -63,7 +63,7 @@ try:
     for d in [home, tmp] + list(projects.values()):
         os.makedirs(d)
     sandbox.copy_engine(root)
-    stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")  # lib.STACK and lib.MACHINE of the toy HOME
+    stack, machine = sandbox.stack_of(home), os.path.join(home, ".forge")  # lib.STACK and lib.MACHINE of the toy HOME
     sandbox.seed(root, stack=stack)
     sandbox.git(root, "init", "-q")
     sandbox.git(root, "add", "-A")

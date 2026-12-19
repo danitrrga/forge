@@ -392,7 +392,7 @@ def no_literal_world():
 
 def main():
     src = make_source("src-a")
-    stack = fresh_stack("forge")
+    stack = fresh_stack("main")
     put(stack, "config/mcp-registry.json", registry({"mine": ECHO}))
     put(stack, "skills/mine/own/SKILL.md", "mine\n")
 
@@ -422,7 +422,7 @@ def main():
     # 1b. without --apply nothing is written and the plan is printed
     # Red (seen): "a dry-run import writes nothing" failed, the stack held skills/web and config/imports.json after `forge import SRC --group web`.
     dry = fresh_stack("forge-dry")
-    keep = os.path.join(HOME, "forge")
+    keep = os.path.join(HOME, "main")
     code, out = forge("import", src, "--group", "web", "--server", "exa")
     check("a dry-run import writes nothing and names the plan", code == 0 and "would added: skills/web/defuddle/SKILL.md" in out and "--apply" in out and
           not os.path.exists(os.path.join(dry, "skills")) and not os.path.exists(os.path.join(dry, "config", "imports.json")) and
@@ -490,7 +490,7 @@ def main():
     check("a git URL imports", code == 0 and read(stack5, "skills/web/search/SKILL.md") == "search v1\n", (code, out))
     check("the commit is recorded", head in (read(stack5, "config/imports.json") or ""), read(stack5, "config/imports.json"))
 
-    # 5b. a checkout lib.may_write refuses (a linked worktree, a copy) writes nothing: the stack is the person's real ~/forge
+    # 5b. a checkout lib.may_write refuses (a linked worktree, a copy) writes nothing: the stack is the person's real <stack>
     # Red (seen): "a refused checkout imports nothing" failed with exit 0 and "added: skills/web/defuddle/SKILL.md" printed.
     stack6 = fresh_stack("forge6")
     lib.may_write = lambda: (False, "forge: toy is a linked worktree -- nothing written")

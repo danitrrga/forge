@@ -1,0 +1,531 @@
+#!/usr/bin/env python3
+"""install.sh and install.ps1, the scripts a person's own agent runs on a machine that has nothing of forge (14.5/T1).
+
+Each case runs the script in a toy HOME whose PATH holds only the tools the case gives it (tests/fakebin.py), the engine
+cloned from a toy remote (a copy of this checkout) and mise "downloaded" by a fake `curl` (Windows: a stand-in for the
+download function) that serves a toy archive. What each case wants:
+  - git or Python missing: one line, exit 1, nothing written; the line names the package manager's command on Linux (never
+    sudo), `winget install` when winget is there and the download page when it is not on Windows;
+  - mise: the archive is checked against the pinned SHA-256 before anything is unpacked (a wrong archive: exit 1, nothing
+    installed); an architecture other than x64 stops with the line;
+  - the engine is cloned into ~/.forge/engine, `forge` resolves from ~/.local/bin (Linux a link; Windows forge.cmd and an
+    `sh` wrapper named forge that tries python3, python and then `py -3`, each with -P), ~/.local/bin is put on PATH, `forge
+    --help` runs in each shell an agent types in, `forge init` makes ~/stack; a second run changes nothing and says so;
+    `forge skills --apply` leaves forge (and forge.cmd) where they are; Windows without Developer Mode stops before cloning;
+  - the mise version and both SHA-256 values are those of .github/workflows/checks.yml (the one pin, three readers);
+  - `git check-ignore -q install.sh install.ps1` exits 1;
+  - Option B (D56): every next step the script prints for the agent passes hooks/guard_tool_use.py --project forge of the
+    toy engine (a run, never a shell write into ~/stack or ~/.forge), and the closing line says other changes in the two
+    homes are made with file tools from a session of the forge project.
+
+install.sh runs where `sh` and the tools of POSIX do; install.ps1 where Windows PowerShell does. What cannot run here
+prints NOT RUN, NOT ARMED and the exit code is 77 only when nothing at all ran.
+
+Red before the scripts (today):
+  FAIL install.sh exists -- not found
+  FAIL git check-ignore -q install.sh install.ps1 exits 1 -- got 0 (.gitignore:7:/*)
+Red against variants (each seen failing):
+  a script without the Developer Mode check: FAIL install.ps1 Developer Mode off: want exit 1 naming Developer Mode, got 0
+  a script that does not check the archive: FAIL install.sh wrong archive: want exit 1 on a wrong SHA-256, got 0
+  ~/.forge/engine/bin on PATH instead of the wrapper: FAIL Git Bash `forge --help` exits 127 or fails on python3
+  a closing step `cp ~/.forge/engine/examples/forge.json ~/stack/config/forge.json`: FAIL next step refused by K4 for the forge project
+"""
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fakebin  # noqa: E402
+import sandbox  # noqa: E402
+
+FORGE = sandbox.FORGE
+WINDOWS = os.name == "nt"
+SH_SCRIPT = os.path.join(FORGE, "install.sh")
+PS_SCRIPT = os.path.join(FORGE, "install.ps1")
+CHECKS = os.path.join(FORGE, ".github", "workflows", "checks.yml")
+SH = shutil.which("sh")
+PS = shutil.which("powershell") or shutil.which("pwsh") if WINDOWS else None
+GIT = shutil.which("git")
+failures = []
+notrun = []
+looked = [0]
+
+
+def check(label, ok, detail=""):
+    looked[0] += 1
+    if not ok:
+        failures.append("%s%s" % (label, " -- " + detail if detail else ""))
+
+
+def want(label, got, expected):
+    check(label, got == expected, "got %r, want %r" % (got, expected))
+
+
+def read(path):
+    with open(path, encoding="utf-8", newline="") as fh:
+        return fh.read()
+
+
+def lines_of(text):
+    return [l for l in text.splitlines() if l.strip()]
+
+
+# ---------------------------------------------------------------- the pin: checks.yml, install.sh, install.ps1
+def pins():
+    yml = read(CHECKS)
+    versions = set(re.findall(r"MISE_VERSION: (v\S+)", yml))
+    shas = dict((m[0], m[1]) for m in re.findall(r"(linux-x64\.tar\.gz|windows-x64\.zip)[^\n]*\n\s+MISE_SHA256: ([0-9a-f]{64})", yml))
+    return versions, shas
+
+
+def script_pins():
+    """{reader: (version, sha)} of the two scripts; a script that is not there reads as None."""
+    out = {}
+    for name, path, ver, sha in (("install.sh", SH_SCRIPT, r'^MISE_VERSION="(v[^"]+)"', r'^MISE_SHA256="([0-9a-f]{64})"'),
+                                 ("install.ps1", PS_SCRIPT, r"^\$MiseVersion = '(v[^']+)'", r"^\$MiseSha256 = '([0-9a-f]{64})'")):
+        if not os.path.exists(path):
+            out[name] = None
+            continue
+        text = read(path)
+        v, s = re.search(ver, text, re.M), re.search(sha, text, re.M)
+        out[name] = (v and v.group(1), s and s.group(1))
+    return out
+
+
+def test_pins():
+    versions, shas = pins()
+    check("checks.yml names one mise version and both archives' SHA-256", len(versions) == 1 and len(shas) == 2, "got %r %r" % (versions, shas))
+    got = script_pins()
+    for name, key in (("install.sh", "linux-x64.tar.gz"), ("install.ps1", "windows-x64.zip")):
+        want("%s pins checks.yml's mise version and %s SHA-256" % (name, key), got[name], (next(iter(versions), None), shas.get(key)))
+
+
+def test_not_ignored():
+    for name in ("install.sh", "install.ps1"):  # `-q` takes one path: with two, git exits 128
+        r = subprocess.run(["git", "check-ignore", "-q", name], cwd=FORGE, capture_output=True, text=True, env=dict(os.environ, **sandbox.GIT_ENV))
+        if r.returncode == 128:
+            notrun.append("git check-ignore: this is not a git checkout")
+            return
+        want("git check-ignore -q %s exits 1 (not ignored)" % name, r.returncode, 1)
+    want("install.sh and install.ps1 exist", (os.path.exists(SH_SCRIPT), os.path.exists(PS_SCRIPT)), (True, True))
+
+
+# ---------------------------------------------------------------- the toy remote and the toy archive
+_remote = []
+
+
+def toy_remote():
+    """A git repository holding a copy of this checkout: what the scripts clone as the engine's default branch."""
+    if _remote:
+        return _remote[0]
+    base = sandbox.mkdtemp("install-remote-")
+    root = os.path.join(base, "engine")
+    sandbox.copy_engine(root)
+    sandbox.git(root, "init", "-q")
+    sandbox.git(root, "add", "-A")
+    sandbox.git(root, "update-index", "--chmod=+x", "bin/forge")
+    sandbox.git(root, "commit", "-q", "-m", "engine")
+    _remote.append(root)
+    return root
+
+
+def mise_archive(dst, windows):
+    """A toy mise release archive at dst; returns its SHA-256."""
+    body = b"#!/bin/sh\necho 2026.12.6 linux-x64\n"
+    if windows:
+        with zipfile.ZipFile(dst, "w") as z:
+            z.writestr("mise/bin/mise.exe", b"MZ toy")
+    else:
+        with tarfile.open(dst, "w:gz") as t:
+            info = tarfile.TarInfo("mise/bin/mise")
+            info.size, info.mode = len(body), 0o755
+            t.addfile(info, io.BytesIO(body))
+    with open(dst, "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+
+def with_pin(script, sha, new_sha, dst):
+    """A copy of `script` whose pinned SHA-256 is `new_sha`: the toy archive cannot have the real release's hash."""
+    text = read(script)
+    check("%s holds its SHA-256 pin exactly once" % os.path.basename(script), text.count(sha) == 1, "found %d" % text.count(sha))
+    with open(dst, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text.replace(sha, new_sha))
+    return dst
+
+
+# ---------------------------------------------------------------- install.sh
+# gzip: GNU tar runs it as a child for `tar xzf`; on Linux the toy PATH holds only these links, so without it the unpack fails
+# (red in CI shard 1/4: "tar (child): gzip: Cannot exec: No such file or directory", "install.sh: could not unpack the mise archive").
+# On Windows the toy PATH is the tools' folders, which hold gzip anyway, so the failure cannot be reproduced there.
+SH_TOOLS = ("sh", "uname", "mkdir", "ln", "rm", "mv", "cp", "cat", "grep", "sed", "tr", "dirname", "basename", "sha256sum",
+            "tar", "gzip", "chmod", "touch", "head", "readlink", "env", "mktemp", "wc", "cut", "id", "python3", "git")
+FAKE_CURL = """import os, shutil, sys
+a = sys.argv[1:]
+with open(os.environ["FAKE_CURL_LOG"], "a") as fh:
+    fh.write(a[-1] + "\\n")
+if os.environ.get("FAKE_ARCHIVE"):
+    shutil.copy(os.environ["FAKE_ARCHIVE"], a[a.index("-o") + 1])
+else:
+    open(a[a.index("-o") + 1], "w").write("not an archive\\n")
+"""
+FAKE_UNAME = """import os, sys
+print(os.environ.get("FAKE_UNAME_M", "x86_64") if "-m" in sys.argv else "Linux")
+"""
+
+
+def sh_fake(bin_dir, name, source):
+    """A command `name` that a POSIX shell runs, Git Bash on Windows included (fakebin.script's .cmd is not one): an `sh` wrapper over
+    a Python program."""
+    py = os.path.join(bin_dir, name + ".py")
+    with open(py, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(source)
+    sh_exec(bin_dir, name, '"%s"' % py.replace("\\", "/"))
+
+
+def sh_exec(bin_dir, name, tail=""):
+    """`name` in bin_dir: an `sh` script that runs this interpreter on `tail` and the arguments."""
+    wrapper = os.path.join(bin_dir, name)
+    with open(wrapper, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('#!/bin/sh\nexec "%s" %s "$@"\n' % (sys.executable.replace("\\", "/"), tail))
+    os.chmod(wrapper, 0o755)
+
+
+class ShWorld:
+    """A toy HOME and a PATH of only the given tools. Git Bash reports MINGW, so on Windows `uname` is a fake that says Linux
+    x86_64, and python3 a wrapper over this interpreter (a stock Windows has none): that runs install.sh's Linux path there."""
+
+    def __init__(self, tag, tools=SH_TOOLS, arch="x86_64", extra=()):
+        self.top = sandbox.mkdtemp("install-%s-" % tag)
+        self.home = os.path.join(self.top, "home")
+        self.bin = os.path.join(self.top, "bin")
+        self.tmp = os.path.join(self.top, "tmp")
+        self.log = os.path.join(self.top, "curl.log")
+        for d in (self.home, self.tmp):
+            os.makedirs(d)
+        fake = ("uname",) if WINDOWS or arch != "x86_64" else ()
+        have = [t for t in tools if t not in fake and not (WINDOWS and t == "python3") and shutil.which(t)]
+        path = fakebin.path_with(self.bin, tuple(have))
+        sh_fake(self.bin, "curl", FAKE_CURL)
+        if fake:
+            sh_fake(self.bin, "uname", FAKE_UNAME)
+        if WINDOWS and "python3" in tools:
+            sh_exec(self.bin, "python3")
+        for name in extra:
+            sh_fake(self.bin, name, "")
+        self.env = sandbox.bare_env(self.home, self.tmp, PATH=path, FORGE_INSTALL_REPO=toy_remote(), FAKE_CURL_LOG=self.log,
+                                    GIT_TERMINAL_PROMPT="0", MSYS="winsymlinks:nativestrict", FAKE_UNAME_M=arch)
+
+    def run(self, *args, script=SH_SCRIPT, archive=None):
+        env = dict(self.env)
+        if archive:
+            env["FAKE_ARCHIVE"] = archive
+        r = subprocess.run([SH, script] + list(args), cwd=self.top, env=env, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=900)
+        return r.returncode, r.stdout + r.stderr
+
+    def path(self, *parts):
+        return os.path.join(self.home, *parts)
+
+    def untouched(self):
+        return not os.path.lexists(self.path(".local")) and not os.path.lexists(self.path(".forge")) and not os.path.lexists(self.path("stack"))
+
+
+def one_line_stop(label, world, out, rc, *needles, forbid=("sudo",)):
+    want(label + ": exit code", rc, 1)
+    check(label + ": one line", len(lines_of(out)) == 1, "got %r" % out)
+    for n in needles:
+        check(label + ": the line names %r" % n, n in out, "got %r" % out)
+    for n in forbid:
+        check(label + ": the line has no %r" % n, n not in out, "got %r" % out)
+    check(label + ": nothing written", world.untouched())
+
+
+def next_steps(out):
+    """The commands the closing lines give the agent: every line that starts with two spaces, with its placeholders filled."""
+    steps = [m.group(1) for m in re.finditer(r"^  (\S.*?)\s*$", out[out.rfind("next steps"):], re.M)]
+    return [s.replace("<owner>", "acme").replace("<profile>", "work") for s in steps]
+
+
+def guard_rc(world, cmd):
+    """The exit code of the toy engine's K4 guard, run as the forge project, for the Bash command `cmd`: 0 passes, 2 refuses."""
+    engine = world.path(".forge", "engine")
+    env = dict(world.env, CLAUDE_PROJECT_DIR=engine, FORGE_GUARD_LOG_DIR=os.path.join(world.top, "guardlog"))
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": engine})
+    r = subprocess.run([sys.executable, os.path.join(engine, "hooks", "guard_tool_use.py"), "--project", "forge"], input=payload.encode(),
+                       env=env, capture_output=True, timeout=60)
+    return r.returncode, r.stderr.decode("utf-8", "replace")
+
+
+def check_option_b(label, world, out):
+    """Option B (D56): the agent's next steps are runs of forge that the guard passes; the last line names the file tools."""
+    guard_dir = world.path(".forge", "engine")
+    sandbox_stack = sandbox.stack_of(world.home)
+    os.makedirs(os.path.join(sandbox_stack, "config", "guard"), exist_ok=True)
+    with open(os.path.join(sandbox_stack, "config", "guard", "forge.json"), "w", encoding="utf-8") as fh:
+        json.dump({"_doc": "toy", "secret_paths": [], "harness_paths": []}, fh)
+    steps = next_steps(out)
+    want(label + ": the next steps", [" ".join(s.split(" ")[:2]) for s in steps], ["forge plugin", "forge doctor", "forge start"])
+    for s in steps:
+        rc, err = guard_rc(world, s)
+        check(label + ": next step `%s` passes K4 as the forge project" % s, rc == 0, "rc %s: %s" % (rc, err.strip()[:200]))
+        check(label + ": next step `%s` is no shell write" % s, not re.search(r"[<>]|\b(cp|mv|tee|rm|sed|touch|mkdir)\b", s))
+    bad = "cp ~/.forge/engine/examples/forge.json ~/stack/config/forge.json"
+    rc, _ = guard_rc(world, bad)
+    check(label + ": control: `%s` is refused by K4" % bad, rc == 2, "rc %s" % rc)
+    last = lines_of(out)[-1] if lines_of(out) else ""
+    for n in ("file tools", "forge project", "~/.forge/engine"):
+        check(label + ": the closing line names %r" % n, n in last, "got %r" % last)
+    check(label + ": guard folder is the toy engine", os.path.isfile(os.path.join(guard_dir, "hooks", "guard_tool_use.py")))
+
+
+def test_sh():
+    if sys.platform == "darwin":
+        notrun.append("install.sh: Linux only (macOS has no sha256sum and is not supported yet, DTC-208)")
+        return
+    if not (SH and GIT and os.path.exists(SH_SCRIPT)):
+        if os.path.exists(SH_SCRIPT):
+            notrun.append("install.sh: no sh or git on this machine")
+        else:
+            check("install.sh exists", False, "not found")
+        return
+    # missing tools: one line naming the fix, nothing written
+    w = ShWorld("nogit", tools=[t for t in SH_TOOLS if t != "git"], extra=("apt-get",))
+    rc, out = w.run()
+    one_line_stop("install.sh without git", w, out, rc, "apt install git")
+    w = ShWorld("nopy", tools=[t for t in SH_TOOLS if t != "python3"], extra=("dnf",))
+    rc, out = w.run()
+    one_line_stop("install.sh without python3", w, out, rc, "dnf install python3")
+    w = ShWorld("arm", arch="aarch64")
+    rc, out = w.run()
+    one_line_stop("install.sh on aarch64", w, out, rc, "x64")
+    # a wrong archive: the checksum stops it before anything is unpacked
+    w = ShWorld("badsum")
+    rc, out = w.run()
+    check("install.sh wrong archive: want exit 1 on a wrong SHA-256", rc == 1 and "SHA-256" in out, "got %s %r" % (rc, out[-300:]))
+    check("install.sh wrong archive: nothing installed", not os.path.lexists(w.path(".local", "bin", "mise")) and not os.path.lexists(w.path(".forge")))
+    urls = lines_of(read(w.log)) if os.path.exists(w.log) else []
+    versions, _ = pins()
+    check("install.sh fetches the pinned release archive over https, not a script", len(urls) == 1 and urls[0].startswith("https://github.com/jdx/mise/releases/download/%s/" % next(iter(versions), "?"))
+          and urls[0].endswith("linux-x64.tar.gz"), "got %r" % urls)
+    # the whole run, from a copy of the script whose pin is the toy archive's
+    w = ShWorld("full")
+    archive = os.path.join(w.top, "mise.tar.gz")
+    sha = mise_archive(archive, windows=False)
+    script = with_pin(SH_SCRIPT, script_pins()["install.sh"][1], sha, os.path.join(w.top, "install.sh"))
+    rc, out = w.run(script=script, archive=archive)
+    want("install.sh: exit code (%s)" % out[-400:], rc, 0)
+    engine = w.path(".forge", "engine")
+    check("install.sh: the engine is cloned at ~/.forge/engine", os.path.isfile(os.path.join(engine, "bin", "forge")) and os.path.isdir(os.path.join(engine, ".git")))
+    link = w.path(".local", "bin", "forge")
+    check("install.sh: ~/.local/bin/forge is a link to the engine's bin/forge", os.path.islink(link) and os.path.realpath(link) == os.path.realpath(os.path.join(engine, "bin", "forge")))
+    check("install.sh: mise is in ~/.local/bin", os.path.isfile(w.path(".local", "bin", "mise")))
+    check("install.sh: the stack is made at ~/stack", os.path.isfile(os.path.join(sandbox.stack_of(w.home), "config", "forge.json")))
+    profile = read(w.path(".profile")) if os.path.exists(w.path(".profile")) else ""
+    check("install.sh: ~/.local/bin is put on PATH in ~/.profile", ".local/bin" in profile, "got %r" % profile)
+    for script_path in (SH_SCRIPT, PS_SCRIPT):
+        code = [l for l in read(script_path).splitlines() if not l.lstrip().startswith("#")] if os.path.exists(script_path) else []
+        check("%s does not install Claude Code" % os.path.basename(script_path), not any("claude" in l.lower() for l in code))
+    check_option_b("install.sh", w, out)
+    # a second run changes nothing and says so
+    before = sandbox.manifest(w.home, skip=(w.path(".forge", "state"),), mask=True)
+    rc2, out2 = w.run(script=script, archive=archive)
+    want("install.sh second run: exit code (%s)" % out2[-300:], rc2, 0)
+    check("install.sh second run says nothing changed", "nothing changed" in out2, "got %r" % out2[-300:])
+    after = sandbox.manifest(w.home, skip=(w.path(".forge", "state"),), mask=True)
+    check("install.sh second run: no file of the home differs", before == after, "differs: %s" % sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))[:5])
+    # forge skills --apply writes plugin shims into ~/.local/bin and leaves forge alone
+    r = subprocess.run([SH, "-c", "forge skills --apply"], env=dict(w.env, PATH=os.pathsep.join([os.path.dirname(link), w.env["PATH"]])), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    check("install.sh: `forge skills --apply` runs through the link (rc %s)" % r.returncode, r.returncode == 0, (r.stdout + r.stderr)[-300:])
+    check("install.sh: `forge skills --apply` leaves the forge link in place", os.path.islink(link))
+
+
+# ---------------------------------------------------------------- install.ps1 (Windows)
+PS_PREAMBLE = """. '%(script)s' -Source
+"""
+
+
+class PsWorld:
+    def __init__(self, tag, git=True, python=True, winget=False):
+        self.top = sandbox.mkdtemp("install-ps-%s-" % tag)
+        self.home = os.path.join(self.top, "home")
+        self.bin = os.path.join(self.top, "bin")
+        self.tmp = os.path.join(self.top, "tmp")
+        self.log = os.path.join(self.top, "dl.log")
+        for d in (self.home, self.tmp, self.bin):
+            os.makedirs(d)
+        system = os.environ.get("SystemRoot", r"C:\Windows")
+        dirs = [self.bin, os.path.join(system, "System32"), os.path.join(system, "System32", "WindowsPowerShell", "v1.0")]
+        self.git_root = None
+        if git:
+            exe = shutil.which("git")
+            self.git_root = os.path.dirname(os.path.dirname(exe))
+            self.bash = None
+            up = os.path.dirname(exe)
+            for _ in range(4):  # the same walk as install.ps1's Find-GitBash: Git for Windows (bin) or MSYS2 (usr\\bin)
+                for rel in (("bin",), ("usr", "bin")):
+                    if self.bash is None and os.path.exists(os.path.join(up, *rel, "bash.exe")):
+                        self.bash = os.path.join(up, *rel, "bash.exe")
+                up = os.path.dirname(up)
+            dirs += [os.path.dirname(exe)] + ([os.path.dirname(self.bash)] if self.bash else [])
+        if python:
+            dirs.append(os.path.dirname(sys.executable))
+        if winget:
+            fakebin.script(self.bin, "winget", "")
+        self.env = sandbox.bare_env(self.home, self.tmp, PATH=os.pathsep.join(dirs), FORGE_INSTALL_REPO=toy_remote(),
+                                    GIT_TERMINAL_PROMPT="0", PROCESSOR_ARCHITECTURE="AMD64")
+        self.env["SYSTEMROOT"] = system
+        for var in ("PATHEXT", "COMSPEC", "WINDIR"):  # a Windows program needs them to find .exe and .cmd files and to run a batch file
+            if var in os.environ:
+                self.env[var] = os.environ[var]
+
+    def path(self, *parts):
+        return os.path.join(self.home, *parts)
+
+    def untouched(self):
+        return not os.path.lexists(self.path(".local")) and not os.path.lexists(self.path(".forge")) and not os.path.lexists(self.path("stack"))
+
+    def run(self, body="", args=(), script=PS_SCRIPT, env=None, source=False):
+        """Runs the script, or with `source` dot-sources it, runs `body` (overrides of its functions) and then Install-Forge."""
+        if source:
+            driver = os.path.join(self.top, "driver.ps1")
+            with open(driver, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(PS_PREAMBLE % {"script": script} + body + "\nInstall-Forge @args\n")
+            script, args = driver, ()
+        r = subprocess.run([PS, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script] + list(args), cwd=self.top,
+                           env=env or self.env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
+        return r.returncode, r.stdout + r.stderr
+
+
+def git_bash(world):
+    return world.bash
+
+
+def test_ps():
+    if not os.path.exists(PS_SCRIPT):
+        check("install.ps1 exists", False, "not found")
+        return
+    if not (WINDOWS and PS and GIT):
+        notrun.append("install.ps1: Windows PowerShell and Git for Windows are needed")
+        return
+    w = PsWorld("nogit", git=False, python=True)
+    rc, out = w.run()
+    one_line_stop("install.ps1 without git or winget", w, out, rc, "https://git-scm.com/download/win", forbid=("winget",))
+    w = PsWorld("nogit-winget", git=False, python=True, winget=True)
+    rc, out = w.run()
+    one_line_stop("install.ps1 without git, winget there", w, out, rc, "winget install --id Git.Git -e", forbid=())
+    w = PsWorld("nopy", python=False)
+    rc, out = w.run()
+    one_line_stop("install.ps1 without python or winget", w, out, rc, "https://www.python.org/downloads/", forbid=("winget",))
+    w = PsWorld("nopy-winget", python=False, winget=True)
+    rc, out = w.run()
+    one_line_stop("install.ps1 without python, winget there", w, out, rc, "winget install --id Python.Python.3.12 -e", forbid=())
+    w = PsWorld("arm")
+    rc, out = w.run(env=dict(w.env, PROCESSOR_ARCHITECTURE="ARM64", PROCESSOR_ARCHITEW6432="ARM64"))
+    one_line_stop("install.ps1 on ARM64", w, out, rc, "x64", forbid=())
+    # Developer Mode off: stops before cloning with the line that turns it on
+    w = PsWorld("devmode")
+    rc, out = w.run("function Test-DeveloperMode { $false }", source=True)
+    check("install.ps1 Developer Mode off: want exit 1 naming Developer Mode, got %s %r" % (rc, out[-200:]), rc == 1 and "Developer Mode" in out)
+    check("install.ps1 Developer Mode off: nothing cloned", not os.path.lexists(w.path(".forge", "engine")))
+    # a wrong archive
+    wrong = os.path.join(w.top, "wrong.zip")
+    with open(wrong, "w") as fh:
+        fh.write("not an archive")
+    w = PsWorld("badsum")
+    body = ("function Get-Download($url, $out) { Add-Content '%s' $url; Copy-Item '%s' $out }\n" % (w.log, wrong))
+    rc, out = w.run(body, source=True)
+    check("install.ps1 wrong archive: want exit 1 on a wrong SHA-256, got %s %r" % (rc, out[-200:]), rc == 1 and "SHA-256" in out)
+    check("install.ps1 wrong archive: nothing installed", not os.path.lexists(w.path(".local", "bin", "mise.exe")) and not os.path.lexists(w.path(".forge")))
+    # the whole run
+    w = PsWorld("full")
+    archive = os.path.join(w.top, "mise.zip")
+    sha = mise_archive(archive, windows=True)
+    userpath = os.path.join(w.top, "userpath.txt")
+    body = ("function Get-Download($url, $out) { Copy-Item '%s' $out }\n"
+            "function Save-UserPath($dir) { Add-Content '%s' $dir }\n"
+            "function Get-UserPath { if (Test-Path '%s') { (Get-Content '%s') -join ';' } else { '' } }\n"
+            "$MiseSha256 = '%s'\n" % (archive, userpath, userpath, userpath, sha))
+    rc, out = w.run(body, source=True)
+    want("install.ps1: exit code (%s)" % out[-500:], rc, 0)
+    engine = w.path(".forge", "engine")
+    check("install.ps1: the engine is cloned at ~/.forge/engine", os.path.isfile(os.path.join(engine, "bin", "forge")))
+    bin_home = w.path(".local", "bin")
+    for name in ("forge.cmd", "forge", "mise.exe"):
+        check("install.ps1: ~/.local/bin/%s is there" % name, os.path.isfile(os.path.join(bin_home, name)))
+    if os.path.isfile(os.path.join(bin_home, "forge")):
+        wrapper = read(os.path.join(bin_home, "forge"))
+        check("install.ps1: the sh wrapper has LF lines and a shebang", wrapper.startswith("#!/bin/sh\n") and "\r" not in wrapper)
+        order = [wrapper.find(w_) for w_ in ("for c in python3 python", '"$c" -P -c', 'exec "$c" -P', "py -3 -P -c", "py -3 -P")]
+        check("install.ps1: the wrapper probes -P and >= 3.11 for python3, python, then py -3",
+              order == sorted(order) and -1 not in order and "sys.version_info < (3, 11)" in wrapper, "got %r" % wrapper)
+    check("install.ps1: ~/.local/bin is put on the user PATH", os.path.exists(userpath) and bin_home.lower() in read(userpath).lower())
+    check("install.ps1: the stack is made at ~/stack", os.path.isfile(os.path.join(sandbox.stack_of(w.home), "config", "forge.json")))
+    # forge resolves in each shell an agent types in, on a PATH that holds no python3
+    path = os.pathsep.join([bin_home, w.env["PATH"]])
+    env = dict(w.env, PATH=path)
+    if shutil.which("python3", path=path):
+        notrun.append("install.ps1: the Python's folder holds a python3 (%s), so a PATH without one is not tested" % shutil.which("python3", path=path))
+    r = subprocess.run([git_bash(w), "-c", "forge --help"], cwd=w.top, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    check("Git Bash `forge --help` prints the usage (exit %s, %r)" % (r.returncode, (r.stdout + r.stderr)[-200:]), r.returncode == 0 and "usage" in (r.stdout + r.stderr).lower())
+    # a pre-3.11 python3 stub (accepts -c, rejects -P) on PATH ahead of real python: the wrapper skips it instead of crashing on -P
+    old_py = os.path.join(w.top, "oldpy")
+    os.makedirs(old_py)
+    with open(os.path.join(old_py, "python3"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('#!/bin/sh\nfor a in "$@"; do [ "$a" = "-P" ] && exit 2; done\nexit 0\n')
+    r = subprocess.run([git_bash(w), "-c", "forge --help"], cwd=w.top, env=dict(env, PATH=os.pathsep.join([bin_home, old_py, w.env["PATH"]])),
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    check("Git Bash wrapper skips a pre-3.11 python3 that rejects -P", r.returncode == 0 and "usage" in (r.stdout + r.stderr).lower(),
+          "exit %s: %r" % (r.returncode, (r.stdout + r.stderr)[-200:]))
+    r = subprocess.run([PS, "-NoProfile", "-Command", "forge --help"], cwd=w.top, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    check("PowerShell `forge --help` prints the usage (exit %s, %r)" % (r.returncode, (r.stdout + r.stderr)[-200:]), r.returncode == 0 and "usage" in (r.stdout + r.stderr).lower())
+    check_option_b("install.ps1", w, out)
+    before = sandbox.manifest(w.home, skip=(w.path(".forge", "state"),), mask=True)
+    rc2, out2 = w.run(body, source=True)
+    want("install.ps1 second run: exit code (%s)" % out2[-300:], rc2, 0)
+    check("install.ps1 second run says nothing changed", "nothing changed" in out2, "got %r" % out2[-300:])
+    after = sandbox.manifest(w.home, skip=(w.path(".forge", "state"),), mask=True)
+    check("install.ps1 second run: no file of the home differs", before == after, "differs: %s" % sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))[:5])
+    r = subprocess.run([os.path.join(bin_home, "forge.cmd"), "skills", "--apply"], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    check("install.ps1: `forge skills --apply` runs (rc %s)" % r.returncode, r.returncode == 0, (r.stdout + r.stderr)[-300:])
+    check("install.ps1: `forge skills --apply` leaves forge and forge.cmd in place", all(os.path.isfile(os.path.join(bin_home, n)) for n in ("forge", "forge.cmd")))
+    # an existing foreign ~/.local/bin/forge or forge.cmd is refused and kept untouched, as install.sh does
+    for foreign, marker in (("forge", "foreign-sh-tool\n"), ("forge.cmd", "@echo foreign-cmd-tool\r\n")):
+        wf = PsWorld("foreign-" + foreign.replace(".", "-"))
+        os.makedirs(wf.path(".local", "bin"), exist_ok=True)
+        with open(wf.path(".local", "bin", "mise.exe"), "wb") as fh:
+            fh.write(b"MZ toy")
+        target = wf.path(".local", "bin", foreign)
+        with open(target, "w", encoding="utf-8", newline="") as fh:
+            fh.write(marker)
+        rcf, outf = wf.run("function Save-UserPath($dir) {}\nfunction Get-UserPath { '' }\n", source=True)
+        check("install.ps1 refuses to overwrite foreign ~/.local/bin/%s" % foreign,
+              rcf == 1 and "not the engine's" in outf and read(target) == marker,
+              "rc %s, kept=%s, out=%r" % (rcf, read(target) == marker, outf[-250:]))
+
+
+try:
+    test_pins()
+    test_not_ignored()
+    test_sh()
+    test_ps()
+except Exception as e:  # a crash is a failure with the ones found before it printed
+    failures.append("the suite crashed: %s: %s" % (type(e).__name__, e))
+sandbox.cleanup(bool(failures))
+for n in notrun:
+    print("NOT RUN, NOT ARMED: %s" % n)
+if failures:
+    for f in failures:
+        print("FAIL %s" % f)
+    sys.exit(1)
+if not looked[0]:
+    print("FAIL looked at nothing")
+    sys.exit(1)
+print("ok: %d checks over install.sh and install.ps1%s" % (looked[0], "; " + str(len(notrun)) + " not run" if notrun else ""))
+sys.exit(0)

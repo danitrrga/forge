@@ -1,10 +1,11 @@
 """Memory: which store a project remembers into.
 
 claude-mem-lite is the memory. It keeps one store per project, and the store's path is derived here from the
-project name, never declared (invariant). A memory mismatch blocks every write for its project."""
+project name, never declared (invariant). A project may instead (or also, which the doctor refuses) name Hindsight in its `memory`
+field. A memory mismatch blocks every write for its project."""
 import os
 
-from forge import lib
+from forge import lib, sysutil
 
 ROOT = lib.ROOT
 
@@ -23,11 +24,78 @@ LITE_ROOT = os.path.join(lib.MACHINE, "data", "memory-lite")
 RETIRED_MEMORY = {"server_prefix": "claude-mem", "plugin": "claude-mem@thedotmack"}
 
 
+# Hindsight is a project's `memory` field ({"backend": "hindsight", "url", "bank", "token"?}, lib.MEMORY_KEYS). forge installs and starts nothing: a
+# machine runs a project's Hindsight when its client is staged (the npm package, by INSTALL), and the server and the rows are written together or
+# not at all. The rows are the package's own, per project; its SessionStart hook stays warded (hooks.HOOK_WARDS).
+HINDSIGHT = "hindsight"  # the backend's name, and the registry's server
+HINDSIGHT_INSTALL = "npx @vectorize-io/hindsight-coding-agents install claude-code"
+HINDSIGHT_ROWS = (("UserPromptSubmit", "claude-hook.js", 30), ("Stop", "claude-stop-hook.js", 60))  # (event, script of dist/, timeout)
+
+
+def hindsight_dist():
+    return os.path.join(lib.HOME, ".hindsight", "coding-agents", "dist")
+
+
+def hindsight_of(prof):
+    """The `memory` field of a project that names Hindsight, else None."""
+    mem = prof.get("memory")
+    return mem if isinstance(mem, dict) and mem.get("backend") == HINDSIGHT else None
+
+
+def client_staged():
+    """Whether this machine runs Hindsight projects: the client's hook is staged. The one answer the server join and the rows both ask."""
+    return os.path.isfile(os.path.join(hindsight_dist(), HINDSIGHT_ROWS[0][1]))
+
+
+def hindsight_hooks():
+    """[(event, script, timeout, the row's identity)] of the client's two rows. FileNotFoundError where `node` is on no PATH folder (Windows)."""
+    return [(event, script, timeout, lib.hook_command("node", os.path.join(hindsight_dist(), script))) for event, script, timeout in HINDSIGHT_ROWS]
+
+
+def with_server(prof):
+    """`prof` with the server `hindsight` in its `servers` when its memory field names Hindsight and the client is staged here."""
+    if hindsight_of(prof) is None or not client_staged() or HINDSIGHT in prof.get("servers", []):
+        return prof
+    return dict(prof, servers=list(prof.get("servers", [])) + [HINDSIGHT])
+
+
+def derive_hindsight(prof, project_file):
+    """The rows and the connection of a project whose memory field names Hindsight, put into `prof` as its own `hooks` and `env`
+    (the way derive_lite_env puts CLAUDE_MEM_DIR), so settings.local.json holds and owns them claim by claim. Nothing where the client is
+    not staged: one line says what to run. An env key the project states itself with another value is an error, not an overwrite."""
+    mem = hindsight_of(prof)
+    if mem is None:
+        return []
+    where = os.path.basename(project_file)
+    if not client_staged():
+        if not prof.get("frozen"):  # a frozen project is not synced: the doctor's drift row builds this too, and prints nothing
+            print("   hindsight -> %sthe client is not staged on this machine, so no server and no hooks were written -- run `%s`"
+                  % (lib.NOT_ARMED, HINDSIGHT_INSTALL))
+        return []
+    if not sysutil.find_program("node"):
+        return ["%s: its Hindsight hooks run `node`, which is on no PATH folder -- install it" % where]
+    rows = hindsight_hooks()
+    want = {"HINDSIGHT_API_URL": mem["url"], "HINDSIGHT_BANK_ID": mem["bank"], "HINDSIGHT_AUTO_INJECT": "recall", "HINDSIGHT_RETAIN_SESSIONS": "true"}
+    if "token" in mem:
+        want["HINDSIGHT_API_TOKEN"] = mem["token"]
+    env = dict(prof.get("env") or {})
+    errs = ["%s declares %s = %s but its memory field says %s -- remove the line from the project" % (where, k, env[k], v)
+            for k, v in want.items() if k in env and env[k] != v]
+    if errs:
+        return errs
+    prof["env"] = dict(env, **want)
+    hooks = {event: list(groups) for event, groups in (prof.get("hooks") or {}).items()}
+    for event, script, timeout, line in rows:
+        hooks.setdefault(event, []).append({"hooks": [dict(type="command", timeout=timeout, **lib.hook_fields(line))]})
+    prof["hooks"] = hooks
+    return []
+
+
 def invariant(ctx, prof, project_file):
     """The memory errors of one project, [] when it is consistent: a retired claude-mem grant, or a
     CLAUDE_MEM_DIR that disagrees with the derived one. Only a project that passes the first check
-    gets derive_lite_env's changes (its env, its store directory)."""
-    return check_retired_memory(prof, project_file) or derive_lite_env(ctx, prof, project_file)
+    gets derive_lite_env's changes (its env, its store directory), and then derive_hindsight's."""
+    return check_retired_memory(prof, project_file) or derive_lite_env(ctx, prof, project_file) or derive_hindsight(prof, project_file)
 
 
 def check_retired_memory(prof, project_file):

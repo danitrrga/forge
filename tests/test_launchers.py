@@ -12,6 +12,15 @@ The bin/forge.cmd cases need cmd.exe: elsewhere they print NOT RUN and the githo
 Red before (githooks/pre-commit ran "$forge" directly), Linux:
   FAIL pre-commit, python only: the stub's arguments = None, want ['<toy>/bin/forge', 'lint', '--staged']
   (its stderr: /usr/bin/env: 'python3': No such file or directory)
+Red on the hooks before 14.5/T5 (no -P, no --root, the engine from `git rev-parse --show-toplevel`), the same files, run with the new
+expectation: the stub's arguments = ['<toy>/bin/forge', 'lint', '--staged'], want ['-P', '<toy>/bin/forge', 'lint', '--root', '<toy>', '--staged'].
+Red in CI at 4c6ca956, Windows (the Portable job; sh found in Git\\bin, which holds no cygpath): "FileNotFoundError: [WinError 2] The system cannot
+find the file specified" in native(); reproduced here with Git\\bin first on PATH.
+Red in CI at 04e35830, Windows (the toy folder under /tmp, which a Windows shell spells that way): the stub's arguments =
+['-P', '/tmp/a repo python/bin/forge', 'lint', ...], want ['-P', 'C:/.../a repo python/bin/forge', 'lint', ...]; reproduced here with TMPDIR
+under the Temp folder. Linux and macOS (the toy PATH linked no dirname): 'githooks/pre-commit: 6: dirname: not found', exit code 1.
+Red in CI at 4457291a, Windows (cygpath ran in the runner's environment, not the hook's): "the stub's arguments = ['-P', 'C:/Users/<8.3 short
+name>/AppData/Local/Temp/a repo python/bin/forge', ...], want ['-P', 'C:/Users/<long name>/AppData/Local/Temp/launchers-xxxx/a repo python/bin/forge', ...]".
 """
 import json
 import os
@@ -38,15 +47,17 @@ def want(label, got, expected):
 
 
 def stub(bin_dir, name, log, code):
-    """`name` on PATH: logs its arguments one per line and exits `code`; `-c ...` (the launchers' probe) exits 0."""
+    """`name` on PATH: logs its arguments one per line and exits `code`; `-c ...`, `-P -c ...`, `-3 -c ...` and `-3 -P -c ...` (the launchers' probe) exit 0."""
     p = os.path.join(bin_dir, name)
     with open(p, "w", newline="\n") as fh:
-        fh.write('#!/bin/sh\n[ "$1" = "-c" ] && exit 0\n[ "$1" = "-3" ] && shift\n'
+        fh.write('#!/bin/sh\n[ "$1" = "-c" ] && exit 0\n[ "$1" = "-P" ] && [ "$2" = "-c" ] && exit 0\n'
+                 '[ "$1" = "-3" ] && [ "$2" = "-c" ] && exit 0\n[ "$1" = "-3" ] && [ "$2" = "-P" ] && [ "$3" = "-c" ] && exit 0\n'
                  'for a in "$@"; do printf "%%s\\n" "$a"; done > "%s"\nexit %d\n' % (log.replace("\\", "/"), code))
     os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     if WINDOWS:  # cmd.exe finds a command through PATHEXT: the raw command line, as the launcher passed it
         with open(p + ".cmd", "w", newline="\r\n") as fh:
-            fh.write('@echo off\nif "%%~1"=="-c" exit /b 0\nif "%%~1"=="-3" if "%%~2"=="-c" exit /b 0\n'
+            fh.write('@echo off\nif "%%~1"=="-c" exit /b 0\nif "%%~1"=="-P" if "%%~2"=="-c" exit /b 0\n'
+                     'if "%%~1"=="-3" if "%%~2"=="-c" exit /b 0\nif "%%~1"=="-3" if "%%~2"=="-P" if "%%~3"=="-c" exit /b 0\n'
                      'echo %%*> "%s"\nexit /b %d\n' % (log, code))
 
 
@@ -75,6 +86,17 @@ def tool_path(tmp, tools):
     return dirs
 
 
+def native(sh, line, env):
+    """The path a Windows shell spells /c/... or /tmp/... as the native Python is given it (C:/...): through cygpath, which the shell
+    itself finds (Git for Windows puts sh in Git\\bin and cygpath in Git\\usr\\bin, so no folder of sh holds both), run in the
+    environment the hook ran in: /tmp is that environment's temp folder, so the runner's own (a short RUNNER~1 spelling, no toy
+    folder) is another place. A line that is not an absolute path is returned as it is."""
+    if not WINDOWS or not line.startswith("/"):
+        return line
+    r = subprocess.run([sh, "-c", 'cygpath -m "$1"', "sh", line], capture_output=True, text=True, env=env)
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else line
+
+
 def read(log):
     if not os.path.exists(log):
         return None
@@ -83,11 +105,11 @@ def read(log):
 
 
 def githook_cases(tmp):
-    hook_tools = ["git", "sh", "tr", "sed", "cat"]
+    hook_tools = ["git", "sh", "tr", "sed", "cat", "dirname"]
     dirs = tool_path(tmp, hook_tools)
     if dirs is None:
         return
-    for py in ("python", "python3"):
+    for py in ("python", "python3", "py"):
         top = os.path.join(tmp, "a repo %s" % py)
         os.makedirs(os.path.join(top, "bin"))
         shutil.copy2(os.path.join(FORGE, "bin", "forge"), os.path.join(top, "bin", "forge"))
@@ -103,25 +125,30 @@ def githook_cases(tmp):
         env = sandbox.bare_env(os.path.join(tmp, "home"), tmp, PATH=os.pathsep.join([bin_dir] + dirs))
         forge = os.path.join(top, "bin", "forge")
         tip = "1" * 40
+        # The hooks run `python -P bin/forge lint ...` (the engine found from the hook's own folder) and name the repository they
+        # are in with --root; a Windows shell spells the engine's path /c/... or /tmp/..., which a native Python is given converted.
+        root = top.replace("\\", "/") if WINDOWS else top
         for hook, args, rest, stdin in (
-                ("pre-commit", [], ["lint", "--staged"], None),
+                ("pre-commit", [], ["lint", "--root", root, "--staged"], None),
                 ("commit-msg", ["msg file"], ["lint", "--message", "msg file"], None),
-                ("pre-push", ["origin", "https://example.test/repo.git"], ["lint", "--range", "remote:https://example.test/repo.git.." + tip],
+                ("pre-push", ["origin", "https://example.test/repo.git"], ["lint", "--root", root, "--range", "remote:https://example.test/repo.git.." + tip],
                  "refs/heads/x %s refs/heads/x %s\n" % (tip, "0" * 40))):
             if os.path.exists(log):
                 os.remove(log)
             r = subprocess.run([shutil.which("sh"), os.path.join("githooks", hook)] + args, cwd=top, env=env,
                                input=stdin or "", capture_output=True, text=True)
             got = read(log)
+            lines = None if got is None else [native(shutil.which("sh"), l, env) for l in got.splitlines()]
+            prefix = (["-3"] if py == "py" else []) + ["-P", forge.replace("\\", "/") if WINDOWS else forge]
             want("%s, %s only: the stub's arguments (its stderr: %s)" % (hook, py, r.stderr.strip()[-200:]),
-                 got.splitlines() if got is not None else None, [forge.replace("\\", "/") if WINDOWS else forge] + rest)
+                 lines, prefix + rest)
             want("%s, %s only: exit code" % (hook, py), r.returncode, 0)
     # Neither runs: the hook refuses and says why.
     top = os.path.join(tmp, "a repo python")
     env = sandbox.bare_env(os.path.join(tmp, "home"), tmp, PATH=os.pathsep.join(dirs))
     r = subprocess.run([shutil.which("sh"), os.path.join("githooks", "pre-commit")], cwd=top, env=env, capture_output=True, text=True)
     want("pre-commit, no Python: exit code", r.returncode, 1)
-    want("pre-commit, no Python: it names python3 and python", "neither python3 nor python" in r.stderr, True)
+    want("pre-commit, no Python: it names python3, python and py", "neither python3, python nor py" in r.stderr, True)
 
 
 def cmd_cases(tmp):
@@ -199,7 +226,15 @@ def cmd_cases(tmp):
     env = sandbox.bare_env(os.path.join(tmp, "home"), tmp, PATH=system, PATHEXT=".COM;.EXE;.BAT;.CMD")
     r = subprocess.run([launcher, "doctor"], env=env, capture_output=True, text=True)
     want("bin/forge.cmd, no Python: exit code", r.returncode, 1)
-    want("bin/forge.cmd, no Python: it says what to install", "python.org" in r.stderr, True)
+    want("bin/forge.cmd, no Python: it says what to install", "3.11" in r.stderr and "python.org" in r.stderr, True)
+    # Pre-3.11 python first on PATH (accepts -c "", rejects -P) with real py -3 behind it: falls through to py -3.
+    if "py" in interpreters:
+        old_py = os.path.join(tmp, "cmd old python")
+        os.makedirs(old_py)
+        with open(os.path.join(old_py, "python.cmd"), "w", newline="\r\n") as fh:
+            fh.write('@echo off\nif "%~1"=="-c" exit /b 0\nexit /b 2\n')
+        got, code, made, err = launch(launcher, os.pathsep.join([old_py, interpreters["py"]]), ["doctor"])
+        want("bin/forge.cmd, pre-3.11 python + py: falls through to py -3 (stderr: %s)" % err, (got, code), (["doctor"], 3))
 
 
 def main():

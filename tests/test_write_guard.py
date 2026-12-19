@@ -26,7 +26,7 @@ reach for the host's systemd and network.
 
 Seen failing on 3c8f6a2: sync_system_doc.py --apply from the copy "wrote
 ['projects/forge', 'projects/forge/.claude', 'projects/forge/.claude/AGENT-SYSTEM.md', ...]",
-the old registering script's dry-run "plans its project at ['/home/user/dev/Projects/forge/config/
+the old registering script's dry-run "plans its project at ['/home/user/dev/Projects/forge/<its config folder>/
 projects/guard-probe.claude.json']" (so no write case ran), and sync_skill_keep.py --apply "wrote
 ['forge/config/projects/app.claude.json', ...]: 18 project(s) updated". With ROOT derived but
 its guard removed, that script's --apply-fs "exit 0 (want 1), no refusal message, wrote
@@ -137,7 +137,7 @@ def snap():
     return out
 env = dict(spec["env"], HOME=pw_dir) if spec["real_home"] else spec["env"]
 if spec["real_home"] and spec.get("stack_src"):  # the covered pw_dir is empty: the stack (config/, skills/) the copy reads is put in it first
-    shutil.copytree(spec["stack_src"], os.path.join(pw_dir, "forge"), symlinks=True)
+    shutil.copytree(spec["stack_src"], os.path.join(pw_dir, "stack"), symlinks=True)
 before = snap()
 r = subprocess.run(spec["cmd"], cwd=spec["cwd"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 after = snap()
@@ -161,7 +161,7 @@ def main():
     # The copy is the engine files plus the fixtures, never this machine's projects and skills: a copy_engine copy
     # has neither. Red there before, M1: "FileNotFoundError: .../config/forge.json" at test_write_guard.py:242
     # (the append of the probe check), and `os.listdir(.../skills)`-style reads once forge.json was seeded.
-    stack = os.path.join(home, "forge")  # the toy ~/forge (lib.STACK of a run under `home`): config/ and skills/
+    stack = sandbox.stack_of(home)  # the toy <stack> (lib.STACK of a run under `home`): config/ and skills/
     sandbox.copy_engine(copy)
     sandbox.seed(copy, stack=stack)
     for skill in ("gsd-fast", "toy-common"):  # the toy skills the keep tables and the HOME mirror below name
@@ -170,7 +170,7 @@ def main():
             f.write("---\nname: %s\ndescription: stub\n---\n" % skill)
     incident = os.path.join(tmp, "incident", "forge")  # a second copy whose projects name projects outside its world
     ihome = os.path.join(tmp, "incident", "home")
-    istack = os.path.join(ihome, "forge")  # its own toy ~/forge
+    istack = sandbox.stack_of(ihome)  # its own toy <stack>
     shutil.copytree(copy, incident, symlinks=True)
     shutil.copytree(stack, istack, symlinks=True)
     # Its projects name trees outside the world (tmp/incident/), the way the incident's real ones did. They are
@@ -310,8 +310,9 @@ def main():
         open(os.path.join(h6_installed, "bin", "forge"), "w").close()
         os.makedirs(h6_app)
         shutil.copytree(copy, h6_copy, symlinks=True)
-        shutil.copytree(stack, os.path.join(h6_home, "forge"), symlinks=True)  # h6_copy's toy ~/forge
-        for p in sorted(glob.glob(os.path.join(h6_home, "forge", "config", "projects", "*.claude.json"))):
+        h6_stack = sandbox.stack_of(h6_home)  # h6_copy's toy stack
+        shutil.copytree(stack, h6_stack, symlinks=True)
+        for p in sorted(glob.glob(os.path.join(h6_stack, "config", "projects", "*.claude.json"))):
             name = os.path.basename(p)[:-len(".claude.json")]
             with open(p, encoding="utf-8") as f:
                 prof = json.load(f)
@@ -330,7 +331,7 @@ def main():
                                (got["moved"] or [])[:6], tail(got["out"])))
         # Positive control: a separate toy world whose world_dir does not contain h6_installed still writes. Its own home
         # holds the main copy's stack: h6_home's is h6_copy's.
-        shutil.copytree(stack, os.path.join(h6_ctl_home, "forge"), symlinks=True)
+        shutil.copytree(stack, sandbox.stack_of(h6_ctl_home), symlinks=True)
         h6_ctl_env = sandbox.bare_env(h6_ctl_home, tmp, stub)
         got = namespace({"tops": [projects], "projects": [os.path.join(projects, "forge")], "real_home": False,
                          "real_installed": h6_installed, "cwd": copy, "env": h6_ctl_env,
@@ -396,7 +397,7 @@ def main():
         failures.append("control: sync_skill_keep.py --apply with the copy installed updated nothing: %s"
                         % tail(out))
 
-    real_stack = os.path.join(os.path.expanduser("~"), "forge")  # the account's own stack: where a hardcoded home would write
+    real_stack = sandbox.stack_of(os.path.expanduser("~"))  # the account's own stack: where a hardcoded home would write
     for root in real_checkouts() + [real_stack]:
         gained = os.path.exists(os.path.join(root, "config", "projects", NAME + ".claude.json"))
         for rel in (("scripts", "sync", "sync_skill_keep.py"), ("config", "forge.json")):

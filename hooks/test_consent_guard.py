@@ -42,10 +42,10 @@ CONSENT = os.path.join(os.path.dirname(GUARD), "consent_guard.py")
 
 # ------------------------------------------------------------------ consent window (--consent)
 #
-# `--consent` loads ~/forge/config/gateway.json (the stack) and the `production` of the project of the project the call
+# `--consent` loads <stack>/config/gateway.json (the stack) and the `production` of the project of the project the call
 # runs in, validates both, and rejects every call with CONSENT_ERROR when either is invalid (1.1 U1a; the
 # rules themselves come with U1b and U1c). Each case builds a scratch engine with its own copy of the guard under
-# test, because the guard finds its adapter from its location, and a toy HOME (<engine>/home) whose ~/forge is the stack
+# test, because the guard finds its adapter from its location, and a toy HOME (<engine>/home) whose <stack> is the stack
 # and whose ~/.forge/state holds the log. Red before T3 (the guard read <engine>/config): "<label>: consent_config refused:
 # <engine>/config/gateway.json cannot be read" on every row, and "consent.log" found nowhere (it went to XDG_STATE_HOME). consent_config() and production_error() are
 # also called directly: they are the one definition the doctor row and lib.project_error import.
@@ -200,7 +200,7 @@ CONSENT_PROJECTS += [
      lambda f: {"a": {"project_path": "~/p/a", "production": _PROD_BAD}}, "/p/a", 2, "a.claude.json", True),
     ("project_path ~/...: valid production, nothing refused",
      lambda f: {"a": {"project_path": "~/p/a", "production": _PROD_OK}}, "/p/a", 0, "", True),
-    # A project_path written <STACK>/... (the stack ~/forge, which project_error accepts) is read like ~/...; red before: "project_path
+    # A project_path written <STACK>/... (the stack <stack>, which project_error accepts) is read like ~/...; red before: "project_path
     # <STACK>/...: wanted rc=2 'a.claude.json', got rc=2 CONSENT_ERROR: ... project_path '<STACK>/p/a' is neither absolute nor ..."
     ("project_path <STACK>/...: invalid production applies",
      lambda f: {"a": {"project_path": "<STACK>/p/a", "production": _PROD_BAD}}, "/p/a", 2, "a.claude.json", "stack"),
@@ -219,21 +219,22 @@ CONSENT_PROJECTS += [
 
 
 def stack_of(d):
-    """The toy stack of the scratch engine `d`: ~/forge of its toy HOME."""
-    return os.path.join(d, "home", "forge")
+    """The toy stack of the scratch engine `d`: <stack> of its toy HOME."""
+    return sandbox.stack_of(os.path.join(d, "home"))
 
 
 def consent_forge(gateway, projects=None, symlinks=True):
     """A scratch engine: a copy of the guard under test and of its consent_guard.py at hooks/, and scripts/consent/ with an
-    adapter and a symlink that leaves it; and its toy HOME (home/), whose stack (home/forge) holds config/gateway.json as
+    adapter and a symlink that leaves it; and its toy HOME (home/), whose stack (home/stack) holds config/gateway.json as
     `gateway` says (a dict, text, or None for no file) and config/projects/<name>.claude.json. Returns (engine dir, the
     guard inside it)."""
     d = sandbox.mkdtemp("guard-test-consent-")
+    stack = stack_of(d)
     guard = os.path.join(d, "hooks", "guard_tool_use.py")
     os.makedirs(os.path.dirname(guard))
     shutil.copyfile(GUARD, guard)
     shutil.copyfile(CONSENT, os.path.join(d, "hooks", "consent_guard.py"))
-    os.makedirs(os.path.join(stack_of(d), "config", "projects"))
+    os.makedirs(os.path.join(stack, "config", "projects"))
     os.makedirs(os.path.join(d, "scripts", "consent"))
     os.makedirs(os.path.join(d, "scripts", "consent-evil"))
     for sub in ("p/a/src", "p/a/c", "p/ab", "p/b"):
@@ -243,10 +244,10 @@ def consent_forge(gateway, projects=None, symlinks=True):
     if symlinks:
         os.symlink("/usr/bin/true", os.path.join(d, "scripts", "consent", "link-out"))
     if gateway is not None:
-        with open(os.path.join(stack_of(d), "config", "gateway.json"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(stack, "config", "gateway.json"), "w", encoding="utf-8") as fh:
             fh.write(gateway if isinstance(gateway, str) else json.dumps(gateway))
     for name, prof in (projects or {}).items():
-        with open(os.path.join(stack_of(d), "config", "projects", name + ".claude.json"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(stack, "config", "projects", name + ".claude.json"), "w", encoding="utf-8") as fh:
             json.dump(dict(prof, project=name), fh)
     return d, guard
 
@@ -266,15 +267,16 @@ def consent_module():
 
 def consent_config_row(label, doc_fn, want):
     f, guard = consent_forge(None)
+    stack = stack_of(f)
     doc = doc_fn(f)
     if doc is not None:
-        with open(os.path.join(stack_of(f), "config", "gateway.json"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(stack, "config", "gateway.json"), "w", encoding="utf-8") as fh:
             fh.write(doc if isinstance(doc, str) else json.dumps(doc))
     mod = consent_module()
     if not hasattr(mod, "consent_config"):
         return "consent_config missing from the guard"
     try:
-        cfg, err = mod.consent_config(f, stack_of(f)), None
+        cfg, err = mod.consent_config(f, stack), None
     except ValueError as e:
         cfg, err = None, str(e)
     if want is None and err is not None:
@@ -315,11 +317,12 @@ def consent_production_row(label, value, want):
 def consent_project_row(label, projects_fn, cwd, want, why, home=False):
     """`home`: the guard's HOME is the scratch engine's toy home, so a `~/...` project_path lands inside it."""
     f, guard = consent_forge(good_gateway())
+    stack = stack_of(f)
     for name, prof in projects_fn(f).items():
-        with open(os.path.join(stack_of(f), "config", "projects", name + ".claude.json"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(stack, "config", "projects", name + ".claude.json"), "w", encoding="utf-8") as fh:
             json.dump(dict(prof, project=name), fh)
     env = {"CLAUDE_PROJECT_DIR": f}
-    where = (stack_of(f) if home == "stack" else f + "/home" if home else f) + cwd   # a `~/` project_path lands in the toy home, a `<ROOT>/` one in the engine
+    where = (stack if home == "stack" else f + "/home" if home else f) + cwd   # a `~/` project_path lands in the toy home, a `<ROOT>/` one in the engine
     os.makedirs(where, exist_ok=True)
     rc, err = run_tool("Bash", {"command": "git status"}, env, guard, ["--consent"], cwd=where)
     if rc != want or why.lower() not in err.lower() or (want == 2 and not err.startswith("CONSENT_ERROR:")):

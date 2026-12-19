@@ -839,7 +839,7 @@ def plugin_cases(tmp):
     want("win32 --all: the pip libraries are a SKIP that names Linux wheels only, PyPI is not asked",
          ("NOT RUN, NOT ARMED" in pip_line and "Linux wheels only" in pip_line, [u for u in seen_win["fetched"] if "pypi" in u]), (True, []))
 
-    # the stack: `git pull --ff-only` in ~/forge, what came in printed; no repository: one line; no fast-forward: nothing changes and what to run
+    # the stack: `git pull --ff-only` in <stack>, what came in printed; no repository: one line; no fast-forward: nothing changes and what to run
     w = plugin_world(tmp, "stack")
     origin = tracked(w, w.root)
     push(origin, "skills-note.txt", "new\n", "stack: a skill added elsewhere")
@@ -856,7 +856,7 @@ def plugin_cases(tmp):
     w = plugin_world(tmp, "norepo")
     code, out, _ = w.run("update", "fwx", "--apply")
     said = [l for l in out.splitlines() if l.startswith("stack")]
-    want("~/forge is no repository: (exit, one line saying the stack is not tracked)", (code, len(said), "not tracked" in " ".join(said)), (0, 1, True))
+    want("the stack is no repository: (exit, one line saying the stack is not tracked)", (code, len(said), "not tracked" in " ".join(said)), (0, 1, True))
     # a git hook's GIT_DIR (or a session started from one) must not aim the pulls at another repository.
     # Red on 23b4453b: "stack pulled under a decoy's GIT_DIR: (exit, stack HEAD moved, decoy HEAD unchanged) = (1, False, True), want (0, True, True)"
     # (the pull ran in the decoy, which has no upstream: "cannot be fast-forwarded").

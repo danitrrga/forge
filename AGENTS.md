@@ -4,7 +4,8 @@ forge generates the agent configuration of every project on a machine (Claude Co
 Codex) from one checkout: MCP servers, skill and plugin trims, hooks, permissions and the shared
 instruction document. This file is for an agent working **on the engine**. A user's own setup (skills,
 project files, `config/forge.json`, credentials) lives in the same folder but is data, ignored by the engine's
-git; `README.md` is the user guide.
+git; `README.md` is the user guide. `docs/agent-guide.md` is the reference for an agent that sets forge up or repairs a `forge doctor`
+FAIL: a section for every command and every doctor row, which each FAIL line points at.
 
 ## Layout
 
@@ -18,7 +19,7 @@ hooks/               the shared hooks that user-scope settings point at, with th
 examples/            what `forge init` copies for a new user (forge.json, AGENT-SYSTEM.md, ...)
                      (no plugin lives here: fwx, the agentic-workflow framework, is a repository of its own that a machine installs with
                      `forge plugin add`; its suite and CI are there, and the engine holds no code of it)
-githooks/            the personal-data guard, enabled with `core.hooksPath githooks`
+githooks/            the personal-data guard, enabled by `forge init` (an absolute `core.hooksPath`)
 tests/               the suites; tests/sandbox.py builds a toy world
 ```
 
@@ -71,6 +72,27 @@ only rollback: a `.bak` file is written once, ever.
    header is `referent:` (a header once claimed a copy of a file that had been rewritten). a plugin's own `NOTICE` lists the
    sources of its copies.
 
+## The write-deny boundary
+
+What forge denies an agent to write has layers that do not cover the same calls. The `Edit` deny rules are native to Claude Code and
+cover the built-in file tools only. K4 in `hooks/guard_tool_use.py` is the word-matching extra layer for Bash, on while a project's
+`command_guard` is true: the default for new projects, and `--no-command-guard` opts out. It does not run or parse a language
+(`KNOWN_GAPS` in `hooks/test_guard_tool_use.py` lists what gets past it), so full shell containment needs an OS sandbox, which Claude
+Code runs on Linux and macOS and not on native Windows. A session of the forge project writes `~/stack` and `~/.forge` with the file tools
+only: K4 refuses `>`, `cp`, `mv` and `git restore` into them, and forge's own commands do the writes a setup needs. The reference is
+section 6 of `docs/agent-guide.md`.
+
+## Working here
+
+- **Two homes.** The stack `~/stack` (`config/`, `skills/`) is the user's own data, a git repository of their own when they keep one; `~/.forge`
+  holds `credentials/`, `data/`, `logs/`, `state/` and `plugins/`, never in git.
+- **Decisions and work.** A decision is an ADR in `.fwx/adr/`: read the one that matches before you change its area. Work that is not a phase
+  (a batch review, a cleanup, a dependency sweep) is a heal session under `.fwx/milestones/`, which fixes problems, small fixing features included;
+  what would grow the system becomes a phase or a milestone.
+- **The private part.** `@.fwx/AGENTS.local.md`, included below, is the setup of one machine and its owner; it is not part of the engine and
+  never pushed. The check `agents md` counts it in the file's size only when it is there.
+- **A skill is not deleted** until `scripts/sync/sync_skill_keep.py` says `0 project(s) would change`.
+
 ## Optional integrations
 
 Codex, agy and the consent window are switched on and off in `config/forge.json` (`integrations`). Code that
@@ -94,10 +116,9 @@ yes. Filing, triaging and reviewing are not starting work.
 
 ## Committing
 
-`forge commit -m MESSAGE (PATH... | --all)` sends each changed path to the history that owns it (the engine's, or the
-user's own data history if they keep one) and prints each hash. With no path it refuses unless given `--all`, so one commit never sweeps in unrelated changes. The `githooks/` run `forge lint` on the
-staged files, the message and the pushed range, and refuse a commit that carries personal data. Use a
-`docs(...)`, `fix(...)`, `test(...)` or `feat(...)` prefix, and describe what changed and why.
+Commit with plain git, from a worktree: `git add PATH...` for the paths of the change, never `git add -A`, so one commit never sweeps in unrelated
+changes. The `githooks/` run `forge lint` on the staged files, the message and the pushed range, and refuse a commit that carries personal data.
+Use a `docs(...)`, `fix(...)`, `test(...)` or `feat(...)` prefix, and describe what changed and why.
 
 ## Branches and CI
 
@@ -156,8 +177,10 @@ its gitleaks step, and so the script, fail); use it when Actions minutes are out
 - A new project field gets a row in `lib.PROJECT_FIELDS`, so `project_error` checks its type once.
 - A new hook row goes in `forge/hooks.py`; a row that belongs to an integration is also listed in
   `ROW_INTEGRATION`.
+- A new subcommand of the parser gets a `### forge <cmd>` section in `docs/agent-guide.md`, and a new doctor row (in `CHECKS`, an adapter or `project_checks`) a
+  `### doctor: <row>` one, since `cmd_doctor` ends each FAIL line with the pointer to it and `tests/test_agent_guide.py` fails without it.
 - A new terminal screen goes in `forge/render.py`, the terminal look (bold and dim in a terminal, plain into a pipe or with NO_COLOR).
 - A skill is never part of the engine. Skills live in the user's `skills/<name>/SKILL.md`, or in a forge plugin's `plugins/<name>/skills/` (a plugin a project lists, read from its `forge-plugin.json`; `forge skills` links it beside the user's own, which win a name both hold). (fwx's own skills are its repository's, installed as that plugin, not the user's `skills/`.)
 
-@AGENTS.local.md
-@[local](AGENTS.local.md)
+@.fwx/AGENTS.local.md
+@[local](.fwx/AGENTS.local.md)

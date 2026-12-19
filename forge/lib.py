@@ -15,12 +15,13 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 
 from . import adapters, sysutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
-STACK = os.path.join(HOME, "forge")  # the person's own setup: config/ and skills/
+STACK = os.path.join(HOME, "stack")  # the person's own setup: config/ and skills/
 MACHINE = os.path.join(HOME, ".forge")  # forge's engine, plugins, credentials, data, logs and state
 STATE = os.path.join(MACHINE, "state")
 LOCK = os.path.join(STATE, "sync.lock")
@@ -47,7 +48,7 @@ INTEGRATION_SERVERS = {}
 
 
 def stack_dir(*parts):
-    """A path inside the stack `~/forge` (config/, skills/), read from STACK at each call."""
+    """A path inside the stack `~/stack` (config/, skills/), read from STACK at each call."""
     return os.path.join(STACK, *parts)
 
 
@@ -78,7 +79,8 @@ def _settings(path):
         sys.exit("! config/forge.json unreadable (top level is %s, not an object)" % type(doc).__name__)
     table = doc.get("integrations")
     if isinstance(table, dict) and "hindsight" in table:
-        sys.exit("! config/forge.json: integrations.hindsight was removed, claude-mem-lite is the memory -- delete the key")
+        sys.exit("! config/forge.json: integrations.hindsight was removed, claude-mem-lite is the memory -- delete the key (a project that "
+                 "wants Hindsight says so in its own `memory` field)")
     keep = doc.get("skill_keep")
     if isinstance(keep, dict) and "sets" in keep:
         sys.exit("! config/forge.json: skill_keep.sets was removed, a set is a group folder of skills/ now (skills/<group>/<skill>/SKILL.md) "
@@ -181,13 +183,13 @@ def projects(skipped=None, raw=False):
 # `<ROOT>/...`, never as one machine spells it. expand() reads a value for this machine, portable() writes a path back in that form.
 def home_paths(path):
     """`path` and, when it is a symlink or sits behind one, its real path: the names a rule has to cover, since a tool may reach the
-    folder by either (`~/forge` a link to a stack kept elsewhere)."""
+    folder by either (`~/stack` a link to a stack kept elsewhere)."""
     own = os.path.abspath(path)
     return list(dict.fromkeys([own, os.path.realpath(own)]))
 
 
 ROOT_TOKEN = "<ROOT>"
-STACK_TOKEN = "<STACK>"  # the person's own setup, ~/forge (config/, skills/): where a user hook or a rule names a file of it
+STACK_TOKEN = "<STACK>"  # the person's own setup, ~/stack (config/, skills/): where a user hook or a rule names a file of it
 TOKENS = (ROOT_TOKEN, STACK_TOKEN)
 # A token names its folder only where the end of the value or a separator follows it: `<ROOT>xyz` would be a sibling folder of
 # the checkout, so a value holding one is left as written (and refused where a path must be absolute, as the guards refuse it).
@@ -200,7 +202,7 @@ def has_token(text):
 
 
 def replace_tokens(text, root=None, stack=None):
-    """`text` with each token replaced by its folder (`root`, None the checkout; `stack`, None ~/forge), as it is written. No guard: expand()
+    """`text` with each token replaced by its folder (`root`, None the checkout; `stack`, None ~/stack), as it is written. No guard: expand()
     and expand_command() decide whether a token is one."""
     return text.replace(ROOT_TOKEN, ROOT if root is None else root).replace(STACK_TOKEN, STACK if stack is None else stack)
 # The permission rules whose body is a path: Claude Code reads `/x` there relative to the settings file and wants `//x` for an
@@ -252,7 +254,7 @@ def portable(path):
 
 
 def expand_command(command, root=None, stack=None):
-    """A hook command with `<ROOT>` and `<STACK>` expanded (`root`, None is this checkout; `stack`, None is ~/forge). On Windows a command naming `<ROOT>` becomes an exec
+    """A hook command with `<ROOT>` and `<STACK>` expanded (`root`, None is this checkout; `stack`, None is ~/stack). On Windows a command naming `<ROOT>` becomes an exec
     form (hook_command): the checkout's path may hold a space, and Claude Code lets a call through when it cannot start an unquoted
     shell line; FileNotFoundError when its program is on no absolute PATH folder. On POSIX, when the root holds whitespace or
     shell-special characters, each word is expanded and shell-quoted so paths stay one argument. A command that does not split as a
@@ -411,6 +413,9 @@ PROJECT_FIELDS = {
     # The project whose claude-mem-lite store this one shares (forge/memory.py lite_store_name checks it is a slug); null
     # is the key absent there, the one field where it is.
     "memory_lite_store": frozenset({str, type(None)}),
+    # The project's Hindsight: {"backend": "hindsight", "url", "bank", "token": "${NAME}"?}, its keys in MEMORY_KEYS. A loopback url is a
+    # Hindsight that runs on the machine that runs the project, any other a server; forge/memory.py wires it where the client is staged.
+    "memory": dict,
     # {"branches": [str], "commands": [str]}: what the consent window treats as production. The shape is the guard's
     # (production_error), asked from project_error so there is one definition.
     "production": dict,
@@ -473,6 +478,9 @@ APP_RUN_FIELDS = (("up", str, True, False), ("run", str, True, True), ("down", s
                 ("login", str, False, False), ("ready", str, False, False), ("ready_timeout_s", float, False, True))
 # The keys of the `ui_image` object field: (key, type, required, may be empty). 00-division.md 3.4.
 UI_IMAGE_KEYS = (("dockerfile", str, True, False), ("expect", str, True, False))
+# The keys of the `memory` object field. `token` is the name of a secret in the form `${NAME}`, never a value (SECRET_REF).
+MEMORY_KEYS = (("backend", str, True, False), ("url", str, True, False), ("bank", str, True, False), ("token", str, False, False))
+SECRET_REF = re.compile(r"^\$\{\w+\}$")  # the form skills.write_settings_local resolves from credentials/secrets.json (mcp.VARRE)
 # The values a string field may hold, checked after its type. Kept beside PROJECT_FIELDS and read only for a field
 # that has a row there, so a field without its row is not checked at all.
 PROJECT_CHOICES = {"factory": ("off", "trial")}
@@ -670,6 +678,20 @@ def project_error(prof):
             why = _object_error(field, prof[field], keys)
             if why:
                 return why
+    if "memory" in prof:
+        mem = prof["memory"]
+        why = _object_error("memory", mem, MEMORY_KEYS)
+        if why:
+            return why
+        if mem["backend"] != "hindsight":
+            return 'memory.backend is not "hindsight" (claude-mem-lite is `plugins_keep`, not a `memory` field)'
+        parsed = urllib.parse.urlsplit(mem["url"])
+        if parsed.username is not None or parsed.password is not None:
+            return "memory.url must not carry a username or password -- put the credential in memory.token (${NAME})"
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return "memory.url %r is not an http:// or https:// address" % mem["url"]
+        if "token" in mem and not SECRET_REF.match(mem["token"]):
+            return "memory.token is not the name of a secret in the form ${NAME}"
     # The Dockerfile lives in config/factory-images/<project>/ of forge: a name inside it, never a way out.
     if "ui_image" in prof:
         name = prof["ui_image"]["dockerfile"]
@@ -688,11 +710,10 @@ def project_error(prof):
 
 
 def _with_plugins(prof):
-    """`prof` with what the plugins it lists bring (plugins.merge); it has passed project_error, so `plugins` is a list of names."""
-    if not prof.get("plugins"):
-        return prof
-    from forge import plugins  # here, not at the top: forge/plugins.py imports this module
-    return plugins.merge(prof, prof["plugins"])
+    """`prof` with what the plugins it lists bring (plugins.merge) and the Hindsight server its `memory` field brings where the client is
+    staged (memory.with_server), so every reader of `servers` sees it; it has passed project_error, so `plugins` is a list of names."""
+    from forge import memory, plugins  # here, not at the top: both import this module
+    return memory.with_server(plugins.merge(prof, prof["plugins"]) if prof.get("plugins") else prof)
 
 
 def short(path):
@@ -955,7 +976,7 @@ def holds(path, text):
 # environment names (WRITE_ENV: MISE_CONFIG_DIR, XDG_CONFIG_HOME's mise folder, the packages file, CODEX_HOME) that lie under the home,
 # whatever HOME is (a suite under a toy HOME keeps the user's own MISE_CONFIG_DIR: set_home resets only PROFILE_VARS), except those
 # inside the toy world while HOME is a toy one: a toy world's own places are no stores.
-REAL_STORES = (".forge", "forge", ".claude", ".claude.json", ".gemini", ".codex", ".agents", ".default-python-packages",
+REAL_STORES = (".forge", "stack", ".claude", ".claude.json", ".gemini", ".codex", ".agents", ".default-python-packages",
                os.path.join(".config", "mise"))
 _store_cache = [None, ()]  # [(real home, HOME, the WRITE_ENV values), the canonical roots of its stores]
 _installed_cache = {}  # settings.json -> ((inode, ctime_ns, mtime_ns, size), installed_root's answer): a changed file is read again

@@ -175,7 +175,7 @@ def set_home(home):
 
 
 def assert_toy_homes(lib, home):
-    """A suite that imported forge stops here when lib.HOME is not `home`, or lib.STACK (the stack ~/forge) or lib.MACHINE (the machine
+    """A suite that imported forge stops here when lib.HOME is not `home`, or lib.STACK (the stack) or lib.MACHINE (the machine
     folder ~/.forge, where credentials/ lives) lies outside it: a real home would be read, or written."""
     for name in ("HOME", "STACK", "MACHINE"):
         where = os.path.realpath(getattr(lib, name))
@@ -270,15 +270,15 @@ def unshare_ok(ns=UNSHARE):
 
 def mini_root(root, *scripts, stack=None):
     """A toy checkout at root: forge/__init__.py, forge/lib.py (every writer's guard) and forge/sysutil.py (which lib imports), forge/gitblock.py (which
-    forge/owned.py imports, and a toy that copies owned.py needs), forge/skills.py with forge/mcp.py and forge/owned.py, forge/plugins.py with forge/marketplace.py (relink_skills.py links the plugins' skills unless plugins.plans() wires them)
+    forge/owned.py imports, and a toy that copies owned.py needs), forge/memory.py (which lib._with_plugins imports), forge/skills.py with forge/mcp.py and forge/owned.py, forge/plugins.py with forge/marketplace.py (relink_skills.py links the plugins' skills unless plugins.plans() wires them)
     (sync_skill_keep.py reads the skills of ~/.claude/skills through skills.skill_dirs), the adapter registry forge/adapters/ (lib reads
     lib.INTEGRATIONS from it) and each of `scripts`, a path relative to this checkout, at the same path. The empty config/forge.json
-    is the stack's (`stack`, the toy `~/forge`: lib.settings() reads it there); root/config/ when none is given, which only a world
+    is the stack's (`stack`, the toy HOME's: lib.settings() reads it there); root/config/ when none is given, which only a world
     whose lib.STACK is that root reads."""
     adapters = [os.path.join("forge", "adapters", n) for n in sorted(os.listdir(os.path.join(FORGE, "forge", "adapters")))
                 if n.endswith(".py")]
     for rel in adapters + [os.path.join("forge", "__init__.py"), os.path.join("forge", "lib.py"), os.path.join("forge", "sysutil.py"),
-                os.path.join("forge", "gitblock.py"), os.path.join("forge", "owned.py"),
+                os.path.join("forge", "gitblock.py"), os.path.join("forge", "owned.py"), os.path.join("forge", "memory.py"),
                 os.path.join("forge", "mcp.py"), os.path.join("forge", "skills.py"), os.path.join("forge", "plugins.py"),
                 os.path.join("forge", "marketplace.py")] + list(scripts):
         os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
@@ -308,73 +308,24 @@ def _copy_files(rels, dst, left_out):
             shutil.copy2(src, out)
 
 
-DATA_GIT = ".forge-data.git"
-
-
-def histories():
-    """The git argv prefix of each history that owns this checkout's files: `.git`, and after the
-    split (in the data history: docs/portable-design.md section 11) `.forge-data.git` over the same work tree. Before the
-    split there is one. A prefix goes before the subcommand."""
-    out = [["-C", FORGE]]
-    if os.path.isdir(os.path.join(FORGE, DATA_GIT)):
-        out.append(["--git-dir", os.path.join(FORGE, DATA_GIT), "--work-tree", FORGE])
-    return out
-
-
-def data_history():
-    """The prefix of the history that holds the private files (repo-kit, skills, config, ...): the
-    data history after the split, the one `.git` before it."""
-    return histories()[-1]
-
-
 _LS_CACHE = {}
 
 
 def ls_files(*args):
-    """`git ls-files -z *args` over every history, as one sorted list of paths: before the split
-    the one `.git`, after it `.git` and `.forge-data.git`, so a copy built from this list holds the
-    private files too. A path both list (none does) comes out once."""
+    """`git ls-files -z *args` of this checkout, as one sorted list of paths."""
     key = tuple(args)
-    if key in _LS_CACHE:
-        return list(_LS_CACHE[key])
-    out = set()
-    for h in histories():
-        r = subprocess.run(["git"] + h + ["ls-files", "-z"] + list(args),
+    if key not in _LS_CACHE:
+        r = subprocess.run(["git", "-C", FORGE, "ls-files", "-z"] + list(args),
                            env=dict(os.environ, **GIT_ENV), capture_output=True, text=True, check=True)
-        out.update(f for f in r.stdout.split("\0") if f and f.split("/")[0] not in (".git", DATA_GIT))
-    res = sorted(out)
-    _LS_CACHE[key] = res
-    return list(res)
+        _LS_CACHE[key] = sorted({f for f in r.stdout.split("\0") if f and f.split("/")[0] != ".git"})
+    return list(_LS_CACHE[key])
 
 
 def copy_checkout(dst, untracked=True, skip=ASSETS):
-    """This checkout as it is on disk into dst: the tracked files of every history (ls_files), plus
-    with `untracked` the ones git does not ignore (uncommitted work), less the top-level directories
-    in `skip`. credentials/ and data/ are never copied."""
+    """This checkout as it is on disk into dst: its tracked files (ls_files), plus with `untracked` the ones git does not
+    ignore (uncommitted work), less the top-level directories in `skip`. credentials/ and data/ are never copied."""
     files = ls_files("--cached", *(["--others", "--exclude-standard"] if untracked else []))
     _copy_files(files, dst, NEVER_COPY | set(skip))
-    if len(histories()) > 1:  # a split checkout: this copy holds its private files too
-        _unsplit_gitignore(dst)
-
-
-# split.sh appends the .gitignore the checkout had before the split under this line, in the
-# engine's .gitignore (publish/engine.gitignore, which becomes the checkout's .gitignore).
-GITIGNORE_MARK = "# ---- today's .gitignore, verbatim ----\n"
-
-
-def _unsplit_gitignore(dst):
-    """A copy of a split checkout carries the engine's allowlist .gitignore, which ignores every
-    private file the copy holds: the sandbox's `git add -A` would commit the engine files only, and a
-    worktree made from it would lack config/forge.json. Put back the .gitignore the checkout had
-    before the split: what follows the mark. Not for an engine copy, which has no private files to keep."""
-    p = os.path.join(dst, ".gitignore")
-    if not os.path.isfile(p):
-        return
-    with open(p, encoding="utf-8") as f:
-        text = f.read()
-    if GITIGNORE_MARK in text:
-        with open(p, "w", encoding="utf-8") as f:
-            f.write(text.split(GITIGNORE_MARK, 1)[1])
 
 
 # Left out of a copy_engine world unless the suite names them in `trees`, for speed, not safety: about 85% of the
@@ -405,7 +356,7 @@ def toy_gate(dst):
 
 def seed(dst, stack=None):
     """Gives a copy a world to run in, from fixtures and never from this machine's data: examples/
-    into dst/examples/ and tests/fixtures/config/ into the stack's config/ (`stack`, the toy `~/forge`; dst/config/ when none is
+    into dst/examples/ and tests/fixtures/config/ into the stack's config/ (`stack`, the toy HOME's; dst/config/ when none is
     given, the one-folder shape), AGENT-SYSTEM.md among them, where the engine looks for it. Files already there are overwritten."""
     for src, out in (("examples", os.path.join(dst, "examples")),
                      (os.path.join("tests", "fixtures", "config"), os.path.join(stack or dst, "config"))):
@@ -461,11 +412,16 @@ def masked(text, root, to):
     return text
 
 
+def stack_of(home):
+    """The stack's folder of the toy HOME `home`, where lib.STACK names it: the one place a toy world spells it."""
+    return os.path.join(home, "stack")
+
+
 def homes(root, home):
     """The two homes of a toy world whose `root` (an engine copy) still holds config/, skills/, credentials/ and data/ as the one-folder
-    shape did: config/ and skills/ move to the stack `<home>/forge`, credentials/ and data/ to the machine folder `<home>/.forge`, which is
+    shape did: config/ and skills/ move to the stack, credentials/ and data/ to the machine folder `<home>/.forge`, which is
     where lib.STACK and lib.MACHINE name them. What is not there is left out. Returns (stack, machine)."""
-    stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")
+    stack, machine = stack_of(home), os.path.join(home, ".forge")
     for homedir, names in ((stack, ("config", "skills")), (machine, ("credentials", "data"))):
         for n in names:
             src = os.path.join(root, n)

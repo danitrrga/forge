@@ -302,7 +302,7 @@ RW = os.path.join(TOY, "rw")
 RW_ROOT, RW_HOME, RW_TMP = (os.path.join(RW, d) for d in ("forge", "home", "tmp"))
 for d in (RW_HOME, RW_TMP):
     os.makedirs(d)
-RW_STACK, RW_MACHINE = os.path.join(RW_HOME, "forge"), os.path.join(RW_HOME, ".forge")  # the toy HOME's stack and machine folder
+RW_STACK, RW_MACHINE = sandbox.stack_of(RW_HOME), os.path.join(RW_HOME, ".forge")  # the toy HOME's stack and machine folder
 sandbox.mini_root(RW_ROOT, RELINK, stack=RW_STACK)
 write(os.path.join(RW_STACK, "config", "forge.json"), json.dumps({"integrations": {}}))
 for n in ("mine", "clash"):

@@ -36,7 +36,7 @@ PROJECT = {"servers": [], "plugins_keep": [LITE_PLUGIN], "skills_keep": ["*"], "
 def world(tmp):
     """(forge copy, its env, the project's settings.local.json path), nothing synced yet."""
     root, home = os.path.join(tmp, "forge"), os.path.join(tmp, "home")
-    stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")  # the toy ~/forge and ~/.forge
+    stack, machine = sandbox.stack_of(home), os.path.join(home, ".forge")  # the toy <stack> and ~/.forge
     sandbox.copy_engine(root)
     sandbox.seed(root, stack=stack)
     sandbox.git(root, "init", "-q")  # forge_deny lists what the checkout tracks
@@ -79,7 +79,7 @@ want("the steps the row once left out are in the file",
      (doc.get("env", {}).get("TOK"), "CLAUDE_MEM_DIR" in doc.get("env", {}), bool(doc.get("permissions", {}).get("deny"))),
      ("toy-value", True, True))
 home = os.path.join(tmp, "home")
-pf = os.path.join(home, "forge", "config", "projects", "fz.claude.json")
+pf = os.path.join(sandbox.stack_of(home), "config", "projects", "fz.claude.json")
 with open(pf, "w") as fh:
     json.dump(dict(PROJECT, project="fz", project_path=os.path.dirname(os.path.dirname(slp)), frozen=True), fh)
 before = sandbox.manifest(os.path.dirname(os.path.dirname(slp)))

@@ -97,8 +97,8 @@ payload = json.loads(raw)
 open(rec, "a").write(json.dumps({"payload": payload, "consent": os.environ.get("FORGE_CONSENT"),
     "home": os.environ.get("HOME"), "xdg": [os.environ.get(v) for v in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME")],
     "state": os.environ.get("XDG_STATE_HOME"), "git": os.environ.get("GIT_CONFIG_GLOBAL"),
-    "cfg": {n: open(os.path.join(os.environ["HOME"], "forge", "config", n), encoding="utf-8").read() for n in ("gateway.json", "projects/app.claude.json")
-            if os.path.exists(os.path.join(os.environ["HOME"], "forge", "config", n))},
+    "cfg": {n: open(os.path.join(os.environ["HOME"], "stack", "config", n), encoding="utf-8").read() for n in ("gateway.json", "projects/app.claude.json")
+            if os.path.exists(os.path.join(os.environ["HOME"], "stack", "config", n))},
     "cwd": os.getcwd(), "project": os.environ.get("CLAUDE_PROJECT_DIR")}) + "\\n")
 cmd = payload["tool_input"]["command"]
 '''
@@ -136,8 +136,8 @@ def world(consent=True, gateway="ok", adapter="omarchy", timeout_s=120, projects
     root = os.path.join(top, "forge")
     for sub in ("hooks", "scripts/consent"):
         os.makedirs(os.path.join(root, sub))
-    # The gateway and the projects are the stack's (~/forge of the toy HOME), one per case; the engine holds the adapter.
-    stack = os.path.join(HOME, "forge")
+    # The gateway and the projects are the stack's (<stack> of the toy HOME), one per case; the engine holds the adapter.
+    stack = sandbox.stack_of(HOME)
     shutil.rmtree(stack, ignore_errors=True)
     os.makedirs(os.path.join(stack, "config", "projects"))
     for name in ("guard_tool_use.py", "consent_guard.py"):  # the doctor row loads consent_guard.py for consent_config
@@ -264,7 +264,7 @@ check("the probe ran from the project's directory", all(x["cwd"].endswith("/app"
 check("the probe's HOME is a private directory (not the caller's) and gone after the run",
       all(x["home"] and x["home"] != HOME and "forge-consent-probe-" in x["home"] and not os.path.exists(x["home"]) for x in recs), recs)
 check("the probe's HOME holds a copy of gateway.json and the project file, project_path as the guard read it",
-      all(x["cfg"].get("gateway.json") == open(os.path.join(HOME, "forge", "config", "gateway.json"), encoding="utf-8").read()
+      all(x["cfg"].get("gateway.json") == open(os.path.join(sandbox.stack_of(HOME), "config", "gateway.json"), encoding="utf-8").read()
           and os.path.realpath(json.loads(x["cfg"].get("projects/app.claude.json", "{}")).get("project_path", "")) == os.path.realpath(x["cwd"])
           for x in recs) and recs, recs)
 check("the probe keeps the XDG data, config and cache dirs of the caller's HOME (tool managers still find their installs)",

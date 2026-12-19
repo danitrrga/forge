@@ -542,7 +542,7 @@ import subprocess  # noqa: E402
 ENGINE = os.path.join(TOY, "engine")
 sandbox.copy_engine(ENGINE)
 ENGINE_HOME = os.path.join(TOY, "engine-home")
-ENGINE_STACK = os.path.join(ENGINE_HOME, "forge")  # lib.STACK of ENGINE_HOME: forge.json is read there
+ENGINE_STACK = sandbox.stack_of(ENGINE_HOME)  # lib.STACK of ENGINE_HOME: forge.json is read there
 os.makedirs(ENGINE_HOME)
 sandbox.seed(ENGINE, stack=ENGINE_STACK)
 for value in (True, False):
@@ -554,9 +554,11 @@ for value in (True, False):
         r = subprocess.run([sys.executable, os.path.join(ENGINE, "bin", "forge")] + argv, cwd=ENGINE, capture_output=True, text=True,
                            env=sandbox.bare_env(ENGINE_HOME, TOY))
         said = [l for l in (r.stdout + r.stderr).splitlines() if "hindsight" in l.lower()]
-        check("integrations.hindsight %s: forge %s exits 1 with one line saying it was removed and claude-mem-lite is the memory"
+        # 14.5/T9: the line also names the project's `memory` field, where Hindsight is chosen now. Seen failing before it did: "forge sync exits
+        # 1, lines naming it ['! config/forge.json: integrations.hindsight was removed, claude-mem-lite is the memory -- delete the key']".
+        check("integrations.hindsight %s: forge %s exits 1 with one line saying it was removed, claude-mem-lite is the memory, and a project's `memory` field is Hindsight's"
               % (str(value).lower(), argv[0]),
-              r.returncode == 1 and len(said) == 1 and "removed" in said[0] and "claude-mem-lite" in said[0],
+              r.returncode == 1 and len(said) == 1 and "removed" in said[0] and "claude-mem-lite" in said[0] and "`memory`" in said[0],
               "forge %s exits %d, lines naming it %r" % (argv[0], r.returncode, said))
 
 sandbox.cleanup(bool(failures))

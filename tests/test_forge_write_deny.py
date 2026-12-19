@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """The generator denies a project's agents the right to write in forge's homes (forge/sync.py `forge_deny`, `with_forge_deny`).
 
-A person's setup lives in two homes: the stack `~/forge` (`lib.STACK`: config/ and skills/) and the machine folder `~/.forge`
+A person's setup lives in two homes: the stack `<stack>` (`lib.STACK`: config/ and skills/) and the machine folder `~/.forge`
 (`lib.MACHINE`: engine, plugins, credentials, data, logs, state). For every project but forge's own, `forge sync` writes into the
 project's settings.local.json `permissions.deny` three fixed `Edit` rules, written by `sysutil.rule_path` (`Edit(//<abs>/**)`,
 `//c/...` on Windows), and the dry-run prints `  + deny <rule>  (agents of a project do not write in forge)` for each the file does
 not hold yet:
-  * the stack, and its real path as well when `~/forge` is a symlink;
+  * the stack, and its real path as well when `<stack>` is a symlink;
   * the machine folder, likewise;
   * the engine checkout (`lib.ROOT`), when it is not inside the machine folder (a clone at `~/.forge/engine` is covered by the second).
 The rules do not read git (they once listed each tracked entry of the engine, so a new folder was open until the next sync).
-Exempt, each from its own rule only: a project whose path is the stack (`stack`, the registered project whose path is `~/forge`) from the stack rule; one whose
+Exempt, each from its own rule only: a project whose path is the stack (`stack`, the registered project whose path is `<stack>`) from the stack rule; one whose
 path is inside the machine folder or the engine (a plugin's own clone) from that rule, so its own folder stays writable; forge's own
 project (by name, or whose path is the engine) from all of them. A deny beats any allow and the pattern cannot leave a folder out of
 itself (measured on Claude Code 2.1.308, see git history of this file), so a project is exempt by not getting the rule.
@@ -240,7 +240,7 @@ check("dry-run: exit 0 and no `!` -- %s" % bang(out), code == 0 and not bang(out
 check("dry-run: one `+ deny <rule>  %s` line per rule, stack, machine, engine -- %s" % (WHY, plus_deny(out)), plus_deny(out) == want_lines, out)
 check("dry-run: writes nothing", not os.path.exists(slp(pp)), os.listdir(pp))
 code, out = w.run(H1)
-check("stack rule: deny rules lack Edit(~/forge/**) -- %s" % deny_of(pp), rule(H1.stack) in (deny_of(pp) or []), deny_of(pp))
+check("stack rule: deny rules lack the stack's Edit rule -- %s" % deny_of(pp), rule(H1.stack) in (deny_of(pp) or []), deny_of(pp))
 check("machine rule: deny rules lack Edit(~/.forge/**) -- %s" % deny_of(pp), rule(H1.machine) in (deny_of(pp) or []), deny_of(pp))
 check("exactly the three rules, one each (no per-entry rule) -- %s" % deny_of(pp), deny_of(pp) == WANT1 + TOOL_DENY, deny_of(pp))
 check("claimed: every rule is an owned item claim",
@@ -285,7 +285,7 @@ check("project inside the machine folder, engine at ~/.forge/engine: an engine f
 check("control: that project is not denied its own folder (no machine rule)",
       not denied(deny_of(pp2b) or [], os.path.join(pp2b, "x.py")), deny_of(pp2b))
 
-# ------------------------------------------------------------------------------------------ 3. ~/forge a symlink: both paths
+# ------------------------------------------------------------------------------------------ 3. <stack> a symlink: both paths
 H3 = Homes()
 real_stack = os.path.join(H3.base, "elsewhere", "stack")
 os.makedirs(real_stack)
@@ -339,7 +339,7 @@ if linked_b:
 # ------------------------------------------------------------------------------------------ 4. exemptions
 H4 = Homes()
 w4 = World()
-# `stack` (the registered project whose path is ~/forge): exempt from the stack rule only
+# `stack` (the registered project whose path is <stack>): exempt from the stack rule only
 w4.put(project_file(H4.stack, "dstack"))
 code, out = w4.run(H4)
 d = deny_of(H4.stack) or []

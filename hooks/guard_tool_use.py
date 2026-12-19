@@ -12,7 +12,7 @@ The rules, each one on the words of a command (one shlex tokenizer, no model of 
   K1  a credential store named in a shell command, the store directories included;
   K2  a file tool on a protected path, as given, joined to the cwd and through links;
   K3  a git-hook bypass, and every `git config` call that is not a plain read (the config is shared by every worktree);
-  K4  a shell write to the guard's wiring or the git hooks, or into the engine checkout, ~/forge or ~/.forge, judged by write
+  K4  a shell write to the guard's wiring or the git hooks, or into the engine checkout, ~/stack or ~/.forge, judged by write
       intent (a `>` redirect or a write verb);
   K5  a keyring dump to stdout.
 
@@ -45,7 +45,7 @@ def _crashed(kind, err, tb):
 if __name__ == "__main__":
     sys.excepthook = _crashed
 
-# The engine: this file lives in <engine>/hooks/. The person's setup is the stack (~/forge) and the machine's
+# The engine: this file lives in <engine>/hooks/. The person's setup is the stack (~/stack) and the machine's
 # data the machine folder (~/.forge), whose logs/ holds the alert log.
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FORGE = os.path.realpath(ROOT)
@@ -61,7 +61,7 @@ def home_names(name):
     return list(dict.fromkeys([own, os.path.realpath(own)]))
 
 
-STACKS, MACHINES = home_names("forge"), home_names(".forge")
+STACKS, MACHINES = home_names("stack"), home_names(".forge")
 # The directory the tool call runs in; set from the payload in main().
 CWD = [PROJECT]
 
@@ -221,7 +221,7 @@ FORGE_CREDENTIALS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/credentials\b"
 # credentials/, but a `secrets.yaml` or a `secrets.json.bak` beside it is the same kind of file.
 FORGE_CONFIG_SECRETS_PATH = r"/" + _FORGE_NAME + r"/config/secrets"
 FORGE_CONFIG_SECRETS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/config/secrets"
-# The same two stores in their homes: ~/.forge/credentials (the machine folder) and ~/forge/config/secrets* (the
+# The same two stores in their homes: ~/.forge/credentials (the machine folder) and ~/stack/config/secrets* (the
 # stack), by their names and, behind a link, by the real path. The engine's own patterns above stay for a checkout
 # that still holds them.
 _WORD_START = r"(?:^|[\s/'\"=])"
@@ -234,8 +234,9 @@ MACHINE_PROFILE_SETTINGS_PATH = "|".join([r"/\.forge/state/profile-settings(?:/|
     re.escape(norm(m)) + r"/state/profile-settings(?:/|$)" for m in MACHINES[1:]])
 MACHINE_PROFILE_SETTINGS = "|".join([_WORD_START + r"\.forge/state/profile-settings\b"] + [
     r"(?:^|[\s'\"=])" + re.escape(norm(m)) + r"/state/profile-settings\b" for m in MACHINES[1:]])
-STACK_CONFIG_SECRETS_PATH = "|".join([r"/forge/config/secrets"] + [re.escape(norm(m)) + r"/config/secrets" for m in STACKS[1:]])
-STACK_CONFIG_SECRETS = "|".join([_WORD_START + r"forge/config/secrets"] + [
+_STACK_NAME = re.escape(os.path.basename(STACKS[0]).lower())  # the folder's name as the stack's home spells it, `~/<name>`
+STACK_CONFIG_SECRETS_PATH = "|".join([r"/" + _STACK_NAME + r"/config/secrets"] + [re.escape(norm(m)) + r"/config/secrets" for m in STACKS[1:]])
+STACK_CONFIG_SECRETS = "|".join([_WORD_START + _STACK_NAME + r"/config/secrets"] + [
     r"(?:^|[\s'\"=])" + re.escape(norm(m)) + r"/config/secrets" for m in STACKS[1:]])
 # The folders that hold agy's and Codex's MCP configs (the files are named above; `.codex/` itself is protected for the file tools, but
 # not as the bare folder a Grep `path` names), and a glob over them (`.agents`, `.agents/*`, `.gemini/config/*`),
@@ -344,7 +345,7 @@ SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 MESSAGE_OPTS = {"--message", "--body", "--title", "--subject", "--notes"}
 # Per program, when it is the stage's verb: the subcommands that carry a message (`gh pr create` is two words), its
 # short options that take a value, and those of them that are a message.
-MESSAGE_TABLE = {"git": ([{"commit", "tag", "notes"}], "mFCct", "m"), "forge": ([{"commit"}], "m", "m"),
+MESSAGE_TABLE = {"git": ([{"commit", "tag", "notes"}], "mFCct", "m"),
                  "gh": ([{"pr", "issue"}, {"create", "comment", "edit"}], "btBFHRalmp", "bt"),
                  "orca": ([{"orchestration"}, {"send", "reply"}], "", "")}
 # A grep's short options that take a value; its pattern operand is skipped, never a file it reads.
@@ -406,9 +407,8 @@ class Stage:
             i += 1
         return i
 
-    def verb(self):  # (index, program) of the stage's verb; `python3 bin/forge` is forge's
+    def verb(self):  # (index, program) of the stage's verb
         w, at = self.words, verb_at(self)
-        at += at + 1 < len(w) and bool(INTERPRETERS.match(program(w[at]))) and program(w[at + 1]) == "forge"
         return at, program(w[at]) if at < len(w) else ""
 
     def message_values(self):
@@ -654,7 +654,7 @@ def hook_bypass(st):
 # linked worktree), never `src/hooks/` elsewhere, and written absolutely from any project. The Edit and Write tools
 # stay allowed, so the change is a diff in the transcript.
 #
-# The same intent into forge's own folders, whatever the file: the engine checkout, the stack (~/forge) and the machine
+# The same intent into forge's own folders, whatever the file: the engine checkout, the stack (~/stack) and the machine
 # folder (~/.forge) (forge_refusal below). A project writes its own subtree only, and only when its folder is the protected
 # one or lies inside it; the forge session (IN_FORGE) also writes the whole engine tree and, by git `rm` or `mv` (what git removes stays
 # in history), the stack; the rest of the two homes it changes with the file tools.
@@ -797,7 +797,7 @@ def forge_text(target, harness, what):
         return ("%s writes to %s (%s) in the stack or the machine folder, which a forge session changes with the file tools only. Instead, "
                 "use Claude Code's Edit or Write tool, so the change is a reviewable diff; forge's own commands (forge sync, forge skills) "
                 "write those folders as runs." % (what, file, target))
-    return ("%s writes to %s (%s) in forge's own folders (the engine checkout, ~/forge, ~/.forge), which an agent of this project does "
+    return ("%s writes to %s (%s) in forge's own folders (the engine checkout, ~/stack, ~/.forge), which an agent of this project does "
             "not write. Instead, ask the user to make the change, or run it from the session of the project that owns that folder."
             % (what, file, target))
 
@@ -1021,10 +1021,8 @@ def file_tool_paths(path):
 def shell_refusal(cmd, secrets, harness):
     stages, extra = parse(cmd)
     # A heredoc body is more words, and one with an apostrophe makes the command unparseable (the raw fallback).
-    # forge commit has no -F, so its message goes in -m as literal text.
-    heredoc = "" if "<<" not in cmd else " If it is named in a heredoc body, " + (
-        "give forge commit a literal multi-line -m '...' (it has no -F)." if any(st.verb()[1] == "forge" for st in stages)
-        else "write that text with the Write tool and pass the file (-F FILE, --body-file FILE).")
+    heredoc = "" if "<<" not in cmd else (
+        " If it is named in a heredoc body, write that text with the Write tool and pass the file (-F FILE, --body-file FILE).")
     # The Windows pass too: the POSIX pass reads `C:\Git\bin\git.exe` as one word, `C:Gitbingit.exe`.
     for st in stages + extra:
         reason = hook_bypass(st)
@@ -1124,14 +1122,14 @@ def evaluate(tool, tool_input, cwd, config):
 
 # ------------------------------------------------------------------ per-project config
 #
-# `--project NAME` (the project's `command_guard` line) reads ~/forge/config/guard/NAME.json
+# `--project NAME` (the project's `command_guard` line) reads ~/stack/config/guard/NAME.json
 # on each call; a project with no file runs the core alone. secret_paths join the Bash store
 # check and the protected-file check; harness_paths join the paths a Bash call may not write
 # (relative to the project root, or ~/...). Each entry carries its reason, which the next
 # reader cannot derive. A file that does not parse, or carries an unknown key, refuses every
 # call with its path in the message: a guard that silently drops its parameters looks
 # exactly like one that applied them. docs/command-guard-design.md (in the data history), "Parameters".
-CONFIG_DIR = os.path.join(HOME, "forge", "config", "guard")
+CONFIG_DIR = os.path.join(STACKS[0], "config", "guard")
 CONFIG_KEYS = {"_doc", "secret_paths", "harness_paths"}
 ENTRY_KEYS = {"secret_paths": ("pattern", "why"), "harness_paths": ("path", "why")}
 

@@ -1,18 +1,27 @@
 #!/bin/sh
-# The personal-data patterns over the commit message: `forge commit` reuses one message for the
-# engine and the data history, so it is checked before it can be published.
-root=$(git rev-parse --show-toplevel) || exit 1
-forge="$root/bin/forge"
-# bin/forge through the first of python3 and python that runs: a stock Windows has no python3, or only the Store's stub.
+# The personal-data patterns over the commit message, checked before it can be published.
+# The engine is found from this file's own folder, never from the repository the hook was started in: core.hooksPath is absolute, and a
+# linked worktree (the docs branch's) has no bin/forge.
+here=$(cd "$(dirname "$0")" && pwd) || exit 1
+engine=$(cd "$here/.." && pwd) || exit 1
+forge="$engine/bin/forge"
+# bin/forge through the first of python3, python and py -3 that runs with -P (as bin/forge.cmd does): a stock Windows has no python3, or only the Store's stub.
 py=
+pyflag=
 for c in python3 python; do
-    if command -v "$c" >/dev/null 2>&1 && "$c" -c '' >/dev/null 2>&1; then py=$c; break; fi
+    if command -v "$c" >/dev/null 2>&1 && "$c" -P -c '' >/dev/null 2>&1; then py=$c; break; fi
 done
+if [ -z "$py" ] && command -v py >/dev/null 2>&1 && py -3 -P -c '' >/dev/null 2>&1; then
+    py=py
+    pyflag=-3
+fi
 if [ ! -f "$forge" ] || [ -z "$py" ]; then
-    echo "commit-msg: refused: $forge is missing or neither python3 nor python runs, so the personal-data check cannot run" >&2
+    echo "commit-msg: refused: $forge is missing or neither python3, python nor py runs, so the personal-data check cannot run" >&2
     exit 1
 fi
-"$py" "$forge" lint --message "$1" || {
+docs=
+[ "$(git symbolic-ref -q --short HEAD)" = fwx-docs ] && docs=--docs
+"$py" $pyflag -P "$forge" lint $docs --message "$1" || {
     echo "commit-msg: refused: personal data in the message, listed above; reword it" >&2
     exit 1
 }

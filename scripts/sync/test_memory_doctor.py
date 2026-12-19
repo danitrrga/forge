@@ -24,20 +24,27 @@ worktree is refused by the permission classifier (round 7, S2's own evidence).
   it skipped.
 - A known-empty file that is broken or not an object FAILs by name instead of reading as "missing" or
   raising; a truncated settings.local.json FAILs by name.
-- Hindsight is gone from it (14.1/T1): no check reads a rendered config or asks a server, and a project that
-  grants only the claude-mem-lite plugin is the one backend.
+- A project's `memory` field naming hindsight is a backend (14.5/T9): `backends_of` counts it, so memory-one-backend passes for it and
+  FAILs for a project with it and claude-mem-lite both. With the client staged under the toy HOME, its line holds the two hook rows (by exact
+  command, in its settings.local.json) and one `GET <url>/health` against a toy server on 127.0.0.1 that records every request and sees
+  nothing else (the doctor never writes a memory); a stopped server, a server that does not answer inside the budget, a missing row and
+  rows with no `node` on PATH are each a FAIL naming what is wrong; no client staged is NOT RUN, NOT ARMED naming the install command.
+  Seen failing on the base commit, `backends_of` counting claude-mem-lite only, 13 of 46 cases red:
+    FAIL backends_of: ([], ['claude-mem-lite'], ['claude-mem-lite'], [])
+    FAIL server stopped: a FAIL naming the url (want FAIL with the server stopped, got PASS): exit 0; output ['  memory-one-backend -> NOT RUN,
+      NOT ARMED: no project grants a backend, so there is nothing to look at']
+  Negative control: the server never asked (hindsight-server taken out of check_hindsight) turns the stopped-server and the no-answer cases red.
 """
 import contextlib
+import http.server
 import importlib.util
 import io
 import json
 import os
+import shutil
 import sys
+import threading
 import traceback
-
-if sys.platform == "win32":  # the memory doctor stays Linux-only for now; its trust records are not ported
-    print("NOT RUN, NOT ARMED: the memory doctor stays Linux-only for now, so its row is not looked at on Windows")
-    sys.exit(77)
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -47,10 +54,10 @@ import sandbox  # noqa: E402
 # memory_doctor.py is loaded from a throwaway copy of the engine seeded with the fixtures' forge.json (codex on,
 # as the cases need), not from this checkout: the module reads config/forge.json at import, and
 # nothing here asserts anything about this machine's file. Red before, on a copy_engine copy in a toy HOME (M1):
-# "! config/forge.json missing -- run bin/forge init" at this load (the file is the stack's, ~/forge/config, of a toy HOME).
+# "! config/forge.json missing -- run bin/forge init" at this load (the file is the stack's, <stack>/config, of a toy HOME).
 WORLD = sandbox.mkdtemp("memdoctor-world-")
 sandbox.copy_engine(WORLD)
-STACK = os.path.join(WORLD, "home", "forge")  # lib.STACK of the toy HOME the module is loaded under: forge.json is read there
+STACK = sandbox.stack_of(os.path.join(WORLD, "home"))  # lib.STACK of the toy HOME the module is loaded under: forge.json is read there
 sandbox.seed(WORLD, stack=STACK)
 _saved_env = {v: os.environ.get(v) for v in sandbox.PROFILE_VARS}
 sandbox.set_home(os.path.join(WORLD, "home"))  # before the load: lib.HOME, lib.STACK and the rest are computed there
@@ -78,7 +85,7 @@ def _invoke(hook=False):
     """main() once, with its state cleared and colour off. Returns (exit code or the traceback's last line, lines)."""
     md.COLOR = {k: "" for k in md.COLOR}
     md.DIM = md.OFF = ""
-    for state in (md.fails, md.warns, md.backlog, md.known_still_failing):
+    for state in (md.fails, md.warns, md.backlog, md.known_still_failing, md.not_armed, md.looked, md.unstaged):
         state.clear()
     sys.argv = ["memory_doctor.py"] + (["--hook"] if hook else [])
     out = io.StringIO()
@@ -99,7 +106,7 @@ def run_full(manifest, trusted=False, known=None, hook=False, settings=None):
     home = sandbox.mkdtemp("memdoctor-test-")
     hooks = os.path.join(home, "hooks.json")
     config = os.path.join(home, "config.toml")
-    write(config, '[hooks.state]\n"%s:session_start:0:0" = "x"\n' % hooks if trusted else "")
+    write(config, '[hooks.state]\n%s = "x"\n' % json.dumps("%s:session_start:0:0" % hooks) if trusted else "")
     if manifest is not None:
         write(hooks, manifest)
     knownf = os.path.join(home, "known.json")
@@ -202,6 +209,165 @@ def backend_cases(failures, cases):
             lines, "FAIL", "memory-one-backend", "1 project file(s) could not be read: broken.claude.json"), rc, lines)
     finally:
         md.KNOWN, md.CODEX_HOME, md.HOME, md.lib.projects = real
+        integration("codex", True)
+
+
+class HealthServer:
+    """A toy Hindsight on 127.0.0.1 that records every request it gets as (method, path). GET .../health is a 200; a path under /hang holds the
+    answer back until stop() so a client's own timeout is what ends the call; any other method is refused (and still recorded)."""
+
+    def __init__(self):
+        seen, release = self.seen, self.release = [], threading.Event()
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def reply(self, code):
+                seen.append((self.command, self.path))
+                if self.path.startswith("/hang"):
+                    release.wait(5)
+                self.send_response(code)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_GET(self):
+                self.reply(200 if self.path.endswith("/health") else 404)
+
+            do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = lambda self: self.reply(405)
+
+            def log_message(self, *a):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = "http://127.0.0.1:%d" % self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.release.set()
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def hindsight_cases(failures, cases):
+    """The `memory` field naming hindsight, through main() with a toy project folder and a toy HOME the client is staged under (or not)."""
+    lib, dist = md.lib, os.path.join(md.lib.HOME, ".hindsight", "coding-agents", "dist")
+    real = (md.KNOWN, md.CODEX_HOME, md.HOME, md.lib.projects, os.environ["PATH"], getattr(md, "HEALTH_TIMEOUT_S", None))
+    LITE = md.memory.LITE_PLUGIN
+
+    def expect(label, ok, rc, lines):
+        cases[0] += 1
+        if not ok:
+            failures.append("%s: exit %r; output %r" % (label, rc, [ln for ln in lines if "hindsight" in ln or "memory-" in ln or "hs" in ln]))
+
+    def stage(on):
+        if on:
+            os.makedirs(dist, exist_ok=True)
+            for n in ("claude-hook.js", "claude-stop-hook.js"):
+                write(os.path.join(dist, n), "// toy client\n")
+        else:
+            shutil.rmtree(os.path.join(md.lib.HOME, ".hindsight"), ignore_errors=True)
+
+    def rows(*scripts):
+        """settings.local.json text with the client's rows for `scripts` (event, script, timeout), as forge writes them."""
+        doc = {"hooks": {}}
+        for event, script, timeout in scripts:
+            line = lib.hook_command("node", os.path.join(dist, script))
+            doc["hooks"].setdefault(event, []).append({"hooks": [dict(type="command", timeout=timeout, **lib.hook_fields(line))]})
+        return json.dumps(doc)
+
+    BOTH = (("UserPromptSubmit", "claude-hook.js", 30), ("Stop", "claude-stop-hook.js", 60))
+
+    def run(url, settings, here=True, plugins=(), staged=True, path=None, hook=False):
+        root = sandbox.mkdtemp("memdoctor-hs-")
+        md.CODEX_HOME = os.path.join(root, "codex")
+        integration("codex", False)
+        md.KNOWN, md.HOME = os.path.join(root, "known.json"), root
+        proj = os.path.join(root, "hs")
+        if here:
+            os.makedirs(os.path.join(proj, ".claude"))
+            if settings is not None:
+                write(os.path.join(proj, ".claude", "settings.local.json"), settings)
+        prof = {"project_path": proj, "memory": {"backend": "hindsight", "url": url, "bank": "b"}, "plugins_keep": list(plugins)}
+        md.lib.projects = lambda skipped=None: {"hs": prof}
+        md.known_map.clear()
+        stage(staged)
+        if path is not None:
+            os.environ["PATH"] = path
+        try:
+            return _invoke(hook)
+        finally:
+            os.environ["PATH"] = real[4]
+
+    try:
+        cases[0] += 1
+        got = (md.backends_of({"memory": {"backend": "hindsight"}}), md.backends_of({"memory": {"backend": "hindsight"}, "plugins_keep": [LITE]}),
+               md.backends_of({"plugins_keep": [LITE]}), md.backends_of({}))
+        if got != (["hindsight"], ["claude-mem-lite", "hindsight"], ["claude-mem-lite"], []):
+            failures.append("backends_of: %r" % (got,))
+
+        srv = HealthServer()
+        try:
+            rc, lines = run(srv.url, rows(*BOTH))
+            expect("a project whose memory field names hindsight is a backend: both rows and the server are PASS lines, the row PASSes",
+                   rc == 0 and has(lines, "PASS", "memory-one-backend", "1 project(s) examined, 1 with a backend") and has(lines, "PASS", "hindsight-hooks")
+                   and has(lines, "PASS", "hindsight-server", srv.url) and not has(lines, "FAIL", ""), rc, lines)
+            expect("one GET /health, nothing else: the doctor writes no memory", srv.seen == [("GET", "/health")], rc, [repr(srv.seen)])
+            rc, lines = run(srv.url + "/", rows(*BOTH))
+            expect("a url with a trailing slash asks /health once more, still a GET", srv.seen == [("GET", "/health")] * 2 and rc == 0, rc,
+                   lines + [repr(srv.seen)])
+            rc, lines = run(srv.url, rows(*BOTH), plugins=[LITE])
+            expect("hindsight and claude-mem-lite both: memory-one-backend FAILs (zero or two)",
+                   rc == 1 and has(lines, "FAIL", "memory-backend", "two memory backends") and has(lines, "FAIL", "memory-one-backend", "1 failing"),
+                   rc, lines)
+            rc, lines = run(srv.url, rows(BOTH[0]))
+            expect("the Stop row missing: a FAIL naming claude-stop-hook.js", rc == 1 and has(lines, "FAIL", "hindsight-hooks", "claude-stop-hook.js"),
+                   rc, lines)
+            rc, lines = run(srv.url, None)
+            expect("no settings.local.json: a FAIL naming both rows", rc == 1 and has(lines, "FAIL", "hindsight-hooks", "claude-hook.js")
+                   and has(lines, "FAIL", "hindsight-hooks", "claude-stop-hook.js"), rc, lines)
+            empty_bin = sandbox.mkdtemp("memdoctor-nobin-")
+            rc, lines = run(srv.url, rows(*BOTH), path=empty_bin)
+            expect("the rows in and no node on PATH: a FAIL naming node", rc == 1 and has(lines, "FAIL", "hindsight-node", "node"), rc, lines)
+            n = len(srv.seen)
+            rc, lines = run(srv.url, rows(*BOTH), staged=False)
+            expect("no client staged: NOT RUN, NOT ARMED naming the install command, neither a PASS nor a FAIL",
+                   rc == 0 and has(lines, "", "hindsight", "NOT RUN, NOT ARMED")
+                   and has(lines, "", "hindsight", "npx @vectorize-io/hindsight-coding-agents install claude-code")
+                   and not has(lines, "PASS", "hindsight") and not has(lines, "FAIL", ""), rc, lines)
+            expect("no client staged: the server is not asked", len(srv.seen) == n, rc, [repr(srv.seen)])
+            # The row `forge doctor` shows is the LAST line, and only one that starts NOT RUN, NOT ARMED is a SKIP; a middle line is not enough.
+            # Red on the code that ended with the counts line: "FAIL no client staged: the last line, the memory row, is NOT RUN, NOT ARMED,
+            # not a PASS-looking count: exit 0; output ['memory-last-line: 0 unexpected failure(s), 0 warning(s), 0 known.']".
+            expect("no client staged: the last line, the memory row, is NOT RUN, NOT ARMED, not a PASS-looking count",
+                   bool(lines) and lines[-1].startswith("NOT RUN, NOT ARMED: "), rc, ["memory-last-line: " + (lines[-1] if lines else "")])
+            rc, lines = run(srv.url, rows(*BOTH), plugins=[LITE], staged=False)
+            expect("no client staged but claude-mem-lite looked at beside it: two backends FAIL, the last line is the count, not NOT ARMED",
+                   rc == 1 and bool(lines) and not lines[-1].startswith("NOT RUN, NOT ARMED"), rc, ["memory-last-line: " + (lines[-1] if lines else "")])
+            rc, lines = run(srv.url, rows(*BOTH))
+            expect("the client staged again: the last line is the count", bool(lines) and not lines[-1].startswith("NOT RUN, NOT ARMED"), rc, ["memory-last-line: " + (lines[-1] if lines else "")])
+            rc, lines = run(srv.url, None, here=False)
+            expect("a project folder that is not on this machine keeps the not-here note, no FAIL",
+                   rc == 0 and has(lines, "", "hs is not on this machine") and not has(lines, "FAIL", ""), rc, lines)
+            md.HEALTH_TIMEOUT_S = 0.3
+            rc, lines = run(srv.url + "/hang", rows(*BOTH))
+            expect("a server that does not answer inside the budget: a FAIL naming the url",
+                   rc == 1 and has(lines, "FAIL", "hindsight-server", srv.url + "/hang"), rc, lines)
+            md.HEALTH_TIMEOUT_S = real[5]
+            expect("the budget is the --hook one, 5 s", (real[5] or 5) <= 5, 0, [repr(real[5])])
+            expect("every request the toy server saw over all the cases was a GET", {m for m, _ in srv.seen} == {"GET"}, 0, [repr(srv.seen)])
+        finally:
+            srv.stop()
+        gone = HealthServer()
+        url = gone.url
+        gone.stop()
+        rc, lines = run(url, rows(*BOTH))
+        expect("server stopped: a FAIL naming the url (want FAIL with the server stopped, got PASS)",
+               rc == 1 and has(lines, "FAIL", "hindsight-server", url), rc, lines)
+    finally:
+        stage(False)
+        md.KNOWN, md.CODEX_HOME, md.HOME, md.lib.projects, os.environ["PATH"] = real[:5]
+        if real[5] is None:
+            md.__dict__.pop("HEALTH_TIMEOUT_S", None)
+        else:
+            md.HEALTH_TIMEOUT_S = real[5]
         integration("codex", True)
 
 
@@ -346,6 +512,7 @@ def main():
         md.memory.LITE_ROOT = real_root
 
     backend_cases(failures, cases)
+    hindsight_cases(failures, cases)
     for msg in failures:
         print("FAIL", msg)
     print("%d failure(s) over %d cases" % (len(failures), cases[0]))

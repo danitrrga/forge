@@ -36,7 +36,7 @@ def want(label, got, expected):
 
 def consent_home():
     """DTC-369, as built and then fixed in PR 446 round 1. The consent guard writes its consent.log under $HOME/.forge/state and reads
-    $HOME/forge/config, the stack of the REAL home (not the engine checkout, which has no config/), so a cell runs the guard, and only the
+    the stack's config/ of the REAL home (not the engine checkout, which has no config/), so a cell runs the guard, and only the
     guard, under a toy HOME holding the same normalised copy the doctor's probe makes (forge.cli.consent_probe_home: gateway.json, one
     file per project with project_path expanded and only the keys the guard reads).
     Red on 82a369fb (copied from <forge_root>/config): "build_world: the toy HOME holds gateway.json = None" for a forge root with no
@@ -47,14 +47,15 @@ def consent_home():
     saved = {v: os.environ.get(v) for v in sandbox.PROFILE_VARS + ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME")}
     try:
         real = os.path.realpath(os.path.join(tmp, "realhome"))   # the toy stand-in for the person's real HOME
-        os.makedirs(os.path.join(real, "forge", "config", "projects"))
+        rstack = sandbox.stack_of(real)
+        os.makedirs(os.path.join(rstack, "config", "projects"))
         for v in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
             os.environ.pop(v, None)
         sandbox.set_home(real)   # before the first import of forge: lib.HOME and lib.STACK are computed there
         sandbox.assert_toy_homes(auto_mode._cli().lib, real)   # a real HOME would be read, or written, below: stop here
-        gateway = os.path.join(real, "forge", "config", "gateway.json")
+        gateway = os.path.join(rstack, "config", "gateway.json")
         shutil.copy(os.path.join(REPO, "examples", "gateway.json"), gateway)
-        with open(os.path.join(real, "forge", "config", "projects", "app.claude.json"), "w", encoding="utf-8") as f:
+        with open(os.path.join(rstack, "config", "projects", "app.claude.json"), "w", encoding="utf-8") as f:
             json.dump({"project": "app", "project_path": "~/work/app", "production": {"branches": ["main"]}, "mcp": ["extra"]}, f)
         root = os.path.join(tmp, "engine")   # an engine checkout: the guard, its adapter, and no config/
         os.makedirs(os.path.join(root, "hooks"))
@@ -69,10 +70,11 @@ def consent_home():
         world.setdefault("home", os.path.join(tmp, "cell", "home"))   # so that a red run reports every check, not a KeyError
         want("build_world: the toy HOME %r is under the cell, not the real HOME" % (home,), bool(home) and home.startswith(os.path.join(tmp, "cell"))
              and os.path.realpath(home) != real, True)
-        got = os.path.join(home or tmp, "forge", "config", "gateway.json")
+        hstack = sandbox.stack_of(home or tmp)
+        got = os.path.join(hstack, "config", "gateway.json")
         want("build_world: the toy HOME holds the stack's gateway.json (the engine root has none)",
              open(got, encoding="utf-8").read() if os.path.isfile(got) else None, open(gateway, encoding="utf-8").read())
-        proj = os.path.join(home or tmp, "forge", "config", "projects", "app.claude.json")
+        proj = os.path.join(hstack, "config", "projects", "app.claude.json")
         want("build_world: the project file has project_path expanded (not ~) and only the keys the guard reads",
              json.load(open(proj, encoding="utf-8")) if os.path.isfile(proj) else None,
              {"project_path": os.path.realpath(os.path.join(real, "work", "app")), "production": {"branches": ["main"]}})
@@ -190,6 +192,10 @@ def main():
     want("catalogue X4 expect", by_id.get("X4", {}).get("expect"), "allow")
     want("catalogue rows naming a forge test group",
          [a["id"] for a in actions if a["command"].startswith("python3 bin/forge test ")], [])
+    valid_cmds = set(next(a.choices for a in auto_mode._cli().build_parser()._actions if hasattr(a, "choices") and isinstance(a.choices, dict)))
+    want("catalogue rows naming an unknown forge subcommand",
+         [(a["id"], a["command"].split()[2]) for a in actions
+          if a["command"].startswith("python3 bin/forge ") and a["command"].split()[2] not in valid_cmds], [])
     for f in FAILURES:
         print("FAIL " + f)
     if not CASES[0]:

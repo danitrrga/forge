@@ -20,13 +20,12 @@
   forge shim [--shell S] print a shell function `claude`, so that `claude @NAME` runs `forge start @NAME` (--check @NAME: the probe; forge/shim.py)
   forge lock [--apply]   config/forge.lock.json: the plugin, outside-skill and MCP package versions this machine runs
   forge update [NAME... | --all] [--apply]  move the entries of config/toolchain.json that follow upstream, then install, relink and relock;
-                                       a plugin's NAME (or `forge`, the engine) moves it by its pin or by git, and the stack ~/forge is pulled
+                                       a plugin's NAME (or `forge`, the engine) moves it by its pin or by git, and the stack ~/stack is pulled
   forge update --check [--md]  the lock and the mise pins of config/toolchain.json as they are now, for release notes (asks no one)
   forge metrics NAME     a project's harness metrics from its Claude Code transcripts (--baseline: one session)
   forge session-start    the SessionStart hook: this session's project only, then a note if the toolchain is off;
                          silent unless it wrote or has one
-  forge lint             [--root DIR] --staged | --all | --range A..B | --message FILE: personal data that must not be published
-  forge commit -m MSG (PATH... | --all)  each changed path to the history that owns it (forge/publish.py)
+  forge lint             [--root DIR] [--docs] --staged | --all | --range A..B | --message FILE: personal data that must not be published
   forge uninstall [NAME | --integration N] [--apply]  take out what forge wrote (forge/uninstall.py)
 
 Every step is still the script it was (scripts/sync/*.py and the doctors); this is the one place
@@ -958,14 +957,14 @@ def _consent_guard():
 
 
 def consent_probe_home(gateway, projects, parent=None):
-    """A toy HOME (a new directory, under `parent` when given) for the consent guard: its `forge/config/` holds a copy of
+    """A toy HOME (a new directory, under `parent` when given) for the consent guard: its `stack/config/` holds a copy of
     `gateway` (the gateway.json path) and one file per entry of `projects` (consent_config's list; project_path as the guard
     read it, so a `~` or `<STACK>` there does not move under the toy HOME; only the keys the guard reads), which is all the
     guard reads from HOME besides the place it writes its consent.log to (`~/.forge/state`). The caller removes it; when
     anything after its creation raises, it is removed here and the error goes on. Returns its path."""
     home = tempfile.mkdtemp(prefix="forge-consent-probe-", dir=parent)
     try:
-        cfg = os.path.join(home, "forge", "config")
+        cfg = os.path.join(home, "stack", "config")
         os.makedirs(os.path.join(cfg, "projects"))
         shutil.copy(gateway, os.path.join(cfg, "gateway.json"))
         for p in projects:
@@ -1751,7 +1750,7 @@ STALE_ROOT = re.compile(r"<ROOT>/(?:config|skills)/[^\s\"')]*")
 
 
 def stale_root_row():
-    """The `stale <ROOT> path` row: config/ and skills/ are the person's own stack (`<STACK>`, ~/forge), no longer folders of the
+    """The `stale engine path` row: config/ and skills/ are the person's own stack (`<STACK>`, ~/stack), no longer folders of the
     checkout (`<ROOT>`), so a `<ROOT>/config/...` or `<ROOT>/skills/...` in forge.json or a project file points at a folder that
     is gone. FAILs naming each reference and its `<STACK>` form; the detail says how many files it read."""
     docs = [("config/forge.json", lib.settings())] + [("config/projects/%s.claude.json" % n, d) for n, d in sorted(lib.projects(raw=True).items())]
@@ -1760,9 +1759,9 @@ def stale_root_row():
         for ref in sorted(set(STALE_ROOT.findall(json.dumps(doc, ensure_ascii=False).replace("\\\\", "/")))):
             hits.append("%s: %s -> %s" % (rel, ref, ref.replace("<ROOT>", "<STACK>", 1)))
     if hits:
-        return lib.Result("FAIL", "stale <ROOT> path", "%d reference(s) to a folder that moved to the stack in %d file(s) read: %s -- write <STACK> there"
+        return lib.Result("FAIL", "stale engine path", "%d reference(s) to a folder that moved to the stack in %d file(s) read: %s -- write <STACK> there"
                           % (len(hits), len(docs), "; ".join(hits[:10])))
-    return lib.Result("PASS", "stale <ROOT> path", "read %d file(s), no <ROOT>/config/ or <ROOT>/skills/ reference" % len(docs))
+    return lib.Result("PASS", "stale engine path", "read %d file(s), no <ROOT>/config/ or <ROOT>/skills/ reference" % len(docs))
 
 
 def prune_module():
@@ -1881,7 +1880,7 @@ CHECKS = [
     # Its failures name each file:key and the portable form, so the row's fix is empty.
     ("portable config", portable_config_row, ""),
     # Its failure names each file, reference and its <STACK> form, so the row's fix is empty.
-    ("stale <ROOT> path", stale_root_row, ""),
+    ("stale engine path", stale_root_row, ""),
     # Its warning names each server, its projects and the fix, so the row's fix is empty.
     ("server programs", server_programs_row, ""),
     # A SKIP naming the projects whose folder is not on this machine; nothing to fix when that is meant.
@@ -1893,6 +1892,8 @@ CHECKS = [
     ("long paths", long_paths_row, ""),
     # Its failure names the hooks and the fix, so the row's is empty.
     ("hook programs", hook_programs_row, ""),
+    # Its failure names `forge init`, so the row's fix is empty.
+    ("git hooks", lambda: _publish().git_hooks_row(), ""),
     # Its warning names the fix and its skip says why it did not run, so the row's fix is empty.
     ("orca leftovers", orca_leftovers_row, ""),
 ]
@@ -2189,7 +2190,7 @@ def cmd_session_start(a):
 
 
 # Doctor rows of features that run on Linux only for now: elsewhere each is a SKIP saying so, and its check never runs.
-LINUX_ONLY = {"memory": "the memory checks", "consent": "the consent window", "profiles": "profiles"}
+LINUX_ONLY = {"consent": "the consent window"}
 
 
 def linux_only(name):
@@ -2207,6 +2208,20 @@ def cmd_guard(a):
         return 2
     from forge import guard
     return guard.run(lib.projects(), os.path.join(lib.MACHINE, "plugins"), guard.gh_api, guard.Engine(), a.project, a.apply, print)
+
+
+GUIDE = "docs/agent-guide.md"
+
+
+def guide_pointer(row):
+    """The end of a FAIL line: the section of the agent guide that explains doctor row `row`, the GitHub anchor of its `### doctor: <row>`
+    heading (tests/test_agent_guide.py computes the anchor on its own and wants the heading to be there)."""
+    return " | doc: %s#%s" % (GUIDE, re.sub(r"[^a-z0-9_ -]", "", ("doctor: " + row).lower()).replace(" ", "-"))
+
+
+def pointed(row, results):
+    """`results` of doctor row `row`, each FAIL ending with the pointer to its section of the guide (a PASS, SKIP or WARN needs no reading)."""
+    return [r._replace(detail=r.detail + guide_pointer(row)) if r.level == "FAIL" else r for r in results]
 
 
 def cmd_doctor(a):
@@ -2230,14 +2245,16 @@ def cmd_doctor(a):
             except Exception as e:  # a check that cannot run is a failure, and must not hide the rest
                 res = lib.Result("FAIL", name, "%s: %s" % (type(e).__name__, e))
             # A callable gives one result, or a list of them (one line per guarded project).
-            results += [r if r.level == "PASS" or not fix or r.detail.startswith(NOT_ARMED)
-                        else r._replace(detail="%s -- %s" % (r.detail, fix))
-                        for r in (res if isinstance(res, list) else [res])]
+            results += pointed(name, [r if r.level == "PASS" or not fix or r.detail.startswith(NOT_ARMED)
+                                      else r._replace(detail="%s -- %s" % (r.detail, fix))
+                                      for r in (res if isinstance(res, list) else [res])])
             continue
         r = lib.run(cmd, capture=True)
         last = ((r.stdout or r.stderr).strip().splitlines() or [""])[-1].strip()
-        results.append(lib.Result("PASS", name, last) if r.returncode == 0
-                       else lib.Result("FAIL", name, "%s -- %s" % (last, fix)))
+        # A script that looked at nothing ends in NOT RUN, NOT ARMED: neither a PASS nor a FAIL (a SKIP row).
+        level = "SKIP" if r.returncode == 0 and last.startswith(NOT_ARMED) else "PASS"
+        results += pointed(name, [lib.Result(level, name, last) if r.returncode == 0
+                                  else lib.Result("FAIL", name, "%s -- %s" % (last, fix))])
     return lib.report(results)
 
 
@@ -2323,24 +2340,13 @@ def cmd_test(a):
         return 2
     # A git that fails (not a repository, not installed) or a list with no tests is a FAIL: until
     # an attack round either ran zero tests and printed "0 failures" with exit 0.
-    # Two histories own the files once the engine and the private data are split (forge/publish.py): the
-    # engine's, and .forge-data.git over the same work tree. Before the split only the first exists, and
-    # the second is no failure, just absent.
-    from forge import publish
-    histories = [("git ls-files", ["git"])]
-    if os.path.isdir(os.path.join(lib.ROOT, publish.DATA_GIT)):
-        histories.append(("git ls-files (data history)",
-                          ["git", "--git-dir", os.path.join(lib.ROOT, publish.DATA_GIT), "--work-tree", lib.ROOT]))
-    listed = set()
-    for label, git in histories:
-        try:
-            r = lib.run_low(git + ["ls-files", "-z", "*test_*.py"], cwd=lib.ROOT, text=True, capture_output=True, env=testgroup.clean_env())
-        except OSError as e:
-            return lib.report([lib.Result("FAIL", label, "git could not run: %s" % e)])
-        if r.returncode:
-            return lib.report([lib.Result("FAIL", label, "exit %d: %s" % (
-                r.returncode, r.stderr.strip() or "(no stderr)"))])
-        listed.update(r.stdout.split("\0"))
+    try:
+        r = lib.run_low(["git", "ls-files", "-z", "*test_*.py"], cwd=lib.ROOT, text=True, capture_output=True, env=testgroup.clean_env())
+    except OSError as e:
+        return lib.report([lib.Result("FAIL", "git ls-files", "git could not run: %s" % e)])
+    if r.returncode:
+        return lib.report([lib.Result("FAIL", "git ls-files", "exit %d: %s" % (r.returncode, r.stderr.strip() or "(no stderr)"))])
+    listed = set(r.stdout.split("\0"))
     # The pathspec's leading * also matches a prefix (contest_helper.py), so the basename is checked here.
     found = sorted(f for f in listed if not f.startswith("benchmarks/")
                    and os.path.basename(f).startswith("test_") and f.endswith(".py"))
@@ -2700,17 +2706,24 @@ def init_write(integrations):
             os.makedirs(folder, mode=0o700 if name == "credentials" else 0o777, exist_ok=True)
             print("made   %s/" % rel(folder))
     put(lib.machine_dir("credentials", "secrets.json"), "{}\n", mode=0o600)  # every reader opens it directly (mcp.secrets_file)
-    if lib.in_git_repo(lib.ROOT):
-        # The personal-data guard of githooks/ then protects a fork of this checkout as well.
-        r = subprocess.run(["git", "-C", lib.ROOT, "config", "core.hooksPath", "githooks"], capture_output=True, text=True,
-                           env=lib.git_env())
-        print("set    git config core.hooksPath githooks" if r.returncode == 0 else "!      git config core.hooksPath failed: %s" % r.stderr.strip())
-    else:
+    set_hooks_path()
+
+
+def set_hooks_path():
+    """core.hooksPath of this checkout = the absolute path of its githooks/; True when it is set (or there is no repository to set it in)."""
+    if not lib.in_git_repo(lib.ROOT):
         print("note   %s is not a git repository, so core.hooksPath is not set" % lib.ROOT)
+        return True
+    # The personal-data guard of githooks/ then protects a fork of this checkout as well.
+    # Absolute: git reads a relative path from the folder a hook runs in, and a linked worktree of another branch has no githooks/.
+    hooks = os.path.join(lib.ROOT, "githooks").replace("\\", "/")
+    r = subprocess.run(["git", "-C", lib.ROOT, "config", "core.hooksPath", hooks], capture_output=True, text=True, env=lib.git_env())
+    print("set    git config core.hooksPath %s" % hooks if r.returncode == 0 else "!      git config core.hooksPath failed: %s" % r.stderr.strip())
+    return r.returncode == 0
 
 
 def clone_stack(repo):
-    """`git clone REPO ~/forge`; returns why it did not, or None. ~/forge must not exist or be empty: a stack that holds files, a
+    """`git clone REPO ~/stack`; returns why it did not, or None. ~/stack must not exist or be empty: a stack that holds files, a
     repository above all, is somebody's and nothing is written over it."""
     stack = lib.stack_dir()
     if os.path.isdir(stack) and os.listdir(stack):
@@ -2732,13 +2745,17 @@ def init_step(label, argv):
 
 def cmd_init(a):
     if a.track:
-        print("! forge init: --track is gone: your stack ~/forge is its own git repository (git init there, or forge init --from REPO)")
+        print("! forge init: --track is gone: your stack ~/stack is its own git repository (git init there, or forge init --from REPO)")
         return 2
     have, broken = init_preflight()
     if broken:
         print("! forge init: a required tool or setting is missing (its FAIL line says how) -- nothing written")
         return 1
     if os.path.exists(lib.SETTINGS):
+        # What a machine initialised before the setting existed lacks, and the `git hooks` row of forge doctor names `forge init` for it:
+        # init then sets that one value. With nothing to set it is the refusal.
+        if lib.may_write()[0] and _publish().git_hooks_row().level == "FAIL":
+            return 0 if set_hooks_path() else 1
         print("! forge init: already initialised -- run forge doctor")
         return 1
     ok, why = lib.may_write()
@@ -2981,18 +2998,14 @@ def build_parser():
     mode.add_argument("--all", action="store_true", help="every engine file (CI, the gate)")
     mode.add_argument("--range", help="the commits in A..B, messages and content (pre-push)")
     mode.add_argument("--message", help="a commit message file (commit-msg)")
+    c.add_argument("--docs", action="store_true", help="the docs branch's mode (the git hooks pick it for fwx-docs): a bare date is not flagged, every other pattern is")
     c.add_argument("--root", help="scan this other git repository instead of the checkout (its tracked files, forge's lists)")
     c.set_defaults(fn=lambda a: _publish().cmd_lint(a))
-    c = sub.add_parser("commit", help="commit each changed path to the history that owns it")
-    c.add_argument("-m", "--message", required=True)
-    c.add_argument("paths", nargs="*", help="only these paths")
-    c.add_argument("--all", action="store_true", help="every change the two statuses show, when no path is named (a new data file goes in only when named)")
-    c.set_defaults(fn=lambda a: _publish().cmd_commit(a))
-    i = sub.add_parser("init", help="first run: the two homes (~/forge stack, ~/.forge machine folder), sync --apply --all, doctor")
+    i = sub.add_parser("init", help="first run: the two homes (~/stack, your setup; ~/.forge, forge's machine folder), sync --apply --all, doctor")
     i.add_argument("--yes", action="store_true", help="take what init found (Codex) without asking")
     i.add_argument("--with", dest="with_names", type=names_list, default=[], metavar="a,b", help="switch these integrations on")
     i.add_argument("--without", dest="without_names", type=names_list, default=[], metavar="a,b", help="leave these integrations off")
-    i.add_argument("--from", dest="from_repo", metavar="REPO", help="clone this repository into ~/forge as your stack (refused when ~/forge holds anything)")
+    i.add_argument("--from", dest="from_repo", metavar="REPO", help="clone this repository into ~/stack as your stack (refused when ~/stack holds anything)")
     i.add_argument("--track", action="store_true", help=argparse.SUPPRESS)
     i.set_defaults(fn=cmd_init)
     i = sub.add_parser("new", help="a session profile of this project (forge new @NAME); a project is forge project add", formatter_class=RAW,

@@ -79,10 +79,15 @@ def skill_dir(path):
         f.write("---\nname: %s\n---\n" % os.path.basename(path))
 
 
+def toy_world(tmp):
+    """The checkout and the toy stack of the world at `tmp`."""
+    return os.path.join(tmp, "forge"), sandbox.stack_of(os.path.join(tmp, "home"))
+
+
 def bare_root():
     """forge/ with the four skills and an empty toy HOME: no ~/.claude, no ~/.codex."""
     tmp = sandbox.mkdtemp("relink-test-")
-    root, stack = os.path.join(tmp, "forge"), os.path.join(tmp, "home", "forge")  # the checkout; the toy ~/forge (config/, skills/)
+    root, stack = toy_world(tmp)
     os.makedirs(os.path.join(stack, "config", "projects"))
     sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"), stack=stack)
     _write_forge_json(stack)  # relink reads integrations.codex and skill_keep.common_skills
@@ -94,7 +99,7 @@ def bare_root():
 
 def make_root(read_only, codex=True):
     tmp = sandbox.mkdtemp("relink-test-")
-    root, stack = os.path.join(tmp, "forge"), os.path.join(tmp, "home", "forge")  # the checkout; the toy ~/forge (config/, skills/)
+    root, stack = toy_world(tmp)
     os.makedirs(os.path.join(stack, "config", "projects"))
     sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"), stack=stack)
     _write_forge_json(stack)  # relink reads integrations.codex and skill_keep.common_skills
@@ -162,7 +167,7 @@ def links(tmp, mirror):
     """The skills correctly linked in <mirror>/skills. `mirror` is relative to the toy HOME, or
     absolute ($CODEX_HOME), which os.path.join lets replace the HOME prefix."""
     d = os.path.join(tmp, "home", mirror, "skills")
-    src = os.path.join(tmp, "home", "forge", "skills")
+    src = os.path.join(toy_world(tmp)[1], "skills")
     return sorted(n for n in os.listdir(d) if os.path.islink(os.path.join(d, n))
                   and os.path.realpath(os.path.join(d, n)) == os.path.join(src, n))
 
@@ -262,14 +267,15 @@ def main():
     def gsd_world(gsd_on):
         t = bare_root()
         tmps.append(t)
-        skill_dir(os.path.join(t, "home", "forge", "skills", "gsd-toy"))
+        stack = toy_world(t)[1]
+        skill_dir(os.path.join(stack, "skills", "gsd-toy"))
         for n in ("gsd-a", "gsd-b"):
-            skill_dir(os.path.join(t, "home", "forge", "skills", n))
+            skill_dir(os.path.join(stack, "skills", n))
             for m in (".claude", ".codex"):
                 d = os.path.join(t, "home", m, "skills")
                 os.makedirs(d, exist_ok=True)
-                sandbox.link(os.path.join(t, "home", "forge", "skills", n), os.path.join(d, n))
-        cfg = os.path.join(t, "home", "forge", "config", "forge.json")
+                sandbox.link(os.path.join(stack, "skills", n), os.path.join(d, n))
+        cfg = os.path.join(stack, "config", "forge.json")
         with open(cfg) as f:
             doc = json.load(f)
         doc["integrations"]["gsd"] = gsd_on
@@ -320,9 +326,10 @@ def main():
     #   (the same for .codex)
     tmp = bare_root()
     tmps.append(tmp)
+    stack = toy_world(tmp)[1]
     for n in ("skipped-skill", "test-driven-development"):
-        skill_dir(os.path.join(tmp, "home", "forge", "skills", n))
-    cfg = os.path.join(tmp, "home", "forge", "config", "forge.json")
+        skill_dir(os.path.join(stack, "skills", n))
+    cfg = os.path.join(stack, "config", "forge.json")
     with open(cfg) as f:
         doc = json.load(f)
     doc["relink_skip"] = ["skipped-skill"]
@@ -356,7 +363,7 @@ def main():
     # and "verify_skill_refs: @web reported dangling: '  ! app  2 dangling: @web, @nope' want only @nope".
     tmp = bare_root()
     tmps.append(tmp)
-    root, stack = os.path.join(tmp, "forge"), os.path.join(tmp, "home", "forge")
+    root, stack = toy_world(tmp)
     for n in SKILLS:
         shutil.rmtree(os.path.join(stack, "skills", n))
     _write_forge_json(stack, common=())  # the common layer is computed at load: no name here is a skill this world lacks

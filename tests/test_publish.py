@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`forge lint`, `forge commit`, the allowlist in publish/engine.gitignore and the three
+"""`forge lint`, the plain .gitignore, the end of the data history (no `forge commit`, no second history) and the three
 githooks. Every world is a toy repository built under TMPDIR: the hooks are only ever wired
 (core.hooksPath) inside one, never in this checkout.
 
@@ -23,25 +23,15 @@ sys.path.insert(0, FORGE)
 from forge import publish as forge_publish  # noqa: E402
 from forge import sysutil as forge_sysutil  # noqa: E402
 
-# The two private files exist wherever the data does; a stranger's checkout has neither, and then
-# the cases that need them print NOT RUN instead of failing. config/projects/ alone is not the
-# data: `forge init` creates it in a stranger's checkout (red there before, M1: "FAIL
-# config/publish-deny.txt does not exist", "FAIL publish/engine.gitignore does not exist"). Either
-# file present is the data, so a checkout that lost one of them still fails on that one.
+# The private list exists wherever the data does; a stranger's checkout has none, and then the cases that
+# need it print NOT RUN instead of failing. config/projects/ alone is not the data: `forge init` creates it in a
+# stranger's checkout.
 #
-# A linked worktree never holds the private files (the engine's git ignores them), so a PR that changes
-# .gitignore was never compared with publish/engine.gitignore until after the merge (DTC-132, twice). The
-# data is then the main checkout's (forge.publish.main_checkout), and the comparison is the main checkout's
-# copy against the WORKTREE's .gitignore. Red before, with a line planted in the worktree's .gitignore that the
-# main checkout's copy lacks:
-#   NOT RUN allowlist cases (no data on this machine)
-# and after:
-#   FAIL publish/engine.gitignore is the engine's .gitignore, line for line (- copy, + .gitignore) = ["-# docs/: the README's images only; the rest of docs/ is the checkout owner's (forge init writes docs/AGENT-SYSTEM.md).", "+# docs/: the README's images only; the rest of docs/ is the checkout owner's.", '+/planted-drift-line'], want []
-# (the first two entries are drift that already existed: the copy never got the comment edit of the system-doc move.)
+# A linked worktree never holds the private list (the engine's git ignores it), so its data is the main
+# checkout's (forge.publish.main_checkout).
 def _has_data(root):
-    return os.path.isdir(os.path.join(root, "config", "projects")) and (
-        os.path.exists(os.path.join(root, "config", "publish-deny.txt"))
-        or os.path.exists(os.path.join(root, "publish", "engine.gitignore")))
+    return os.path.isdir(os.path.join(root, "config", "projects")) and os.path.exists(
+        os.path.join(root, "config", "publish-deny.txt"))
 
 
 DATA_ROOT = FORGE
@@ -122,13 +112,12 @@ GIT_C = ["-c", "commit.gpgsign=false", "-c", "init.defaultBranch=master", "-c", 
          "-c", "gc.auto=0"]
 
 
-def g(root, *args, data=False):
-    base = ["git", "--git-dir", os.path.join(root, ".forge-data.git"), "--work-tree", root] if data else ["git", "-C", root]
-    return run(base + GIT_C + list(args), root)
+def g(root, *args):
+    return run(["git", "-C", root] + GIT_C + list(args), root)
 
 
-def git_out(root, *args, data=False):
-    code, out = g(root, *args, data=data)
+def git_out(root, *args):
+    code, out = g(root, *args)
     if code:
         failures.append("setup: git %s failed: %s" % (" ".join(args), out[-300:]))
     return out.strip()
@@ -146,9 +135,8 @@ def write(root, rel, text, mode=None):
 _TOY_BASE = None
 
 
-def toy(name, overlay=False, deny=False, hooks=False):
-    """A toy checkout with the real bin/forge, forge/ package and githooks/ in it. With `overlay`: an
-    engine history that tracks what its allowlist un-ignores, and a data history beside it."""
+def toy(name, deny=False, hooks=False):
+    """A toy checkout with the real bin/forge, forge/ package and githooks/ in it."""
     global _TOY_BASE
     if _TOY_BASE is None:
         base = os.path.join(TMP, "_toy_base")
@@ -164,38 +152,14 @@ def toy(name, overlay=False, deny=False, hooks=False):
     shutil.copytree(_TOY_BASE, root)
     if deny and os.path.exists(DENY):
         write(root, "config/publish-deny.txt", open(DENY, "rb").read())
-    if overlay:
-        write(root, ".gitignore", "/*\n!/bin/\n!/forge/\n!/githooks/\n!/.gitignore\n/.forge-data.git\n__pycache__/\n")
-        data = os.path.join(root, ".forge-data.git")
-        run(["git", "--git-dir", data, "init", "-q"], root)
-        run(["git", "--git-dir", data, "config", "core.worktree", root], root)
-        run(["git", "--git-dir", data, "config", "status.showUntrackedFiles", "no"], root)
-        write(root, ".forge-data.git/info/exclude", "/.git\n/.forge-data.git\n/bin\n/forge\n/githooks\n/.gitignore\n")
     if hooks:
         git_out(root, "config", "core.hooksPath", "githooks")
     return root
 
 
-def head(root, data=False):
-    code, out = g(root, "rev-parse", "HEAD", data=data)
+def head(root):
+    code, out = g(root, "rev-parse", "HEAD")
     return out.strip() if code == 0 else "0" * 40  # no commit yet
-
-
-def files_of(root, rev="HEAD", data=False):
-    code, out = g(root, "show", "--name-only", "--format=", rev, data=data)
-    return sorted(out.split()) if code == 0 else ["git failed: " + out.strip()[:80]]
-
-
-def dirty(root):
-    """(the engine's uncommitted lines, the data history's). The data history shares the work tree
-    with the engine's allowlist .gitignore, which hides its untracked files from its own status, so
-    those are listed from its info/exclude alone."""
-    eng = g(root, "status", "--porcelain", "--untracked-files=all")[1].splitlines()
-    data = g(root, "status", "--porcelain", "--untracked-files=no", data=True)[1].splitlines()
-    excl = os.path.join(root, ".forge-data.git", "info", "exclude")
-    data += ["?? " + p for p in g(root, "ls-files", "-o", "--exclude-from=" + excl, data=True)[1].split()
-             if not p.startswith(".forge-data.git/")]
-    return eng, data
 
 
 def commit_files(root, msg, *files):
@@ -528,35 +492,72 @@ def private_cases():
         has(label, out, needle)
 
 
-# The public files of the Windows and macOS phase, let in one by one before they exist, so the part that adds one can
-# commit it; the merge gate beside them stays private. Read against the worktree's .gitignore. Red with the lines missing:
-#   FAIL ignored by .gitignore, of the phase's public paths = ['.gitattributes', 'docs/harness-facts.md', ...], want []
-HARNESS_DOCS = ("docs/harness-facts.md", "docs/harness-support.md")
-PHASE_PUBLIC = (".gitattributes", "AGENTS.md") + HARNESS_DOCS + tuple(
-    "scripts/dev/" + f for f in ("dryrun_cmp.py", "posix_calls.py", "posix_baseline.txt", "support_table.py", "live_check.py"))
-PHASE_PRIVATE = ("scripts/dev/gate.py", "CLAUDE.md")
+# The engine's .gitignore is a plain ignore file: the credential, generated and cache lines, the docs branch's folder (.fwx/) and
+# the folder of every plugin (a repository of its own, fwx's nested at plugins/fwx), and no allowlist that ignores the engine's own
+# tracked files. The data history that the allowlist served is gone (the second git directory over this work tree).
+# Red with the allowlist put back (`/*` first, the engine's files let in one by one):
+#   FAIL tracked files that .gitignore ignores = ['install.sh', 'install.ps1', 'CONTRIBUTING.md', 'docs/agent-guide.md'], want []
+# and with `/plugins/` taken out of the plain file:
+#   FAIL ignored by .gitignore, plugins/fwx = False, want True
+DATA_HISTORY = j("forge", "-data")  # the name of the second history's folder, never spelled in an engine file
 
 
-# The engine's .gitignore (a plain ignore file, no allowlist copy of it) keeps the private paths out of the
-# public history. Seen red with `!/config/ !/skills/ !/docs/ !/design/` appended to .gitignore:
-#   FAIL not ignored by .gitignore, of the private paths = ['skills/x/SKILL.md', 'design/taste/README.md'], want []
-PRIVATE_PATHS = ("config/mcp-registry.json", "config/forge.json", "config/projects/x.claude.json", "skills/x/SKILL.md",
-                 "docs/portable-design.md", "design/taste/README.md", "credentials/secrets.json", "CLAUDE.local.md", ".fwx/x.md")
-
-
-def allowlist_cases():
+def plain_gitignore_cases():
     def ignored(rel):
-        r = subprocess.run(["git", "-C", FORGE, "check-ignore", "--no-index", "-q", rel], capture_output=True)
-        return r.returncode == 0
-    want("not ignored by .gitignore, of the private paths", [p for p in PRIVATE_PATHS if not ignored(p)], [])
+        return subprocess.run(["git", "-C", FORGE, "check-ignore", "--no-index", "-q", rel], capture_output=True).returncode == 0
+    r = subprocess.run(["git", "-C", FORGE, "ls-files", "-ci", "--exclude-standard", "-z"], capture_output=True, text=True)
+    want("git ls-files -ci --exclude-standard = exit", r.returncode, 0)
+    want("tracked files that .gitignore ignores", [f for f in r.stdout.split("\0") if f], [])
+    with open(os.path.join(FORGE, ".gitignore"), encoding="utf-8") as fh:
+        lines = [l.strip() for l in fh if l.strip() and not l.startswith("#")]
+    want(".gitignore: no allowlist line", [l for l in lines if l == "/*" or l.startswith("!")], [])
+    want(".gitignore: no line for the second history", [l for l in lines if DATA_HISTORY in l], [])
+    for rel in ("plugins/fwx", "plugins/fwx/forge-plugin.json", ".fwx/x.md", "credentials/token.json", "config/" + "secrets.json",
+                ".mcp.json", ".claude/settings.local.json", "tests/__pycache__/x.pyc"):
+        want("ignored by .gitignore, %s" % rel, ignored(rel), True)
+    for rel in ("README.md", "install.sh", "docs/agent-guide.md", "forge/cli.py", "hooks/guard_tool_use.py", "repo-kit/kit.py"):
+        want("ignored by .gitignore, %s" % rel, ignored(rel), False)
 
 
-def phase_paths_cases():
-    def ignored(rel):
-        r = subprocess.run(["git", "-C", FORGE, "check-ignore", "--no-index", "-q", rel], capture_output=True)
-        return r.returncode == 0
-    want("ignored by .gitignore, of the phase's public paths", [p for p in PHASE_PUBLIC if ignored(p)], [])
-    want("not ignored by .gitignore, of the private paths beside them", [p for p in PHASE_PRIVATE if not ignored(p)], [])
+def lint_all_covers_every_tracked_file_cases():
+    """`forge lint --all` reads the tracked files and nothing else: no allowlist file of the engine's (publish/engine.gitignore)
+    narrows it. Red with the allowlist branch of engine_files back:
+        FAIL engine_files, a toy checkout with publish/engine.gitignore = ['a.txt', 'publish/engine.gitignore'], want [..., 'src/b.txt']"""
+    root = toy("every-file")
+    write(root, "publish/engine.gitignore", "/src/\n")
+    write(root, "a.txt", "fine\n")
+    write(root, "src/b.txt", "fine\n")
+    git_out(root, "add", "a.txt", "src/b.txt", "publish/engine.gitignore")
+    real = forge_publish.lib.ROOT
+    forge_publish.lib.ROOT = root
+    try:
+        want("engine_files, a toy checkout with publish/engine.gitignore", sorted(forge_publish.engine_files()),
+             ["a.txt", "publish/engine.gitignore", "src/b.txt"])
+    finally:
+        forge_publish.lib.ROOT = real
+    code, out = forge(root, "lint", "--all")
+    want("lint --all, a toy checkout with publish/engine.gitignore = exit", code, 0)
+    has("lint --all, a toy checkout with publish/engine.gitignore", out, "PASS lint: 3 file(s) checked")
+
+
+def forge_commit_gone_cases():
+    """`forge commit` is gone: the parser refuses it, the usage text does not describe it, and no engine file reads the data history.
+    Red before the removal: "forge commit is gone = exit, 0, want 2" (the command ran), "the usage text names forge commit" and
+    "engine files that name the second history = [...'forge/cli.py:2349'...], want []"."""
+    root = toy("nocommit")
+    code, out = forge(root, "commit", "-m", "x", "bin/forge")
+    want("forge commit is gone = exit", code, 2)
+    has("forge commit is gone", out, "invalid choice")
+    code, out = forge(root, "--help")
+    lacks("the usage text", out, "forge commit", "history that owns")
+    code, out = forge(root, "help")
+    lacks("the command line's own usage (forge help)", out, "forge commit", "history that owns")
+    for name in ("cmd_commit", "DATA_GIT", "ALLOWLIST", "history", "route"):
+        want("forge.publish has no %s" % name, hasattr(forge_publish, name), False)
+    r = subprocess.run(["git", "-C", FORGE, "grep", "-n", "-e", DATA_HISTORY, "--", "forge", "bin", "scripts", "githooks", "tests", "hooks",
+                        "repo-kit", ".gitignore"], capture_output=True, text=True)
+    want("engine files that name the second history = exit", r.returncode, 1)
+    want("engine files that name the second history", [":".join(l.split(":", 2)[:2]) for l in r.stdout.splitlines()], [])
 
 
 def own_files_cases():
@@ -627,12 +628,10 @@ def root_cases():
     word = j("zq", "xv-private")
     fg = toy("root-forge")
     write(fg, "config/publish-deny.txt", word + "\n")
-    # The engine's allowlist hides src/ from the engine's own --all; it must not hide the other repository's src/.
-    write(fg, "publish/engine.gitignore", "/src/\n")
     other = os.path.join(TMP, "root-other-%d" % _n[0])
     os.makedirs(other)
     git_out(other, "init", "-q")
-    # The other repository's own lists are not forge's: its deny file and its allowlist do nothing.
+    # The other repository's own lists are not forge's: its deny file and its (former) allowlist file do nothing.
     write(other, "config/publish-deny.txt", "own-secret\n")
     write(other, "publish/engine.gitignore", "/src/\n")
     write(other, "src/a.txt", "fine\n" + "path " + HOME_DIR + "alice/x\n")
@@ -691,184 +690,17 @@ def root_cases():
     has("--root, a missing directory with --message", out, "forge lint: --root")
 
 
-# --- 5. forge commit
-def commit_cases():
-    root = toy("overlay", overlay=True)
-    write(root, "config/projects/a.claude.json", "{}\n")
-    write(root, "notes.txt", "n\n")
-    # The seed names the root: --all takes no untracked data file (DTC-175, below), naming a path does.
-    code, out = forge(root, "commit", "-m", "seed", ".")
-    want("seed = exit", code, 0)
-    git_out(root, "config", "core.hooksPath", "githooks")
-    # forge/ and its packages (forge/adapters/): every .py file under it.
-    engine = [".gitignore", "bin/forge"] + sorted(os.path.relpath(os.path.join(d, f), FORGE).replace(os.sep, "/")
-                                                  for d, _, fs in os.walk(os.path.join(FORGE, "forge")) for f in fs if f.endswith(".py"))
-    if os.path.isdir(os.path.join(root, "githooks")):
-        engine += ["githooks/" + f for f in os.listdir(os.path.join(root, "githooks"))]
-    want("seed: engine files", files_of(root), sorted(engine))
-    want("seed: data files", files_of(root, data=True), ["config/projects/a.claude.json", "notes.txt"])
-    want("seed: nothing from either git directory in the data history",
-         [f for f in files_of(root, data=True) if f.startswith((".git/", ".forge-data.git/"))], [])
-    want("seed: a second run has nothing to commit = exit", forge(root, "commit", "--all", "-m", "again")[0], 0)
-    # The routing: one change in each history, and a new file outside the allowlist.
-    # --all commits what the two statuses show (the data history's hides its untracked files, status.showUntrackedFiles=no)
-    # and leaves a new data file out, counted in a note: on a real checkout it swept in every untracked file the engine
-    # ignores (27,390 paths on one machine, a `git add` too long for Windows' command line). Red before the change (DTC-175):
-    # "mixed: data files = ['config/projects/a.claude.json', 'notes/new.md'], want ['config/projects/a.claude.json']".
-    e0, d0 = head(root), head(root, data=True)
-    write(root, "forge/extra.py", "X = 1\n")
-    write(root, "config/projects/a.claude.json", '{"a": 1}\n')
-    write(root, "notes/new.md", "new\n")
-    code, out = forge(root, "commit", "--all", "-m", "mixed change")
-    want("mixed change = exit", code, 0)
-    want("mixed: engine files", files_of(root), ["forge/extra.py"])
-    want("mixed: data files", files_of(root, data=True), ["config/projects/a.claude.json"])
-    want("mixed: both histories grew by one", (g(root, "rev-list", "--count", e0 + "..HEAD")[1].strip(),
-                                               g(root, "rev-list", "--count", d0 + "..HEAD", data=True)[1].strip()), ("1", "1"))
-    want("mixed: one message", (g(root, "log", "-1", "--format=%s")[1].strip(), g(root, "log", "-1", "--format=%s", data=True)[1].strip()),
-         ("mixed change", "mixed change"))
-    has("mixed: both hashes", out, head(root)[:7], head(root, data=True)[:7])
-    has("mixed: the new data file is counted, not committed", out,
-        "note: --all left out 1 untracked file(s) of the private history; name a path to commit a new file")
-    lacks("mixed: a tracked data file is not announced", out, "config/projects/a.claude.json went")
-    want("mixed: only the new data file is left", dirty(root), ([], ["?? notes/new.md"]))
-    # Named, the new files go in, with ONE private-by-default line for all of them (a heal's plan.md and status.md printed a
-    # note each, noise on every commit where private is the point). Red before the change:
-    #   "mixed: one private-by-default line for two new files: output lacks 'note: 2 new file(s) went to the private history; ...'"
-    write(root, "notes/two.md", "two\n")
-    code, out = forge(root, "commit", "-m", "new note", "notes/new.md", "notes/two.md")
-    want("a new data file named = exit", code, 0)
-    want("a new data file named: data files", files_of(root, data=True), ["notes/new.md", "notes/two.md"])
-    has("mixed: one private-by-default line for two new files", out,
-        "note: 2 new file(s) went to the private history; to publish one, add its line to .gitignore, as !/notes/new.md "
-        "(under an ignored directory, !/notes/ and /notes/* first)")
-    want("mixed: the note is one line", sum(1 for x in out.splitlines() if x.startswith("note:")), 1)
-    # review o-1: almost every private file is nested, and `!/<path>` alone re-includes nothing under `/*`. Red before:
-    #   FAIL mixed: one private-by-default line for two new files: output lacks '... as !/notes/new.md (under an ignored directory ...'
-    # A top-level file needs no directory clause.
-    write(root, "top.md", "top\n")
-    code, out = forge(root, "commit", "-m", "top note", "top.md")
-    want("a new top-level data file = exit", code, 0)
-    has("a top-level file: its line", out, "note: 1 new file(s) went to the private history; to publish one, add its line to .gitignore, as !/top.md")
-    lacks("a top-level file: no directory clause", out, "under an ignored directory")
-    want("mixed: nothing left in either", dirty(root), ([], []))
-    # Named paths narrow the set.
-    write(root, "forge/extra.py", "X = 2\n")
-    write(root, "config/projects/a.claude.json", '{"a": 2}\n')
-    write(root, "notes.txt", "changed\n")
-    code, out = forge(root, "commit", "-m", "only one", "notes.txt")
-    want("named path = exit", code, 0)
-    want("named path: data files", files_of(root, data=True), ["notes.txt"])
-    want("named path: the engine did not move", files_of(root), ["forge/extra.py"])
-    want("named path: the other changes stay", dirty(root), ([" M forge/extra.py"], [" M config/projects/a.claude.json"]))
-    # A path outside the checkout is refused.
-    code, out = forge(root, "commit", "-m", "x", "/etc/hostname")
-    want("a path outside the checkout = exit", code, 2)
-    # A deletion in each history.
-    os.remove(os.path.join(root, "forge", "extra.py"))
-    os.remove(os.path.join(root, "notes.txt"))
-    code, out = forge(root, "commit", "-m", "deletions", "forge/extra.py", "notes.txt")
-    want("deletions = exit", code, 0)
-    want("deletions: files", (files_of(root), files_of(root, data=True)), (["forge/extra.py"], ["notes.txt"]))
-    # A path removed with `git rm` (the deletion already staged, the file gone from disk) is committed too.
-    # Red before the change: "git rm: engine = exit: got 1, want 0" with "fatal: pathspec 'forge/gone.py' did not
-    # match any files" (the plain `git add -A -- path` has nothing to match), and the same for the data history.
-    write(root, "forge/gone.py", "G = 1\n")
-    write(root, "gone.txt", "g\n")
-    want("git rm: seed = exit", forge(root, "commit", "-m", "to remove", "forge/gone.py", "gone.txt")[0], 0)
-    git_out(root, "rm", "-q", "--", "forge/gone.py")
-    git_out(root, "rm", "-q", "--", "gone.txt", data=True)
-    code, out = forge(root, "commit", "-m", "git rm engine", "forge/gone.py")
-    want("git rm: engine = exit", code, 0)
-    want("git rm: engine files", files_of(root), ["forge/gone.py"])
-    want("git rm: the removed engine file is gone from HEAD", g(root, "ls-tree", "-r", "--name-only", "HEAD")[1].split().count("forge/gone.py"), 0)
-    code, out = forge(root, "commit", "-m", "git rm data", "gone.txt")
-    want("git rm: data = exit", code, 0)
-    want("git rm: data files", files_of(root, data=True), ["gone.txt"])
-    want("git rm: the removed data file is gone from HEAD", g(root, "ls-tree", "-r", "--name-only", "HEAD", data=True)[1].split().count("gone.txt"), 0)
-    # The git directories are never routed, even with no exclude line for them.
-    root = toy("overlay-noexclude", overlay=True)
-    write(root, ".forge-data.git/info/exclude", "/bin\n/forge\n/githooks\n/.gitignore\n")
-    write(root, "n.txt", "n\n")
-    code, out = forge(root, "commit", "-m", "seed", ".")
-    want("no exclude lines: data files", files_of(root, data=True), ["n.txt"])
-    # Without a second history it is plain add and commit.
-    root = toy("single")
-    write(root, "a.txt", "a\n")
-    write(root, "forge/x.py", "x\n")
-    code, out = forge(root, "commit", "--all", "-m", "single")
-    want("single history = exit", code, 0)
-    want("single history: one commit with everything", [f for f in files_of(root) if f in ("a.txt", "forge/x.py")], ["a.txt", "forge/x.py"])
-    lacks("single history", out, "private history")
-    write(root, "a.txt", "b\n")
-    write(root, "forge/x.py", "y\n")
-    code, out = forge(root, "commit", "-m", "named", "a.txt")
-    want("single history, named path: files", files_of(root), ["a.txt"])
-    # Nothing to commit, and a missing message.
-    code, out = forge(root, "commit", "-m", "named too", "a.txt")
-    want("nothing to commit = exit", code, 0)
-    has("nothing to commit", out, "nothing to commit")
-    code, out = forge(root, "commit")
-    want("no message = exit", code, 2)
-    # No path and no --all must not sweep every change into a commit (a 31-file commit once did).
-    # Red before the change: "no paths, no --all = exit: got 0, want 2".
-    write(root, "forge/swept.py", "X = 2\n")
-    e1, d1 = head(root), head(root, data=True)
-    code, out = forge(root, "commit", "-m", "no paths")
-    want("no paths, no --all = exit", code, 2)
-    has("no paths, no --all", out, "--all")
-    want("no paths, no --all = neither history moved", (head(root), head(root, data=True)), (e1, d1))
-
-
-# --- 5b. forge commit, edge cases found by attack round E1
-def commit_edge_cases():
-    # Red before the change, each message from the unfixed code:
-    #  E1-4: "tracked by both histories, then deleted: --all = exit: got 1, want 0" with "the engine commit failed:
-    #        error: pathspec 'config/p.json' did not match any file(s) known to git", and the data history keeps " D config/p.json".
-    #  E1-5 (git rm --cached, file on disk) and E1-6 (file replaced by a directory) are not fixed here: `commit --only`
-    #  re-adds a named path from disk, so it can take neither removal ("nothing to commit"; "unable to index file").
-    #  E1-7: "a typo in a named path = exit: got 0, want 2" (it printed "nothing to commit").
-    root = toy("edge", overlay=True)
-    write(root, "config/p.json", "{}\n")
-    write(root, "keep.txt", "k\n")
-    write(root, "notes.txt", "n\n")
-    want("edge: seed = exit", forge(root, "commit", "-m", "seed", ".")[0], 0)
-    # E1-4: a path both histories track, then deleted. The ignore hint tells users to un-ignore it.
-    with open(os.path.join(root, ".gitignore"), "a") as f:
-        f.write("!/config/\n!/config/p.json\n")
-    write(root, "config/p.json", '{"a": 1}\n')
-    want("both histories: publish = exit", forge(root, "commit", "-m", "publish", "config/p.json", ".gitignore")[0], 0)
-    want("both histories: the engine took both files", files_of(root), [".gitignore", "config/p.json"])
-    os.remove(os.path.join(root, "config", "p.json"))
-    want("both histories: rm = exit", forge(root, "commit", "-m", "rm", "config/p.json")[0], 0)
-    code, out = forge(root, "commit", "--all", "-m", "again")
-    want("tracked by both histories, then deleted: --all = exit", code, 0)
-    lacks("tracked by both histories, then deleted", out, "failed")
-    want("tracked by both histories, then deleted: data status", dirty(root)[1], [])
-    # E1-7: a typo in a named path is an error; a clean tracked path stays "nothing to commit".
-    os.remove(os.path.join(root, "notes.txt"))
-    e0, d0 = head(root), head(root, data=True)
-    code, out = forge(root, "commit", "-m", "x", "notes.txy")
-    want("a typo in a named path = exit", code, 2)
-    has("a typo in a named path", out, "forge commit: notes.txy matches no file and no tracked path")
-    want("a typo in a named path: neither history moved", (head(root), head(root, data=True)), (e0, d0))
-    code, out = forge(root, "commit", "-m", "x", "notes.txt")
-    want("a real deletion named correctly = exit", code, 0)
-    want("a real deletion named correctly: files", files_of(root, data=True), ["notes.txt"])
-    code, out = forge(root, "commit", "-m", "x", "keep.txt")
-    want("a clean tracked path = exit", code, 0)
-    has("a clean tracked path", out, "nothing to commit")
-
-
 # --- 6. the hooks, only in toy repositories
 def hook_cases():
     real = os.path.join(FORGE, "githooks")
     for name in ("pre-commit", "commit-msg", "pre-push"):
         p = os.path.join(real, name)
         want("githooks/%s is an executable file" % name, os.path.isfile(p) and os.access(p, os.X_OK), True)
-    root = toy("hooks", overlay=True)
+    root = toy("hooks")
+    write(root, ".gitignore", "/config/\n__pycache__/\n")
     write(root, "config/projects/a.claude.json", "{}\n")
-    code, out = forge(root, "commit", "-m", "seed", ".")
+    git_out(root, "add", "-A")
+    code, out = g(root, "commit", "-q", "-m", "seed")
     want("hooks: seed = exit", code, 0)
     git_out(root, "config", "core.hooksPath", "githooks")
     if os.path.isdir(os.path.join(root, "githooks")):
@@ -1274,104 +1106,140 @@ def push_scope_cases():
     lacks("a tip git cannot list", out, "PASS", "no new commit")
 
 
-def commit_long_cases():
-    """A commit of many paths hands them to `git add` and `git commit` through --pathspec-from-file on stdin, never on the
-    command line: Windows' limit is 32,767 characters and a list of 27,390 paths ended in WinError 206 (DTC-175). The trace
-    case is red on every system, the commit itself only where the line is too long. Red before the change: "long list: add
-    and commit read the paths from stdin = [False, False], want [True, True]" and, in WSL, "long list: no git command line
-    holds the paths = [100073, 100088], want []"; on Windows also "long list = exit = 1, want 0" with "FileNotFoundError:
-    [WinError 206] The filename or extension is too long"."""
-    root = toy("long", overlay=True)
-    want("long list: seed = exit", forge(root, "commit", "-m", "seed", ".")[0], 0)
-    names = ["notes/a-folder-with-a-rather-long-name-to-fill-the-line/file-%04d-with-some-padding-in-its-name.txt" % i
-             for i in range(1000)]
-    for n in names:
-        write(root, n, "x\n")
-    trace = os.path.join(TMP, "long-trace.txt")
-    code, out = run([sys.executable, os.path.join(root, "bin", "forge"), "commit", "-m", "many", "notes"], root,
-                    env=dict(ENV, GIT_TRACE=trace))
-    want("long list = exit", code, 0)
-    want("long list: every file in the data commit", len(files_of(root, data=True)), len(names))
-    lines = [l for l in (open(trace, errors="replace").read().splitlines() if os.path.exists(trace) else [])
-             if "built-in: git " in l and any(" %s " % c in l for c in ("add", "commit"))]
-    got = [any("--pathspec-from-file=-" in l for l in lines if " %s " % c in l) for c in ("add", "commit")]
-    want("long list: add and commit read the paths from stdin", got, [True, True])
-    want("long list: no git command line holds the paths", [len(l) for l in lines if len(l) > 2000], [])
-    # Non-ASCII paths: git reads the stdin pathspec as UTF-8 and writes paths as UTF-8, whatever the locale's code page
-    # (cp1252 on Windows); one name is outside cp1252, and the UTF-8 of U+015D holds 0x9D, a byte cp1252 cannot decode.
-    # forge runs here without the sandbox's PYTHONUTF8=1, as a user's shell runs it. Only a code page that is not UTF-8
-    # shows the fault, so it is red on Windows and passes either way on a UTF-8 Linux. Red before the change, on
-    # Windows: "non-ASCII named paths = exit = (1, '... publish.py", line 249, in nul_list ... AttributeError: 'NoneType'
-    # object has no attribute 'split''), want (0, '')" (cp1252 could not decode git's output) and "non-ASCII named paths:
-    # in the data commit = [the 1000 notes of the commit before], want [...]"; with git read and written as UTF-8 but the
-    # note printed in cp1252: "UnicodeEncodeError: 'charmap' codec can't encode character 'ŝ'", after the commit.
-    uni = ["notes/ñ.md", "notes/日本.md", "notes/ŝ.md"]
-    for n in uni:
-        write(root, n, "x\n")
-    r = subprocess.run([sys.executable, os.path.join(root, "bin", "forge"), "commit", "-m", "non-ascii"] + uni, cwd=root,
-                       env={k: v for k, v in ENV.items() if k != "PYTHONUTF8"}, capture_output=True, timeout=60,
-                       stdin=subprocess.DEVNULL)
-    want("non-ASCII named paths = exit", (r.returncode, r.stderr.decode("utf-8", "replace")[-200:] if r.returncode else ""), (0, ""))
-    r = subprocess.run(["git", "--git-dir", os.path.join(root, ".forge-data.git"), "--work-tree", root, "-c", "core.quotePath=false",
-                        "show", "-z", "--name-only", "--format=", "HEAD"], cwd=root, env=ENV, capture_output=True, timeout=60)
-    want("non-ASCII named paths: in the data commit", sorted(n for n in r.stdout.decode("utf-8", "replace").split("\0") if n),
-         sorted(uni))
+def docs_push_cases():
+    """The docs branch's push check (14.5/T5, DTC-383 U5). `core.hooksPath` was the relative `githooks`, which git reads from the folder
+    a hook runs in: a linked worktree whose branch has no githooks/ (the .fwx/ worktree of fwx-docs) ran no hook, and a planted name
+    went through. The path is now absolute, the hook finds bin/forge from its own folder (a worktree has none), and the ref
+    fwx-docs lints in docs mode: a bare date is not flagged there and nowhere else; every other pattern still is.
+    Red before, with the absolute path but the old hook: "docs push: a clean commit = exit = 1, want 0" and the output
+    "pre-push: refused: <worktree>/bin/forge is missing or neither python3 nor python runs"; with that fixed but no docs mode:
+    "docs push: a bare date in a file and a message = exit = 1, want 0" with "[private list]"; with the relative path: "docs push: a
+    planted name = exit = 0, want 1" (the hook never ran). Controls held before and after: the planted name, home path and address,
+    and a bare date in an engine branch or pushed to another ref, are refused."""
+    word = j("zq", "xv-docs")
+    date = j("2026-", "12-", "19")
+    root = toy("docs-push")
+    write(root, "config/publish-deny.txt", word + "\n" + j("\\b\\d{4}-\\d{2}", "-\\d{2}\\b") + "\n")
+    remote = os.path.join(TMP, "docs-push-remote-%d.git" % _n[0])
+    run(["git", "init", "-q", "--bare", remote], TMP)
+    git_out(root, "add", "bin", "forge", "githooks")
+    git_out(root, "commit", "-q", "-m", "base")
+    git_out(root, "remote", "add", "origin", remote)
+    git_out(root, "push", "-q", "origin", "master")
+    git_out(root, "config", "core.hooksPath", os.path.join(root, "githooks"))
+    wt = os.path.join(TMP, "docs-push-wt-%d" % _n[0])
+    git_out(root, "worktree", "add", "-q", "-b", "fwx-docs", wt, "master")
+    git_out(wt, "rm", "-rq", "bin", "forge", "githooks")
+    write(wt, "notes/a.md", "clean\n")
+    git_out(wt, "add", "notes/a.md")
+    git_out(wt, "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "-m", "docs: base")
+    want("docs push: the docs branch holds no githooks/", os.path.exists(os.path.join(wt, "githooks")), False)
+
+    def tip(branch):
+        return run(["git", "--git-dir", remote, "rev-parse", "--verify", "-q", branch], TMP)[1].strip()
+
+    def add(where, rel, text, msg, hooks=False):
+        write(where, rel, text)
+        git_out(where, "add", rel)
+        skip = [] if hooks else ["-c", "core.hooksPath=" + os.devnull]  # a setup commit: the guard under test is the push's
+        return g(where, *(skip + ["commit", "-q", "-m", msg]))
+
+    add(wt, "notes/b.md", "clean too\n", "docs: clean")
+    code, out = g(wt, "push", "origin", "fwx-docs")
+    want("docs push: a clean commit = exit", code, 0)
+    has("docs push: a clean commit (the hook ran from the worktree)", out, "PASS lint")
+    add(wt, "notes/c.md", "decided on %s\n" % date, "docs: decided on %s" % date)
+    code, out = g(wt, "push", "origin", "fwx-docs")
+    want("docs push: a bare date in a file and a message = exit", code, 0)
+    has("docs push: a bare date", out, "PASS lint")
+    want("docs push: the date arrived", tip("fwx-docs"), head(wt))
+    pushed = tip("fwx-docs")
+    for label, text, rule in (("a planted name", "about " + word + "\n", "[private list]"),
+                              ("a home path", "# " + HOME_DIR + "alice/dev\n", "[home path]"),
+                              ("an address", "mail bob@" + j("acme", ".io") + "\n", "[email]")):
+        add(wt, "notes/d.md", text, "docs: more")
+        code, out = g(wt, "push", "origin", "fwx-docs")
+        want("docs push: %s = exit" % label, code, 1)
+        has("docs push: %s" % label, out, "notes/d.md:1 " + rule, "pre-push: refused")
+        want("docs push: %s: the remote did not move" % label, tip("fwx-docs"), pushed)
+        git_out(wt, "reset", "-q", "--hard", pushed)
+    # the date is exempt for the ref fwx-docs only
+    add(wt, "notes/e.md", "decided on %s\n" % date, "docs: again")
+    code, out = g(wt, "push", "origin", "fwx-docs:other")
+    want("docs push: a bare date pushed to another ref = exit", code, 1)
+    has("docs push: a bare date pushed to another ref", out, "notes/e.md:1 [private list]")
+    git_out(wt, "reset", "-q", "--hard", pushed)
+    git_out(root, "checkout", "-q", "-b", "feat")
+    add(root, "forge/dated.py", "# decided on %s\n" % date, "feat: dated")
+    code, out = g(root, "push", "origin", "feat")
+    want("docs push: a bare date in an engine commit = exit", code, 1)
+    has("docs push: a bare date in an engine commit", out, "forge/dated.py:1 [private list]")
+    want("docs push: an engine commit with a date: the remote did not move", tip("feat"), "")
+    # the worktree's own commit hooks run too (the same absolute path): the docs branch takes a date, a name is refused
+    code, out = add(wt, "notes/f.md", "decided on %s\n" % date, "docs: decided on %s" % date, hooks=True)
+    want("docs commit: a bare date in a file and a message = exit", code, 0)
+    code, out = add(wt, "notes/g.md", "about " + word + "\n", "docs: name", hooks=True)
+    want("docs commit: a planted name = exit", code, 1)
+    has("docs commit: a planted name", out, "notes/g.md:1 [private list]", "pre-commit: refused")
+    git_out(wt, "reset", "-q", "--hard", "HEAD")
+    code, out = add(wt, "notes/h.md", "clean\n", "docs: about " + word, hooks=True)
+    want("docs commit: a planted name in the message = exit", code, 1)
+    has("docs commit: a planted name in the message", out, "(message):1 [private list]", "commit-msg: refused")
 
 
-# --- 5c. forge commit and the layout of `.fwx/`
-def published_now_cases():
-    """published_now (a path the working .gitignore un-ignores that the committed one ignores) never puts the paths on a git
-    command line, and a failing git is an error, not "nothing is being published", which turns the hold on the private paths off.
-    `git ls-files` has no --pathspec-from-file, so the paths are not handed over at all: the list git gives is cut down here.
-    Red before the change: "published_now: no git command line holds a path = ['pub/file-...'], want []" and "published_now: a failing
-    git ls-files raises CheckError = 'returned set()', want 'CheckError'"."""
-    root = toy("pubnow")
-    write(root, ".gitignore", "/pub/\n")
-    git_out(root, "add", "-A", "--", ".gitignore")
-    git_out(root, "commit", "-q", "-m", "ignore pub")
-    write(root, ".gitignore", "")
-    names = ["pub/file-%04d-with-a-name-long-enough-to-show-on-a-line.txt" % i for i in range(20)]
-    for n in names:
-        write(root, n, "x\n")
-    real_run, real_root, seen = forge_publish.run, forge_publish.lib.ROOT, []
-    forge_publish.lib.ROOT = root
+def hooks_path_row_cases():
+    """The doctor's `git hooks` row (14.5/T5): FAIL on the checkout's own repository when core.hooksPath is unset, relative or
+    another folder, naming `forge init`; PASS on the checkout's own githooks in either spelling git keeps (slashes or backslashes),
+    saying what it looked at; SKIP, NOT RUN, NOT ARMED, outside a git repository. Red before: "AttributeError: module 'forge.publish'
+    has no attribute 'git_hooks_row'"."""
+    root = toy("hooks-row")
+    own = os.path.join(root, "githooks")
+    spellings = [("slashes", own.replace("\\", "/")), ("backslashes", own.replace("/", "\\") if forge_sysutil.WINDOWS else own)]
+    cases = [("unset", None, "FAIL"), ("relative", "githooks", "FAIL"), ("another folder", os.path.join(TMP, "elsewhere"), "FAIL")]
+    cases += [("the checkout's, " + label, value, "PASS") for label, value in spellings]
+    for label, value, level in cases:
+        if value is None:
+            run(["git", "-C", root, "config", "--unset", "core.hooksPath"], root)
+        else:
+            git_out(root, "config", "core.hooksPath", value)
+        r = forge_publish.git_hooks_row(root)
+        want("git hooks row, %s = (level, name)" % label, (r.level, r.name), (level, "git hooks"))
+        if level == "FAIL":
+            has("git hooks row, %s" % label, r.detail, "forge init")
+        else:
+            has("git hooks row, %s" % label, r.detail, "looked at")
+    bare = os.path.join(TMP, "hooks-row-nogit")
+    os.makedirs(bare)
+    r = forge_publish.git_hooks_row(bare)
+    want("git hooks row, not a repository = level", r.level, "SKIP")
+    has("git hooks row, not a repository", r.detail, "NOT RUN, NOT ARMED")
 
-    def spy(argv, stdin=None):
-        seen.append(argv)
-        return real_run(argv, stdin)
 
-    def failing(argv, stdin=None):
-        r = real_run(argv, stdin)
-        return subprocess.CompletedProcess(argv, 128, "", "fatal: boom") if "ls-files" in argv else r
-
+def remote_has_env_cases():
+    """DTC-383 U5: a git hook's environment can carry GIT_DIR, which makes git ignore `-C`; `remote_has` takes the repository
+    variables out of the environment for both calls. Red before: "remote_has with GIT_DIR at another repository = [], want
+    ['<sha>']" (cat-file looked in the decoy, which lacks the commit)."""
+    target = toy("remote-has")
+    git_out(target, "add", "bin", "forge")
+    git_out(target, "commit", "-q", "-m", "base")
+    remote = os.path.join(TMP, "remote-has-%d.git" % _n[0])
+    run(["git", "init", "-q", "--bare", remote], TMP)
+    git_out(target, "push", "-q", remote, "master")
+    sha = head(target)
+    decoy = os.path.join(TMP, "remote-has-decoy-%d" % _n[0])
+    os.makedirs(decoy)
+    run(["git", "init", "-q"], decoy)
+    old = os.environ.get("GIT_DIR")
     try:
-        forge_publish.run = spy
-        want("published_now: the un-ignored paths", sorted(forge_publish.published_now(names + ["other.txt"])), sorted(names))
-        want("published_now: no git command line holds a path", [a for argv in seen for a in argv if a in names], [])
-        forge_publish.run = failing
-        try:
-            got = "returned %r" % (forge_publish.published_now(names),)
-        except forge_publish.CheckError as e:
-            got = "CheckError" if "ls-files" in str(e) else "CheckError without ls-files: %s" % e
-        want("published_now: a failing git ls-files raises CheckError", got, "CheckError")
+        os.environ.pop("GIT_DIR", None)
+        want("remote_has without GIT_DIR (control)", forge_publish.remote_has(remote, root=target), [sha])
+        os.environ["GIT_DIR"] = os.path.join(decoy, ".git")
+        want("remote_has with GIT_DIR at another repository", forge_publish.remote_has(remote, root=target), [sha])
     finally:
-        forge_publish.run, forge_publish.lib.ROOT = real_run, real_root
-
-
-def data_tracked_cases():
-    """The data history tracks a file the engine's .gitignore does not ignore (the engine's ignore file is a short denylist
-    while both histories share one work tree): forge commit routes it to the data history, never the public one."""
-    root = toy("tracked", overlay=True)
-    write(root, ".gitignore", "/config/\n/.forge-data.git\n__pycache__/\n")
-    write(root, "scripts/backup/run.py", "A = 1\n")
-    git_out(root, "add", "-f", "scripts/backup/run.py", data=True)
-    git_out(root, "commit", "-q", "-m", "seed", data=True)
-    write(root, "scripts/backup/run.py", "A = 2\n")
-    e0, d0 = head(root), head(root, data=True)
-    code, out = forge(root, "commit", "-m", "tracked private", "scripts/backup/run.py")
-    want("a data-tracked path the engine does not ignore = exit", code, 0)
-    want("a data-tracked path the engine does not ignore: the data history moved", head(root, data=True) != d0, True)
-    want("a data-tracked path the engine does not ignore: the engine did not move", head(root), e0)
+        if old is None:
+            os.environ.pop("GIT_DIR", None)
+        else:
+            os.environ["GIT_DIR"] = old
 
 
 def main():
@@ -1380,18 +1248,17 @@ def main():
     private_cases()
     worktree_cases()
     worktree_layout_cases()
-    allowlist_cases()
-    phase_paths_cases()
+    plain_gitignore_cases()
+    lint_all_covers_every_tracked_file_cases()
+    forge_commit_gone_cases()
     own_files_cases()
     range_cases()
     root_cases()
-    commit_cases()
-    data_tracked_cases()
-    commit_edge_cases()
-    commit_long_cases()
-    published_now_cases()
     hook_cases()
     push_scope_cases()
+    docs_push_cases()
+    hooks_path_row_cases()
+    remote_has_env_cases()
     for msg in failures:
         print("FAIL", msg)
     for msg in notrun:
