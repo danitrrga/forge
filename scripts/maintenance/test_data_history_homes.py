@@ -58,10 +58,10 @@ def run(data_git, map_text, tmp, name="map.txt"):
     return r.returncode, r.stdout + r.stderr
 
 
-FILES = {"docs/one.md": "one\n", "scripts/tool.py": "print(1)\n", "notes/local.txt": "mine\n", "old/gone.txt": "gone\n"}
+FILES = {"docs/one.md": "one\n", "toolbox/tool.py": "print(1)\n", "notes/local.txt": "mine\n", "old/gone.txt": "gone\n"}
 GOOD = ("# one line per glob\n"
         "docs/*.md -> git {engine} HEAD .fwx/durable/\n"
-        "scripts/** -> git {stack} HEAD scripts/\n"
+        "toolbox/** -> git {stack} HEAD toolbox/\n"
         "notes/* -> machine {machine}\n"
         "old/** -> drop: toy files deleted\n")
 
@@ -76,7 +76,7 @@ def main():
         git(data, "commit", "-q", "-am", "last")
         dgit = os.path.join(data, ".git")
         engine = repo(os.path.join(tmp, "engine"), {".fwx/durable/one.md": "one\n"})
-        stack = repo(os.path.join(tmp, "stack"), {"scripts/tool.py": "print(1)\n"})
+        stack = repo(os.path.join(tmp, "stack"), {"toolbox/tool.py": "print(1)\n"})
         machine = os.path.join(tmp, "machine")
         write(machine, "local.txt", "mine\n")
         good = GOOD.format(engine=engine, stack=stack, machine=machine)
@@ -112,9 +112,9 @@ def main():
         git(engine, "reset", "-q", "--hard", "HEAD~1")
 
         # A path homed twice, the later glob matching the same path.
-        rc, out = run(dgit, good + "scripts/*.py -> drop: also dropped\n", tmp)
+        rc, out = run(dgit, good + "toolbox/*.py -> drop: also dropped\n", tmp)
         check("a path homed twice: exit", rc, 1)
-        check("a path homed twice: names it", "scripts/tool.py" in out, True)
+        check("a path homed twice: names it", "toolbox/tool.py" in out, True)
 
         # A drop with no reason.
         rc, out = run(dgit, good.replace("drop: toy files deleted", "drop:"), tmp)
@@ -123,7 +123,7 @@ def main():
         # A ref that does not exist in the home's repository.
         rc, out = run(dgit, good.replace(stack + " HEAD", stack + " nosuchref"), tmp)
         check("a ref that is missing: exit", rc, 1)
-        check("a ref that is missing: names the path", "scripts/tool.py" in out, True)
+        check("a ref that is missing: names the path", "toolbox/tool.py" in out, True)
 
         # A line that is not a map line.
         rc, out = run(dgit, good + "this is not a line\n", tmp)
