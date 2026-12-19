@@ -127,7 +127,7 @@ for act in step.get("do", []):
             json.dump({"to": spec["to"], "launcher_pid": pid, "at": time.time() - spec.get("age", 0)}, fh)
         put({"request": {"sid": sid, "pid": pid, "to": spec["to"]}})  # what was written, and that it was
     elif kind == "edit":  # a user edits a file of the stack while claude runs: {"a.b": value} sets that nested key, null removes it
-        p = os.path.join(sandbox.stack_of(env["HOME"]), act[1])  # the stack: the config/ paths
+        p = os.path.join(env["FAKE_STACK"], act[1])  # the stack: the config/ paths
         doc = json.load(open(p)) if os.path.exists(p) else {}
         for dotted, value in act[2].items():
             if dotted == "=":  # the whole document
@@ -201,7 +201,8 @@ class Ctx:
     def env(self, log, plan, extra=None):
         self.n += 1
         e = sandbox.bare_env(self.w.home, self.w.root, FAKE_LOG=log, FAKE_PLAN=plan,
-                             FAKE_FORGE=os.path.join(self.w.forge, "bin", "forge"), **(extra or {}))
+                             FAKE_FORGE=os.path.join(self.w.forge, "bin", "forge"), FAKE_STACK=sandbox.stack_of(self.w.home),
+                             **(extra or {}))
         e["PATH"] = self.fakebin
         return e
 
