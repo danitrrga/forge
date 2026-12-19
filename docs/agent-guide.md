@@ -194,6 +194,7 @@ the hooks pick it for the branch `fwx-docs` (a push to that ref, a commit on tha
 `forge init [--yes] [--with a,b] [--without a,b] [--from REPO]` is the first run. It checks python, git, `claude`, `pnpm` and `codex`, then writes the two homes: `~/stack` (`config/forge.json`,
 a project file for the engine's checkout, an empty registry, `config/AGENT-SYSTEM.md`, an empty `skills/`; `--from REPO` clones a repository there as the stack, refused when `~/stack` holds anything) and
 `~/.forge` (`credentials/secrets.json`, mode 600). Then it runs `forge skills --apply`, `forge sync --apply --all` and exits with `forge doctor`'s status.
+On a machine that is already initialised it refuses (exit 1, `already initialised -- run forge doctor`), except when the `git hooks` row FAILs: it then sets `core.hooksPath` and nothing else (exit 0).
 
 ### forge new
 `forge new @NAME [--groups [@P:]G,G] [--skills [@P:]a,b] [--server [@P:]N] [--yes] [--apply]` makes the session profile NAME for the project of the current folder (asks, in a terminal, what no flag
@@ -429,7 +430,7 @@ start, and SessionStart cannot repair itself. Fix: `forge sync --apply --all` re
 
 ### doctor: git hooks
 `core.hooksPath` of forge's own checkout is the absolute path of its `githooks/` (in a linked worktree, the main checkout's, where the shared config lives). A FAIL names the cause: unset, relative (the old `githooks`, which git reads
-from the folder a hook runs in, so a worktree of a branch with no `githooks/`, such as the `.fwx/` worktree of `fwx-docs`, ran no personal-data check at all), or another folder. Fix: run `forge init` (it keeps what it finds and sets the path).
+from the folder a hook runs in, so a worktree of a branch with no `githooks/`, such as the `.fwx/` worktree of `fwx-docs`, ran no personal-data check at all), or another folder. Fix: run `forge init`: on a machine that is already initialised it sets that one path and nothing else (exit 0) when this row FAILs, and with the path right it is the refusal `already initialised`.
 The hooks find `bin/forge` from their own folder. A SKIP (NOT RUN, NOT ARMED) when the checkout is not a git repository.
 
 ### doctor: orca leftovers

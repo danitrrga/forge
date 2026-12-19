@@ -29,7 +29,7 @@ things go), and [`docs/agent-guide.md`](docs/agent-guide.md) is the reference fo
 python3 bin/forge test                 # every test, in sandboxes that never touch your HOME
 python3 bin/forge lint --all           # no personal data in the engine
 python3 bin/forge doctor               # what is broken, and how to fix it
-python3 bin/forge init                 # sets core.hooksPath to this checkout's githooks (absolute): the personal-data guard on every commit and push
+python3 bin/forge init                 # sets core.hooksPath to this checkout's githooks (absolute): the personal-data guard on every commit and push (on a machine already initialised it sets only that)
 ```
 
 A single suite is a plain script: `python3 tests/test_<name>.py` prints its FAILs and exits 1 on any.
