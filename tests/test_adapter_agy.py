@@ -614,6 +614,66 @@ def test_capabilities_and_uninstall(agy):
               and "toy-u" not in json.loads(read(mcp_path)).get("mcpServers", {}), read(mcp_path))
 
 
+# --------------------------------------------------------------------------------------------- 7c. -P (no script-folder or cwd import)
+def test_guard_hook_runs_under_P(agy):
+    """The hook entry is `"<python>" -P "<script>" --guard-hook`, and the guard the shim starts runs under -P too, so a file planted beside
+    either (`hooks/json.py`, a `forge` package on PYTHONPATH) is not imported. An entry written before -P is replaced by one apply, the doctor
+    row FAILs on it and PASSes after, and off removes it whatever its spelling.
+    Red before the change (forge/adapters/agy.py at 11e610c2), as the checks print them:
+      "hooks.json: guard_hook_command is `"<python>" -P "<script>" --guard-hook` -- "<python>" "<ROOT>/forge/adapters/agy.py" --guard-hook",
+      "doctor: the pre--P entry is a FAIL naming the fix -- Result(level='PASS', ...)" (the entry it seeds is what the old code rendered),
+      "hooks.json: one apply replaces the pre--P entry with the -P one",
+      "shim under -P: a forge package on PYTHONPATH was imported" (ImportError: cannot import name 'lib' from 'forge' (<planted>/forge/__init__.py)),
+      and, with only the guard call left without -P: "shim: the planted hooks/json.py ran when the shim started the guard".
+    Controls: the same planted files do run when the guard is started without -P (a copy of the shim's old call), and the old-spelling entry
+    is a FAIL of the doctor row, not a PASS."""
+    hooks_path = os.path.join(HOME, ".gemini", "config", "hooks.json")
+    py = sysutil.interpreter().replace("\\", "/")
+    script = os.path.join(lib.ROOT, "forge", "adapters", "agy.py").replace("\\", "/")
+    want = '"%s" -P "%s" --guard-hook' % (py, script)
+    check("hooks.json: guard_hook_command is `\"<python>\" -P \"<script>\" --guard-hook` -- %s" % agy.guard_hook_command(), agy.guard_hook_command() == want,
+          (agy.guard_hook_command(), want))
+    old = '"%s" "%s" --guard-hook' % (py, script)
+    seed(hooks_path, json.dumps({"forge-guard": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": old, "timeout": 20}]}]},
+                                 "foreign": {"x": 1}}, indent=2) + "\n")
+    set_forge_json(agy_on=True)
+    rows = {name: fn for name, fn, _ in agy.doctor_rows()}
+    r = rows["agy hooks"]()
+    check("doctor: the pre--P entry is a FAIL naming the fix -- %s" % (r,),
+          r.level == "FAIL" and "is not the entry forge renders" in r.detail and "forge sync --apply --all" in r.detail, r)
+    agy.sync_user(lib.Ctx(True, None, True))
+    doc = json.loads(read(hooks_path))
+    cmd = doc["forge-guard"]["PreToolUse"][0]["hooks"][0]["command"]
+    check("hooks.json: one apply replaces the pre--P entry with the -P one -- %s" % cmd,
+          cmd == want and len(doc["forge-guard"]["PreToolUse"]) == 1 and doc.get("foreign") == {"x": 1}, doc)
+    r = rows["agy hooks"]()
+    check("doctor: the entry after one apply is a PASS -- %s" % (r,), r.level == "PASS", r)
+    seed(hooks_path, json.dumps({"forge-guard": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": old, "timeout": 20}]}]},
+                                 "foreign": {"x": 1}}, indent=2) + "\n")
+    set_forge_json(agy_on=False)
+    agy.off_user(lib.Ctx(True, None, True))
+    doc = json.loads(read(hooks_path))
+    check("hooks.json (off): the pre--P entry is removed, a foreign one kept -- %s" % doc, doc == {"foreign": {"x": 1}}, doc)
+
+    # the shim under -P imports no forge, and the guard it starts runs under -P
+    marker = os.path.join(TOY, "marker-shim")
+    forge_marker = os.path.join(TOY, "marker-forge")
+    shim = _toy_shim("shim-P", "import json\nimport sys\nsys.stdout.write(json.dumps({}))\n")
+    root = os.path.dirname(os.path.dirname(os.path.dirname(shim)))
+    seed(os.path.join(root, "hooks", "json.py"), "open(%r, 'w').close()\n" % marker)
+    planted = os.path.join(TOY, "pythonpath")
+    seed(os.path.join(planted, "forge", "__init__.py"), "open(%r, 'w').close()\n" % forge_marker)
+    env = dict(os.environ, PYTHONPATH=planted)
+    r = subprocess.run([sys.executable, "-P", shim, "--guard-hook"], input=b"{}", capture_output=True, timeout=60, env=env)
+    check("shim: the planted hooks/json.py ran when the shim started the guard -- %s" % r.stderr[-200:], not os.path.exists(marker), r)
+    check("shim under -P: a forge package on PYTHONPATH was imported", not os.path.exists(forge_marker), r)
+    check("shim under -P: it still answers -- %r" % r.stdout[:120], r.returncode == 0 and b"decision" in r.stdout, (r.returncode, r.stdout, r.stderr[-200:]))
+    # control: started without -P, the same plant runs (the check can see it)
+    guard = os.path.join(root, "hooks", "guard_tool_use.py")
+    subprocess.run([sys.executable, guard], input=b"{}", capture_output=True, timeout=60, env=env)
+    check("control: without -P the planted hooks/json.py runs", os.path.exists(marker), "the plant never ran: the check could not see it")
+
+
 # --------------------------------------------------------------------------------------------- 9. Council of Part 7
 def _toy_shim(name, guard_body, hook_timeout=6):
     """A toy checkout holding a copy of agy.py (its HOOK_TIMEOUT shortened) and a stand-in guard."""
@@ -895,6 +955,7 @@ def main():
         test_native_deny(agy)
         test_doctor_rows(agy)
         test_doctor_canaries(agy)
+        test_guard_hook_runs_under_P(agy)
         test_capabilities_and_uninstall(agy)
         test_guard_shim_fails_closed(agy)
         test_mcp_bak_and_secret_rules(agy)
