@@ -210,7 +210,7 @@ def doc_checks():
     contrib = text_of(CONTRIBUTING)
     check("CONTRIBUTING.md is there and says how to verify a change", all(w in contrib for w in ("AGENTS.md", "forge test", "forge lint")), contrib[:200])
     check("git does not ignore CONTRIBUTING.md", not git_ignored("CONTRIBUTING.md"))
-    check("control: git ignores a root file the allowlist does not name", git_ignored("NOT-LISTED.md"))
+    check("control: git ignores a path the plain .gitignore lists (git_ignored can say yes)", git_ignored("credentials/token.json"))
 
 
 def main():

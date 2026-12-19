@@ -12,8 +12,8 @@ Checks:
      the file tools only (D56).
   3. A real `cmd_doctor` over a toy world: each FAIL line ends `| doc: docs/agent-guide.md#doctor-<slug>`, the slug (the GFM anchor of
      the heading, computed here on its own) names a heading of the guide and the row's section; a PASS, SKIP or WARN line carries none.
-  4. `AGENTS.md` and `examples/AGENT-SYSTEM.md` link the guide, and git does not ignore the guide (the engine's `.gitignore` is an
-     allowlist: `docs/*` is ignored but for the files it names).
+  4. `AGENTS.md` and `examples/AGENT-SYSTEM.md` link the guide, and git does not ignore the guide (the engine's `.gitignore` is a
+     plain ignore file: it lists the credential, generated and cache paths, so a guide under docs/ is tracked).
 
 Each check below has a negative control that proves it can fail, and it was seen failing first, on the base of 14.5/T3:
   no guide: "FAIL: docs/agent-guide.md is not there"; the guide with `### doctor: pr guard` deleted: "FAIL: doctor row pr guard has no
@@ -250,7 +250,7 @@ def main():
     for rel in ("AGENTS.md", "examples/AGENT-SYSTEM.md"):
         check("%s links docs/agent-guide.md" % rel, "docs/agent-guide.md" in read(os.path.join(sandbox.FORGE, rel)))
     check("git does not ignore docs/agent-guide.md", not git_ignored("docs/agent-guide.md"))
-    check("control: git ignores docs/nothing-listed.md (the allowlist is armed)", git_ignored("docs/nothing-listed.md"))
+    check("control: git ignores credentials/token.json (git_ignored can say yes)", git_ignored("credentials/token.json"))
 
     print("%d checks, %d failed" % (n_checks[0], len(failures)))
     sandbox.cleanup(bool(failures))
