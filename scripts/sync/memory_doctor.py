@@ -31,9 +31,18 @@ WHAT IT CHECKS, and why each one earns its place:
                     'active' (it breaks the next SessionStart), rows labelled for this
                     project, and the plugin actually enabled.
 
-  memory-one-backend  Always, also under --hook: each project has the claude-mem-lite plugin in `plugins_keep`. None is a
+  hindsight-*       A project whose `memory` field names hindsight, on a machine where its client is staged
+                    (~/.hindsight/coding-agents/dist/claude-hook.js): the two hook rows in its settings.local.json by exact
+                    command (hindsight-hooks), `node` on PATH to run them (hindsight-node: the rows run node, and the user-scope
+                    rows' ROW_NEEDS does not cover a project's), and one `GET <url>/health` inside the --hook budget
+                    (hindsight-server). Where the client is not staged the project's line is NOT RUN, NOT ARMED naming the
+                    install command: another machine runs that Hindsight.
+
+  memory-one-backend  Always, also under --hook: each project has exactly one memory backend, the claude-mem-lite plugin in `plugins_keep`
+                    or a `memory` field naming hindsight. None is a
                     FAIL naming the project; a project without memory on
-                    purpose is declared in config/memory-known-empty.json as `<project>/memory-backend`; a project file
+                    purpose is declared in config/memory-known-empty.json as `<project>/memory-backend`; two (which that file
+                    cannot excuse) are a FAIL too; a project file
                     that could not be read is a FAIL, and so is looking at none. A checkout whose projects grant no backend
                     (a fresh install) is NOT RUN.
 
@@ -74,7 +83,10 @@ import re  # noqa: E402
 import sqlite3  # noqa: E402
 import tomllib  # noqa: E402
 
-from forge import lib, memory  # noqa: E402
+import urllib.error  # noqa: E402
+import urllib.request  # noqa: E402
+
+from forge import lib, memory, sysutil  # noqa: E402
 HOME = lib.HOME
 KNOWN = os.path.join(lib.STACK, "config", "memory-known-empty.json")
 
@@ -239,6 +251,8 @@ def backends_of(prof: dict) -> list[str]:
     out = []
     if memory.LITE_PLUGIN in (prof.get("plugins_keep") or []):
         out.append("claude-mem-lite")
+    if memory.hindsight_of(prof):
+        out.append(memory.HINDSIGHT)
     return out
 
 
@@ -257,11 +271,16 @@ def check_one_backend(projects: list, unreadable: list, armed: bool) -> None:
                     "grants a backend, so there is nothing to look at")
     good = declared = failing = 0
     for name, prof in projects:
-        if backends_of(prof):
+        have = backends_of(prof)
+        if len(have) == 1:
             good += 1
             continue
-        check(name, "memory-backend", False, "%s has no memory backend (claude-mem-lite in `plugins_keep`): grant it, or declare it in "
-              "config/memory-known-empty.json as %s/memory-backend" % (name, name))
+        if have:  # two memories write the same session twice and answer from either: never declarable as known-empty
+            check(name, "memory-backend", False, "%s has two memory backends (%s): keep one" % (name, " and ".join(have)), declarable=False)
+            failing += 1
+            continue
+        check(name, "memory-backend", False, "%s has no memory backend (claude-mem-lite in `plugins_keep`, or a `memory` field naming hindsight): grant "
+              "one, or declare it in config/memory-known-empty.json as %s/memory-backend" % (name, name))
         if "%s/memory-backend" % name in known_map and not SHOW_ALL:
             declared += 1                     # check() printed it as KNOWN: counted apart, it does not fail the row
         else:
@@ -359,6 +378,47 @@ def check_project(name: str, prof: dict) -> None:
               else "store configured but the claude-mem-lite plugin is %r" % plug)
 
 
+# ------------------------------------------------------------------------------ hindsight
+
+HEALTH_TIMEOUT_S = 5  # the --hook budget: one request, never more, so a dead server costs a session start at most this
+
+
+def health(url: str) -> str | None:
+    """None when `GET <url>/health` answers 2xx within the budget, else why not. Read-only, and direct: no proxy decides for a loopback address."""
+    req = urllib.request.Request(url.rstrip("/") + "/health", method="GET")
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=HEALTH_TIMEOUT_S) as r:
+            return None if 200 <= r.status < 300 else "answered %d" % r.status
+    except urllib.error.HTTPError as e:
+        return "answered %d" % e.code
+    except (OSError, ValueError) as e:  # URLError, a refused connection and a timeout are OSErrors
+        return "no answer (%s)" % (getattr(e, "reason", None) or e)
+
+
+def check_hindsight(name: str, prof: dict) -> None:
+    """A project's Hindsight: with the client staged on this machine, the two hook rows in its settings.local.json (by exact command),
+    `node` to run them, and the server answering /health. Without the client the project's line is NOT RUN, NOT ARMED (the machine that runs
+    it is another one), neither a PASS nor a FAIL. It never writes a memory."""
+    url = memory.hindsight_of(prof)["url"]
+    if not memory.client_staged():
+        return note("%s: hindsight checks -> %sthe client is not staged on this machine, so nothing was looked at -- run `%s`"
+                    % (name, lib.NOT_ARMED, memory.HINDSIGHT_INSTALL))
+    if not sysutil.find_program("node"):
+        check(name, "hindsight-node", False, "the Hindsight hook rows run `node`, which is on no PATH folder -- install it")
+        return
+    try:
+        entries, bad = lib.hook_entries(lib.read_owned(os.path.join(prof["project_path"], ".claude", "settings.local.json")))
+    except lib.Unreadable as e:
+        check(name, "settings-local", False, str(e))
+        return
+    have = {(event, lib.hook_line(h)) for event, _, _, h in entries}
+    missing = [script for event, script, _, line in memory.hindsight_hooks() if (event, line) not in have]
+    check(name, "hindsight-hooks", not missing, "both rows are in settings.local.json" if not missing
+          else "no row for %s in settings.local.json -- run forge sync" % " and ".join(missing))
+    why = health(url)
+    check(name, "hindsight-server", why is None, "GET %s/health answered" % url.rstrip("/") if why is None else "GET %s/health: %s" % (url.rstrip("/"), why))
+
+
 # ------------------------------------------------------------------------------------ main
 
 def main() -> int:
@@ -400,9 +460,10 @@ def main() -> int:
     for name, prof in projects:
         # claude-mem-lite grants nothing in `servers` -- it is a plugin, and the project
         # listing it IS the grant. Without this a lite-only project (the vault) was skipped
-        # entirely and its checks never ran, which looked exactly like passing.
+        # entirely and its checks never ran, which looked exactly like passing. A project's Hindsight is its `memory` field.
         has_lite = memory.LITE_PLUGIN in (prof.get("plugins_keep") or [])
-        if not has_lite:
+        has_hindsight = memory.hindsight_of(prof) is not None
+        if not (has_lite or has_hindsight):
             if args.verbose:
                 print("\n== %s ==" % name)
                 note("no memory server granted")
@@ -410,17 +471,19 @@ def main() -> int:
         if not QUIET:
             print("\n== %s ==" % name)
         ppath = prof.get("project_path")
-        if has_lite and not (isinstance(ppath, str) and ppath):
+        if not (isinstance(ppath, str) and ppath):
             # lib.projects accepts a project file without `project_path`; the settings checks would read the directory the
             # doctor happens to run in and report on another project.
             check(name, "project-path", False, "%s has no project_path in its project file, so its settings.local.json was not "
                   "looked at" % name)
             continue
-        if has_lite and lib.not_here(prof):  # the shared config's project of another machine: no settings here to read
+        if lib.not_here(prof):  # the shared config's project of another machine: no settings here to read
             note("%s is not on this machine (no folder at %s), so its settings.local.json was not looked at" % (name, short(ppath)))
             continue
         if has_lite:
             check_project(name, prof)
+        if has_hindsight:
+            check_hindsight(name, prof)
 
     # Whatever is switched on, and under --hook too: a profile with no memory or with two is wrong in every mode.
     if not QUIET:

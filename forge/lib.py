@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 
 from . import adapters, sysutil
 
@@ -78,7 +79,8 @@ def _settings(path):
         sys.exit("! config/forge.json unreadable (top level is %s, not an object)" % type(doc).__name__)
     table = doc.get("integrations")
     if isinstance(table, dict) and "hindsight" in table:
-        sys.exit("! config/forge.json: integrations.hindsight was removed, claude-mem-lite is the memory -- delete the key")
+        sys.exit("! config/forge.json: integrations.hindsight was removed, claude-mem-lite is the memory -- delete the key (a project that "
+                 "wants Hindsight says so in its own `memory` field)")
     keep = doc.get("skill_keep")
     if isinstance(keep, dict) and "sets" in keep:
         sys.exit("! config/forge.json: skill_keep.sets was removed, a set is a group folder of skills/ now (skills/<group>/<skill>/SKILL.md) "
@@ -411,6 +413,9 @@ PROJECT_FIELDS = {
     # The project whose claude-mem-lite store this one shares (forge/memory.py lite_store_name checks it is a slug); null
     # is the key absent there, the one field where it is.
     "memory_lite_store": frozenset({str, type(None)}),
+    # The project's Hindsight: {"backend": "hindsight", "url", "bank", "token": "${NAME}"?}, its keys in MEMORY_KEYS. A loopback url is a
+    # Hindsight that runs on the machine that runs the project, any other a server; forge/memory.py wires it where the client is staged.
+    "memory": dict,
     # {"branches": [str], "commands": [str]}: what the consent window treats as production. The shape is the guard's
     # (production_error), asked from project_error so there is one definition.
     "production": dict,
@@ -473,6 +478,9 @@ APP_RUN_FIELDS = (("up", str, True, False), ("run", str, True, True), ("down", s
                 ("login", str, False, False), ("ready", str, False, False), ("ready_timeout_s", float, False, True))
 # The keys of the `ui_image` object field: (key, type, required, may be empty). 00-division.md 3.4.
 UI_IMAGE_KEYS = (("dockerfile", str, True, False), ("expect", str, True, False))
+# The keys of the `memory` object field. `token` is the name of a secret in the form `${NAME}`, never a value (SECRET_REF).
+MEMORY_KEYS = (("backend", str, True, False), ("url", str, True, False), ("bank", str, True, False), ("token", str, False, False))
+SECRET_REF = re.compile(r"^\$\{\w+\}$")  # the form skills.write_settings_local resolves from credentials/secrets.json (mcp.VARRE)
 # The values a string field may hold, checked after its type. Kept beside PROJECT_FIELDS and read only for a field
 # that has a row there, so a field without its row is not checked at all.
 PROJECT_CHOICES = {"factory": ("off", "trial")}
@@ -670,6 +678,17 @@ def project_error(prof):
             why = _object_error(field, prof[field], keys)
             if why:
                 return why
+    if "memory" in prof:
+        mem = prof["memory"]
+        why = _object_error("memory", mem, MEMORY_KEYS)
+        if why:
+            return why
+        if mem["backend"] != "hindsight":
+            return 'memory.backend is not "hindsight" (claude-mem-lite is `plugins_keep`, not a `memory` field)'
+        if urllib.parse.urlsplit(mem["url"]).scheme not in ("http", "https") or not urllib.parse.urlsplit(mem["url"]).hostname:
+            return "memory.url %r is not an http:// or https:// address" % mem["url"]
+        if "token" in mem and not SECRET_REF.match(mem["token"]):
+            return "memory.token is not the name of a secret in the form ${NAME}"
     # The Dockerfile lives in config/factory-images/<project>/ of forge: a name inside it, never a way out.
     if "ui_image" in prof:
         name = prof["ui_image"]["dockerfile"]
@@ -688,11 +707,10 @@ def project_error(prof):
 
 
 def _with_plugins(prof):
-    """`prof` with what the plugins it lists bring (plugins.merge); it has passed project_error, so `plugins` is a list of names."""
-    if not prof.get("plugins"):
-        return prof
-    from forge import plugins  # here, not at the top: forge/plugins.py imports this module
-    return plugins.merge(prof, prof["plugins"])
+    """`prof` with what the plugins it lists bring (plugins.merge) and the Hindsight server its `memory` field brings where the client is
+    staged (memory.with_server), so every reader of `servers` sees it; it has passed project_error, so `plugins` is a list of names."""
+    from forge import memory, plugins  # here, not at the top: both import this module
+    return memory.with_server(plugins.merge(prof, prof["plugins"]) if prof.get("plugins") else prof)
 
 
 def short(path):
