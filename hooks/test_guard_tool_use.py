@@ -1387,10 +1387,17 @@ class TinyWorld:
     linked into ~/.forge/plugins (`forge plugin add --edit`), fwx nested in the engine with its own .git, and the guard under test
     copied into the engine."""
 
-    def __init__(self, engine_in_machine=False):
+    def __init__(self, engine_in_machine=False, linked_homes=False):
         self.base = sandbox.mkdtemp("guard-test-world-")
         self.home = os.path.join(self.base, "home")
         self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")
+        self.real_stack, self.real_machine = os.path.join(self.base, "real", "stack"), os.path.join(self.base, "real", "machine")
+        if linked_homes:  # ~/forge and ~/.forge are links to folders elsewhere: the real path is a name for the same folder
+            os.makedirs(self.home)
+            os.makedirs(self.real_stack)
+            os.makedirs(self.real_machine)
+            if not (_link(self.real_stack, self.stack) and _link(self.real_machine, self.machine)):
+                self.stack, self.machine = self.real_stack, self.real_machine
         self.dev = os.path.join(self.home, "dev")  # registered as a project: its folder holds the engine
         self.engine = os.path.join(self.machine, "engine") if engine_in_machine else os.path.join(self.dev, "Projects", "forge")
         for rel in ("config/forge.json", "skills/y/SKILL.md", "skills/a/SKILL.md", "config/guard/fx.json"):
@@ -1415,13 +1422,15 @@ class TinyWorld:
         self.linked = _link(self.design, os.path.join(self.machine, "plugins", "design")) \
             and _link(self.fwx, os.path.join(self.machine, "plugins", "fwx"))
         self.toy = os.path.join(self.machine, "plugins", "toyplug")
+        self.wt = os.path.join(self.base, "wt")  # a linked worktree of the engine, as git writes one
+        _put(os.path.join(self.wt, ".git"), "gitdir: %s\n" % os.path.join(self.engine, ".git", "worktrees", "lane"))
         self.env = {"HOME": self.home, "USERPROFILE": self.home}
 
     def run(self, project, tool, ti, cwd=None):
         return run_tool(tool, ti, dict(self.env, CLAUDE_PROJECT_DIR=project), self.guard, (), cwd or project)
 
 
-W1, W2 = TinyWorld(), TinyWorld(engine_in_machine=True)
+W1, W2, W3 = TinyWorld(), TinyWorld(engine_in_machine=True), TinyWorld(linked_homes=True)
 NOEDIT = False  # the refusal must not name the file tools
 EDIT = True  # the refusal must name them
 OWN = "forge's own folders"  # what a refusal of a project other than the forge session says
@@ -1481,6 +1490,9 @@ def world_rows(w):
                 "echo x > %USERPROFILE%/forge/config/forge.json"):
         bash(forge_session, cmd, 2, SESSION, EDIT)
     bash(forge_session, "echo x > hooks/x.py", 2, "harness")  # the engine's harness files stay refused to its own session
+    # a linked worktree of the engine is the forge session too: the engine tree by Bash, the homes with the file tools
+    bash(w.wt, "echo x > %s/forge/x.py" % e, 0)
+    bash(w.wt, "echo x > ~/forge/config/forge.json", 2, SESSION, EDIT)
     bash(forge_session, "cd ~/forge && sed -i s/a/b/ config/forge.json", 0)  # K4 does not model `cd` (KNOWN_GAPS)
     # git into the two homes: the file targets of rm, mv, restore and checkout (a relative operand against -C) are writes, the rest is not
     for sess, why, edit in ((forge_session, SESSION, EDIT), (w.other, OWN, NOEDIT)):
@@ -1519,6 +1531,16 @@ def link_rows(w):
 
 # The engine in ~/.forge/engine (everyone else's): the forge session writes its own tree and not the machine folder's others, another
 # project is refused the engine, a plugin clone writes its own folder.
+def linked_home_rows(w):
+    """~/forge and ~/.forge are links: the real folder is written by its own name too, and the stack's session (its folder is the real one)."""
+    return [(w.other, "Bash", {"command": "echo x > %s/config/forge.json" % FW(w.real_stack)}, 2, OWN, NOEDIT),
+            (w.other, "Bash", {"command": "echo x > %s/state/owned.json" % FW(w.real_machine)}, 2, OWN, NOEDIT),
+            (w.other, "Bash", {"command": "echo x > ~/forge/config/forge.json"}, 2, OWN, NOEDIT),
+            (w.real_stack, "Bash", {"command": "echo x > ~/forge/skills/y/SKILL.md"}, 0, "", None),
+            (w.real_stack, "Bash", {"command": "echo x > %s/skills/y/SKILL.md" % FW(w.real_stack)}, 0, "", None),
+            (w.real_stack, "Bash", {"command": "echo x > ~/.forge/state/owned.json"}, 2, OWN, NOEDIT)]
+
+
 def machine_engine_rows(w):
     e = FW(w.engine)
     return [(w.engine, "Bash", {"command": "echo x > %s/x.py" % e}, 0, "", None),
@@ -1535,6 +1557,8 @@ WORLD_CASES = [(W1,) + r for r in world_rows(W1)] + [(W2,) + r for r in world_ro
 WORLD_CASES += [(W2,) + r for r in machine_engine_rows(W2)]
 if W1.linked:
     WORLD_CASES += [(W1,) + r for r in link_rows(W1)]
+if W3.stack != W3.real_stack:
+    WORLD_CASES += [(W3,) + r for r in linked_home_rows(W3)]
 WORLD_NOT_RUN = None if SYMLINKS[0] else "the linked-clone and nested-fwx rows: no symlink can be made here"
 
 def agy_world(w, cmd, run_in, workspaces=None):
@@ -1555,7 +1579,7 @@ def agy_world_rows(w):
             ("echo x > %s/plugins/fwx/lib/y.py" % e, w.fwx, [w.engine], False, "", False),
             ("echo x > lib/y.py", w.fwx, [w.engine], False, "", False),
             ("echo x > %s/forge/cli.py" % e, w.other, [w.engine], True, OWN, False),
-            ("echo x > %s/forge/x.py" % e, os.path.join(w.engine, "forge"), None, False, "", False),  # control: still the forge session
+            ("echo x > %s/bin/forge" % e, os.path.join(w.engine, "forge"), None, False, "", False),  # control: still the forge session
             ("echo x > ~/forge/config/forge.json", os.path.join(w.engine, "forge"), None, True, SESSION, False),
             ("echo x > ~/forge/config/forge.json", w.stack, None, False, "", False),
             # forge's relative harness rules hold in the forge session only: hooks/x.py is fwx's own file (Windows: the coarse rules read it too)
