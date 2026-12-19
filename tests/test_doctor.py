@@ -300,15 +300,15 @@ def row_cases():
     want("the WARN row's line", fields(lines, 0), ["WARN", "w", "a clash -- rename it"])
     code, lines, err = doctor([("p", ok, "unused"), ("f", fail, "fix it")])
     want("doctor with a FAIL row", (code, err, fields(lines, 0)[0], fields(lines, 1)[2]),
-         (1, None, "PASS", "broken -- fix it"))
+         (1, None, "PASS", "broken -- fix it | doc: docs/agent-guide.md#doctor-f"))  # 14.5/T3: each FAIL ends with the pointer to its guide section
     want("a PASS row's detail carries no fix", fields(lines, 0)[2], "fine")
     code, lines, err = doctor([("b", boom, "see the error")])
-    want("doctor with a raising row", (code, err, fields(lines, 0)), (1, None, ["FAIL", "b", "OSError: unreadable -- see the error"]))
+    want("doctor with a raising row", (code, err, fields(lines, 0)), (1, None, ["FAIL", "b", "OSError: unreadable -- see the error | doc: docs/agent-guide.md#doctor-b"]))
     # The command rows are unchanged: exit code 0 is PASS, anything else FAIL with the last line.
     code, lines, err = doctor([("c0", ["-c", "print('all good')"], "fix"),
                                ("c2", ["-c", "import sys; print('bad'); sys.exit(2)"], "fix it")])
     want("command rows", (code, [fields(lines, 0), fields(lines, 1)]),
-         (1, [["PASS", "c0", "all good"], ["FAIL", "c2", "bad -- fix it"]]))
+         (1, [["PASS", "c0", "all good"], ["FAIL", "c2", "bad -- fix it | doc: docs/agent-guide.md#doctor-c2"]]))
     # The two real rows are registered: the keep check as a command, the clash check as a callable.
     rows = {name: cmd for name, cmd, _ in cli.CHECKS}
     want("the skill keep row", rows.get("skill keep"), [SCRIPT, "--check"])
@@ -1542,7 +1542,7 @@ def extra_cases(tmp):
     with toy_settings(settings_world(tmp, "extra", dict(integrations=OFF, doctor_extra=[toy_row, bad_row]))):
         code, lines, err = doctor(extra_row)
         want("a toy doctor_extra row appears", (code, err, [fields(lines, 0), fields(lines, 1)]),
-             (1, None, [["PASS", "toy", "toy ok"], ["FAIL", "bad", "toy broke -- fix bad"]]))
+             (1, None, [["PASS", "toy", "toy ok"], ["FAIL", "bad", "toy broke -- fix bad | doc: docs/agent-guide.md#doctor-doctor_extra"]]))
         code, lines, err = doctor([])
         want("a doctor over other rows runs none of them", (code, summary(lines)), (0, "SUMMARY: 0 passed, 0 warnings, 0 failures"))
     with toy_settings(settings_world(tmp, "extra-none", dict(integrations=OFF))):

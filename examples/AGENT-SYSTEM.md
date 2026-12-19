@@ -12,6 +12,9 @@ secrets, memory or hooks.
 This file is a synced copy (`.claude/AGENT-SYSTEM.md` in each project, git-ignored). The canonical one is
 `config/AGENT-SYSTEM.md` in forge; edit that, then run `python3 scripts/sync/sync_system_doc.py --apply`.
 
+The reference for every forge command and every `forge doctor` row is the engine's `docs/agent-guide.md` (installed at
+`~/.forge/engine/docs/agent-guide.md`): a doctor FAIL line ends with the section that explains it.
+
 ## Never hand-edit these
 
 - `~/.claude.json`: MCP servers and project keys.

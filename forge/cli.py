@@ -2209,6 +2209,20 @@ def cmd_guard(a):
     return guard.run(lib.projects(), os.path.join(lib.MACHINE, "plugins"), guard.gh_api, guard.Engine(), a.project, a.apply, print)
 
 
+GUIDE = "docs/agent-guide.md"
+
+
+def guide_pointer(row):
+    """The end of a FAIL line: the section of the agent guide that explains doctor row `row`, the GitHub anchor of its `### doctor: <row>`
+    heading (tests/test_agent_guide.py computes the anchor on its own and wants the heading to be there)."""
+    return " | doc: %s#%s" % (GUIDE, re.sub(r"[^a-z0-9_ -]", "", ("doctor: " + row).lower()).replace(" ", "-"))
+
+
+def pointed(row, results):
+    """`results` of doctor row `row`, each FAIL ending with the pointer to its section of the guide (a PASS, SKIP or WARN needs no reading)."""
+    return [r._replace(detail=r.detail + guide_pointer(row)) if r.level == "FAIL" else r for r in results]
+
+
 def cmd_doctor(a):
     rows, project = CHECKS, getattr(a, "project", None)
     if project is not None:
@@ -2230,16 +2244,16 @@ def cmd_doctor(a):
             except Exception as e:  # a check that cannot run is a failure, and must not hide the rest
                 res = lib.Result("FAIL", name, "%s: %s" % (type(e).__name__, e))
             # A callable gives one result, or a list of them (one line per guarded project).
-            results += [r if r.level == "PASS" or not fix or r.detail.startswith(NOT_ARMED)
-                        else r._replace(detail="%s -- %s" % (r.detail, fix))
-                        for r in (res if isinstance(res, list) else [res])]
+            results += pointed(name, [r if r.level == "PASS" or not fix or r.detail.startswith(NOT_ARMED)
+                                      else r._replace(detail="%s -- %s" % (r.detail, fix))
+                                      for r in (res if isinstance(res, list) else [res])])
             continue
         r = lib.run(cmd, capture=True)
         last = ((r.stdout or r.stderr).strip().splitlines() or [""])[-1].strip()
         # A script that looked at nothing ends in NOT RUN, NOT ARMED: neither a PASS nor a FAIL (a SKIP row).
         level = "SKIP" if r.returncode == 0 and last.startswith(NOT_ARMED) else "PASS"
-        results.append(lib.Result(level, name, last) if r.returncode == 0
-                       else lib.Result("FAIL", name, "%s -- %s" % (last, fix)))
+        results += pointed(name, [lib.Result(level, name, last) if r.returncode == 0
+                                  else lib.Result("FAIL", name, "%s -- %s" % (last, fix))])
     return lib.report(results)
 
 

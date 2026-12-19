@@ -13,6 +13,7 @@
 !/NOTICE
 !/.gitleaksignore
 !/AGENTS.md
+!/CONTRIBUTING.md
 !/.coderabbit.yaml
 !/.gitattributes
 !/install.sh
@@ -77,10 +78,11 @@
 !/scripts/sync/test_sync_system_doc.py
 !/scripts/sync/test_memory_doctor.py
 
-# docs/: the README's images and the two harness documents; the rest of docs/ is the checkout owner's.
+# docs/: the README's images, the agent guide and the two harness documents; the rest of docs/ is the checkout owner's.
 !/docs/
 /docs/*
 !/docs/assets/
+!/docs/agent-guide.md
 !/docs/harness-facts.md
 !/docs/harness-support.md
 
