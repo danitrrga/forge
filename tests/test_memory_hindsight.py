@@ -87,8 +87,8 @@ def world(tmp, field, staged=True):
     return w
 
 
-def sync(w, *extra):
-    r = subprocess.run([sys.executable, os.path.join(w["root"], "bin", "forge"), "sync", "--apply", "hs"] + list(extra), cwd=w["root"],
+def sync(w, *extra, only="hs"):
+    r = subprocess.run([sys.executable, os.path.join(w["root"], "bin", "forge"), "sync", "--apply"] + ([only] if only else []) + list(extra), cwd=w["root"],
                        env=w["env"], capture_output=True, text=True, timeout=300)
     return r.returncode, (r.stdout + r.stderr).splitlines()
 
@@ -210,11 +210,11 @@ BAD = (("no url", {"backend": "hindsight", "bank": "b"}, "memory.url"),
 w = world(os.path.join(tmp, "e"), None)
 for label, field, key in BAD:
     project_file(w, field)
-    code, out = sync(w)
+    code, out = sync(w, only="--all")  # a refused project is no project by name: `sync NAME` says "unknown project"
     named = [l for l in out if key in l and "nothing written for this project" in l]
     want("a memory field with %s: the project is refused naming %s" % (label, key), (len(named), "hindsight" in written(w)[1]), (1, False))
 project_file(w, {"backend": "hindsight", "url": port_url, "bank": "b", "token": "${HS_TOKEN}"})  # the control: the same file, valid, is accepted
-code, out = sync(w)
+code, out = sync(w, only="--all")
 want("control: the valid field is no project error", [l for l in out if "nothing written for this project" in l], [])
 
 sandbox.cleanup(bool(failures))

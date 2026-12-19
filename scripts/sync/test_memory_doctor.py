@@ -29,8 +29,11 @@ worktree is refused by the permission classifier (round 7, S2's own evidence).
   command, in its settings.local.json) and one `GET <url>/health` against a toy server on 127.0.0.1 that records every request and sees
   nothing else (the doctor never writes a memory); a stopped server, a server that does not answer inside the budget, a missing row and
   rows with no `node` on PATH are each a FAIL naming what is wrong; no client staged is NOT RUN, NOT ARMED naming the install command.
-  Seen failing on the base commit, `backends_of` counting claude-mem-lite only: see the run's messages in the commit that adds the code.
-  A check that reads only the hooks (the server never asked) passes the stopped-server case: "want FAIL with the server stopped, got PASS".
+  Seen failing on the base commit, `backends_of` counting claude-mem-lite only, 13 of 46 cases red:
+    FAIL backends_of: ([], ['claude-mem-lite'], ['claude-mem-lite'], [])
+    FAIL server stopped: a FAIL naming the url (want FAIL with the server stopped, got PASS): exit 0; output ['  memory-one-backend -> NOT RUN,
+      NOT ARMED: no project grants a backend, so there is nothing to look at']
+  Negative control: the server never asked (hindsight-server taken out of check_hindsight) turns the stopped-server and the no-answer cases red.
 """
 import contextlib
 import http.server
