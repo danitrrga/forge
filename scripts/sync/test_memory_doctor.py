@@ -85,7 +85,7 @@ def _invoke(hook=False):
     """main() once, with its state cleared and colour off. Returns (exit code or the traceback's last line, lines)."""
     md.COLOR = {k: "" for k in md.COLOR}
     md.DIM = md.OFF = ""
-    for state in (md.fails, md.warns, md.backlog, md.known_still_failing, md.not_armed):
+    for state in (md.fails, md.warns, md.backlog, md.known_still_failing, md.not_armed, md.looked, md.unstaged):
         state.clear()
     sys.argv = ["memory_doctor.py"] + (["--hook"] if hook else [])
     out = io.StringIO()

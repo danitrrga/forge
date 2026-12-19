@@ -110,6 +110,8 @@ backlog: list[str] = []      # failures declared in config/memory-known-empty.js
 known_map: dict[str, dict] = {}
 known_still_failing: set[str] = set()
 not_armed: list[bool] = []   # check_one_backend found no project granting a backend: the run looked at no memory
+looked: list[str] = []       # the projects whose memory was really looked at (a Hindsight project with no client staged is not one)
+unstaged: list[str] = []     # the Hindsight projects that were NOT RUN for want of the client
 
 
 def emit(level: str, name: str, detail: str) -> None:
@@ -401,8 +403,10 @@ def check_hindsight(name: str, prof: dict) -> None:
     it is another one), neither a PASS nor a FAIL. It never writes a memory."""
     url = memory.hindsight_of(prof)["url"]
     if not memory.client_staged():
+        unstaged.append(name)
         return note("%s: hindsight checks -> %sthe client is not staged on this machine, so nothing was looked at -- run `%s`"
                     % (name, lib.NOT_ARMED, memory.HINDSIGHT_INSTALL))
+    looked.append(name)
     if not sysutil.find_program("node"):
         check(name, "hindsight-node", False, "the Hindsight hook rows run `node`, which is on no PATH folder -- install it")
         return
@@ -482,6 +486,7 @@ def main() -> int:
             continue
         if has_lite:
             check_project(name, prof)
+            looked.append(name)
         if has_hindsight:
             check_hindsight(name, prof)
 
@@ -562,8 +567,13 @@ def main() -> int:
     if not QUIET:
         counts = "%d unexpected failure(s), %d warning(s), %d known." % (len(fails), len(warns), len(backlog))
         # The last line is the one `forge doctor` shows as the memory row: a run that looked at no memory says so (rule 4).
-        print("%sno project grants a memory backend, so none was looked at (%s)" % (lib.NOT_ARMED, counts)
-              if not_armed and not fails else counts)
+        # Also a Hindsight project with no client staged, when no other project's memory was looked at: that row looked at nothing either.
+        if not_armed and not fails:
+            print("%sno project grants a memory backend, so none was looked at (%s)" % (lib.NOT_ARMED, counts))
+        elif unstaged and not looked and not fails:
+            print("%sthe Hindsight client is not staged on this machine, so no memory was looked at (%s)" % (lib.NOT_ARMED, counts))
+        else:
+            print(counts)
 
     # --hook always returns 0: a sick store must not stop a session from starting.
     # 0/1, not the count: an exit status is taken modulo 256, so 256 failures would read as 0.
