@@ -1,12 +1,16 @@
 #!/bin/sh
 # Refuses a staged path the .gitignore ignores (private data added with `git add -f`), then runs
 # the personal-data check over the staged files. Enabled per clone: git config core.hooksPath githooks
-root=$(git rev-parse --show-toplevel) || exit 1
-forge="$root/bin/forge"
-# bin/forge through the first of python3 and python that runs: a stock Windows has no python3, or only the Store's stub.
+# The engine is found from this file's own folder, never from the repository the hook was started in: core.hooksPath is absolute, and a
+# linked worktree (the docs branch's) has no bin/forge. `top` is the repository being committed to or pushed from.
+here=$(cd "$(dirname "$0")" && pwd) || exit 1
+engine=$(cd "$here/.." && pwd) || exit 1
+forge="$engine/bin/forge"
+top=$(git rev-parse --show-toplevel) || exit 1
+# bin/forge through the first of python3 and python that runs with -P (as bin/forge.cmd does): a stock Windows has no python3, or only the Store's stub.
 py=
 for c in python3 python; do
-    if command -v "$c" >/dev/null 2>&1 && "$c" -c '' >/dev/null 2>&1; then py=$c; break; fi
+    if command -v "$c" >/dev/null 2>&1 && "$c" -P -c '' >/dev/null 2>&1; then py=$c; break; fi
 done
 if [ ! -f "$forge" ] || [ -z "$py" ]; then
     echo "pre-commit: refused: $forge is missing or neither python3 nor python runs, so the personal-data check cannot run" >&2
@@ -19,7 +23,9 @@ if [ -n "$ignored" ]; then
     echo "  unstage with: git reset -q -- <path>" >&2
     exit 1
 fi
-"$py" "$forge" lint --staged || {
+docs=
+[ "$(git symbolic-ref -q --short HEAD)" = fwx-docs ] && docs=--docs
+"$py" -P "$forge" lint $docs --root "$top" --staged || {
     echo "pre-commit: refused: personal data in the staged files, listed above" >&2
     exit 1
 }

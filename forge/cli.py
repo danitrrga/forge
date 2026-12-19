@@ -25,7 +25,7 @@
   forge metrics NAME     a project's harness metrics from its Claude Code transcripts (--baseline: one session)
   forge session-start    the SessionStart hook: this session's project only, then a note if the toolchain is off;
                          silent unless it wrote or has one
-  forge lint             [--root DIR] --staged | --all | --range A..B | --message FILE: personal data that must not be published
+  forge lint             [--root DIR] [--docs] --staged | --all | --range A..B | --message FILE: personal data that must not be published
   forge commit -m MSG (PATH... | --all)  each changed path to the history that owns it (forge/publish.py)
   forge uninstall [NAME | --integration N] [--apply]  take out what forge wrote (forge/uninstall.py)
 
@@ -1893,6 +1893,8 @@ CHECKS = [
     ("long paths", long_paths_row, ""),
     # Its failure names the hooks and the fix, so the row's is empty.
     ("hook programs", hook_programs_row, ""),
+    # Its failure names `forge init`, so the row's fix is empty.
+    ("git hooks", lambda: _publish().git_hooks_row(), ""),
     # Its warning names the fix and its skip says why it did not run, so the row's fix is empty.
     ("orca leftovers", orca_leftovers_row, ""),
 ]
@@ -2718,9 +2720,11 @@ def init_write(integrations):
     put(lib.machine_dir("credentials", "secrets.json"), "{}\n", mode=0o600)  # every reader opens it directly (mcp.secrets_file)
     if lib.in_git_repo(lib.ROOT):
         # The personal-data guard of githooks/ then protects a fork of this checkout as well.
-        r = subprocess.run(["git", "-C", lib.ROOT, "config", "core.hooksPath", "githooks"], capture_output=True, text=True,
+        # Absolute: git reads a relative path from the folder a hook runs in, and a linked worktree of another branch has no githooks/.
+        hooks = os.path.join(lib.ROOT, "githooks").replace("\\", "/")
+        r = subprocess.run(["git", "-C", lib.ROOT, "config", "core.hooksPath", hooks], capture_output=True, text=True,
                            env=lib.git_env())
-        print("set    git config core.hooksPath githooks" if r.returncode == 0 else "!      git config core.hooksPath failed: %s" % r.stderr.strip())
+        print("set    git config core.hooksPath %s" % hooks if r.returncode == 0 else "!      git config core.hooksPath failed: %s" % r.stderr.strip())
     else:
         print("note   %s is not a git repository, so core.hooksPath is not set" % lib.ROOT)
 
@@ -2997,6 +3001,7 @@ def build_parser():
     mode.add_argument("--all", action="store_true", help="every engine file (CI, the gate)")
     mode.add_argument("--range", help="the commits in A..B, messages and content (pre-push)")
     mode.add_argument("--message", help="a commit message file (commit-msg)")
+    c.add_argument("--docs", action="store_true", help="the docs branch's mode (the git hooks pick it for fwx-docs): a bare date is not flagged, every other pattern is")
     c.add_argument("--root", help="scan this other git repository instead of the checkout (its tracked files, forge's lists)")
     c.set_defaults(fn=lambda a: _publish().cmd_lint(a))
     c = sub.add_parser("commit", help="commit each changed path to the history that owns it")
