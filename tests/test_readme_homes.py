@@ -7,6 +7,7 @@ Seen failing on the README before the change (the quickstart cloned into the sta
 and, once the stack's folder is <HOME>/stack:
   FAIL lib names other homes than the README's: <HOME>/forge, <HOME>/.forge
 Negative control: the same judge over the old quickstart text fails it, and so does a `cd` into the stack under its new name; over the new one passes.
+After 14.5/T3 the README has no clone line (the installer clones): a README that names neither a clone nor ~/.forge/engine is refused as looking at nothing.
 Reads README.md only."""
 import os
 import re
@@ -23,8 +24,8 @@ def judge(text):
     """The failures of a README text: a clone, a cd (or a cd and pull) into the engine outside ~/.forge/engine, a skill path in the checkout."""
     bad = []
     clones = re.findall(r"^git clone \S+ (\S+)\s*$", text, re.M)
-    if not clones:
-        bad.append("no `git clone` line: looked at nothing")
+    if not clones and "~/.forge/engine" not in text:  # the installer clones now (14.5): the README names where, no clone line of its own
+        bad.append("no `git clone` line and no ~/.forge/engine: looked at nothing")
     bad += ["README clones the engine into %s, not ~/.forge/engine" % c for c in clones if not ENGINE.search(c) and "<" not in c]
     bad += ["README says `%s` for the engine" % m for m in re.findall(r"^cd (~/(?:forge|stack)|%USERPROFILE%\\(?:forge|stack))\s*(?:&&.*)?$", text, re.M)]
     if re.search(r"Put yours in `skills/", text):
@@ -38,6 +39,10 @@ OLD = ("git clone https://github.com/example/forge %s\ncd %s\npython3 bin/forge 
 failures = []
 if len(judge("git clone https://github.com/example/forge ~/.forge/engine\ncd ~/stack\n")) != 1:
     failures.append("control: the judge did not refuse a cd into the stack")
+if judge("The installer runs once.\n") != ["no `git clone` line and no ~/.forge/engine: looked at nothing"]:
+    failures.append("control: the judge did not refuse a README that names no engine home")
+if judge("It clones the engine into `~/.forge/engine`.\n") != []:
+    failures.append("control: the judge refused a README that names the engine's home and has no clone line")
 if len(judge(OLD)) != 4:
     failures.append("control: the judge did not fail the old text four ways -- %s" % judge(OLD))
 with open(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(HERE), "README.md"), encoding="utf-8") as fh:  # an argument: another README
