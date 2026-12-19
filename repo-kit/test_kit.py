@@ -732,7 +732,7 @@ def test_gitignore():
 
 
 def _skill_path():
-    """The owner's new-project skill: a leaf of the stack's skills/ (`~/forge/skills`, in a group or not)."""
+    """The owner's new-project skill: a leaf of the stack's skills/ (`~/stack/skills`, in a group or not)."""
     from forge import skills
     found, _ = skills.leaves(os.path.join(kit.lib.STACK, "skills"))
     return os.path.join(found["new-project"], "SKILL.md") if "new-project" in found else os.path.join(kit.lib.STACK, "skills", "new-project", "SKILL.md")
