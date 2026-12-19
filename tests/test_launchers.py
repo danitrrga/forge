@@ -47,15 +47,17 @@ def want(label, got, expected):
 
 
 def stub(bin_dir, name, log, code):
-    """`name` on PATH: logs its arguments one per line and exits `code`; `-c ...` and `-P -c ...` (the launchers' probe) exit 0."""
+    """`name` on PATH: logs its arguments one per line and exits `code`; `-c ...`, `-P -c ...`, `-3 -c ...` and `-3 -P -c ...` (the launchers' probe) exit 0."""
     p = os.path.join(bin_dir, name)
     with open(p, "w", newline="\n") as fh:
-        fh.write('#!/bin/sh\n[ "$1" = "-3" ] && shift\n[ "$1" = "-c" ] && exit 0\n[ "$1" = "-P" ] && [ "$2" = "-c" ] && exit 0\n'
+        fh.write('#!/bin/sh\n[ "$1" = "-c" ] && exit 0\n[ "$1" = "-P" ] && [ "$2" = "-c" ] && exit 0\n'
+                 '[ "$1" = "-3" ] && [ "$2" = "-c" ] && exit 0\n[ "$1" = "-3" ] && [ "$2" = "-P" ] && [ "$3" = "-c" ] && exit 0\n'
                  'for a in "$@"; do printf "%%s\\n" "$a"; done > "%s"\nexit %d\n' % (log.replace("\\", "/"), code))
     os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     if WINDOWS:  # cmd.exe finds a command through PATHEXT: the raw command line, as the launcher passed it
         with open(p + ".cmd", "w", newline="\r\n") as fh:
-            fh.write('@echo off\nif "%%~1"=="-c" exit /b 0\nif "%%~1"=="-P" if "%%~2"=="-c" exit /b 0\nif "%%~1"=="-3" if "%%~2"=="-c" exit /b 0\n'
+            fh.write('@echo off\nif "%%~1"=="-c" exit /b 0\nif "%%~1"=="-P" if "%%~2"=="-c" exit /b 0\n'
+                     'if "%%~1"=="-3" if "%%~2"=="-c" exit /b 0\nif "%%~1"=="-3" if "%%~2"=="-P" if "%%~3"=="-c" exit /b 0\n'
                      'echo %%*> "%s"\nexit /b %d\n' % (log, code))
 
 
@@ -137,8 +139,9 @@ def githook_cases(tmp):
                                input=stdin or "", capture_output=True, text=True)
             got = read(log)
             lines = None if got is None else [native(shutil.which("sh"), l, env) for l in got.splitlines()]
+            prefix = (["-3"] if py == "py" else []) + ["-P", forge.replace("\\", "/") if WINDOWS else forge]
             want("%s, %s only: the stub's arguments (its stderr: %s)" % (hook, py, r.stderr.strip()[-200:]),
-                 lines, ["-P", forge.replace("\\", "/") if WINDOWS else forge] + rest)
+                 lines, prefix + rest)
             want("%s, %s only: exit code" % (hook, py), r.returncode, 0)
     # Neither runs: the hook refuses and says why.
     top = os.path.join(tmp, "a repo python")
