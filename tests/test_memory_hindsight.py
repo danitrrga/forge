@@ -206,6 +206,8 @@ BAD = (("no url", {"backend": "hindsight", "bank": "b"}, "memory.url"),
        ("a token that is not a ${NAME}", {"backend": "hindsight", "url": port_url, "bank": "b", "token": "plain-secret"}, "memory.token"),
        ("no bank", {"backend": "hindsight", "url": port_url}, "memory.bank"),
        ("a url that is not http", {"backend": "hindsight", "url": "ftp://x", "bank": "b"}, "memory.url"),
+       ("a url with credentials", {"backend": "hindsight", "url": "https://user:pass@hindsight.example.org", "bank": "b"}, "memory.token"),
+       ("a url with a username", {"backend": "hindsight", "url": "https://user@hindsight.example.org", "bank": "b"}, "memory.token"),
        ("not an object", "hindsight", "memory"))
 w = world(os.path.join(tmp, "e"), None)
 for label, field, key in BAD:
