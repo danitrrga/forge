@@ -195,10 +195,10 @@ stay Linux-only for now, and `forge doctor` says so. What each harness gets is i
 
 ### Your first skill and server
 
-A skill is a folder in your stack's `skills/` (`~/forge/skills/`) with a `SKILL.md`; forge links it where Claude Code finds it:
+A skill is a folder in your stack's `skills/` (`~/stack/skills/`) with a `SKILL.md`; forge links it where Claude Code finds it:
 
 ```sh
-mkdir -p ~/forge/skills/hello && printf -- '---\nname: hello\ndescription: Say hello.\n---\nSay hello.\n' > ~/forge/skills/hello/SKILL.md
+mkdir -p ~/stack/skills/hello && printf -- '---\nname: hello\ndescription: Say hello.\n---\nSay hello.\n' > ~/stack/skills/hello/SKILL.md
 python3 bin/forge skills --apply        # links skills/hello into ~/.claude/skills (Windows: bin\forge.cmd skills --apply)
 ```
 
@@ -215,13 +215,13 @@ python3 bin/forge sync --apply --all    # Windows: bin\forge.cmd sync --apply --
 python3 bin/forge doctor
 ```
 
-Your setup is in two homes, outside the engine's checkout, so a pull never touches it: the stack `~/forge` holds your `config/`
+Your setup is in two homes, outside the engine's checkout, so a pull never touches it: the stack `~/stack` holds your `config/`
 (`forge.json`, the project files, the registry) and `skills/`; the machine folder `~/.forge` holds `credentials/`, `data/`, `logs/`,
 `state/` and the forge plugins you installed (`plugins/`). Both are yours; the engine's own git never sees either.
 
 `forge init` checks python, git, `claude`, `pnpm` and `codex`, one line each. It asks at most one question,
 and only for a tool it found: manage Codex's config too. `--yes` takes every detected default,
-`--with a,b` and `--without a,b` switch integrations, and `--from REPO` clones a repository into `~/forge` as your stack.
+`--with a,b` and `--without a,b` switch integrations, and `--from REPO` clones a repository into `~/stack` as your stack.
 It then writes your data into the two homes: `config/forge.json` (your switches), a project file for the checkout
 itself, an empty MCP registry, `credentials/secrets.json` (mode 600), `config/AGENT-SYSTEM.md` and an empty
 `skills/`. Then it runs `forge skills --apply`, then `forge sync --apply --all`, which installs the SessionStart hook, and
@@ -319,10 +319,10 @@ installed another way.
 
 ## Bring your own skills
 
-forge ships **no skills**. Put yours in `~/forge/skills/<name>/SKILL.md` and run
+forge ships **no skills**. Put yours in `~/stack/skills/<name>/SKILL.md` and run
 `forge skills --apply`. forge links each one into `~/.claude/skills`, and each project's `skills_keep` decides
-which of them a project loads (`["*"]` for all). They live in `~/forge`, outside the engine's checkout, so `git pull` never
-touches them, and you can put `~/forge` under a git history of your own.
+which of them a project loads (`["*"]` for all). They live in `~/stack`, outside the engine's checkout, so `git pull` never
+touches them, and you can put `~/stack` under a git history of your own.
 
 Third-party skills come from their own repositories, for example Anthropic's `skill-creator`,
 `kepano/obsidian-skills` and `Panniantong/Agent-Reach`.

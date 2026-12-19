@@ -349,7 +349,7 @@ def secret_deny(root, windows=False, agy=False, stack=(), machine=()):
     """SECRET_DENY for the checkout at `root` (None: no rule names it), on Windows (`windows` true) or elsewhere. Pure: nothing is
     read from the machine. The rules derived from a path are written in sysutil.rule_path's form for the platform, and Windows
     adds WINDOWS_STORES after the rest, so the Linux and macOS list is what it always was. `stack` and `machine` are the paths
-    of `~/forge` and `~/.forge` (several when one is reached through a link, lib.home_paths): the stack's `config/secrets*` and the
+    of `~/stack` and `~/.forge` (several when one is reached through a link, lib.home_paths): the stack's `config/secrets*` and the
     machine folder's `credentials/**` are denied as the checkout's are, which still hold secrets until the move is done. ValueError
     for a path that form cannot name (a Windows path with no drive letter, a relative one): a rule that refuses nothing is worse than none.
     `agy` (the integration is on) adds agy's two MCP configs, which hold resolved secrets like `.mcp.json` does."""

@@ -20,7 +20,7 @@
   forge shim [--shell S] print a shell function `claude`, so that `claude @NAME` runs `forge start @NAME` (--check @NAME: the probe; forge/shim.py)
   forge lock [--apply]   config/forge.lock.json: the plugin, outside-skill and MCP package versions this machine runs
   forge update [NAME... | --all] [--apply]  move the entries of config/toolchain.json that follow upstream, then install, relink and relock;
-                                       a plugin's NAME (or `forge`, the engine) moves it by its pin or by git, and the stack ~/forge is pulled
+                                       a plugin's NAME (or `forge`, the engine) moves it by its pin or by git, and the stack ~/stack is pulled
   forge update --check [--md]  the lock and the mise pins of config/toolchain.json as they are now, for release notes (asks no one)
   forge metrics NAME     a project's harness metrics from its Claude Code transcripts (--baseline: one session)
   forge session-start    the SessionStart hook: this session's project only, then a note if the toolchain is off;
@@ -965,7 +965,7 @@ def consent_probe_home(gateway, projects, parent=None):
     anything after its creation raises, it is removed here and the error goes on. Returns its path."""
     home = tempfile.mkdtemp(prefix="forge-consent-probe-", dir=parent)
     try:
-        cfg = os.path.join(home, "forge", "config")
+        cfg = os.path.join(home, "stack", "config")
         os.makedirs(os.path.join(cfg, "projects"))
         shutil.copy(gateway, os.path.join(cfg, "gateway.json"))
         for p in projects:
@@ -1751,7 +1751,7 @@ STALE_ROOT = re.compile(r"<ROOT>/(?:config|skills)/[^\s\"')]*")
 
 
 def stale_root_row():
-    """The `stale <ROOT> path` row: config/ and skills/ are the person's own stack (`<STACK>`, ~/forge), no longer folders of the
+    """The `stale <ROOT> path` row: config/ and skills/ are the person's own stack (`<STACK>`, ~/stack), no longer folders of the
     checkout (`<ROOT>`), so a `<ROOT>/config/...` or `<ROOT>/skills/...` in forge.json or a project file points at a folder that
     is gone. FAILs naming each reference and its `<STACK>` form; the detail says how many files it read."""
     docs = [("config/forge.json", lib.settings())] + [("config/projects/%s.claude.json" % n, d) for n, d in sorted(lib.projects(raw=True).items())]
@@ -2710,7 +2710,7 @@ def init_write(integrations):
 
 
 def clone_stack(repo):
-    """`git clone REPO ~/forge`; returns why it did not, or None. ~/forge must not exist or be empty: a stack that holds files, a
+    """`git clone REPO ~/stack`; returns why it did not, or None. ~/stack must not exist or be empty: a stack that holds files, a
     repository above all, is somebody's and nothing is written over it."""
     stack = lib.stack_dir()
     if os.path.isdir(stack) and os.listdir(stack):
@@ -2732,7 +2732,7 @@ def init_step(label, argv):
 
 def cmd_init(a):
     if a.track:
-        print("! forge init: --track is gone: your stack ~/forge is its own git repository (git init there, or forge init --from REPO)")
+        print("! forge init: --track is gone: your stack ~/stack is its own git repository (git init there, or forge init --from REPO)")
         return 2
     have, broken = init_preflight()
     if broken:
@@ -2988,11 +2988,11 @@ def build_parser():
     c.add_argument("paths", nargs="*", help="only these paths")
     c.add_argument("--all", action="store_true", help="every change the two statuses show, when no path is named (a new data file goes in only when named)")
     c.set_defaults(fn=lambda a: _publish().cmd_commit(a))
-    i = sub.add_parser("init", help="first run: the two homes (~/forge stack, ~/.forge machine folder), sync --apply --all, doctor")
+    i = sub.add_parser("init", help="first run: the two homes (~/stack, your setup; ~/.forge, forge's machine folder), sync --apply --all, doctor")
     i.add_argument("--yes", action="store_true", help="take what init found (Codex) without asking")
     i.add_argument("--with", dest="with_names", type=names_list, default=[], metavar="a,b", help="switch these integrations on")
     i.add_argument("--without", dest="without_names", type=names_list, default=[], metavar="a,b", help="leave these integrations off")
-    i.add_argument("--from", dest="from_repo", metavar="REPO", help="clone this repository into ~/forge as your stack (refused when ~/forge holds anything)")
+    i.add_argument("--from", dest="from_repo", metavar="REPO", help="clone this repository into ~/stack as your stack (refused when ~/stack holds anything)")
     i.add_argument("--track", action="store_true", help=argparse.SUPPRESS)
     i.set_defaults(fn=cmd_init)
     i = sub.add_parser("new", help="a session profile of this project (forge new @NAME); a project is forge project add", formatter_class=RAW,

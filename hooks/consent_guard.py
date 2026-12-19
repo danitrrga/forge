@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """consent_guard.py — the consent window: `guard_tool_use.py --consent`, the user-scope PreToolUse row written when
 integrations.consent is on, loads this file by path and runs consent_main(). A Bash or MCP call that matches a rule of
-~/forge/config/gateway.json (a push to a production branch, a production command) is asked about through the adapter,
+~/stack/config/gateway.json (a push to a production branch, a production command) is asked about through the adapter,
 which is the engine's own script;
 everything else passes. The rules, the window and the log are described where they start, below.
 
@@ -554,7 +554,7 @@ SHELL_TOOLS = {"Bash", "run_shell_command", "shell"}
 # ------------------------------------------------------------------ the consent window
 #
 # `--consent` (the user-scope hook row, written when integrations.consent is on) runs only the consent
-# rules, never the core: it loads ~/forge/config/gateway.json and the `production` of the
+# rules, never the core: it loads ~/stack/config/gateway.json and the `production` of the
 # project the call runs in, validates both, and refuses EVERY call with CONSENT_ERROR when either is
 # invalid, as `--project` does for a bad config/guard/NAME.json. It never decides to ask a human on its
 # own authority from a half-read file. consent_config() and production_error() are the one definition of
@@ -609,26 +609,26 @@ def consent_adapter(root, value):
 
 def expand_project_path(p, root, stack=None):
     """A project_path as forge's lib.expand reads it: `<ROOT>` and `<ROOT>/...` are the forge checkout `root`, `<STACK>` and
-    `<STACK>/...` the stack `stack` (default ~/forge), `~` and `~/...` this HOME, an expanded path is normalised.
+    `<STACK>/...` the stack `stack` (default ~/stack), `~` and `~/...` this HOME, an expanded path is normalised.
     Anything else is returned as written (an absolute path unchanged; a value that cannot be expanded stays non-absolute, which consent_config refuses)."""
     if p == "<ROOT>" or p.startswith(("<ROOT>/", "<ROOT>\\")):
         return os.path.normpath(root + p[len("<ROOT>"):])
     if p == "<STACK>" or p.startswith(("<STACK>/", "<STACK>\\")):
-        return os.path.normpath((stack or os.path.join(HOME, "forge")) + p[len("<STACK>"):])
+        return os.path.normpath((stack or os.path.join(HOME, "stack")) + p[len("<STACK>"):])
     if p == "~" or p.startswith("~/") or (os.name == "nt" and p.startswith("~\\")):
         return os.path.normpath(HOME + p[1:])
     return p
 
 
 def consent_config(forge_root, stack=None):
-    """The validated consent configuration of the engine at forge_root (its adapter) and the stack (default ~/forge: its
+    """The validated consent configuration of the engine at forge_root (its adapter) and the stack (default ~/stack: its
     config/gateway.json and config/projects/): {"adapter": real path, "timeout_s",
     "rules", "notify", "projects": [{"file", "project_path", "production"?}, ...]}. ValueError, with the
     file in the message, when config/gateway.json is missing, unreadable or invalid, and when a project file
     cannot be read or has no project_path string. The projects are otherwise only loaded: a project's
     `production` is checked by production_error for the project that uses it."""
     root = os.path.realpath(forge_root)
-    stack = stack or os.path.join(HOME, "forge")
+    stack = stack or os.path.join(HOME, "stack")
     path = os.path.join(stack, "config", "gateway.json")
     try:
         with open(path, encoding="utf-8") as fh:

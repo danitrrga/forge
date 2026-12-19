@@ -240,7 +240,7 @@ def _run_agy(cwd, toy_home, prompt, extra_args=(), extra_path=None, timeout=120)
 def point_lib_at_toy(toy_home, toy_stack, toy_machine):
     """Points forge.lib at a toy world: HOME, the checkout and the stack (`toy_stack`, which holds config/ and skills/) and the machine
     folder (`toy_machine`, which holds credentials/, plugins/ and state/). Every path forge reads is then the toy's, never the real
-    ~/forge or ~/.forge. Returns the function that puts every value back."""
+    ~/stack or ~/.forge. Returns the function that puts every value back."""
     from forge import lib
     names = ("HOME", "ROOT", "STACK", "MACHINE", "STATE", "LOCK", "PROJECTS", "SETTINGS", "may_write")
     saved = {n: getattr(lib, n) for n in names}

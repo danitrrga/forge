@@ -15,7 +15,7 @@ leaves it (`frozen`, the why says why). What "latest" means depends on the entry
 A NAME that is a plugin (`forge plugin list`) or `forge` (the engine, plugin zero) is not an entry of the manifest: a plugin's `http:` pin moves
 to its repository's newest commit and is installed and relinked as at `forge plugin add` (plugins.move_pin; `forge plugin update NAME` is
 this same command), a plugin linked with `--edit` is left alone, the engine moves by `git pull --ff-only` when it is a clone under ~/.forge, and
-then the stack: `git pull --ff-only` in ~/forge when it is a git repository. `--all` covers the entries, the plugins, the engine and the stack.
+then the stack: `git pull --ff-only` in ~/stack when it is a git repository. `--all` covers the entries, the plugins, the engine and the stack.
 The pip libraries pin Linux wheels, so off Linux they are a SKIP. The pull steps and the pin moves run on every OS.
 
 `forge update --check [--md]` asks upstream nothing: it prints the pins of the manifest and the lock as they are, for release
@@ -414,7 +414,7 @@ def engine_step(apply):
 
 
 def stack_step(apply):
-    """The stack, ~/forge: `git pull --ff-only` when it is a git repository, so a second machine keeps up with it."""
+    """The stack, ~/stack: `git pull --ff-only` when it is a git repository, so a second machine keeps up with it."""
     if not os.path.exists(os.path.join(lib.STACK, ".git")):
         print("stack: %s is not a git repository, so the stack is not tracked: nothing to pull" % lib.short(lib.STACK))
         return 0

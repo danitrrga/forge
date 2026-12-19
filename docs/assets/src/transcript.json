@@ -79,7 +79,7 @@
    "SKIP  codex hooks            NOT RUN, NOT ARMED: codex is off in config/forge.json",
    "SUMMARY: 9 passed, 0 warnings, 0 failures",
    "",
-   "put your own skills in ~/forge/skills/<name>/SKILL.md (your stack's own git versions them), then run forge skills --apply",
+   "put your own skills in ~/stack/skills/<name>/SKILL.md (your stack's own git versions them), then run forge skills --apply",
    "next: forge new <path>"
   ]
  },
