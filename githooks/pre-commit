@@ -7,13 +7,18 @@ here=$(cd "$(dirname "$0")" && pwd) || exit 1
 engine=$(cd "$here/.." && pwd) || exit 1
 forge="$engine/bin/forge"
 top=$(git rev-parse --show-toplevel) || exit 1
-# bin/forge through the first of python3 and python that runs with -P (as bin/forge.cmd does): a stock Windows has no python3, or only the Store's stub.
+# bin/forge through the first of python3, python and py -3 that runs with -P (as bin/forge.cmd does): a stock Windows has no python3, or only the Store's stub.
 py=
+pyflag=
 for c in python3 python; do
     if command -v "$c" >/dev/null 2>&1 && "$c" -P -c '' >/dev/null 2>&1; then py=$c; break; fi
 done
+if [ -z "$py" ] && command -v py >/dev/null 2>&1 && py -3 -P -c '' >/dev/null 2>&1; then
+    py=py
+    pyflag=-3
+fi
 if [ ! -f "$forge" ] || [ -z "$py" ]; then
-    echo "pre-commit: refused: $forge is missing or neither python3 nor python runs, so the personal-data check cannot run" >&2
+    echo "pre-commit: refused: $forge is missing or neither python3, python nor py runs, so the personal-data check cannot run" >&2
     exit 1
 fi
 ignored=$(git diff --cached --name-only --diff-filter=ACMR -z | git check-ignore --no-index -z --stdin | tr '\0' '\n')
@@ -25,7 +30,7 @@ if [ -n "$ignored" ]; then
 fi
 docs=
 [ "$(git symbolic-ref -q --short HEAD)" = fwx-docs ] && docs=--docs
-"$py" -P "$forge" lint $docs --root "$top" --staged || {
+"$py" $pyflag -P "$forge" lint $docs --root "$top" --staged || {
     echo "pre-commit: refused: personal data in the staged files, listed above" >&2
     exit 1
 }

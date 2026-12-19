@@ -50,7 +50,7 @@ def stub(bin_dir, name, log, code):
     """`name` on PATH: logs its arguments one per line and exits `code`; `-c ...` and `-P -c ...` (the launchers' probe) exit 0."""
     p = os.path.join(bin_dir, name)
     with open(p, "w", newline="\n") as fh:
-        fh.write('#!/bin/sh\n[ "$1" = "-c" ] && exit 0\n[ "$1" = "-P" ] && [ "$2" = "-c" ] && exit 0\n[ "$1" = "-3" ] && shift\n'
+        fh.write('#!/bin/sh\n[ "$1" = "-3" ] && shift\n[ "$1" = "-c" ] && exit 0\n[ "$1" = "-P" ] && [ "$2" = "-c" ] && exit 0\n'
                  'for a in "$@"; do printf "%%s\\n" "$a"; done > "%s"\nexit %d\n' % (log.replace("\\", "/"), code))
     os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     if WINDOWS:  # cmd.exe finds a command through PATHEXT: the raw command line, as the launcher passed it
@@ -107,7 +107,7 @@ def githook_cases(tmp):
     dirs = tool_path(tmp, hook_tools)
     if dirs is None:
         return
-    for py in ("python", "python3"):
+    for py in ("python", "python3", "py"):
         top = os.path.join(tmp, "a repo %s" % py)
         os.makedirs(os.path.join(top, "bin"))
         shutil.copy2(os.path.join(FORGE, "bin", "forge"), os.path.join(top, "bin", "forge"))
@@ -145,7 +145,7 @@ def githook_cases(tmp):
     env = sandbox.bare_env(os.path.join(tmp, "home"), tmp, PATH=os.pathsep.join(dirs))
     r = subprocess.run([shutil.which("sh"), os.path.join("githooks", "pre-commit")], cwd=top, env=env, capture_output=True, text=True)
     want("pre-commit, no Python: exit code", r.returncode, 1)
-    want("pre-commit, no Python: it names python3 and python", "neither python3 nor python" in r.stderr, True)
+    want("pre-commit, no Python: it names python3, python and py", "neither python3, python nor py" in r.stderr, True)
 
 
 def cmd_cases(tmp):
