@@ -96,16 +96,16 @@ MUTANTS = {
         ('    r"(?:^|[\\s/=])\\.claude\\.json", r"\\.aws/config\\b", FORGE_CREDENTIALS,\n    FORGE_CONFIG_SECRETS,',
          '    r"(?:^|[\\s/=])\\.claude\\.json", r"\\.aws/config\\b",\n   '),
     "K1: ~/.forge/credentials dropped from the words of a command":
-        ("FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, STACK_CONFIG_SECRETS, STORE_DIRS,",
-         "FORGE_CONFIG_SECRETS, STACK_CONFIG_SECRETS, STORE_DIRS,"),
+        ("FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, MACHINE_PROFILE_SETTINGS, STACK_CONFIG_SECRETS, STORE_DIRS,",
+         "FORGE_CONFIG_SECRETS, MACHINE_PROFILE_SETTINGS, STACK_CONFIG_SECRETS, STORE_DIRS,"),
     "K1: ~/.forge/credentials dropped from the paths a file tool names":
         ("FORGE_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH, STACK_CONFIG_SECRETS_PATH,",
          "FORGE_CONFIG_SECRETS_PATH, STACK_CONFIG_SECRETS_PATH,"),
     "S1: the profile sessions' servers files dropped from the paths a file tool names":
         ("    MACHINE_PROFILE_SETTINGS_PATH,\n", "\n"),
     "K1: ~/forge/config/secrets* dropped from the words of a command":
-        ("FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, STACK_CONFIG_SECRETS, STORE_DIRS,",
-         "FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, STORE_DIRS,"),
+        ("FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, MACHINE_PROFILE_SETTINGS, STACK_CONFIG_SECRETS, STORE_DIRS,",
+         "FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, MACHINE_PROFILE_SETTINGS, STORE_DIRS,"),
     "K1: ~/forge/config/secrets* dropped from the paths a file tool names":
         ("FORGE_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH, STACK_CONFIG_SECRETS_PATH,",
          "FORGE_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH,"),
