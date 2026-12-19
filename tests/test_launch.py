@@ -24,6 +24,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -489,6 +490,41 @@ def profile_cases():
             want("8: win32 faked, %s: no POSIX call of forge/launch.py (killpg, exec, preexec_fn, a session, SIGHUP)" % label, used, [])
         code, so, se, d, _ = start(["@toy-b", "--dry-run"], win=True)
         want("8: win32 faked, --dry-run: exit 0, claude not run", (code, d), (0, None))
+
+    # (9) `forge switch @NAME` in a session no launcher started opens a terminal that runs the resume command, and prints that command.
+    # The terminal is the default of the system when config/forge.json names none: Windows Terminal (`wt`) on Windows, `xdg-terminal-exec`
+    # elsewhere; the fake one records what it was started with. Red on the code that had the one default: "FAIL 9: Windows default
+    # terminal: ... (2, False)": `the terminal xdg-terminal-exec is not on PATH`.
+    term_dir = os.path.join(w.root, "term")
+    term_out = os.path.join(dumps, "terminal.json")
+    session = str(uuid.uuid4())
+    for label, name, win in (("this system's default terminal", "wt" if os.name == "nt" else "xdg-terminal-exec", False),
+                             ("the Windows default terminal, faked", "wt", True)):
+        if win and os.name == "nt":
+            continue  # the case above is that one
+        if os.path.exists(term_out):
+            os.remove(term_out)
+        fakebin.script(term_dir, name, "import json, os, sys\njson.dump({'argv': sys.argv[1:], 'cwd': os.getcwd()}, open(os.environ['FAKE_TERM_OUT'], 'w'))\n")
+        extra = dict(FAKE_TERM_OUT=term_out, CLAUDE_CODE_SESSION_ID=session)
+        e = env(extra)
+        e["PATH"] = fakebin.path_with(term_dir) + os.pathsep + e["PATH"]
+        argv = ([sys.executable, "-c", WIN32_CHILD, w.forge, os.path.join(dumps, "win-term.log"), "switch"] if win
+                else [sys.executable, os.path.join(w.forge, "bin", "forge"), "switch"]) + ["@toy-b"]
+        r = subprocess.run(argv, cwd=multi, env=e, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=60)
+        deadline = time.time() + 30
+        while not os.path.exists(term_out) and time.time() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.2)  # the fake closes the file after the last byte
+        got = json.load(open(term_out)) if os.path.exists(term_out) else None
+        again = "forge start @toy-b --resume %s --fork-session" % session
+        want("9: %s: exit 0 and the resume command printed" % label, (r.returncode, again in r.stdout), (0, True))
+        want("9: %s: the terminal gets the resume command as its program's words" % label,
+             got and got["argv"][-5:], ["start", "@toy-b", "--resume", session, "--fork-session"])
+        want("9: %s: the terminal opens in the session's folder" % label, got and os.path.realpath(got["cwd"]), os.path.realpath(multi))
+        e["PATH"] = fakebin.path_with(os.path.join(w.root, "no-term"))
+        r = subprocess.run(argv, cwd=multi, env=e, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=60)
+        want("9: %s: no terminal on PATH: exit 2, the program named, the command to run by hand" % label,
+             (r.returncode, name in r.stderr, again in r.stderr), (2, True, True))
 
 
 def main():
