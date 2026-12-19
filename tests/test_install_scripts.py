@@ -161,8 +161,11 @@ def with_pin(script, sha, new_sha, dst):
 
 
 # ---------------------------------------------------------------- install.sh
+# gzip: GNU tar runs it as a child for `tar xzf`; on Linux the toy PATH holds only these links, so without it the unpack fails
+# (red in CI shard 1/4: "tar (child): gzip: Cannot exec: No such file or directory", "install.sh: could not unpack the mise archive").
+# On Windows the toy PATH is the tools' folders, which hold gzip anyway, so the failure cannot be reproduced there.
 SH_TOOLS = ("sh", "uname", "mkdir", "ln", "rm", "mv", "cp", "cat", "grep", "sed", "tr", "dirname", "basename", "sha256sum",
-            "tar", "chmod", "touch", "head", "readlink", "env", "mktemp", "wc", "cut", "id", "python3", "git")
+            "tar", "gzip", "chmod", "touch", "head", "readlink", "env", "mktemp", "wc", "cut", "id", "python3", "git")
 FAKE_CURL = """import os, shutil, sys
 a = sys.argv[1:]
 with open(os.environ["FAKE_CURL_LOG"], "a") as fh:
