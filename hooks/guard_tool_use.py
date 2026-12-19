@@ -709,9 +709,12 @@ def harness_word(word, harness):
 # Every folder an agy call names (its Cwd, cwd and workspace roots), set by read_call(): a project's harness_paths
 # hold under each of them.
 ROOTS = []
-# What an agy call's own folder is (its Cwd, else cwd) and whether that is forge: the allowances of forge_refusal follow the call's
-# own folder, while a workspace naming forge only switches forge's relative rules on (IN_FORGE). Claude Code and Codex: PROJECT.
+# What an agy call's own folder is and whether that is forge: the allowances of forge_refusal follow the call's own folder, while a
+# workspace naming forge only switches forge's relative rules on (IN_FORGE). The folder is a Cwd or the harness's cwd that lies inside a
+# workspace root, OWN_ROOT being the innermost root that holds it: the model picks Cwd for each call, so a Cwd outside the workspace
+# names no folder of the session's. Claude Code and Codex: PROJECT.
 OWN = [None]
+OWN_ROOT = [None]
 OWN_FORGE = [False]
 
 HOME_FORMS = re.compile(r"^(?:~|\$home|\$\{home\}|%userprofile%|\$env:userprofile|\$\{env:userprofile\})(?=[/\\]|$)", re.I)
@@ -779,7 +782,7 @@ def forge_refusal(word, git_removal=False):
         return None
     if git_removal and kind == "home" and folder in map(canon, STACKS) and own_in_forge():
         return None
-    if within(own, folder) and within(real, own):
+    if within(canon(OWN_ROOT[0] or own), folder) and within(real, own):
         return None
     return kind
 
@@ -1263,7 +1266,7 @@ def read_call(payload):
     if not places:
         return None
     ROOTS[:] = [os.path.realpath(p) for p in places]
-    OWN[0], OWN_FORGE[0] = os.path.realpath(places[0]), bool(forge_root_of(places[0]))  # the call's own folder: Cwd, then cwd
+    set_own(run_in, cwd, [p for p in (ws if isinstance(ws, list) else [ws]) if isinstance(p, str) and p])
     in_forge = next((f for f in map(forge_root_of, places) if f), None)
     if in_forge or not os.environ.get("CLAUDE_PROJECT_DIR"):
         set_project(in_forge or places[0])  # the call's own folder first (Cwd, then cwd), never a workspace's order
@@ -1273,6 +1276,24 @@ def read_call(payload):
     if any(agy_strings(v) is None for k, v in args.items() if AGY_PATH_KEY.search(k) or k == "Includes"):
         return None
     return AGY + name, args, cwd
+
+
+def set_own(run_in, cwd, workspaces):
+    """The call's own folder (OWN, OWN_ROOT, OWN_FORGE): the first of Cwd and the harness's cwd that lies inside a workspace root, held by
+    the innermost root; with no workspace, the cwd. It is forge when both it and that root are (fwx, nested in the engine, is not). When
+    nothing qualifies the call has no folder of its own, and OWN is the root of the disk: it holds no protected folder and lies in none."""
+    roots = [os.path.realpath(w) for w in workspaces]
+    for path, harness in ((run_in, False), (cwd, True)):
+        if not isinstance(path, str) or not path:
+            continue
+        real = os.path.realpath(path)
+        held = [r for r in roots if within(canon(real), canon(r))]
+        if held or (harness and not roots):
+            root = max(held, key=len, default=real)
+            OWN[0], OWN_ROOT[0], OWN_FORGE[0] = real, root, bool(forge_root_of(real) and forge_root_of(root))
+            return
+    OWN[0] = OWN_ROOT[0] = os.path.abspath(os.sep)
+    OWN_FORGE[0] = False
 
 
 def forge_root_of(path):
@@ -1326,7 +1347,7 @@ def main(argv=None):
 def guard_main(args):
     FROM_AGY[0] = RUN_BY_OTHER_SHELL[0] = False
     ROOTS[:] = []
-    OWN[0], OWN_FORGE[0] = None, False
+    OWN[0], OWN_ROOT[0], OWN_FORGE[0] = None, None, False
     # Bytes, decoded as UTF-8: on Windows sys.stdin.read() uses the locale's code page, and a non-ASCII payload
     # would raise and be refused.
     raw = sys.stdin.buffer.read().decode("utf-8", "replace")
