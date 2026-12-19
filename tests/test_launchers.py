@@ -14,10 +14,12 @@ Red before (githooks/pre-commit ran "$forge" directly), Linux:
   (its stderr: /usr/bin/env: 'python3': No such file or directory)
 Red on the hooks before 14.5/T5 (no -P, no --root, the engine from `git rev-parse --show-toplevel`), the same files, run with the new
 expectation: the stub's arguments = ['<toy>/bin/forge', 'lint', '--staged'], want ['-P', '<toy>/bin/forge', 'lint', '--root', '<toy>', '--staged'].
+Red in CI at 04e35830, Windows (the toy folder under /tmp, which a Windows shell spells that way): the stub's arguments =
+['-P', '/tmp/a repo python/bin/forge', 'lint', ...], want ['-P', 'C:/.../a repo python/bin/forge', 'lint', ...]; reproduced here with TMPDIR
+under the Temp folder. Linux and macOS (the toy PATH linked no dirname): 'githooks/pre-commit: 6: dirname: not found', exit code 1.
 """
 import json
 import os
-import re
 import shutil
 import stat
 import subprocess
@@ -78,6 +80,15 @@ def tool_path(tmp, tools):
     return dirs
 
 
+def native(sh, line):
+    """The path a Windows shell spells /c/... or /tmp/... as the native Python is given it (C:/...): through cygpath, which MSYS
+    ships beside sh. A line that is not an absolute path is returned as it is."""
+    if not WINDOWS or not line.startswith("/"):
+        return line
+    r = subprocess.run([os.path.join(os.path.dirname(sh), "cygpath"), "-m", line], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else line
+
+
 def read(log):
     if not os.path.exists(log):
         return None
@@ -86,7 +97,7 @@ def read(log):
 
 
 def githook_cases(tmp):
-    hook_tools = ["git", "sh", "tr", "sed", "cat"]
+    hook_tools = ["git", "sh", "tr", "sed", "cat", "dirname"]
     dirs = tool_path(tmp, hook_tools)
     if dirs is None:
         return
@@ -107,7 +118,7 @@ def githook_cases(tmp):
         forge = os.path.join(top, "bin", "forge")
         tip = "1" * 40
         # The hooks run `python -P bin/forge lint ...` (the engine found from the hook's own folder) and name the repository they
-        # are in with --root; a Windows shell spells the engine's path /c/..., which a native Python is given converted.
+        # are in with --root; a Windows shell spells the engine's path /c/... or /tmp/..., which a native Python is given converted.
         root = top.replace("\\", "/") if WINDOWS else top
         for hook, args, rest, stdin in (
                 ("pre-commit", [], ["lint", "--root", root, "--staged"], None),
@@ -119,8 +130,7 @@ def githook_cases(tmp):
             r = subprocess.run([shutil.which("sh"), os.path.join("githooks", hook)] + args, cwd=top, env=env,
                                input=stdin or "", capture_output=True, text=True)
             got = read(log)
-            lines = None if got is None else [re.sub(r"^/([a-z])/", lambda m: m.group(1).upper() + ":/", l) if WINDOWS else l
-                                              for l in got.splitlines()]
+            lines = None if got is None else [native(shutil.which("sh"), l) for l in got.splitlines()]
             want("%s, %s only: the stub's arguments (its stderr: %s)" % (hook, py, r.stderr.strip()[-200:]),
                  lines, ["-P", forge.replace("\\", "/") if WINDOWS else forge] + rest)
             want("%s, %s only: exit code" % (hook, py), r.returncode, 0)
