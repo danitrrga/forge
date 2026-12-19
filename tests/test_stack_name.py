@@ -43,9 +43,10 @@ try:
     consent.consent_config(root)
 except ValueError as e:
     consent_read = str(e).split(" cannot be read")[0]
-gateway = os.path.join(root, "gateway.json")
-open(gateway, "w").write("{}")
-probe = cli.consent_probe_home(gateway, [])
+gateway = os.path.join(os.environ["HOME"], "gateway.json")
+with open(gateway, "w", encoding="utf-8") as fh:
+    fh.write("{}")
+probe = cli.consent_probe_home(gateway, [], parent=os.path.dirname(os.environ["HOME"]))
 out = {"lib.STACK": lib.STACK, "guard_tool_use STACKS[0]": guard.STACKS[0], "guard_tool_use CONFIG_DIR": os.path.dirname(os.path.dirname(guard.CONFIG_DIR)),
        "consent_guard expand_project_path": consent.expand_project_path("<STACK>", root),
        "consent_guard consent_config": os.path.dirname(os.path.dirname(consent_read)),
@@ -92,7 +93,10 @@ def engine_copy(tmp, plant):
 
 failures = []
 tmp = sandbox.mkdtemp("stack-name-")
+had_gateway = os.path.exists(os.path.join(ROOT, "gateway.json"))
 found, home = spellings(ROOT, tmp)
+if not had_gateway and os.path.exists(os.path.join(ROOT, "gateway.json")):
+    failures.append("PROBE wrote gateway.json into the real checkout ROOT")
 if found is None:
     failures.append(home)
 else:
@@ -106,6 +110,7 @@ if planted is None:
 elif not any(f.startswith("worktree_guard") for f in differing(planted, home2)):
     failures.append("control: a worktree_guard joined with the old name was not named: %s" % differing(planted, home2))
 
+sandbox.cleanup(bool(failures))
 for f in failures:
     print("FAIL:", f)
 print("test_stack_name: %d failure(s)" % len(failures))
