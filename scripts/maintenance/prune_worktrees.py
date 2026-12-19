@@ -50,16 +50,23 @@ timer removes.
 
 Exit 0 done, 1 a removal or a row deletion failed, --apply was refused, or orca listed worktrees and none could be examined, 77 `NOT RUN, NOT ARMED` (orca or gh
 missing, or orca's worktree or repo list failed)."""
-import argparse
-import fnmatch
-import json
-import os
-import re
-import shutil
-import subprocess
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
+import os, sys
+# Run as `python <this file>` the script's own folder is first on sys.path, so a stdlib-named file beside it would run in place of the stdlib's.
+# `forge` is loaded by path from ROOT: neither ROOT nor a `forge` elsewhere on sys.path is ever imported.
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+if __name__ == "__main__":
+    sys.path[:] = [p for p in sys.path if not (p and os.path.realpath(p) == os.path.dirname(os.path.realpath(__file__)))]
+if "forge" not in sys.modules:
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location("forge", os.path.join(ROOT, "forge", "__init__.py"), submodule_search_locations=[os.path.join(ROOT, "forge")])
+    sys.modules["forge"] = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(sys.modules["forge"])
+import argparse  # noqa: E402
+import fnmatch  # noqa: E402
+import json  # noqa: E402
+import re  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
 from forge import lib, sysutil  # noqa: E402
 
 NOT_RUN = 77
