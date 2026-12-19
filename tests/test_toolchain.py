@@ -638,6 +638,8 @@ def row_cases(tmp):
     want("the row is registered", [(c, f) for n_, c, f in cli.CHECKS if n_ == "toolchain"],
          [(getattr(toolchain, "row", None), fix[4:])])
 
+    pointer = " | doc: docs/agent-guide.md#doctor-toolchain"  # 14.5/T3: every FAIL ends with the pointer to its guide section
+
     def doctor(w, **extra):
         code, lines = w.run("doctor", only_row="toolchain", **extra)
         return code, [" ".join(l.split()) for l in lines if l[:4] in ("PASS", "WARN", "FAIL")] or [""], w.installs()
@@ -647,7 +649,7 @@ def row_cases(tmp):
          (0, ["PASS toolchain checked 3 tool(s), 2 pip package(s), 2 file(s), all present at their pin"], []))
     w = world(DOC, {"pipx:yt-dlp": "2026.8.19", "http:a-skill": "49dd158"}, {"google-api-python-client": "2.200.0"})
     want("row, missing = (exit, lines, installs): the check never fixes", doctor(w),
-         (1, ["FAIL toolchain 2 failing: npm:pnpm, pip:PyYAML (checked 3 tool(s), 2 pip package(s), 2 file(s))" + fix], []))
+         (1, ["FAIL toolchain 2 failing: npm:pnpm, pip:PyYAML (checked 3 tool(s), 2 pip package(s), 2 file(s))" + fix + pointer], []))
     w = world(DOC, ALL_TOOLS, {"PyYAML": "7.0", "google-api-python-client": "2.200.0"})
     want("row, a pip version that differs = (exit, lines, installs)", doctor(w),
          (0, ["WARN toolchain 1 present at another version, left as it is: pip:PyYAML "
@@ -661,7 +663,7 @@ def row_cases(tmp):
     w = world({"tools": [], "pip": []}, ALL_TOOLS, ALL_PIP)
     code, lines, installs = doctor(w)
     want("row, empty lists = (exit, level, installs)", (code, [l[:4] for l in lines], installs), (1, ["FAIL"], []))
-    want("row, empty lists: names the fix", lines[0].endswith(fix), True)
+    want("row, empty lists: names the fix", lines[0].endswith(fix + pointer), True)
     w = world({"tools": DOC["tools"], "pips": DOC["pip"]}, ALL_TOOLS, {})
     code, lines, installs = doctor(w)
     want("row, a misspelled section = (exit, level, installs)", (code, [l[:4] for l in lines], installs), (1, ["FAIL"], []))
