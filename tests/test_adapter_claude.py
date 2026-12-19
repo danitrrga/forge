@@ -84,14 +84,15 @@ def rendering():
         check("Windows row %s is exec form" % marker, f.get("command") == py and isinstance(f.get("args"), list)
               and all("\\" not in a for a in f.get("args") or [None]), f)
         check("Windows row %s carries no shell fallback" % marker, "||" not in " ".join(f.get("args") or []), f)
+        check("Windows row %s starts python3 -P" % marker, (f.get("args") or [None])[0] == "-P", f)
     if "hooks/read-injection-scanner.js" in rows:
         f = fields(rows["hooks/read-injection-scanner.js"][1])
         check("Windows row of the read scanner is exec form (node as PATH finds it)", isinstance(f.get("args"), list)
               and f["args"][0].endswith("hooks/read-injection-scanner.js"), f)
     linux = {row[3]: row for row in hooks.USER_HOOKS}
     if not sysutil.WINDOWS:
-        check("this system's session-start row is the shell line it always was (control)",
-              linux["forge session-start"][1].startswith("python3 %s/bin/forge session-start || printf" % lib.ROOT),
+        check("this system's session-start row is the shell line it always was, with -P (control)",
+              linux["forge session-start"][1].startswith("python3 -P %s/bin/forge session-start || printf" % lib.ROOT),
               linux["forge session-start"][1])
 
     rules = hooks.secret_deny("C:\\src\\a b\\forge", windows=True)
@@ -229,13 +230,14 @@ def world():
     if sysutil.WINDOWS:
         py = sysutil.interpreter().replace("\\", "/")
         check("Windows: the SessionStart entry written is exec form with the interpreter", len(starts) == 1
-              and starts[0].get("command") == py and starts[0].get("args", [None])[-1] == "session-start", starts)
+              and starts[0].get("command") == py and starts[0].get("args", [None])[-1] == "session-start"
+              and starts[0]["args"][0] == "-P", starts)
         check("Windows: a managed project denies the PowerShell tool", "PowerShell" in deny, deny)
         check("Windows: ~/.claude.json is private to the user", sysutil.is_private(cj), cj)
     else:
         print("NOT RUN, NOT ARMED: the Windows rows of the world (exec-form entry, PowerShell deny, ACL): this is %s" % sys.platform)
         check("elsewhere: the SessionStart entry is the shell line (control)", len(starts) == 1 and "args" not in starts[0]
-              and starts[0]["command"].startswith("python3 "), starts)
+              and starts[0]["command"].startswith("python3 -P "), starts)
         check("elsewhere: no PowerShell deny (control)", "PowerShell" not in deny, deny)
         check("elsewhere: ~/.claude.json is 0600", os.stat(cj).st_mode & 0o777 == 0o600, oct(os.stat(cj).st_mode))
     code, out = test_adapters.forge(engine, env, "skills", "--apply")
@@ -299,10 +301,57 @@ def machine_cases():
           "line %r, folder %r, key %r\n%s" % (said, os.path.exists(other), keyed, out[-2500:]))
 
 
+def upgrade_cases():
+    """A machine whose ~/.claude/settings.json holds the rows forge wrote before `-P` (`python3 <script>`) and the retired
+    memory_doctor row: two applies leave exactly one entry per forge row, each with `-P`, none of the old, and the retired row
+    (which keeps its pre-`-P` spelling) still goes. Red before the code (11e610c2): "upgrade: no forge row carries -P -- [...]";
+    under a naive `-P` for every python3 call in lib.hook_command: "upgrade: the retired memory_doctor row is gone -- 1 left" (the
+    row written with its old spelling no longer equals the one forge renders)."""
+    top = os.path.join(TOY, "w-upgrade")
+    engine, env, _ = test_adapters.world(top, None, edit=linux_only_and_absent)
+    settings = os.path.join(env["HOME"], ".claude", "settings.json")
+    code, out = test_adapters.forge(engine, env, "sync", "--apply", "--all")
+    check("upgrade: the first sync exits 0", code == 0, out[-800:])
+
+    def without_p(h):
+        h = dict(h)
+        if isinstance(h.get("args"), list) and h["args"][:1] == ["-P"]:
+            h["args"] = h["args"][1:]
+        elif isinstance(h.get("command"), str):
+            h["command"] = h["command"].replace(" -P ", " ", 1)
+        return h
+
+    doc = json.loads(read(settings))
+    forge_marks = [m for m in PY_MARKERS if sysutil.LINUX or m != "guard_tool_use.py --consent"]
+    old = set()
+    for groups in doc["hooks"].values():
+        for g in groups:
+            g["hooks"] = [without_p(h) if any(m in lib.hook_text(h) for m in forge_marks) else h for h in g["hooks"]]
+            old.update(lib.hook_line(h) for h in g["hooks"] if any(m in lib.hook_text(h) for m in forge_marks))
+    retired = lib.hook_command("python3", os.path.join(os.path.realpath(engine), "scripts", "sync", "memory_doctor.py"), "--hook")
+    doc["hooks"]["SessionStart"].append({"hooks": [dict({"type": "command", "timeout": 15}, **lib.hook_fields(retired))]})
+    with open(settings, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
+    check("upgrade: the world holds the old rows (control)", len(old) == len(forge_marks) and all("-P" not in lib.hook_text(lib.hook_fields(o)).split() for o in old), old)
+
+    for n in (1, 2):
+        code, out = test_adapters.forge(engine, env, "sync", "--apply", "--all")
+        check("upgrade: apply %d exits 0" % n, code == 0, out[-800:])
+    entries = [h for groups in json.loads(read(settings))["hooks"].values() for g in groups for h in g["hooks"]]
+    for mark in forge_marks:
+        mine = [h for h in entries if mark in lib.hook_text(h)]
+        check("upgrade: exactly one %s entry, carrying -P" % mark,
+              len(mine) == 1 and "-P" in lib.hook_text(mine[0]).split()[:3], mine)
+    check("upgrade: none of the old rows is left", not [h for h in entries if lib.hook_line(h) in old], entries)
+    left = [h for h in entries if "memory_doctor.py" in lib.hook_text(h)]
+    check("upgrade: the retired memory_doctor row is gone -- %d left" % len(left), not left, left)
+
+
 def main():
     rendering()
     world()
     machine_cases()
+    upgrade_cases()
     sandbox.cleanup(failed=bool(failures))
 
 

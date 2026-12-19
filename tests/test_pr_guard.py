@@ -1130,7 +1130,56 @@ def case_own_gate():
     check(re.search(r"uses: [\w.-]+/[\w.-]+/\.github/workflows/review-gate\.yml@[0-9a-f]{40}\b", caller) is not None, "control: the guard's own caller is not matched by the check's pattern")
 
 
-for case in (case_find, case_stages, case_pr, case_provider, case_own_gate, case_writes, case_sync_calls, case_row, case_unreadable, case_stage2_late, case_bad_catalogue, case_policy):
+CATALOGUE_PROBE = """
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+from forge import guard
+
+class Provider:
+    name = "toy"
+    gate = {"lib": "lib"}
+    def path(self, rel):
+        return os.path.join(sys.argv[2], rel)
+
+lib = os.path.join(sys.argv[2], "lib")
+tags, globs = guard._catalogue_code(Provider())
+try:
+    import planted_mod
+    planted = planted_mod.__file__
+except ImportError:
+    planted = None
+print(json.dumps({"on_path": [p for p in sys.path if os.path.realpath(p) == os.path.realpath(lib)],
+                  "tags": tags.__file__, "globs": globs.__file__, "planted": planted}))
+"""
+
+
+def case_catalogue_path():
+    """The provider's `lib` folder is never put on sys.path: the catalogue package loads by its own path, so a module planted beside it
+    cannot be imported by name afterwards. Run in a fresh process: this suite itself puts the toy gate's lib on sys.path (`parcel`).
+    Red before the change (forge/guard.py appended `path` to sys.path): FAIL <provider>/lib is on sys.path after the catalogue was built
+    ... and `import planted_mod` succeeded. Control: the same probe against a toy whose `planted_mod` sits on sys.path by hand imports it."""
+    top = sandbox.mkdtemp("catalogue-probe-")
+    gate = sandbox.toy_gate(os.path.join(top, "gate"))
+    lib_dir = os.path.join(gate, "lib")
+    write(os.path.join(lib_dir, "planted_mod.py"), "MARK = 1\n")
+    probe = os.path.join(top, "probe.py")
+    write(probe, CATALOGUE_PROBE)
+    env = sandbox.bare_env(top, top)
+    r = subprocess.run([sys.executable, probe, sandbox.FORGE, gate], capture_output=True, text=True, env=env, timeout=60)
+    check(r.returncode == 0, "the catalogue probe failed: %s" % (r.stderr or r.stdout)[-400:])
+    if r.returncode == 0:
+        got = json.loads(r.stdout.strip().splitlines()[-1])
+        check(not got["on_path"], "the provider's lib folder is on sys.path after the catalogue was built: %s" % got["on_path"])
+        check(got["planted"] is None, "import planted_mod succeeded after the catalogue was built: %s" % got["planted"])
+        for name in ("tags", "globs"):
+            check(os.path.realpath(got[name]).startswith(os.path.realpath(lib_dir) + os.sep),
+                  "the %s module is not the provider's (its __file__ is %s, want under %s)" % (name, got[name], lib_dir))
+    ctl = subprocess.run([sys.executable, "-c", "import sys; sys.path.append(sys.argv[1]); import planted_mod; print('imported')", lib_dir],
+                         capture_output=True, text=True, env=env, timeout=60)
+    check(ctl.stdout.strip() == "imported", "control: a module beside the package is not importable once its folder is on sys.path: %s" % ctl.stderr[-200:])
+
+
+for case in (case_find, case_stages, case_pr, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_unreadable, case_stage2_late, case_bad_catalogue, case_policy):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where

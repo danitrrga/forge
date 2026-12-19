@@ -11,12 +11,12 @@ setlocal
 set NoDefaultCurrentDirectoryInExePath=1
 call python -c "" >nul 2>nul
 if errorlevel 1 goto py
-python "%~dp0forge" %*
+python -P "%~dp0forge" %*
 exit /b %errorlevel%
 :py
 call py -3 -c "" >nul 2>nul
 if errorlevel 1 goto none
-py -3 "%~dp0forge" %*
+py -3 -P "%~dp0forge" %*
 exit /b %errorlevel%
 :none
 echo forge: neither python nor the py launcher runs Python 3; install it from https://www.python.org/downloads/ 1>&2

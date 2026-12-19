@@ -147,7 +147,7 @@ GUARDS = (
 def guard_command(name, script=GUARD_SCRIPT):
     """The one command a forge guard runs as, for the project `name`: the command guard reads
     config/guard/<name>.json itself, the worktree guard config/projects/<name>.claude.json."""
-    return lib.hook_command("python3", os.path.join(lib.ROOT, "hooks", script), "--project", name)
+    return lib.hook_command("python3", os.path.join(lib.ROOT, "hooks", script), "--project", name, isolate=True)
 
 
 # What a guard's entry is when it can stop a call. The one definition: _own_guard writes it and the

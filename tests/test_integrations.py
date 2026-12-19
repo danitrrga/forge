@@ -378,7 +378,18 @@ def read_json_file(p):
 
 ON = {"codex": True, "gsd": False, "consent": True}
 OFF = dict(ON, consent=False)
-CONSENT_CMD = lambda d: lib.hook_command("python3", d + "/guard_tool_use.py", "--consent")  # noqa: E731
+OLD_CONSENT = lambda d: lib.hook_command("python3", d + "/guard_tool_use.py", "--consent")  # noqa: E731 -- the row before `-P`
+
+
+def with_p(cmd):
+    """`cmd` (python3, then its script) with `-P` after the interpreter, in the spelling of its system: the row forge writes now."""
+    parts = lib.hook_parts(cmd)
+    if parts:
+        return json.dumps(parts[:1] + ["-P"] + parts[1:], ensure_ascii=False)
+    return cmd.replace("python3 ", "python3 -P ", 1)
+
+
+CONSENT_CMD = lambda d: with_p(OLD_CONSENT(d))  # noqa: E731
 foreign_stop = "node /elsewhere/own-stop.js"
 os.makedirs(os.path.join(HOME, ".claude"), exist_ok=True)
 with open(os.path.join(HOME, ".claude", "settings.json"), "w", encoding="utf-8") as fh:
@@ -401,6 +412,21 @@ check("on, apply, off, apply: the user's own empty list and empty group stay, a 
       off_doc["hooks"].get("SessionEnd") == [] and off_doc["hooks"].get("PostCompact") == [{"hooks": []}]
       and entries(off_doc, "Stop") == [(foreign_stop, None, 5)] and off_doc.get("theme") == "toy",
       "hooks %r" % (off_doc["hooks"],))
+# T4 of 14.4: the rows written before `-P` (`python3 <script>`) are taken out by exact command like a retired row, so a machine that
+# updated and switched consent off does not keep the old row for ever. Red before (the row has `-P`, removal by the new command
+# only): "consent off: the old (no -P) row goes -- ['<OLD_CONSENT>', ...]".
+h = toy_settings(33, integrations=OFF)
+mine = "python3 /elsewhere/own-guard.py"
+mid = {"hooks": {"PreToolUse": [group(OLD_CONSENT(h.HOOK_DIR), 300, "Bash|mcp__.*"), group(CONSENT_CMD(h.HOOK_DIR), 300, "Bash|mcp__.*"),
+                                group(mine, 5, "Bash")],
+                 "Stop": [group(foreign_stop, 5)]}}
+attempt(h.reconcile, mid, h.CLAUDE)
+left = [c for c, _, _ in entries(mid, "PreToolUse")]
+check("consent off: the old (no -P) row goes -- %r" % (left,), OLD_CONSENT(h.HOOK_DIR) not in left)
+check("consent off: the row with -P goes -- %r" % (left,), CONSENT_CMD(h.HOOK_DIR) not in left)
+check("consent off: another row of the file is untouched -- %r" % (left,),
+      left == [mine] and entries(mid, "Stop") == [(foreign_stop, None, 5)])
+check("consent off: the two spellings differ (control: the case can tell them apart)", OLD_CONSENT(h.HOOK_DIR) != CONSENT_CMD(h.HOOK_DIR))
 lone = {"hooks": {"Stop": [], "SubagentStop": [{"hooks": []}]}}
 attempt(h.reconcile, lone, h.CLAUDE)
 check("off from the start: a list that was already empty, and an empty group, are not touched",
@@ -423,6 +449,11 @@ h = toy_settings(32, integrations=ON)
 attempt(h.reconcile, moved, h.CLAUDE)
 check("a row's entry on an event the row no longer lives on: the event goes with it",
       "Odd" not in moved["hooks"], "hooks %r" % (moved["hooks"],))
+h = toy_settings(33, integrations=ON)
+keep = {"hooks": {"PreToolUse": [group(OLD_CONSENT(h.HOOK_DIR), 300, "Bash|mcp__.*")]}}
+attempt(h.reconcile, keep, h.CLAUDE)
+check("consent on: the old row is replaced by one with -P (control)",
+      [c for c, _, _ in entries(keep, "PreToolUse")] == [CONSENT_CMD(h.HOOK_DIR)], entries(keep, "PreToolUse"))
 # controls that already held: the codex file's drop and a project's settings.local.json
 cx = {"hooks": {"Stop": [group(next(iter(sorted(h.codex_commands()))), 5)], "Own": []}}
 attempt(h.drop_codex_entries, cx)
