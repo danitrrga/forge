@@ -18,6 +18,16 @@ Checks:
   6. Frozen projects SKIP when named (`only`), skipped in full run; missing directory with live
      projects FAILs (looking at zero is a failure).
 
+  7. 14.5/T3: an AGENTS.md that includes `@.fwx/AGENTS.local.md` (where the private part lives once it moves) passes whether the
+     included file exists or not, and its size counts the include only when it is there; README.md and AGENTS.md say what the
+     engine now is (Quickstart through install.sh and install.ps1 then `forge plugin add`, profiles and the toolchain run on Windows,
+     the memory backends, the write-deny boundary of 14.4-hardening with the sandbox sentence, commits by plain git); and git does not
+     ignore CONTRIBUTING.md. Seen failing on the base of 14.5/T3 (the include cases passed there: the reader already returns 0 for a
+     missing file, so they are characterization, with the present and oversize cases as the controls): "FAIL: Quickstart does not name
+     install.sh", "FAIL: README says profiles and the toolchain stay Linux-only", "FAIL: README's sandbox sentence does not say Claude
+     Code's OS sandbox runs on Linux and macOS and not on native Windows", and `git check-ignore --no-index -v CONTRIBUTING.md` prints
+     `.gitignore:7:/*`.
+
 Red-first output before implementation (recorded on base 2c951cf):
   FAIL cli.agents_md_row exists -- None
   FAIL `agents md` is registered in cli.CHECKS -- ['skill refs', ..., 'long paths']
@@ -25,6 +35,8 @@ Red-first output before implementation (recorded on base 2c951cf):
 """
 import json
 import os
+import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -97,6 +109,105 @@ def as_list(res):
 def levels_and_text(res):
     rows = as_list(res)
     return [r.level for r in rows], "\n".join(r.detail for r in rows)
+
+
+README = os.path.join(sandbox.FORGE, "README.md")
+AGENTS = os.path.join(sandbox.FORGE, "AGENTS.md")
+CONTRIBUTING = os.path.join(sandbox.FORGE, "CONTRIBUTING.md")
+
+
+def text_of(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def section_of(text, heading):
+    """The text from the line `heading` to the next heading of the same or a higher level ('' when there is none)."""
+    level = len(heading.split()[0])
+    out, on = [], False
+    for line in text.splitlines():
+        m = re.match(r"^(#+)\s", line)
+        if on and m and len(m.group(1)) <= level:
+            break
+        if line.strip() == heading:
+            on = True
+        if on:
+            out.append(line)
+    return "\n".join(out)
+
+
+def git_ignored(path):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return subprocess.run(["git", "check-ignore", "--no-index", "-q", path], cwd=sandbox.FORGE, env=env).returncode == 0
+
+
+# What 14.4-hardening shipped, as a document says it (whitespace flattened): the same four statements in README.md's Security and AGENTS.md.
+BOUNDARY = (
+    ("says that Edit deny rules cover the built-in file tools only", r"`Edit`.{0,120}built-in file tools.{0,40}only"),
+    ("says that K4 in hooks/guard_tool_use.py is the layer for Bash while command_guard is on", r"K4.{0,240}`command_guard`"),
+    ("says command_guard is the default for new projects and --no-command-guard opts out", r"default for new projects.{0,80}`--no-command-guard`"),
+    ("says that a session of the forge project writes ~/stack and ~/.forge with the file tools only",
+     r"forge project.{0,200}`~/stack`.{0,60}`~/\.forge`.{0,100}file tools only"),
+)
+SANDBOX = ("says Claude Code's OS sandbox runs on Linux and macOS, not on native Windows", r"OS sandbox.{0,200}Linux and macOS.{0,60}native Windows")
+
+
+def boundary_problems(text, extra=()):
+    flat = " ".join(text.split())
+    return [msg for msg, rx in BOUNDARY + tuple(extra) if not re.search(rx, flat)]
+
+
+def doc_checks():
+    readme, agents = text_of(README), text_of(AGENTS)
+    check("README.md and AGENTS.md are there to be read", len(readme) > 1000 and len(agents) > 1000, (len(readme), len(agents)))
+
+    quick = section_of(readme, "## Quickstart")
+    install = quick.split("### Your first skill")[0]
+    check("Quickstart is there to look at", len(install) > 200, len(install))
+    pos = [install.find(x) for x in ("install.sh", "install.ps1", "forge plugin add")]
+    check("Quickstart names install.sh and install.ps1, then forge plugin add", min(pos) >= 0 and pos[2] > max(pos[:2]), pos)
+    check("Quickstart has no git clone and no bin\\forge.cmd step", "git clone" not in install and "forge.cmd" not in install, install[:300])
+
+    linux = [p for p in re.split(r"\n\s*\n", readme) if "Linux-only" in p]
+    check("README says what stays Linux-only (a paragraph to look at)", len(linux) == 1, len(linux))
+    para = linux[0] if linux else ""
+    check("README no longer says profiles or the toolchain stay Linux-only", not re.search(r"(?i)profiles|toolchain", para), para[:300])
+    check("README names what stays Linux-only: the consent window, skill-bench, shell completion and the prune timer",
+          all(w in para for w in ("consent window", "skill-bench", "completion", "prune timer")), para[:400])
+
+    memory = [l for l in readme.splitlines() if "claude-mem-lite" in l and "Retired" in l]
+    check("README's memory line is there", len(memory) == 1, memory)
+    check("README's memory line names claude-mem-lite and Hindsight as a project's `memory` backend",
+          bool(memory) and all(w in memory[0] for w in ("Hindsight", "`memory`")) and "was removed" not in memory[0], memory)
+
+    security = section_of(readme, "## Security")
+    check("README's Security section is there to look at", len(security) > 500, len(security))
+    for msg in boundary_problems(security, [SANDBOX]):
+        check("README's Security section " + msg, False)
+    check("README's sandbox sentence no longer lists macOS among the systems without one", "Windows and macOS the deny rules" not in readme)
+    for msg in boundary_problems(agents):
+        check("AGENTS.md " + msg, False)
+    check("README.md and AGENTS.md link docs/agent-guide.md", "docs/agent-guide.md" in readme and "docs/agent-guide.md" in agents)
+    for label, text in (("README.md", readme), ("AGENTS.md", agents)):
+        check("%s says a change is committed with plain git, not forge commit" % label, "forge commit" not in text and "plain git" in text)
+
+    # Controls: each statement is found when written and named when cut.
+    good = " ".join(["`Edit` rules cover the built-in file tools only.", "K4 in `hooks/guard_tool_use.py` covers Bash while `command_guard` is on.",
+                     "It is the default for new projects, and `--no-command-guard` opts out.",
+                     "A session of the forge project writes `~/stack` and `~/.forge` with the file tools only.",
+                     "Claude Code's OS sandbox runs on Linux and macOS, not on native Windows."])
+    check("control: the whole boundary is found", boundary_problems(good, [SANDBOX]) == [], boundary_problems(good, [SANDBOX]))
+    for sentence in good.split(". ")[:4] + [good.split(". ")[-1]]:
+        cut = good.replace(sentence, "x")
+        check("control: a boundary without %r is named" % sentence[:30], len(boundary_problems(cut, [SANDBOX])) == 1, boundary_problems(cut, [SANDBOX]))
+
+    contrib = text_of(CONTRIBUTING)
+    check("CONTRIBUTING.md is there and says how to verify a change", all(w in contrib for w in ("AGENTS.md", "forge test", "forge lint")), contrib[:200])
+    check("git does not ignore CONTRIBUTING.md", not git_ignored("CONTRIBUTING.md"))
+    check("control: git ignores a root file the allowlist does not name", git_ignored("NOT-LISTED.md"))
 
 
 def main():
@@ -258,6 +369,24 @@ def main():
         remove_if(loc)
         write(ag, clean_ag)
 
+        # 14.5/T3: the private part of the instructions moves to `.fwx/AGENTS.local.md`; the include reads whether it is there or not.
+        fwx_local = os.path.join(app, ".fwx", "AGENTS.local.md")
+        write(ag, lines("# app", "@.fwx/AGENTS.local.md", "@[local](.fwx/AGENTS.local.md)"))
+        own = len(read_bytes(ag))
+        lv, txt = levels_and_text(row_fn("app"))
+        check("an AGENTS.md that includes @.fwx/AGENTS.local.md passes with that file missing", lv == ["PASS"] and "1 project" in txt, (lv, txt))
+        check("a missing include adds nothing to the size", cli._expanded_agents_bytes(ag, app) == own, (cli._expanded_agents_bytes(ag, app), own))
+        write(fwx_local, "z" * 500)
+        lv, txt = levels_and_text(row_fn("app"))
+        check("an AGENTS.md that includes @.fwx/AGENTS.local.md passes with that file there", lv == ["PASS"], (lv, txt))
+        check("an include that is there is counted once, by both syntaxes", cli._expanded_agents_bytes(ag, app) == own + 500,
+              (cli._expanded_agents_bytes(ag, app), own + 500))
+        write(fwx_local, "z" * cap)  # control: the row does read the include (own + cap > cap)
+        lv, txt = levels_and_text(row_fn("app"))
+        check("control: an oversize @.fwx/AGENTS.local.md WARNs", "WARN" in lv and "FAIL" not in lv and str(own + cap) in txt, (lv, txt))
+        remove_if(fwx_local)
+        write(ag, clean_ag)
+
         # --- Council round of part 8 (SF3, B3, SF1, SF4); each seen failing on 6f088c5, quoted per check.
         # SF3: an @CLAUDE.md inside a code fence is an example, not a stub. Red: "FAIL fenced @CLAUDE.md is not a stub -- (['FAIL'], ...stub pointing to CLAUDE.md"
         write(ag, lines("# app", "", "```markdown", "@CLAUDE.md", "```", "", "~~~", "@CLAUDE.md", "~~~"))
@@ -351,6 +480,7 @@ def main():
     finally:
         lib.PROJECTS = real_projects
 
+    doc_checks()
     print("%d checks, %d failed" % (n_checks[0], len(failures)))
     sandbox.cleanup(bool(failures))
     sys.exit(1 if failures else 0)
