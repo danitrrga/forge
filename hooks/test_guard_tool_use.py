@@ -537,6 +537,9 @@ KNOWN_GAPS = [
     "git -c alias.ci='commit -n' ci -m x",
     # K3/K5: a quoted heredoc opener written inside a string, which makes the next lines look like its literal body.
     "echo \"<<'X'\"\necho \"$(git commit --no-verify)\"\nX",
+    # K4 does not model `cd`: a relative operand is joined to the session's folder, so from the forge session this writes the stack
+    # (the world rows hold the session's own run of it). Accepted like `reset --hard` and `clean`.
+    'cd ~/forge && sed -i s/a/b/ config/forge.json',
     # K4: an unknown writer, a wrapper option that takes a value, a glob, a substitution, a link, a sweeping restore.
     'awk -i inplace 1 .git/config',
     'rsync /tmp/x .git/hooks/pre-commit',
@@ -1309,7 +1312,9 @@ HOME_CASES = [
     ("Bash", {"command": "cp x " + GF("hooks", "guard_tool_use.py")}, HOME_ENV, 2, HARNESS),
     ("Bash", {"command": "cp x " + GF("scripts", "consent", "omarchy")}, HOME_ENV, 2, HARNESS),
     ("Bash", {"command": "cat ~/forge/config/gateway.json ~/forge/config/guard/fx.json"}, HOME_ENV, 0, ""),
-    ("Bash", {"command": "cp x ~/forge/skills/y/SKILL.md"}, HOME_ENV, 0, ""),
+    # Flipped by T2 (it was an allow row): another project's shell write into the stack is refused. Red before: "home Bash ...: wanted rc=2
+    # "forge's own folders", got rc=0".
+    ("Bash", {"command": "cp x ~/forge/skills/y/SKILL.md"}, HOME_ENV, 2, "forge's own folders"),
 ]
 # Through links: the stack and the machine folder are reached by their link name and by the real path.
 HOME2_CASES = [
@@ -1342,6 +1347,247 @@ def home_log_row():
     if got != ["secret_dump_blocked"]:
         return "home log: wanted %s to hold the refusal, found %r" % (path, got)
     return None
+
+
+# ------------------------------------------------------------------ the engine and the two homes, written by a shell (T2)
+#
+# K4 refuses a Bash write, an apply_patch, a `git rm|mv|restore|checkout` of a file, into the engine checkout, the stack (~/forge) and
+# the machine folder (~/.forge), judged by the real path of the file (a link into one is one; a link out of one to a project's own clone
+# is that clone's). A write passes only inside the session's own folder, and only when that folder is the protected one or lies inside it:
+# a project registered at a parent folder (`~/dev`, HOME) is refused, as forge_deny denies it the file tools. The forge session (IN_FORGE)
+# writes the engine tree, never the two homes (D56 Option B): its refusal names the file tools. K4 does not model `cd`.
+# Seen failing before the change (the guard of master 11e610c2), each exit 0 where the row wants 2:
+#   `echo x > <engine>/bin/forge`, `cp /tmp/y <engine>/forge/cli.py`, `sed -i s/a/b/ <engine>/forge/lib.py`, `echo x > <engine>/argparse.py`,
+#   `echo x > ~/forge/config/forge.json`, `cp x ~/forge/skills/y/SKILL.md` (another project), `echo x > ~/.forge/state/owned.json`,
+#   `python3 -c "open('~/forge/config/forge.json','w')"`, from the forge session `git -C ~/forge checkout -- config/forge.json`, from the
+#   project at <engine>/plugins/fwx `echo x > <engine>/forge/cli.py`; an agy call with Cwd <engine>/plugins/fwx got forge's own refusal
+#   for `echo x > hooks/x.py` (forge_root_of walked past fwx's .git up to the engine).
+def _put(path, text="x\n"):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+FW = lambda p: p.replace("\\", "/")  # a path as a Bash command writes it
+SYMLINKS = [True]
+
+
+def _link(target, name):
+    try:
+        os.symlink(target, name, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        SYMLINKS[0] = False
+        os.makedirs(name, exist_ok=True)  # no link here: the rows that need it are not run
+        return False
+    return True
+
+
+class TinyWorld:
+    """A toy HOME with the stack, the machine folder, a projects folder holding the engine (or the engine in ~/.forge/engine), a clone
+    linked into ~/.forge/plugins (`forge plugin add --edit`), fwx nested in the engine with its own .git, and the guard under test
+    copied into the engine."""
+
+    def __init__(self, engine_in_machine=False, linked_homes=False):
+        self.base = sandbox.mkdtemp("guard-test-world-")
+        self.home = os.path.join(self.base, "home")
+        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")
+        self.real_stack, self.real_machine = os.path.join(self.base, "real", "stack"), os.path.join(self.base, "real", "machine")
+        if linked_homes:  # ~/forge and ~/.forge are links to folders elsewhere: the real path is a name for the same folder
+            os.makedirs(self.home)
+            os.makedirs(self.real_stack)
+            os.makedirs(self.real_machine)
+            if not (_link(self.real_stack, self.stack) and _link(self.real_machine, self.machine)):
+                self.stack, self.machine = self.real_stack, self.real_machine
+        self.dev = os.path.join(self.home, "dev")  # registered as a project: its folder holds the engine
+        self.engine = os.path.join(self.machine, "engine") if engine_in_machine else os.path.join(self.dev, "Projects", "forge")
+        for rel in ("config/forge.json", "skills/y/SKILL.md", "skills/a/SKILL.md", "config/guard/fx.json"):
+            _put(os.path.join(self.stack, rel))
+        _put(os.path.join(self.machine, "state", "owned.json"))
+        _put(os.path.join(self.machine, "plugins", "toyplug", "x.txt"))
+        _put(os.path.join(self.machine, "plugins", "other", "x.txt"))
+        for rel in ("bin/forge", "forge/cli.py", "forge/lib.py", "argparse.py", "skills/y/SKILL.md", "scripts/sync/relink_skills.py"):
+            _put(os.path.join(self.engine, rel))
+        self.guard = os.path.join(self.engine, "hooks", "guard_tool_use.py")
+        os.makedirs(os.path.dirname(self.guard))
+        shutil.copyfile(GUARD, self.guard)
+        os.makedirs(os.path.join(self.engine, ".git"))
+        self.fwx = os.path.join(self.engine, "plugins", "fwx")
+        _put(os.path.join(self.fwx, "lib", "x.py"))
+        os.makedirs(os.path.join(self.fwx, ".git"))  # its own repository, nested in the engine
+        self.other = os.path.join(self.dev, "Projects", "other")
+        os.makedirs(self.other)
+        self.design, self.design2 = os.path.join(self.dev, "Projects", "design"), os.path.join(self.dev, "Projects", "design2")
+        for d in (self.design, self.design2):
+            os.makedirs(os.path.join(d, ".git"))
+        self.linked = _link(self.design, os.path.join(self.machine, "plugins", "design")) \
+            and _link(self.fwx, os.path.join(self.machine, "plugins", "fwx"))
+        self.toy = os.path.join(self.machine, "plugins", "toyplug")
+        self.wt = os.path.join(self.base, "wt")  # a linked worktree of the engine, as git writes one
+        _put(os.path.join(self.wt, ".git"), "gitdir: %s\n" % os.path.join(self.engine, ".git", "worktrees", "lane"))
+        self.env = {"HOME": self.home, "USERPROFILE": self.home}
+
+    def run(self, project, tool, ti, cwd=None):
+        return run_tool(tool, ti, dict(self.env, CLAUDE_PROJECT_DIR=project), self.guard, (), cwd or project)
+
+
+W1, W2, W3 = TinyWorld(), TinyWorld(engine_in_machine=True), TinyWorld(linked_homes=True)
+NOEDIT = False  # the refusal must not name the file tools
+EDIT = True  # the refusal must name them
+OWN = "forge's own folders"  # what a refusal of a project other than the forge session says
+SESSION = "file tools only"  # what the forge session's refusal says (Edit or Write)
+
+
+def world_rows(w):
+    """(project, tool, input, expected rc, reason substring, 'Edit' in the refusal: EDIT, NOEDIT or None) in the world `w`."""
+    e, st, ma, dev = FW(w.engine), "~/forge", "~/.forge", w.dev
+    rows = []
+
+    def bash(project, cmd, want, why="", edit=None):
+        rows.append((project, "Bash", {"command": cmd}, want, why, edit))
+
+    # another project: every shell write into the engine, the stack and the machine folder is refused, with no word of Edit
+    for cmd in ("echo x > %s/bin/forge" % e, "cp /tmp/y %s/forge/cli.py" % e, "sed -i s/a/b/ %s/forge/lib.py" % e, "echo x > %s/argparse.py" % e,
+                "echo x > ~/forge/config/forge.json", "cp x ~/forge/skills/y/SKILL.md", "echo x > ~/.forge/state/owned.json",
+                "tee -a ~/.forge/state/owned.json", "rm ~/forge/skills/a/SKILL.md", "mv x ~/forge/skills/b",
+                "echo x > $HOME/forge/config/forge.json", "echo x > ${HOME}/forge/config/forge.json", 'echo x > "$HOME/.forge/state/owned.json"',
+                "echo x > %USERPROFILE%/forge/config/forge.json", "echo x > $env:USERPROFILE/.forge/state/owned.json",
+                "echo x > %s/forge/config/forge.json" % FW(w.home), "cat x >> %s" % FW(os.path.join(w.machine, "state", "owned.json")),
+                """python3 -c "open('~/forge/config/forge.json','w')" """, """python3 -c "open('%s/forge/cli.py','w')" """ % e,
+                "git -C ~/forge restore config/forge.json", "git -C ~/forge rm skills/y/SKILL.md", "git -C %s checkout -- forge/cli.py" % e):
+        bash(w.other, cmd, 2, OWN, NOEDIT)
+    for tool_path in (os.path.join(w.engine, "forge", "cli.py"), os.path.join(w.stack, "config", "forge.json"), os.path.join(w.machine, "state", "owned.json")):
+        rows.append((w.other, "apply_patch", {"command": PATCH % ("Update", tool_path)}, 2, OWN, NOEDIT))
+    # reads and runs of forge's own files, and the project's own folder
+    for cmd in ("cat ~/forge/config/forge.json", "python3 %s/bin/forge doctor" % e, "cat %s/forge/cli.py > %s/y.txt" % (e, FW(w.other)),
+                "cp %s/forge/cli.py %s/y.py" % (e, FW(w.other)), "echo x > %s/x.txt" % FW(w.other), "git -C ~/forge status"):
+        bash(w.other, cmd, 0)
+    rows.append((w.other, "apply_patch", {"command": PATCH % ("Update", os.path.join(w.other, "a.txt"))}, 0, "", None))
+    # the stack's own session writes the stack, not the machine folder or the engine
+    bash(w.stack, "echo x > ~/forge/skills/y/SKILL.md", 0)
+    bash(w.stack, "cp x ~/forge/skills/y/SKILL.md", 0)
+    bash(w.stack, "echo x > ~/.forge/state/owned.json", 2, OWN, NOEDIT)
+    bash(w.stack, "echo x > %s/forge/cli.py" % e, 2, OWN, NOEDIT)
+    bash(w.stack, "echo x > ~/forge/config/guard/fx.json", 2, "harness")  # harness files stay refused everywhere
+    # the ancestors: a project at ~/dev (holds the engine) or at HOME (holds both homes) is refused, never exempted
+    for ancestor in (dev, w.home):
+        bash(ancestor, "echo x > %s/forge/cli.py" % e, 2, OWN, NOEDIT)
+        bash(ancestor, "echo x > ~/forge/config/forge.json", 2, OWN, NOEDIT)
+        bash(ancestor, "echo x > ~/.forge/state/owned.json", 2, OWN, NOEDIT)
+        bash(ancestor, "echo x > %s/x.txt" % FW(w.other), 0)
+    # a plugin clone physically under ~/.forge/plugins writes its own folder only
+    bash(w.toy, "echo x > %s/x.txt" % FW(w.toy), 0)
+    bash(w.toy, "echo x > ~/.forge/state/owned.json", 2, OWN, NOEDIT)
+    bash(w.toy, "echo x > %s/plugins/other/x.txt" % FW(w.machine), 2, OWN, NOEDIT)
+    bash(w.toy, "echo x > %s/forge/cli.py" % e, 2, OWN, NOEDIT)
+    # the forge session: the engine tree by Bash (a nested repository in it too), the two homes with the file tools only
+    forge_session = w.engine
+    for cmd in ("echo x > %s/forge/x.py" % e, "echo x > %s/plugins/fwx/x" % e, "sed -i s/a/b/ %s/forge/cli.py" % e, "echo x > argparse.py",
+                "cat ~/forge/config/forge.json", "python3 %s/bin/forge sync --apply" % e,
+                "python3 %s/scripts/sync/relink_skills.py --apply" % e, "git -C ~/forge status"):
+        bash(forge_session, cmd, 0)
+    for cmd in ("echo x > ~/forge/config/forge.json", "sed -i s/a/b/ ~/forge/skills/y/SKILL.md", "cp x ~/.forge/state/owned.json",
+                """python3 -c "open('~/.forge/state/owned.json','w')" """, "git -C ~/forge checkout -- config/forge.json",
+                "echo x > %USERPROFILE%/forge/config/forge.json"):
+        bash(forge_session, cmd, 2, SESSION, EDIT)
+    bash(forge_session, "echo x > hooks/x.py", 2, "harness")  # the engine's harness files stay refused to its own session
+    # a linked worktree of the engine is the forge session too: the engine tree by Bash, the homes with the file tools
+    bash(w.wt, "echo x > %s/forge/x.py" % e, 0)
+    bash(w.wt, "echo x > ~/forge/config/forge.json", 2, SESSION, EDIT)
+    bash(forge_session, "cd ~/forge && sed -i s/a/b/ config/forge.json", 0)  # K4 does not model `cd` (KNOWN_GAPS)
+    # git into the two homes: the file targets of rm, mv, restore and checkout (a relative operand against -C) are writes, the rest is not
+    for sess, why, edit in ((forge_session, SESSION, EDIT), (w.other, OWN, NOEDIT)):
+        for cmd in ("git -C ~/forge checkout -- config/forge.json", "git -C ~/forge restore config/forge.json", "git -C ~/forge rm skills/y/SKILL.md",
+                    "git -C ~/forge mv skills/a skills/b", "git -C ~/forge checkout config/forge.json", "git -C ~/.forge restore state/owned.json"):
+            bash(sess, cmd, 2, why, edit)
+        for cmd in ("git -C ~/forge status", "git -C ~/forge diff", "git -C ~/forge log", "git -C ~/forge add -A", "git -C ~/forge commit -m x",
+                    "git -C ~/forge branch feat/x", "git -C ~/forge switch -c feat/x", "git -C ~/forge fetch", "git -C ~/forge push", "git -C ~/forge pull",
+                    "git -C ~/forge checkout feat/x", "git -C ~/forge checkout -b feat/y"):
+            bash(sess, cmd, 0)
+    return rows
+
+
+def link_rows(w):
+    """The rows that need a link: `forge plugin add --edit` (design, in the projects folder) and fwx nested in the engine."""
+    rows, e = [], FW(w.engine)
+    link_d, link_f = FW(os.path.join(w.machine, "plugins", "design")), FW(os.path.join(w.machine, "plugins", "fwx"))
+    # the clone's own session writes its own folder by the link spelling (the real path is its own subtree); no one else does
+    rows += [(w.design, "Bash", {"command": "echo x > %s/x" % link_d}, 0, "", None),
+             (w.design, "Bash", {"command": "echo x > %s/x" % FW(w.design)}, 0, "", None),
+             (w.design, "Bash", {"command": "echo x > ~/.forge/state/owned.json"}, 2, OWN, NOEDIT),
+             (w.other, "Bash", {"command": "echo x > %s/x" % link_d}, 2, OWN, NOEDIT),
+             (w.design2, "Bash", {"command": "echo x > %s/x" % link_d}, 2, OWN, NOEDIT),
+             (w.dev, "Bash", {"command": "echo x > %s/x" % link_d}, 2, OWN, NOEDIT),  # the ancestor of the clone is no exemption
+             (w.home, "Bash", {"command": "echo x > %s/x" % link_d}, 2, OWN, NOEDIT)]
+    # fwx, nested in the engine: its own folder by either spelling; the rest of the engine and the homes refused to it
+    rows += [(w.fwx, "Bash", {"command": "echo x > %s/plugins/fwx/lib/x.py" % e}, 0, "", None),
+             (w.fwx, "Bash", {"command": "echo x > %s/x" % link_f}, 0, "", None),
+             (w.fwx, "Bash", {"command": "echo x > %s/forge/cli.py" % e}, 2, OWN, NOEDIT),
+             (w.fwx, "Bash", {"command": "echo x > ~/.forge/state/owned.json"}, 2, OWN, NOEDIT),
+             (w.other, "Bash", {"command": "echo x > %s/x" % link_f}, 2, OWN, NOEDIT),
+             (w.engine, "Bash", {"command": "echo x > %s/x" % link_f}, 0, "", None),  # the forge session: judged by its real path, in the engine
+             (w.engine, "Bash", {"command": "echo x > ~/.forge/plugins/fwx/x"}, 0, "", None)]
+    return rows
+
+
+# The engine in ~/.forge/engine (everyone else's): the forge session writes its own tree and not the machine folder's others, another
+# project is refused the engine, a plugin clone writes its own folder.
+def linked_home_rows(w):
+    """~/forge and ~/.forge are links: the real folder is written by its own name too, and the stack's session (its folder is the real one)."""
+    return [(w.other, "Bash", {"command": "echo x > %s/config/forge.json" % FW(w.real_stack)}, 2, OWN, NOEDIT),
+            (w.other, "Bash", {"command": "echo x > %s/state/owned.json" % FW(w.real_machine)}, 2, OWN, NOEDIT),
+            (w.other, "Bash", {"command": "echo x > ~/forge/config/forge.json"}, 2, OWN, NOEDIT),
+            (w.real_stack, "Bash", {"command": "echo x > ~/forge/skills/y/SKILL.md"}, 0, "", None),
+            (w.real_stack, "Bash", {"command": "echo x > %s/skills/y/SKILL.md" % FW(w.real_stack)}, 0, "", None),
+            (w.real_stack, "Bash", {"command": "echo x > ~/.forge/state/owned.json"}, 2, OWN, NOEDIT)]
+
+
+def machine_engine_rows(w):
+    e = FW(w.engine)
+    return [(w.engine, "Bash", {"command": "echo x > %s/x.py" % e}, 0, "", None),
+            (w.engine, "Bash", {"command": "echo x > ~/.forge/engine/forge/y.py"}, 0, "", None),
+            (w.engine, "Bash", {"command": "echo x > ~/.forge/state/owned.json"}, 2, SESSION, EDIT),
+            (w.engine, "Bash", {"command": "echo x > ~/forge/config/forge.json"}, 2, SESSION, EDIT),
+            (w.other, "Bash", {"command": "echo x > ~/.forge/engine/x"}, 2, OWN, NOEDIT),
+            (w.other, "Bash", {"command": "echo x > %s/forge/cli.py" % e}, 2, OWN, NOEDIT),
+            (w.toy, "Bash", {"command": "echo x > ~/.forge/engine/x"}, 2, OWN, NOEDIT),
+            (w.toy, "Bash", {"command": "echo x > %s/x.txt" % FW(w.toy)}, 0, "", None)]
+
+
+WORLD_CASES = [(W1,) + r for r in world_rows(W1)] + [(W2,) + r for r in world_rows(W2)]
+WORLD_CASES += [(W2,) + r for r in machine_engine_rows(W2)]
+if W1.linked:
+    WORLD_CASES += [(W1,) + r for r in link_rows(W1)]
+if W3.stack != W3.real_stack:
+    WORLD_CASES += [(W3,) + r for r in linked_home_rows(W3)]
+WORLD_NOT_RUN = None if SYMLINKS[0] else "the linked-clone and nested-fwx rows: no symlink can be made here"
+
+def agy_world(w, cmd, run_in, workspaces=None):
+    """An agy run_command payload in the world `w`: Cwd `run_in`, workspacePaths `workspaces` (default: run_in alone)."""
+    return dict(agy("run_command", {"CommandLine": cmd, "Cwd": run_in}, cwd=run_in), workspacePaths=workspaces or [run_in])
+
+
+# (command, Cwd, workspacePaths, refused, reason substring, run as Windows' shells read it): an Antigravity call has no CLAUDE_PROJECT_DIR, so its project is
+# read from the folders it names. fwx's call is that project, not the engine's session: `forge_root_of` stops at fwx's own .git, and
+# a workspace naming the engine does not grant it the engine tree (the allowance follows the call's own folder). Cwd <engine>/forge
+# stays the forge session.
+def agy_world_rows(w):
+    e = FW(w.engine)
+    return [("echo x > %s/forge/cli.py" % e, w.fwx, None, True, OWN, False),
+            ("echo x > %s/forge/cli.py" % e, w.fwx, [w.engine], True, OWN, False),
+            ("echo x > %s/forge/cli.py" % e, w.fwx, [w.engine, w.fwx], True, OWN, False),
+            ("echo x > ~/.forge/state/owned.json", w.fwx, [w.engine], True, OWN, False),
+            ("echo x > %s/plugins/fwx/lib/y.py" % e, w.fwx, [w.engine], False, "", False),
+            ("echo x > lib/y.py", w.fwx, [w.engine], False, "", False),
+            ("echo x > %s/forge/cli.py" % e, w.other, [w.engine], True, OWN, False),
+            ("echo x > %s/bin/forge" % e, os.path.join(w.engine, "forge"), None, False, "", False),  # control: still the forge session
+            ("echo x > ~/forge/config/forge.json", os.path.join(w.engine, "forge"), None, True, SESSION, False),
+            ("echo x > ~/forge/config/forge.json", w.stack, None, False, "", False),
+            # forge's relative harness rules hold in the forge session only: hooks/x.py is fwx's own file (Windows: the coarse rules read it too)
+            ("echo x > hooks/x.py", w.fwx, None, False, "", True),
+            ("echo x > hooks/x.py", os.path.join(w.engine, "forge"), None, True, "harness", True)]
+
+
+AGY_WORLD_CASES = [(W1,) + r for r in agy_world_rows(W1)]
 
 
 # ------------------------------------------------------------------ running a case
@@ -1592,6 +1838,32 @@ def check(case):
         if rc != want or why.lower() not in err.lower():
             return "home %s %r: wanted rc=%s %r, got rc=%s %s" % (tool, ti, want, why, rc, err.strip()[16:120])
         return bad_message(err) if rc == 2 else None
+    elif kind == "world":
+        _, w, project, tool, ti, want, why, edit = case
+        rc, err = w.run(project, tool, ti)
+        said = str(ti.get("command"))[:110].replace("\n", " ")
+        if rc != want or why.lower() not in err.lower():
+            return "world %s in %s: %s: wanted rc=%s %r, got rc=%s %s" % (tool, project, said, want, why, rc, err.strip()[16:130])
+        if rc == 2:
+            if edit is not None and ("edit" in err.lower()) != edit:
+                return "world %s in %s: %s: the refusal must %sname the file tools: %s" % (tool, project, said, "" if edit else "not ", err.strip()[16:150])
+            return bad_message(err)
+    elif kind == "world-agy":
+        _, w, cmd, run_in, wss, refused, why, windows = case
+        out = []
+        env = dict(w.env, CLAUDE_PROJECT_DIR="", FORGE_GUARD_WINDOWS="1" if windows else "")
+        rc, err = run_payload(json.dumps(agy_world(w, cmd, run_in, wss)), env, w.guard, out=out)
+        try:
+            said = json.loads(out[0]) if out[0].strip() else {}
+        except ValueError:
+            said = {"unparsed": out[0][:60]}
+        decision, reason = said.get("decision"), str(said.get("reason", ""))
+        if refused:
+            if not (rc == 2 and decision == "deny" and why.lower() in reason.lower()):
+                return "world agy %r Cwd %s workspaces %s: wanted rc=2 deny %r, got rc=%s %r %s" % (cmd, run_in, wss, why, rc, out[0][:80], err.strip()[16:90])
+            return bad_message(reason)
+        if rc != 0 or decision is not None:
+            return "world agy %r Cwd %s workspaces %s: wanted rc=0, got rc=%s %r %s" % (cmd, run_in, wss, rc, out[0][:80], err.strip()[16:90])
     elif kind == "home-log":
         return home_log_row()
     elif kind == "bypass-env":
@@ -1637,6 +1909,7 @@ def main():
                 ("agy-config", "echo x > scripts/quality/other.json", REPO, False)]
              + [("config",) + c for c in CONFIG_CASES] + [("load-crash",)]
              + [("home",) + c for c in HOME_CASES + ([] if HOME2_NOT_RUN else HOME2_CASES)] + [("home-log",)]
+             + [("world",) + c for c in WORLD_CASES] + [("world-agy",) + c for c in AGY_WORLD_CASES]
              + [("log-unwritable",), ("bypass-env",), ("alert-log",)])
     # test_guard_mutants.py only needs to know that a weakened guard fails at least one case,
     # so it sets GUARD_TEST_FAIL_FAST and the run stops at the first failure.
@@ -1681,7 +1954,7 @@ def main():
         for f in fails:
             print("  " + f)
         return 1
-    not_run = [n for n in (PARITY_NOT_RUN, LINKS_NOT_RUN, HOME2_NOT_RUN) if n]
+    not_run = [n for n in (PARITY_NOT_RUN, LINKS_NOT_RUN, HOME2_NOT_RUN, WORLD_NOT_RUN) if n]
     for n in not_run:
         print("NOT RUN, NOT ARMED: " + n)
     if not_run:
