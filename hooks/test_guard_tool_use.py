@@ -1582,9 +1582,10 @@ if W3.stack != W3.real_stack:
     WORLD_CASES += [(W3,) + r for r in linked_home_rows(W3)]
 WORLD_NOT_RUN = None if SYMLINKS[0] else "the linked-clone and nested-fwx rows: no symlink can be made here"
 
-def agy_world(w, cmd, run_in, workspaces=None):
-    """An agy run_command payload in the world `w`: Cwd `run_in`, workspacePaths `workspaces` (default: run_in alone)."""
-    return dict(agy("run_command", {"CommandLine": cmd, "Cwd": run_in}, cwd=run_in), workspacePaths=workspaces or [run_in])
+def agy_world(w, cmd, run_in, workspaces=None, cwd=None):
+    """An agy run_command payload in the world `w`: Cwd `run_in`, workspacePaths `workspaces` (default: run_in alone), the payload's own
+    cwd (the harness's, default: run_in)."""
+    return dict(agy("run_command", {"CommandLine": cmd, "Cwd": run_in}, cwd=cwd or run_in), workspacePaths=workspaces or [run_in])
 
 
 # (command, Cwd, workspacePaths, refused, reason substring, run as Windows' shells read it): an Antigravity call has no CLAUDE_PROJECT_DIR, so its project is
@@ -1605,7 +1606,33 @@ def agy_world_rows(w):
             ("echo x > ~/forge/config/forge.json", w.stack, None, False, "", False),
             # forge's relative harness rules hold in the forge session only: hooks/x.py is fwx's own file (Windows: the coarse rules read it too)
             ("echo x > hooks/x.py", w.fwx, None, False, "", True),
-            ("echo x > hooks/x.py", os.path.join(w.engine, "forge"), None, True, "harness", True)]
+            ("echo x > hooks/x.py", os.path.join(w.engine, "forge"), None, True, "harness", True)] + agy_cwd_rows(w)
+
+
+# The model picks Cwd for each call, the harness sets workspacePaths and cwd: a Cwd outside the workspace grants no folder of forge's.
+# (red on the Cwd-keyed guard: "world agy 'echo x > ~/forge/config/forge.json' Cwd <stack>/config workspaces ['<other>']: wanted rc=2 deny
+# 'forge's own folders', got rc=0 '' ")
+def agy_cwd_rows(w):
+    e, fg = FW(w.engine), os.path.join(w.engine, "forge")
+    mine = [w.other]
+    return [("echo x > ~/forge/config/forge.json", os.path.join(w.stack, "config"), mine, True, OWN, False, w.other),
+            ("echo x > %s/config/forge.json" % FW(w.stack), w.machine, mine, True, OWN, False, w.other),
+            ("echo x > ~/.forge/state/owned.json", w.machine, mine, True, OWN, False, w.other),
+            ("rm -rf ~/.forge/state", os.path.join(w.machine, "state"), mine, True, OWN, False, w.other),
+            ("echo x > %s/cli.py" % FW(fg), fg, mine, True, OWN, False, w.other),
+            ("git rm ~/forge/skills/y/SKILL.md", fg, mine, True, OWN, False, w.other),
+            ("git mv ~/forge/skills/y/SKILL.md ~/forge/skills/z.md", fg, mine, True, OWN, False, w.other),
+            # the harness's own cwd outside the workspace too: nothing names the session's folder, so nothing is granted
+            ("echo x > ~/forge/config/forge.json", os.path.join(w.stack, "config"), mine, True, OWN, False, os.path.join(w.stack, "config")),
+            # a project at HOME holds the stack: a Cwd inside the stack is not that project's folder
+            ("echo x > ~/forge/config/forge.json", os.path.join(w.stack, "config"), [w.home], True, OWN, False, w.home),
+            ("echo x > %s/cli.py" % FW(fg), fg, [w.home], True, OWN, False, w.home),
+            ("git rm ~/forge/skills/y/SKILL.md", fg, [w.home], True, OWN, False, w.home),
+            # controls: the forge session (the workspace is the engine or the stack) still writes there
+            ("echo x > %s/cli.py" % FW(fg), fg, [w.engine], False, "", False, w.engine),
+            ("git rm ~/forge/skills/y/SKILL.md", fg, [w.engine], False, "", False, w.engine),
+            ("echo x > ~/forge/config/forge.json", os.path.join(w.stack, "config"), [w.stack], False, "", False, w.stack),
+            ("echo x > ~/.forge/state/owned.json", os.path.join(w.machine, "state"), [w.machine], False, "", False, w.machine)]
 
 
 AGY_WORLD_CASES = [(W1,) + r for r in agy_world_rows(W1)]
@@ -1870,10 +1897,10 @@ def check(case):
                 return "world %s in %s: %s: the refusal must %sname the file tools: %s" % (tool, project, said, "" if edit else "not ", err.strip()[16:150])
             return bad_message(err)
     elif kind == "world-agy":
-        _, w, cmd, run_in, wss, refused, why, windows = case
+        _, w, cmd, run_in, wss, refused, why, windows, *harness_cwd = case
         out = []
         env = dict(w.env, CLAUDE_PROJECT_DIR="", FORGE_GUARD_WINDOWS="1" if windows else "")
-        rc, err = run_payload(json.dumps(agy_world(w, cmd, run_in, wss)), env, w.guard, out=out)
+        rc, err = run_payload(json.dumps(agy_world(w, cmd, run_in, wss, *harness_cwd)), env, w.guard, out=out)
         try:
             said = json.loads(out[0]) if out[0].strip() else {}
         except ValueError:

@@ -51,7 +51,10 @@ for d in (HOME, TMP, MARKS):
 sandbox.copy_engine(ROOT)
 
 PLANTS = [("argparse", ""), ("argparse", "bin"), ("json", "bin"), ("argparse", os.path.join("scripts", "sync")),
-          ("argparse", os.path.join("scripts", "maintenance"))]
+          ("argparse", os.path.join("scripts", "maintenance")),
+          # a `from __future__` line imports a module that nothing preloads, so it needs a plant of its own
+          # (red on memory_doctor.py: "scripts/sync/memory_doctor.py: planted __future__@scripts-sync wrote marker files")
+          ("__future__", os.path.join("scripts", "sync"))]
 
 
 def mark_name(name, where):

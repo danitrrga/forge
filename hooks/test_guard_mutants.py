@@ -229,11 +229,11 @@ MUTANTS = {
     "K4: a git operand not resolved against -C":
         ('        base = os.path.join(*dirs) if dirs else ""  # git joins each -C to the one before it', '        base = ""'),
     "K4: the project's own subtree refused too":
-        ('    if within(own, folder) and within(real, own):\n        return None\n', '    if False:\n        return None\n'),
+        ('    if within(canon(OWN_ROOT[0] or own), folder) and within(real, own):\n        return None\n', '    if False:\n        return None\n'),
     "K4: the exemption widened to a project whose folder holds the protected one (the ancestor direction)":
-        ('    if within(own, folder) and within(real, own):\n', '    if within(real, own):\n'),
+        ('    if within(canon(OWN_ROOT[0] or own), folder) and within(real, own):\n', '    if within(real, own):\n'),
     "K4: the exemption widened to a project whose folder holds or lies in the protected one":
-        ('    if within(own, folder) and within(real, own):\n', '    if (within(own, folder) or within(folder, own)) and within(real, own):\n'),
+        ('    if within(canon(OWN_ROOT[0] or own), folder) and within(real, own):\n', '    if (within(canon(OWN_ROOT[0] or own), folder) or within(folder, own)) and within(real, own):\n'),
     "K4: the forge session exempt from the two homes (Option A)":
         ('    if kind == "engine" and own_in_forge():', '    if kind in ("engine", "home") and own_in_forge():'),
     "K4: the forge session refused its engine tree":
@@ -366,6 +366,15 @@ MUTANTS = {
     "agy: forge's rules only when the last path named is in forge":
         ('    in_forge = next((f for f in map(forge_root_of, places) if f), None)',
          '    in_forge = forge_root_of(places[-1])'),
+    "agy: a Cwd outside the workspace taken as the call's own folder (the model picks Cwd for each call)":
+        ('        held = [r for r in roots if within(canon(real), canon(r))]', '        held = [real]'),
+    "agy: the call's own folder judged forge by the Cwd alone, not the workspace root that holds it":
+        ('bool(forge_root_of(real) and forge_root_of(root))', 'bool(forge_root_of(real))'),
+    "agy: the call's own folder judged forge by the workspace root alone, not the Cwd":
+        ('bool(forge_root_of(real) and forge_root_of(root))', 'bool(forge_root_of(root))'),
+    "agy: a call with no folder of its own taken for the first path it names":
+        ('    OWN[0] = OWN_ROOT[0] = os.path.abspath(os.sep)\n    OWN_FORGE[0] = False\n',
+         '    OWN[0] = OWN_ROOT[0] = os.path.realpath(run_in or cwd)\n    OWN_FORGE[0] = False\n'),
     "agy: a call naming no path read with the hook's own folder":
         ('    if not places:\n        return None', '    if not places:\n        places = [os.getcwd()]'),
     "agy: a payload in both shapes read as agy's":
