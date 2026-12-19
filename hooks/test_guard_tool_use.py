@@ -1460,8 +1460,14 @@ def world_rows(w):
         rows.append((w.other, "apply_patch", {"command": PATCH % ("Update", tool_path)}, 2, OWN, NOEDIT))
     # reads and runs of forge's own files, and the project's own folder
     for cmd in ("cat ~/forge/config/forge.json", "python3 %s/bin/forge doctor" % e, "cat %s/forge/cli.py > %s/y.txt" % (e, FW(w.other)),
-                "cp %s/forge/cli.py %s/y.py" % (e, FW(w.other)), "echo x > %s/x.txt" % FW(w.other), "git -C ~/forge status"):
+                "cp %s/forge/cli.py %s/y.py" % (e, FW(w.other)), "echo x > %s/x.txt" % FW(w.other), "git -C ~/forge status",
+                # ln never writes its source: only the link (the last operand, or the -t folder) is a written path. Seen failing before the
+                # change: 'ln -s ~/forge/skills/x /tmp/y: wanted rc=0 \'\', got rc=2 BLOCKED - this command writes to a file (~/forge/skills/x)
+                # in forge\'s own folders'.
+                "ln -s ~/forge/skills/x /tmp/y", "ln -s ~/.forge/state/x /tmp/y", "ln -s -t /tmp/d ~/forge/skills/x", "ln -s %s/forge/cli.py /tmp/y" % e):
         bash(w.other, cmd, 0)
+    for cmd in ("ln -s x ~/forge/skills/y", "ln -s x ~/.forge/state/y", "ln -s -t ~/forge/skills x", "ln -s x %s/forge/y" % e):
+        bash(w.other, cmd, 2, OWN, NOEDIT)
     rows.append((w.other, "apply_patch", {"command": PATCH % ("Update", os.path.join(w.other, "a.txt"))}, 0, "", None))
     # the stack's own session writes the stack, not the machine folder or the engine
     bash(w.stack, "echo x > ~/forge/skills/y/SKILL.md", 0)

@@ -684,7 +684,7 @@ WRAPPERS = {"env", "timeout", "nice", "sudo", "command", "exec", "xargs"}
 WRAPPER_VALUES = {"nice": ("-n", "--adjustment"), "timeout": ("-s", "--signal", "-k", "--kill-after")}
 WRITE_VERBS = {"cp", "mv", "rm", "unlink", "touch", "tee", "chmod", "ln", "install", "truncate", "dd", "set-content",
                "add-content", "out-file", "remove-item", "move-item", "copy-item", "new-item", "del", "copy", "move"}
-LAST_OPERAND = {"cp", "install", "copy", "copy-item"}
+LAST_OPERAND = {"cp", "install", "copy", "copy-item", "ln"}  # the written path is the last operand or the -t folder; a source is only read
 INTERPRETERS = re.compile(r"^(?:python[\d.]*|node|perl|ruby)$")
 
 
