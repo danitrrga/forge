@@ -223,7 +223,15 @@ def cmd_cases(tmp):
     env = sandbox.bare_env(os.path.join(tmp, "home"), tmp, PATH=system, PATHEXT=".COM;.EXE;.BAT;.CMD")
     r = subprocess.run([launcher, "doctor"], env=env, capture_output=True, text=True)
     want("bin/forge.cmd, no Python: exit code", r.returncode, 1)
-    want("bin/forge.cmd, no Python: it says what to install", "python.org" in r.stderr, True)
+    want("bin/forge.cmd, no Python: it says what to install", "3.11" in r.stderr and "python.org" in r.stderr, True)
+    # Pre-3.11 python first on PATH (accepts -c "", rejects -P) with real py -3 behind it: falls through to py -3.
+    if "py" in interpreters:
+        old_py = os.path.join(tmp, "cmd old python")
+        os.makedirs(old_py)
+        with open(os.path.join(old_py, "python.cmd"), "w", newline="\r\n") as fh:
+            fh.write('@echo off\nif "%~1"=="-c" exit /b 0\nexit /b 2\n')
+        got, code, made, err = launch(launcher, os.pathsep.join([old_py, interpreters["py"]]), ["doctor"])
+        want("bin/forge.cmd, pre-3.11 python + py: falls through to py -3 (stderr: %s)" % err, (got, code), (["doctor"], 3))
 
 
 def main():

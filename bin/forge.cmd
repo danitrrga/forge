@@ -9,15 +9,15 @@ rem a command. A program that passes arguments it did not write runs `python bin
 rem No parentheses around a run line, where %errorlevel% would be read before it.
 setlocal
 set NoDefaultCurrentDirectoryInExePath=1
-call python -c "" >nul 2>nul
+call python -P -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>nul
 if errorlevel 1 goto py
 python -P "%~dp0forge" %*
 exit /b %errorlevel%
 :py
-call py -3 -c "" >nul 2>nul
+call py -3 -P -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>nul
 if errorlevel 1 goto none
 py -3 -P "%~dp0forge" %*
 exit /b %errorlevel%
 :none
-echo forge: neither python nor the py launcher runs Python 3; install it from https://www.python.org/downloads/ 1>&2
+echo forge: neither python nor the py launcher runs Python 3.11 or newer; install it from https://www.python.org/downloads/ 1>&2
 exit /b 1
