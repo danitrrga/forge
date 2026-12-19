@@ -5,7 +5,7 @@ project name, never declared (invariant). A project may instead (or also, which 
 field. A memory mismatch blocks every write for its project."""
 import os
 
-from forge import lib
+from forge import lib, sysutil
 
 ROOT = lib.ROOT
 
@@ -72,6 +72,8 @@ def derive_hindsight(prof, project_file):
             print("   hindsight -> %sthe client is not staged on this machine, so no server and no hooks were written -- run `%s`"
                   % (lib.NOT_ARMED, HINDSIGHT_INSTALL))
         return []
+    if not sysutil.find_program("node"):
+        return ["%s: its Hindsight hooks run `node`, which is on no PATH folder -- install it" % where]
     try:
         rows = hindsight_hooks()
     except FileNotFoundError:

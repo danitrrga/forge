@@ -217,6 +217,17 @@ project_file(w, {"backend": "hindsight", "url": port_url, "bank": "b", "token": 
 code, out = sync(w, only="--all")
 want("control: the valid field is no project error", [l for l in out if "nothing written for this project" in l], [])
 
+# --- missing `node` on Linux (windows=False) refuses derive_hindsight too (no hooks written without the server)
+empty_path = os.path.join(tmp, "no-node")
+os.makedirs(empty_path)
+probe = ("import json, sys; sys.path.insert(0, sys.argv[1]); from forge import memory, sysutil; "
+         "sysutil.WINDOWS = False; p = {'memory': {'backend': 'hindsight', 'url': 'http://127.0.0.1:9077', 'bank': 'b'}}; "
+         "errs = memory.derive_hindsight(p, 'hs.claude.json'); print(json.dumps([errs, 'hooks' in p, 'env' in p]))")
+pr = subprocess.run([sys.executable, "-P", "-c", probe, w["root"]], env=dict(w["env"], PATH=empty_path), capture_output=True, text=True, timeout=60)
+got = json.loads(pr.stdout.strip()) if pr.returncode == 0 else [pr.stderr]
+want("linux no-node: derive_hindsight refuses naming node and writes neither hooks nor env",
+     (pr.returncode, len(got[0]) == 1 and "node" in got[0][0], got[1], got[2]) if len(got) == 3 else got, (0, True, False, False))
+
 sandbox.cleanup(bool(failures))
 if failures:
     for f in failures:
