@@ -234,14 +234,9 @@ def case_a():
     want = "PASS" if shutil.which("claude") else "FAIL"
     check("a: the profiles row is the SKIP, NOT RUN, NOT ARMED where no project declares profiles",
           len(rows["plain"]) == 1 and rows["plain"][0].startswith("SKIP") and "NOT RUN, NOT ARMED" in rows["plain"][0], rows["plain"])
-    # Profiles are Linux-only for now (the doctor row SKIPs with NOT RUN, NOT ARMED on Windows and macOS: forge/cli.py LINUX_ONLY).
-    if sys.platform.startswith("linux"):
-        check("a: the profiles row looks at the two projects' profiles where they declare them",
-              len(rows["profiles"]) == 1 and rows["profiles"][0].startswith(want) and "2 project(s)" in rows["profiles"][0], rows["profiles"])
-    else:
-        check("a: off Linux the profiles row is a SKIP saying profiles are Linux-only",
-              len(rows["profiles"]) == 1 and rows["profiles"][0].startswith("SKIP") and "NOT RUN, NOT ARMED" in rows["profiles"][0]
-              and "Linux-only" in rows["profiles"][0], rows["profiles"])
+    # The row runs on every OS (it left cli.LINUX_ONLY): off Linux it looks at the two projects too, never the Linux-only SKIP.
+    check("a: the profiles row looks at the two projects' profiles where they declare them",
+          len(rows["profiles"]) == 1 and rows["profiles"][0].startswith(want) and "2 project(s)" in rows["profiles"][0], rows["profiles"])
     check("a: the world generated a settings.local.json to compare", "projects/app/.claude/settings.local.json" in out["plain"],
           sorted(out["plain"]))
     # The control: a loader that adds a key when the field is there must turn the comparison red.
@@ -291,7 +286,7 @@ def main():
     # b: instructions (review of PR 419). Joined lines; a `~/` that starts a word (after a space, a comma, `*`) is the home, one inside
     # a word or `~user/` is not; they are a field of the difference with the default; the default's JSON has the key too.
     code, got, err = lists_of(w, "ins-only", "insp")
-    h = "@S@/home"  # forge_cmd names the world's root @S@ in its output
+    h = "@S@" + os.sep + "home"  # forge_cmd names the world's root @S@ in its output; the home under it is spelled natively (the `/t` after it is the text's)
     ins = "- a rule\nTools: %s/t,%s/u, **%s/v**, x~/y, ~user/z" % (h, h, h)
     check("b: ins-only: the instructions, joined, `~/` at a word start as the home",
           bool(got) and got.get("instructions") == ins, "got %r, want %r (%s)" % (got and got.get("instructions"), ins, err))
