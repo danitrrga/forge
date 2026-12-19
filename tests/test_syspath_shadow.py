@@ -77,6 +77,27 @@ def run(argv, env=None, stdin="{}"):
     return subprocess.run(argv, input=stdin, capture_output=True, text=True, env=env or ENV, timeout=120, cwd=TOP)
 
 
+# the text of bin/forge at 11e610c2, kept here because CI checks out one commit and cannot `git show` an older one
+# (red on a depth-1 clone: "control: could not read the old bin/forge: fatal: path 'bin/forge' exists on disk, but not in '11e610c2...'")
+OLD_BIN_FORGE = """#!/usr/bin/env python3
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+try:
+    from forge.cli import main
+except Exception as e:  # forge itself is broken (mid-rebase, a syntax error): a session must still start
+    if sys.argv[1:2] == ["session-start"]:
+        print(json.dumps({"systemMessage": "forge session-start could not load forge (%s: %s); "
+                          "this project's config was not synced" % (type(e).__name__, e)}))
+        sys.exit(0)
+    raise
+
+sys.exit(main())
+"""
+
+
 def clean(label, argv):
     clear()
     r = run(argv)
@@ -87,10 +108,7 @@ def clean(label, argv):
 
 
 # the plants can fire: the previous bin/forge, in the same toy
-old = subprocess.run(["git", "-C", sandbox.FORGE, "show", "11e610c266a5a42982bb922b0464d6f89747094a:bin/forge"], capture_output=True, text=True,
-                     env=dict(os.environ, **sandbox.GIT_ENV))
-check(old.returncode == 0 and "sys.path.insert(0," in old.stdout, "control: could not read the old bin/forge: %s" % old.stderr[-200:])
-write(os.path.join(ROOT, "bin", "forge_old"), old.stdout)
+write(os.path.join(ROOT, "bin", "forge_old"), OLD_BIN_FORGE)
 clear()
 run([sys.executable, os.path.join(ROOT, "bin", "forge_old"), "--help"])
 check(mark_name("argparse", "") in marks() and mark_name("json", "bin") in marks(),
