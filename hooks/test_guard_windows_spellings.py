@@ -329,6 +329,11 @@ MUTANTS = {
     "S2: /mnt/<drive>/ not a drive": ("(?:mnt/)?([a-z])", "([a-z])"),
     "S2: wsl not a nested shell": ('"cmd", "wsl"}', '"cmd"}'),
     "S3: $APPDATA not a store folder": ("|\\$\\{?appdata\\}?)/", ")/"),
+    "T2: %USERPROFILE% and $env:USERPROFILE not read as HOME": ("    w = HOME + word[m.end():] if m else os.path.expanduser(word) if word.startswith(\"~\") else word",
+                                                                  "    w = os.path.expanduser(word) if word.startswith(\"~\") else word"),
+    "T2: the engine's MSYS spelling not a drive": ("    return _names(_MSYS_DRIVE.sub(lambda d: d.group(1) + \":\", _names(p)))",
+                                                    "    return _names(p)"),
+    "T2: the forge session exempt from the homes": ('    if kind == "engine" and own_in_forge():', '    if kind in ("engine", "home") and own_in_forge():'),
 }
 
 
