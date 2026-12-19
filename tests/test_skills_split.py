@@ -51,7 +51,7 @@ root, home, tmp = (os.path.join(top, d) for d in ("forge", "home", "tmp"))
 for d in (home, tmp):
     os.makedirs(d)
 sandbox.copy_engine(root)
-stack = os.path.join(home, "forge")  # the toy ~/forge: config/ and skills/
+stack = sandbox.stack_of(home)  # the toy <stack>: config/ and skills/
 sandbox.seed(root, stack=stack)
 fj = os.path.join(stack, "config", "forge.json")
 doc = json.load(open(fj))
@@ -114,7 +114,7 @@ aroot, ahome, atmp = (os.path.join(atop, d) for d in ("forge", "home", "tmp"))
 for d in (ahome, atmp):
     os.makedirs(d)
 sandbox.copy_engine(aroot)
-astack = os.path.join(ahome, "forge")
+astack = sandbox.stack_of(ahome)
 sandbox.seed(aroot, stack=astack)
 sandbox.make_skill(os.path.join(astack, "skills"), "toy-skill")
 sandbox.installed_settings(ahome, aroot)

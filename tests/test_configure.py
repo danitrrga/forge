@@ -54,7 +54,7 @@ Round of fixes after the review of the pull request (each assertion seen failing
   l  `--on server:X` with a missing secret: "FAIL l: ... is exit 2 and writes nothing -- exit 1, wrote: [...'plain.claude.json'...];
      forge config: written, but forge sync plain --apply exits 1"
   m  the last skills: "FAIL m: an extras row: taking out every skill is exit 2 and writes nothing -- exit 0, wrote: [...]"
-  n  a file unreadable at the write: a traceback ending in `lib.Unreadable ... Permission denied: '@S@/forge/config/forge.json'`
+  n  a file unreadable at the write: a traceback ending in `lib.Unreadable ... Permission denied: '@S@/<stack>/config/forge.json'`
   o  the rollback of the first file (config/projects read-only, `--off set:TOYSET --on server:toy-two`): it passed at once, so its
      control is the rollback loop of _write taken out by hand: "FAIL o: both files are byte for byte as before -- differ: ['forge.json']"
   differing  a card that lost its project name: "FAIL differing: a card that lost its project name is told apart" (the old check
@@ -146,7 +146,7 @@ def _world_base():
     if _WORLD_BASE is None:
         base = sandbox.mkdtemp("forge-conf-base-")
         fg, hm, empty = os.path.join(base, "forge"), os.path.join(base, "home"), os.path.join(base, "empty-repo")
-        stack, machine = os.path.join(hm, "forge"), os.path.join(hm, ".forge")  # the toy ~/forge and ~/.forge, inside the toy HOME
+        stack, machine = sandbox.stack_of(hm), os.path.join(hm, ".forge")  # the toy <stack> and ~/.forge, inside the toy HOME
         sandbox.copy_engine(fg)
         sandbox.seed(fg, stack=stack)
         for s in SKILLS:
@@ -182,7 +182,7 @@ class World:
         self.forge, self.home = os.path.join(self.root, "forge"), os.path.join(self.root, "home")
         shutil.copytree(os.path.join(base, "forge"), self.forge)
         shutil.copytree(os.path.join(base, "home"), self.home)
-        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")
+        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".forge")
         if mutate:
             rel, old, new = mutate
             p = os.path.join(self.forge, rel)

@@ -47,10 +47,10 @@ import sandbox  # noqa: E402
 # memory_doctor.py is loaded from a throwaway copy of the engine seeded with the fixtures' forge.json (codex on,
 # as the cases need), not from this checkout: the module reads config/forge.json at import, and
 # nothing here asserts anything about this machine's file. Red before, on a copy_engine copy in a toy HOME (M1):
-# "! config/forge.json missing -- run bin/forge init" at this load (the file is the stack's, ~/forge/config, of a toy HOME).
+# "! config/forge.json missing -- run bin/forge init" at this load (the file is the stack's, <stack>/config, of a toy HOME).
 WORLD = sandbox.mkdtemp("memdoctor-world-")
 sandbox.copy_engine(WORLD)
-STACK = os.path.join(WORLD, "home", "forge")  # lib.STACK of the toy HOME the module is loaded under: forge.json is read there
+STACK = sandbox.stack_of(os.path.join(WORLD, "home"))  # lib.STACK of the toy HOME the module is loaded under: forge.json is read there
 sandbox.seed(WORLD, stack=STACK)
 _saved_env = {v: os.environ.get(v) for v in sandbox.PROFILE_VARS}
 sandbox.set_home(os.path.join(WORLD, "home"))  # before the load: lib.HOME, lib.STACK and the rest are computed there

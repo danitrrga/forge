@@ -77,7 +77,7 @@ def run_init_flow(name, path_tools, yes=True, with_names=(), without_names=(), e
     try:
         os.environ["PATH"] = bin_dir
         lib.ROOT = root
-        lib.HOME, lib.STACK, lib.MACHINE = home, os.path.join(home, "forge"), os.path.join(home, ".forge")
+        lib.HOME, lib.STACK, lib.MACHINE = home, sandbox.stack_of(home), os.path.join(home, ".forge")
         lib.SETTINGS = os.path.join(lib.STACK, "config", "forge.json")
         lib.PROJECTS = os.path.join(lib.STACK, "config", "projects")
         cli.EXAMPLES = os.path.join(root, "examples")

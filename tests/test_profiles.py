@@ -124,7 +124,7 @@ class World:
     def __init__(self, names, extra=None, mutate=None, skills=SKILLS):
         self.root = sandbox.mkdtemp("forge-prof-")
         self.forge, self.home = os.path.join(self.root, "forge"), os.path.join(self.root, "home")
-        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")
+        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".forge")
         sandbox.copy_engine(self.forge)
         sandbox.seed(self.forge, stack=self.stack)
         if mutate:

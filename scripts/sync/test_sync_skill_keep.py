@@ -131,8 +131,8 @@ def want(label, got, expected):
 
 
 def stack_of(root):
-    """The toy `~/forge` (config/, skills/) of a world whose checkout is `root`: lib.STACK, under the world's HOME."""
-    return os.path.join(os.path.dirname(root), "home", "forge")
+    """The toy `<stack>` (config/, skills/) of a world whose checkout is `root`: lib.STACK, under the world's HOME."""
+    return sandbox.stack_of(os.path.join(os.path.dirname(root), "home"))
 
 
 def world(tmp, name, projects, tables=None, gsd=True, forge_json=None, real=False):
@@ -144,7 +144,8 @@ def world(tmp, name, projects, tables=None, gsd=True, forge_json=None, real=Fals
     ships plus omarchy."""
     base = os.path.join(tmp, name)
     root, home = os.path.join(base, "forge"), os.path.join(base, "home")
-    sandbox.mini_root(root, SCRIPT, stack=stack_of(root))
+    stk = stack_of(root)
+    sandbox.mini_root(root, SCRIPT, stack=stk)
     if forge_json is None:
         forge_json = load(REAL_JSON if real else FIXTURE_JSON)
         forge_json["integrations"]["gsd"] = gsd
@@ -152,11 +153,11 @@ def world(tmp, name, projects, tables=None, gsd=True, forge_json=None, real=Fals
             toy_declaration(forge_json["skill_keep"])
         if tables:
             tables(forge_json["skill_keep"])
-    os.makedirs(os.path.join(stack_of(root), "config", "projects"))
-    with open(os.path.join(stack_of(root), "config", "forge.json"), "w", encoding="utf-8") as fh:
+    os.makedirs(os.path.join(stk, "config", "projects"))
+    with open(os.path.join(stk, "config", "forge.json"), "w", encoding="utf-8") as fh:
         json.dump(forge_json, fh)
     for fn, prof in projects.items():
-        with open(os.path.join(stack_of(root), "config", "projects", fn), "w", encoding="utf-8") as fh:
+        with open(os.path.join(stk, "config", "projects", fn), "w", encoding="utf-8") as fh:
             json.dump(prof, fh)
     for skill in (os.listdir(os.path.join(sandbox.FORGE, "skills")) + ["omarchy"]) if real else TOY_SKILLS:
         sandbox.make_skill(os.path.join(home, ".claude", "skills"), skill)  # a skill holds a SKILL.md

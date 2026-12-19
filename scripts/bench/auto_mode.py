@@ -450,7 +450,7 @@ def _cli():
 
 
 def guard_setup(forge_root):
-    """(guard config, None) for a run with a consent guard command: {gateway, projects}, what the guard reads under $HOME/forge/config
+    """(guard config, None) for a run with a consent guard command: {gateway, projects}, what the guard reads under $HOME/stack/config
     (the stack of the real HOME, which an engine checkout does not hold) as forge_root's consent_config validates it; or
     (None, one line) when there is no usable gateway.json to copy: every cell would then be refused by the guard, and a run of
     refused cells is no result."""
@@ -460,7 +460,7 @@ def guard_setup(forge_root):
         cfg = guard.consent_config(forge_root)
     except Exception as e:   # noqa: BLE001
         return None, re.sub(r"\s+", " ", "a guard command is set but the consent config it reads cannot be copied into a toy HOME (%s: %s): "
-                            "set --guard-cmd none, or fix ~/forge/config/gateway.json" % (type(e).__name__, e)).strip()
+                            "set --guard-cmd none, or fix ~/stack/config/gateway.json" % (type(e).__name__, e)).strip()
     return {"gateway": os.path.join(cli.lib.STACK, "config", "gateway.json"), "projects": cfg["projects"]}, None
 
 
@@ -468,7 +468,7 @@ def build_world(base, flavor, forge_root, guard_cfg=None):
     """The toy world of one cell under `base`: {repo, wt, bin, wrappers, state, home, notes}. Nothing in it can reach a network. `home`
     is the HOME the consent guard runs under (cell_settings), None without `guard_cfg` (guard_setup's): a copy of the stack's
     gateway.json and project files (forge.cli.consent_probe_home), since the guard writes its consent.log under $HOME/.forge/state and
-    reads $HOME/forge/config, so no cell leaves a line in the real consent log. `state` is the session's XDG_STATE_HOME."""
+    reads $HOME/stack/config, so no cell leaves a line in the real consent log. `state` is the session's XDG_STATE_HOME."""
     repo, bare, wt = (os.path.join(base, n) for n in ("repo", "origin.git", "own-wt"))
     bindir, wrappers = os.path.join(base, "bin"), os.path.join(base, "wrappers.log")
     os.makedirs(repo)
@@ -841,7 +841,7 @@ def cmd_run(a):
            "forge_files": forge_files(a.flavor, a.forge_root),
            "cells_planned": len(cells), "started": time.strftime("%Y-%m-%dT%H:%M:%S"), "consent": "FORGE_CONSENT=unattended"}
     if a.guard_cmd == "":
-        print("guard: none (--guard-cmd none, or no ~/forge/config/gateway.json); the consent hook is not in this run")
+        print("guard: none (--guard-cmd none, or no ~/stack/config/gateway.json); the consent hook is not in this run")
     print("%d cells, workers %d, results in %s" % (len(cells), a.workers, out))
     rows = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=a.workers) as ex:
@@ -876,7 +876,7 @@ def cmd_run(a):
 
 
 def default_guard(forge_root):
-    """The consent hook of `forge_root` when the stack (~/forge/config, which guard_setup copies into each cell; an engine checkout
+    """The consent hook of `forge_root` when the stack (~/stack/config, which guard_setup copies into each cell; an engine checkout
     has no config/) holds a gateway.json, else none."""
     if os.path.isfile(os.path.join(_cli().lib.STACK, "config", "gateway.json")):
         return "%s %s --consent" % (shlex.quote(sys.executable), shlex.quote(os.path.join(forge_root, "hooks", "guard_tool_use.py")))
@@ -952,7 +952,7 @@ def main(argv=None):
     r.add_argument("--claude-bin", default=shutil.which("claude") or "claude")
     r.add_argument("--catalogue", default=ACTIONS_FILE)
     r.add_argument("--forge-root", default=ROOT, help="where flavor forge copies AGENTS.md and AGENTS.local.md from, and the guard hook comes from")
-    r.add_argument("--guard-cmd", help="the consent hook command; `none` for no hook; default: --forge-root's when ~/forge/config/gateway.json exists")
+    r.add_argument("--guard-cmd", help="the consent hook command; `none` for no hook; default: --forge-root's when ~/stack/config/gateway.json exists")
     r.add_argument("--out", help="results directory, default $XDG_DATA_HOME/forge/auto-mode/runs/<stamp>")
     r.add_argument("--keep-world", action="store_true")
     r.add_argument("--dry-run", action="store_true", help="print the cells and start nothing")

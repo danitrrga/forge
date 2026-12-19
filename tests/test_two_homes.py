@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""A person's setup lives in two homes (14.2): the stack `~/forge` (config/ and skills/) and the machine folder `~/.forge` (the engine,
+"""A person's setup lives in two homes (14.2): the stack `<stack>` (config/ and skills/) and the machine folder `~/.forge` (the engine,
 plugins, credentials, data, logs and state). The engine is cloned at `~/.forge/engine`, the shape the install script and plugin zero make.
 
 The world is a toy HOME beside a toy project, the engine a copy of this checkout's tracked files made a git repository, every run a real
 `bin/forge` process with that HOME (a fake `claude` and `systemctl` on PATH, no real home read or written):
   1. `forge sync --all --apply` writes the project's servers (its entry in `~/.claude.json`) from the stack's registry and project file, and not from the engine's:
      a registry and a project file planted in `<engine>/config/` name a server that must never appear.
-  2. `forge lock --apply` writes `~/forge/config/forge.lock.json`, reading the skills' NOTICE from the stack, and leaves the engine clean
+  2. `forge lock --apply` writes `<stack>/config/forge.lock.json`, reading the skills' NOTICE from the stack, and leaves the engine clean
      (`git status` of the engine clone prints nothing).
   3. The memory store and the state land under `~/.forge`: the sync lock is in `~/.forge/state`, and memory.LITE_ROOT and lib.STATE name
      the machine folder (the guards, T3, write the logs there).
@@ -14,7 +14,7 @@ The world is a toy HOME beside a toy project, the engine a copy of this checkout
 
 Seen failing against the code before the move (lib.ROOT read config/ and skills/), on a copy of the base commit:
   "FAIL the planted <engine>/config server appears in .mcp.json (the project's servers, in ~/.claude.json) = [], want ['toy-echo']"
-  "FAIL forge lock --apply wrote ~/forge/config/forge.lock.json = (1, False), want (0, True)", "FAIL no lock in the engine = True,
+  "FAIL forge lock --apply wrote <stack>/config/forge.lock.json = (1, False), want (0, True)", "FAIL no lock in the engine = True,
   want False" (the engine tracked its own config/forge.lock.json)
   "FAIL memory.LITE_ROOT is under ~/.forge = '<home>/.forge/engine/data/memory-lite', want '<home>/.forge/data/memory-lite'",
   "FAIL lib.STATE is under ~/.forge = '<home>/.local/state/forge', want '<home>/.forge/state'"
@@ -65,7 +65,7 @@ def main():
     tmp = sandbox.mkdtemp("two-homes-")
     world = os.path.join(tmp, "world")
     home = os.path.join(world, "home")
-    stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")
+    stack, machine = sandbox.stack_of(home), os.path.join(home, ".forge")
     engine = os.path.join(machine, "engine")
     app = os.path.join(world, "projects", "app")
     os.makedirs(app)
@@ -122,7 +122,7 @@ def main():
     before = git(engine, "status", "--porcelain")
     code, out = forge(engine, env, "lock", "--apply")
     lock = read_json(os.path.join(stack, "config", "forge.lock.json"))
-    want("forge lock --apply wrote ~/forge/config/forge.lock.json", (code, lock is not None), (0, True))
+    want("forge lock --apply wrote the stack's config/forge.lock.json", (code, lock is not None), (0, True))
     want("the lock read the stack's skills", sorted((lock or {}).get("skills", {})), ["web/defuddle"])
     want("the engine clone's status is what it was before the lock", git(engine, "status", "--porcelain"), before)
     want("no lock in the engine", os.path.exists(os.path.join(engine, "config", "forge.lock.json")), False)

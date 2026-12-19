@@ -1,4 +1,4 @@
-# The engine's ignore file. The person's own setup is not in this folder: `~/forge` holds their config/ and skills/, `~/.forge`
+# The engine's ignore file. The person's own setup is not in this folder: `~/stack` holds their config/ and skills/, `~/.forge`
 # their credentials, data, logs and state.
 #
 # An allowlist, until the private data history (.forge-data.git, which shares this work tree) ends: `/*` ignores every

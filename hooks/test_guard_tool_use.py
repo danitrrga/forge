@@ -41,6 +41,8 @@ LOGS = sandbox.mkdtemp("guard-test-logs-")
 LOG_AS_FILE = os.path.join(LOGS, "not-a-dir")
 open(LOG_AS_FILE, "w").close()
 HOME = os.path.expanduser("~")
+STACK_DIR = SN = "stack"  # the stack's folder under HOME, spelled once here and never read from the guard under test
+ST = "~/" + SN
 # The forge checkout of the guard under test, found from the guard's own location, so a mutant copy protects its own copy.
 GF = lambda *parts: os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(GUARD))), *parts)
 WIN_FORGE = GF().replace("/", "\\")
@@ -539,16 +541,16 @@ KNOWN_GAPS = [
     "echo \"<<'X'\"\necho \"$(git commit --no-verify)\"\nX",
     # K4 does not model `cd`: a relative operand is joined to the session's folder, so from the forge session this writes the stack
     # (the world rows hold the session's own run of it). Accepted like `reset --hard` and `clean`.
-    'cd ~/forge && sed -i s/a/b/ config/forge.json',
+    f'cd {ST} && sed -i s/a/b/ config/forge.json',
     # K4 resolves a git operand against `-C` only, so a `--work-tree` folder is not the one the operand lies in. Accepted: minimum setup.
-    'git --work-tree ~/forge checkout HEAD -- config/forge.json',
+    f'git --work-tree {ST} checkout HEAD -- config/forge.json',
     # K4 judges a write by a fixed verb list (cp, mv, rm, tee, ln, sed -i, dd, redirects, ...), not by every tool's own syntax: these write
     # into the engine or the homes and pass. Accepted: minimum setup over chasing each tool's options.
-    'patch ~/forge/config/forge.json /tmp/x.diff',
-    'rsync /tmp/x ~/forge/config/forge.json',
-    'tar -x -C ~/forge -f /tmp/x.tar',
-    'unzip -d ~/forge /tmp/x.zip',
-    'curl -o ~/forge/config/forge.json https://example.com/x',
+    f'patch {ST}/config/forge.json /tmp/x.diff',
+    f'rsync /tmp/x {ST}/config/forge.json',
+    f'tar -x -C {ST} -f /tmp/x.tar',
+    f'unzip -d {ST} /tmp/x.zip',
+    f'curl -o {ST}/config/forge.json https://example.com/x',
     'wget -O ~/.forge/state/owned.json https://example.com/x',
     # K4: an unknown writer, a wrapper option that takes a value, a glob, a substitution, a link, a sweeping restore.
     'awk -i inplace 1 .git/config',
@@ -1021,11 +1023,11 @@ def crash_row(label, tool, ti, attr, value):
 # Every store pattern of the core names the forge/hooks.py SECRET_DENY rule that denies the same store to the Read
 # tool, or says why it has none, and every SECRET_DENY rule is named by one. Keyed by the guard's pattern text, so a
 # pattern added, changed or dropped fails here until the table follows.
-# forge.hooks reads config/forge.json of the stack (`~/forge`) when it is imported. It is imported with HOME at a toy home whose
+# forge.hooks reads config/forge.json of the stack (`<stack>`) when it is imported. It is imported with HOME at a toy home whose
 # stack holds the fixtures' forge.json, never the real one's; the environment is put back after the import.
 FORGE_ROOT = sandbox.FORGE
 TOY_HOME = sandbox.mkdtemp("guard-test-home-")
-sandbox.seed(TOY_HOME, stack=os.path.join(TOY_HOME, "forge"))
+sandbox.seed(TOY_HOME, stack=os.path.join(TOY_HOME, SN))
 sys.path.insert(0, FORGE_ROOT)
 _saved_env = {v: os.environ.get(v) for v in sandbox.PROFILE_VARS}
 sandbox.set_home(TOY_HOME)
@@ -1047,7 +1049,7 @@ finally:
 R = forge_hooks.ROOT if forge_hooks else "<forge>"
 RP = forge_hooks.sysutil.rule_path(R) if forge_hooks else "/<forge>"
 CRED, CONFIG_SECRETS = "Read(%s/credentials/**)" % RP, "Read(%s/config/secrets*)" % RP
-# The same two stores in their homes (~/.forge/credentials and ~/forge/config/secrets*), each by every name it has.
+# The same two stores in their homes (~/.forge/credentials and <stack>/config/secrets*), each by every name it has.
 MACHINE_CRED = ["Read(%s/credentials/**)" % forge_hooks.sysutil.rule_path(m)
                 for m in forge_hooks.lib.home_paths(forge_hooks.lib.MACHINE)] if forge_hooks else []
 STACK_SECRETS = ["Read(%s/config/secrets*)" % forge_hooks.sysutil.rule_path(m)
@@ -1146,7 +1148,7 @@ def secret_deny_table(mod):
                         ("APPDATA_STORE_DIRS", [GH_WIN, VERCEL_WIN]), ("AGY_STORES", AGY_MCP), ("AGY_STORES_WORD", AGY_MCP)):
         # A checkout named `forge` (CI's) makes FORGE_CONFIG_SECRETS* and STACK_CONFIG_SECRETS* the same text: one pattern
         # covering both rules, so the rules are united, not overwritten. Red when overwritten, in a copy at .../forge:
-        # "SECRET_DENY has Read(//tmp/guard-test-home-.../forge/config/secrets*), which no guard pattern names".
+        # "SECRET_DENY has Read(//tmp/guard-test-home-.../config/secrets*), which no guard pattern names".
         if hasattr(mod, name):
             p = getattr(mod, name)
             t[p] = list(dict.fromkeys(t[p] + rules)) if isinstance(t.get(p), list) and isinstance(rules, list) else rules
@@ -1173,7 +1175,7 @@ def secret_deny_parity():
 
 # ------------------------------------------------------------------ per-project config
 #
-# `--project NAME` reads ~/forge/config/guard/NAME.json, so these cases run under a toy HOME (TH) whose stack holds
+# `--project NAME` reads <stack>/config/guard/NAME.json, so these cases run under a toy HOME (TH) whose stack holds
 # the fixtures, with a copy of the guard under test in a scratch engine (CFG_FORGE) that has no config/guard/.
 # Red before T3 (the guard read <engine>/config/guard): "--project fx: Bash ...: wanted rc=2 'credential store', got rc=0".
 # The real config/guard/ is never read here.
@@ -1181,11 +1183,11 @@ CFG_FORGE = sandbox.mkdtemp("guard-test-forge-")
 CFG_GUARD = os.path.join(CFG_FORGE, "hooks", "guard_tool_use.py")
 os.makedirs(os.path.dirname(CFG_GUARD))
 shutil.copyfile(GUARD, CFG_GUARD)
-# The two homes of a toy HOME: the stack (~/forge) holds config/guard/, the machine folder (~/.forge) its credentials.
+# The two homes of a toy HOME: the stack (<stack>) holds config/guard/, the machine folder (~/.forge) its credentials.
 # The guard under test sits in a third place, the engine, so a file read from the engine's own config/ would not be found.
 TH = sandbox.mkdtemp("guard-test-home-")
 HOME_ENV = {"HOME": TH, "USERPROFILE": TH}
-CFG_DIR = os.path.join(TH, "forge", "config", "guard")
+CFG_DIR = os.path.join(TH, SN, "config", "guard")
 os.makedirs(CFG_DIR)
 os.makedirs(os.path.join(TH, ".forge", "credentials"))
 CONFIGS = {
@@ -1260,22 +1262,22 @@ CONFIG_CASES = [
 
 # ------------------------------------------------------------------ the two homes
 #
-# Credentials live in ~/.forge/credentials and the stack's secrets in ~/forge/config/secrets*, whatever the engine's
+# Credentials live in ~/.forge/credentials and the stack's secrets in <stack>/config/secrets*, whatever the engine's
 # folder is called; the stack's config/gateway.json and config/guard/ are harness files, with the engine's hooks/ and
 # scripts/consent/. Red before T3 (the pattern keyed on the engine's own folder name):
 #   "home Read <home>/.forge/credentials/secrets.json: wanted rc=2 'protected file', got rc=0"
 #   "home Bash cat ~/.forge/credentials/secrets.json: wanted rc=2 'credential store', got rc=0"
-# A toy HOME whose ~/forge and ~/.forge are links to folders elsewhere: the real path is a name for the same store.
+# A toy HOME whose <stack> and ~/.forge are links to folders elsewhere: the real path is a name for the same store.
 TH2 = sandbox.mkdtemp("guard-test-home-link-")
 REAL2 = sandbox.mkdtemp("guard-test-home-real-")
-os.makedirs(os.path.join(REAL2, "stack", "config"))
+os.makedirs(os.path.join(REAL2, "kept", "config"))
 os.makedirs(os.path.join(REAL2, "machine", "credentials"))
 try:
-    os.symlink(os.path.join(REAL2, "stack"), os.path.join(TH2, "forge"), target_is_directory=True)
+    os.symlink(os.path.join(REAL2, "kept"), os.path.join(TH2, SN), target_is_directory=True)
     os.symlink(os.path.join(REAL2, "machine"), os.path.join(TH2, ".forge"), target_is_directory=True)
     HOME2_NOT_RUN = None
 except OSError as e:
-    HOME2_NOT_RUN = "the symlinked ~/forge rows: no symlink can be made here (%s)" % e
+    HOME2_NOT_RUN = f"the symlinked {ST} rows: no symlink can be made here (%s)" % e
 HOME2_ENV = {"HOME": TH2, "USERPROFILE": TH2}
 SEC = "/.forge/credentials/secrets.json"
 WINSEC = "C:\\Users\\user\\.forge\\credentials\\secrets.json"
@@ -1286,16 +1288,16 @@ HOME_CASES = [
     ("Read", {"file_path": WINSEC}, HOME_ENV, 2, "protected file"),
     ("Read", {"file_path": TH + "/.forge/credentials/bearer.txt"}, HOME_ENV, 2, "protected file"),
     ("Grep", {"pattern": "x", "path": TH + "/.forge/credentials", "output_mode": "content"}, HOME_ENV, 2, "protected file"),
-    ("Read", {"file_path": TH + "/forge/config/secrets.json"}, HOME_ENV, 2, "protected file"),
-    ("Read", {"file_path": TH + "/forge/config/secrets.yaml"}, HOME_ENV, 2, "protected file"),
+    ("Read", {"file_path": TH + f"/{SN}/config/secrets.json"}, HOME_ENV, 2, "protected file"),
+    ("Read", {"file_path": TH + f"/{SN}/config/secrets.yaml"}, HOME_ENV, 2, "protected file"),
     ("Bash", {"command": "cat ~/.forge/credentials/secrets.json"}, HOME_ENV, 2, STORE),
     ("Bash", {"command": "cat $HOME/.forge/credentials/secrets.json"}, HOME_ENV, 2, STORE),
     ("Bash", {"command": "cat " + TH + SEC}, HOME_ENV, 2, STORE),
     ("Bash", {"command": "cp ~/.forge/credentials/secrets.json /tmp/leak.json"}, HOME_ENV, 2, STORE),
     ("Bash", {"command": "type " + WINSEC}, HOME_ENV, 2, STORE),
-    ("Bash", {"command": "cat ~/forge/config/secrets.json"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": f"cat {ST}/config/secrets.json"}, HOME_ENV, 2, STORE),
     ("Bash", {"command": "cat ~/.forge/credentials/bearer.txt"}, HOME_ENV, 2, STORE),
-    ("Bash", {"command": "cat ~/forge/config/secrets.yaml"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": f"cat {ST}/config/secrets.yaml"}, HOME_ENV, 2, STORE),
     ("Bash", {"command": "cat ~/.forge/credentials/secrets.json"}, {}, 2, STORE),  # the real HOME too
     # A profile session's servers file holds the MCP servers' resolved secrets; it is named `<profile>.mcp.json`, so `/\.mcp\.json` misses it.
     # Seen failing: "home Read <home>/.forge/state/profile-settings/app/dev.mcp.json: wanted rc=2 'protected file', got rc=0".
@@ -1311,36 +1313,36 @@ HOME_CASES = [
     ("Read", {"file_path": TH + "/.forge/state/sync.lock"}, HOME_ENV, 0, ""),
     # What is not a store stays readable: the machine folder's data and logs, the stack's own config.
     ("Read", {"file_path": TH + "/.forge/logs/alerts.jsonl"}, HOME_ENV, 0, ""),
-    ("Read", {"file_path": TH + "/forge/config/forge.json"}, HOME_ENV, 0, ""),
-    ("Bash", {"command": "cat ~/.forge/data/x.json ~/forge/config/forge.json"}, HOME_ENV, 0, ""),
+    ("Read", {"file_path": TH + f"/{SN}/config/forge.json"}, HOME_ENV, 0, ""),
+    ("Bash", {"command": f"cat ~/.forge/data/x.json {ST}/config/forge.json"}, HOME_ENV, 0, ""),
     ("Bash", {"command": "grep -rn credentials docs"}, HOME_ENV, 0, ""),
     # The stack's gateway and guard files, and the engine's hooks and consent adapters, are harness files.
-    ("Bash", {"command": "echo '{}' > ~/forge/config/gateway.json"}, HOME_ENV, 2, HARNESS),
-    ("Bash", {"command": "echo '{}' > " + TH + "/forge/config/guard/fx.json"}, HOME_ENV, 2, HARNESS),
-    ("Bash", {"command": "cp x ~/forge/config/guard/fx.json"}, HOME_ENV, 2, HARNESS),
-    ("Bash", {"command": "tee ~/forge/config/guard/new.json"}, HOME_ENV, 2, HARNESS),
+    ("Bash", {"command": f"echo '{{}}' > {ST}/config/gateway.json"}, HOME_ENV, 2, HARNESS),
+    ("Bash", {"command": "echo '{}' > " + TH + f"/{SN}/config/guard/fx.json"}, HOME_ENV, 2, HARNESS),
+    ("Bash", {"command": f"cp x {ST}/config/guard/fx.json"}, HOME_ENV, 2, HARNESS),
+    ("Bash", {"command": f"tee {ST}/config/guard/new.json"}, HOME_ENV, 2, HARNESS),
     ("Bash", {"command": "cp x " + GF("hooks", "guard_tool_use.py")}, HOME_ENV, 2, HARNESS),
     ("Bash", {"command": "cp x " + GF("scripts", "consent", "omarchy")}, HOME_ENV, 2, HARNESS),
-    ("Bash", {"command": "cat ~/forge/config/gateway.json ~/forge/config/guard/fx.json"}, HOME_ENV, 0, ""),
+    ("Bash", {"command": f"cat {ST}/config/gateway.json {ST}/config/guard/fx.json"}, HOME_ENV, 0, ""),
     # Flipped by T2 (it was an allow row): another project's shell write into the stack is refused. Red before: "home Bash ...: wanted rc=2
     # "forge's own folders", got rc=0".
-    ("Bash", {"command": "cp x ~/forge/skills/y/SKILL.md"}, HOME_ENV, 2, "forge's own folders"),
+    ("Bash", {"command": f"cp x {ST}/skills/y/SKILL.md"}, HOME_ENV, 2, "forge's own folders"),
 ]
 # Through links: the stack and the machine folder are reached by their link name and by the real path.
 HOME2_CASES = [
-    ("Read", {"file_path": TH2 + "/forge/config/secrets.json"}, HOME2_ENV, 2, "protected file"),
-    ("Read", {"file_path": REAL2 + "/stack/config/secrets.json"}, HOME2_ENV, 2, "protected file"),
+    ("Read", {"file_path": TH2 + f"/{SN}/config/secrets.json"}, HOME2_ENV, 2, "protected file"),
+    ("Read", {"file_path": REAL2 + "/kept/config/secrets.json"}, HOME2_ENV, 2, "protected file"),
     ("Read", {"file_path": TH2 + SEC}, HOME2_ENV, 2, "protected file"),
     ("Read", {"file_path": REAL2 + "/machine/credentials/secrets.json"}, HOME2_ENV, 2, "protected file"),
     ("Read", {"file_path": REAL2 + "/machine/credentials/bearer.txt"}, HOME2_ENV, 2, "protected file"),
-    ("Read", {"file_path": REAL2 + "/stack/config/secrets.yaml"}, HOME2_ENV, 2, "protected file"),
+    ("Read", {"file_path": REAL2 + "/kept/config/secrets.yaml"}, HOME2_ENV, 2, "protected file"),
     ("Bash", {"command": "cat ~/.forge/credentials/secrets.json"}, HOME2_ENV, 2, STORE),
     ("Bash", {"command": "cat " + REAL2 + "/machine/credentials/secrets.json"}, HOME2_ENV, 2, STORE),
     ("Bash", {"command": "cat " + REAL2 + "/machine/credentials/bearer.txt"}, HOME2_ENV, 2, STORE),
-    ("Bash", {"command": "cat " + REAL2 + "/stack/config/secrets.yaml"}, HOME2_ENV, 2, STORE),
-    ("Bash", {"command": "echo x > " + REAL2 + "/stack/config/gateway.json"}, HOME2_ENV, 2, HARNESS),
-    ("Bash", {"command": "echo x > ~/forge/config/guard/fx.json"}, HOME2_ENV, 2, HARNESS),
-    ("Read", {"file_path": REAL2 + "/stack/config/forge.json"}, HOME2_ENV, 0, ""),
+    ("Bash", {"command": "cat " + REAL2 + "/kept/config/secrets.yaml"}, HOME2_ENV, 2, STORE),
+    ("Bash", {"command": "echo x > " + REAL2 + "/kept/config/gateway.json"}, HOME2_ENV, 2, HARNESS),
+    ("Bash", {"command": f"echo x > {ST}/config/guard/fx.json"}, HOME2_ENV, 2, HARNESS),
+    ("Read", {"file_path": REAL2 + "/kept/config/forge.json"}, HOME2_ENV, 0, ""),
 ]
 
 
@@ -1361,7 +1363,7 @@ def home_log_row():
 
 # ------------------------------------------------------------------ the engine and the two homes, written by a shell (T2)
 #
-# K4 refuses a Bash write, an apply_patch, a `git rm|mv|restore|checkout` of a file, into the engine checkout, the stack (~/forge) and
+# K4 refuses a Bash write, an apply_patch, a `git rm|mv|restore|checkout` of a file, into the engine checkout, the stack (<stack>) and
 # the machine folder (~/.forge), judged by the real path of the file (a link into one is one; a link out of one to a project's own clone
 # is that clone's). A write passes only inside the session's own folder, and only when that folder is the protected one or lies inside it:
 # a project registered at a parent folder (`~/dev`, HOME) is refused, as forge_deny denies it the file tools. The forge session (IN_FORGE)
@@ -1369,8 +1371,8 @@ def home_log_row():
 # file tools. K4 does not model `cd`.
 # Seen failing before the change (the guard of master 11e610c2), each exit 0 where the row wants 2:
 #   `echo x > <engine>/bin/forge`, `cp /tmp/y <engine>/forge/cli.py`, `sed -i s/a/b/ <engine>/forge/lib.py`, `echo x > <engine>/argparse.py`,
-#   `echo x > ~/forge/config/forge.json`, `cp x ~/forge/skills/y/SKILL.md` (another project), `echo x > ~/.forge/state/owned.json`,
-#   `python3 -c "open('~/forge/config/forge.json','w')"`, from the forge session `git -C ~/forge checkout -- config/forge.json`, from the
+#   `echo x > <stack>/config/forge.json`, `cp x <stack>/skills/y/SKILL.md` (another project), `echo x > ~/.forge/state/owned.json`,
+#   `python3 -c "open('<stack>/config/forge.json','w')"`, from the forge session `git -C <stack> checkout -- config/forge.json`, from the
 #   project at <engine>/plugins/fwx `echo x > <engine>/forge/cli.py`; an agy call with Cwd <engine>/plugins/fwx got forge's own refusal
 #   for `echo x > hooks/x.py` (forge_root_of walked past fwx's .git up to the engine).
 def _put(path, text="x\n"):
@@ -1401,9 +1403,9 @@ class TinyWorld:
     def __init__(self, engine_in_machine=False, linked_homes=False):
         self.base = sandbox.mkdtemp("guard-test-world-")
         self.home = os.path.join(self.base, "home")
-        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")
-        self.real_stack, self.real_machine = os.path.join(self.base, "real", "stack"), os.path.join(self.base, "real", "machine")
-        if linked_homes:  # ~/forge and ~/.forge are links to folders elsewhere: the real path is a name for the same folder
+        self.stack, self.machine = os.path.join(self.home, SN), os.path.join(self.home, ".forge")
+        self.real_stack, self.real_machine = os.path.join(self.base, "real", "kept"), os.path.join(self.base, "real", "machine")
+        if linked_homes:  # <stack> and ~/.forge are links to folders elsewhere: the real path is a name for the same folder
             os.makedirs(self.home)
             os.makedirs(self.real_stack)
             os.makedirs(self.real_machine)
@@ -1450,7 +1452,7 @@ SESSION = "file tools only"  # what the forge session's refusal says (Edit or Wr
 
 def world_rows(w):
     """(project, tool, input, expected rc, reason substring, 'Edit' in the refusal: EDIT, NOEDIT or None) in the world `w`."""
-    e, st, ma, dev = FW(w.engine), "~/forge", "~/.forge", w.dev
+    e, dev = FW(w.engine), w.dev
     rows = []
 
     def bash(project, cmd, want, why="", edit=None):
@@ -1458,37 +1460,37 @@ def world_rows(w):
 
     # another project: every shell write into the engine, the stack and the machine folder is refused, with no word of Edit
     for cmd in ("echo x > %s/bin/forge" % e, "cp /tmp/y %s/forge/cli.py" % e, "sed -i s/a/b/ %s/forge/lib.py" % e, "echo x > %s/argparse.py" % e,
-                "echo x > ~/forge/config/forge.json", "cp x ~/forge/skills/y/SKILL.md", "echo x > ~/.forge/state/owned.json",
-                "tee -a ~/.forge/state/owned.json", "rm ~/forge/skills/a/SKILL.md", "mv x ~/forge/skills/b",
-                "echo x > $HOME/forge/config/forge.json", "echo x > ${HOME}/forge/config/forge.json", 'echo x > "$HOME/.forge/state/owned.json"',
-                "echo x > %USERPROFILE%/forge/config/forge.json", "echo x > $env:USERPROFILE/.forge/state/owned.json",
-                "echo x > %s/forge/config/forge.json" % FW(w.home), "cat x >> %s" % FW(os.path.join(w.machine, "state", "owned.json")),
-                """python3 -c "open('~/forge/config/forge.json','w')" """, """python3 -c "open('%s/forge/cli.py','w')" """ % e,
-                "git -C ~/forge restore config/forge.json", "git -C ~/forge rm skills/y/SKILL.md", "git -C %s checkout -- forge/cli.py" % e):
+                f"echo x > {ST}/config/forge.json", f"cp x {ST}/skills/y/SKILL.md", "echo x > ~/.forge/state/owned.json",
+                "tee -a ~/.forge/state/owned.json", f"rm {ST}/skills/a/SKILL.md", f"mv x {ST}/skills/b",
+                f"echo x > $HOME/{SN}/config/forge.json", f"echo x > ${{HOME}}/{SN}/config/forge.json", 'echo x > "$HOME/.forge/state/owned.json"',
+                f"echo x > %USERPROFILE%/{SN}/config/forge.json", "echo x > $env:USERPROFILE/.forge/state/owned.json",
+                f"echo x > %s/{SN}/config/forge.json" % FW(w.home), "cat x >> %s" % FW(os.path.join(w.machine, "state", "owned.json")),
+                f"""python3 -c "open('{ST}/config/forge.json','w')" """, """python3 -c "open('%s/forge/cli.py','w')" """ % e,
+                f"git -C {ST} restore config/forge.json", f"git -C {ST} rm skills/y/SKILL.md", "git -C %s checkout -- forge/cli.py" % e):
         bash(w.other, cmd, 2, OWN, NOEDIT)
     for tool_path in (os.path.join(w.engine, "forge", "cli.py"), os.path.join(w.stack, "config", "forge.json"), os.path.join(w.machine, "state", "owned.json")):
         rows.append((w.other, "apply_patch", {"command": PATCH % ("Update", tool_path)}, 2, OWN, NOEDIT))
     # reads and runs of forge's own files, and the project's own folder
-    for cmd in ("cat ~/forge/config/forge.json", "python3 %s/bin/forge doctor" % e, "cat %s/forge/cli.py > %s/y.txt" % (e, FW(w.other)),
-                "cp %s/forge/cli.py %s/y.py" % (e, FW(w.other)), "echo x > %s/x.txt" % FW(w.other), "git -C ~/forge status",
+    for cmd in (f"cat {ST}/config/forge.json", "python3 %s/bin/forge doctor" % e, "cat %s/forge/cli.py > %s/y.txt" % (e, FW(w.other)),
+                "cp %s/forge/cli.py %s/y.py" % (e, FW(w.other)), "echo x > %s/x.txt" % FW(w.other), f"git -C {ST} status",
                 # ln never writes its source: only the link (the last operand, or the -t folder) is a written path. Seen failing before the
-                # change: 'ln -s ~/forge/skills/x /tmp/y: wanted rc=0 \'\', got rc=2 BLOCKED - this command writes to a file (~/forge/skills/x)
+                # change: 'ln -s <stack>/skills/x /tmp/y: wanted rc=0 \'\', got rc=2 BLOCKED - this command writes to a file (<stack>/skills/x)
                 # in forge\'s own folders'.
-                "ln -s ~/forge/skills/x /tmp/y", "ln -s ~/.forge/state/x /tmp/y", "ln -s -t /tmp/d ~/forge/skills/x", "ln -s %s/forge/cli.py /tmp/y" % e):
+                f"ln -s {ST}/skills/x /tmp/y", "ln -s ~/.forge/state/x /tmp/y", f"ln -s -t /tmp/d {ST}/skills/x", "ln -s %s/forge/cli.py /tmp/y" % e):
         bash(w.other, cmd, 0)
-    for cmd in ("ln -s x ~/forge/skills/y", "ln -s x ~/.forge/state/y", "ln -s -t ~/forge/skills x", "ln -s x %s/forge/y" % e):
+    for cmd in (f"ln -s x {ST}/skills/y", "ln -s x ~/.forge/state/y", f"ln -s -t {ST}/skills x", "ln -s x %s/forge/y" % e):
         bash(w.other, cmd, 2, OWN, NOEDIT)
     rows.append((w.other, "apply_patch", {"command": PATCH % ("Update", os.path.join(w.other, "a.txt"))}, 0, "", None))
     # the stack's own session writes the stack, not the machine folder or the engine
-    bash(w.stack, "echo x > ~/forge/skills/y/SKILL.md", 0)
-    bash(w.stack, "cp x ~/forge/skills/y/SKILL.md", 0)
+    bash(w.stack, f"echo x > {ST}/skills/y/SKILL.md", 0)
+    bash(w.stack, f"cp x {ST}/skills/y/SKILL.md", 0)
     bash(w.stack, "echo x > ~/.forge/state/owned.json", 2, OWN, NOEDIT)
     bash(w.stack, "echo x > %s/forge/cli.py" % e, 2, OWN, NOEDIT)
-    bash(w.stack, "echo x > ~/forge/config/guard/fx.json", 2, "harness")  # harness files stay refused everywhere
+    bash(w.stack, f"echo x > {ST}/config/guard/fx.json", 2, "harness")  # harness files stay refused everywhere
     # the ancestors: a project at ~/dev (holds the engine) or at HOME (holds both homes) is refused, never exempted
     for ancestor in (dev, w.home):
         bash(ancestor, "echo x > %s/forge/cli.py" % e, 2, OWN, NOEDIT)
-        bash(ancestor, "echo x > ~/forge/config/forge.json", 2, OWN, NOEDIT)
+        bash(ancestor, f"echo x > {ST}/config/forge.json", 2, OWN, NOEDIT)
         bash(ancestor, "echo x > ~/.forge/state/owned.json", 2, OWN, NOEDIT)
         bash(ancestor, "echo x > %s/x.txt" % FW(w.other), 0)
     # a plugin clone physically under ~/.forge/plugins writes its own folder only
@@ -1499,52 +1501,50 @@ def world_rows(w):
     # the forge session: the engine tree by Bash (a nested repository in it too), the two homes with the file tools only
     forge_session = w.engine
     for cmd in ("echo x > %s/forge/x.py" % e, "echo x > %s/plugins/fwx/x" % e, "sed -i s/a/b/ %s/forge/cli.py" % e, "echo x > argparse.py",
-                "cat ~/forge/config/forge.json", "python3 %s/bin/forge sync --apply" % e,
-                "python3 %s/scripts/sync/relink_skills.py --apply" % e, "git -C ~/forge status"):
+                f"cat {ST}/config/forge.json", "python3 %s/bin/forge sync --apply" % e,
+                "python3 %s/scripts/sync/relink_skills.py --apply" % e, f"git -C {ST} status"):
         bash(forge_session, cmd, 0)
-    for cmd in ("echo x > ~/forge/config/forge.json", "sed -i s/a/b/ ~/forge/skills/y/SKILL.md", "cp x ~/.forge/state/owned.json",
-                """python3 -c "open('~/.forge/state/owned.json','w')" """, "git -C ~/forge checkout -- config/forge.json",
-                "echo x > %USERPROFILE%/forge/config/forge.json"):
+    for cmd in (f"echo x > {ST}/config/forge.json", f"sed -i s/a/b/ {ST}/skills/y/SKILL.md", "cp x ~/.forge/state/owned.json",
+                """python3 -c "open('~/.forge/state/owned.json','w')" """, f"git -C {ST} checkout -- config/forge.json",
+                f"echo x > %USERPROFILE%/{SN}/config/forge.json"):
         bash(forge_session, cmd, 2, SESSION, EDIT)
     bash(forge_session, "echo x > hooks/x.py", 2, "harness")  # the engine's harness files stay refused to its own session
     # a linked worktree of the engine is the forge session too: the engine tree by Bash, the homes with the file tools
     bash(w.wt, "echo x > %s/forge/x.py" % e, 0)
-    bash(w.wt, "echo x > ~/forge/config/forge.json", 2, SESSION, EDIT)
-    bash(forge_session, "cd ~/forge && sed -i s/a/b/ config/forge.json", 0)  # K4 does not model `cd` (KNOWN_GAPS)
-    # the two accepted gaps of KNOWN_GAPS, asserted against a real ~/forge and ~/.forge so each passes because of the gap and not because
+    bash(w.wt, f"echo x > {ST}/config/forge.json", 2, SESSION, EDIT)
+    bash(forge_session, f"cd {ST} && sed -i s/a/b/ config/forge.json", 0)  # K4 does not model `cd` (KNOWN_GAPS)
+    # the two accepted gaps of KNOWN_GAPS, asserted against a real <stack> and ~/.forge so each passes because of the gap and not because
     # the path is nobody's: a git `--work-tree` folder, and the writers outside the verb list
-    for cmd in ("git --work-tree ~/forge checkout HEAD -- config/forge.json", "patch ~/forge/config/forge.json /tmp/x.diff",
-                "rsync /tmp/x ~/forge/config/forge.json", "tar -x -C ~/forge -f /tmp/x.tar", "unzip -d ~/forge /tmp/x.zip",
-                "curl -o ~/forge/config/forge.json https://example.com/x", "wget -O ~/.forge/state/owned.json https://example.com/x"):
+    for cmd in (c for c in KNOWN_GAPS if ST in c and not c.startswith("cd ") or "~/.forge" in c):
         bash(w.other, cmd, 0)
     # git into the two homes: the file targets of rm, mv, restore and checkout (a relative operand against -C) are writes, the rest is not
-    # The owner's correction (plan round 8): the forge session's `git rm` and `git mv` into ~/forge pass, to give it freedom where the
+    # The owner's correction (plan round 8): the forge session's `git rm` and `git mv` into <stack> pass, to give it freedom where the
     # worse problems are not (a file git removes is in history). Everything else stays: checkout and restore (they overwrite a worktree
     # file with no way back), rm and mv into ~/.forge, plain rm/mv/cp/sed -i/redirects, the harness files, and every other project.
-    # Seen failing on 726da92d (the guard refused both, rc=2 where the row wants 0): `git -C ~/forge rm skills/x/SKILL.md`, `git -C ~/forge mv a b`.
-    for cmd in ("git -C ~/forge rm skills/x/SKILL.md", "git -C ~/forge rm skills/y/SKILL.md", "git -C ~/forge mv a b", "git -C ~/forge mv skills/a skills/b",
-                "git -C ~/forge rm -r --cached skills/y", "git -C %s rm skills/y/SKILL.md" % FW(w.stack)):
+    # Seen failing on 726da92d (the guard refused both, rc=2 where the row wants 0): `git -C <stack> rm skills/x/SKILL.md`, `git -C <stack> mv a b`.
+    for cmd in (f"git -C {ST} rm skills/x/SKILL.md", f"git -C {ST} rm skills/y/SKILL.md", f"git -C {ST} mv a b", f"git -C {ST} mv skills/a skills/b",
+                f"git -C {ST} rm -r --cached skills/y", "git -C %s rm skills/y/SKILL.md" % FW(w.stack)):
         bash(forge_session, cmd, 0)
-    for cmd in ("git -C ~/.forge rm state/owned.json", "git -C ~/.forge mv state/owned.json state/b.json", "git -C ~/forge mv skills/a ~/.forge/state/b",
-                "git -C ~/forge checkout -- skills/y/SKILL.md", "git -C ~/forge restore skills/y/SKILL.md", "git -C ~/forge restore --staged skills/y/SKILL.md",
-                "rm ~/forge/skills/a/SKILL.md", "mv ~/forge/skills/a ~/forge/skills/b", "cp x ~/forge/skills/y/SKILL.md", "echo x > ~/forge/skills/y/SKILL.md",
-                "sed -i s/a/b/ ~/forge/skills/y/SKILL.md", "rm ~/.forge/state/owned.json"):
+    for cmd in ("git -C ~/.forge rm state/owned.json", "git -C ~/.forge mv state/owned.json state/b.json", f"git -C {ST} mv skills/a ~/.forge/state/b",
+                f"git -C {ST} checkout -- skills/y/SKILL.md", f"git -C {ST} restore skills/y/SKILL.md", f"git -C {ST} restore --staged skills/y/SKILL.md",
+                f"rm {ST}/skills/a/SKILL.md", f"mv {ST}/skills/a {ST}/skills/b", f"cp x {ST}/skills/y/SKILL.md", f"echo x > {ST}/skills/y/SKILL.md",
+                f"sed -i s/a/b/ {ST}/skills/y/SKILL.md", "rm ~/.forge/state/owned.json"):
         bash(forge_session, cmd, 2, SESSION, EDIT)
-    bash(forge_session, "git -C ~/forge rm config/guard/fx.json", 2, "harness")  # a harness file stays refused whatever the verb
-    bash(forge_session, "git -C ~/forge mv config/guard/fx.json config/guard/gx.json", 2, "harness")
-    for cmd in ("git -C ~/forge rm skills/x/SKILL.md", "git -C ~/forge mv a b"):  # every other project: nothing changes
+    bash(forge_session, f"git -C {ST} rm config/guard/fx.json", 2, "harness")  # a harness file stays refused whatever the verb
+    bash(forge_session, f"git -C {ST} mv config/guard/fx.json config/guard/gx.json", 2, "harness")
+    for cmd in (f"git -C {ST} rm skills/x/SKILL.md", f"git -C {ST} mv a b"):  # every other project: nothing changes
         for sess in (w.other, w.toy, w.dev, w.home):
             bash(sess, cmd, 2, OWN, NOEDIT)
     for sess, why, edit in ((forge_session, SESSION, EDIT), (w.other, OWN, NOEDIT)):
-        for cmd in ("git -C ~/forge checkout -- config/forge.json", "git -C ~/forge restore config/forge.json",
-                    "git -C ~/forge checkout config/forge.json", "git -C ~/.forge restore state/owned.json"):
+        for cmd in (f"git -C {ST} checkout -- config/forge.json", f"git -C {ST} restore config/forge.json",
+                    f"git -C {ST} checkout config/forge.json", "git -C ~/.forge restore state/owned.json"):
             bash(sess, cmd, 2, why, edit)
-    for cmd in ("git -C ~/forge rm skills/y/SKILL.md", "git -C ~/forge mv skills/a skills/b", "git -C ~/.forge rm state/owned.json"):
+    for cmd in (f"git -C {ST} rm skills/y/SKILL.md", f"git -C {ST} mv skills/a skills/b", "git -C ~/.forge rm state/owned.json"):
         bash(w.other, cmd, 2, OWN, NOEDIT)
     for sess in (forge_session, w.other):
-        for cmd in ("git -C ~/forge status", "git -C ~/forge diff", "git -C ~/forge log", "git -C ~/forge add -A", "git -C ~/forge commit -m x",
-                    "git -C ~/forge branch feat/x", "git -C ~/forge switch -c feat/x", "git -C ~/forge fetch", "git -C ~/forge push", "git -C ~/forge pull",
-                    "git -C ~/forge checkout feat/x", "git -C ~/forge checkout -b feat/y"):
+        for cmd in (f"git -C {ST} status", f"git -C {ST} diff", f"git -C {ST} log", f"git -C {ST} add -A", f"git -C {ST} commit -m x",
+                    f"git -C {ST} branch feat/x", f"git -C {ST} switch -c feat/x", f"git -C {ST} fetch", f"git -C {ST} push", f"git -C {ST} pull",
+                    f"git -C {ST} checkout feat/x", f"git -C {ST} checkout -b feat/y"):
             bash(sess, cmd, 0)
     return rows
 
@@ -1575,11 +1575,11 @@ def link_rows(w):
 # The engine in ~/.forge/engine (everyone else's): the forge session writes its own tree and not the machine folder's others, another
 # project is refused the engine, a plugin clone writes its own folder.
 def linked_home_rows(w):
-    """~/forge and ~/.forge are links: the real folder is written by its own name too, and the stack's session (its folder is the real one)."""
+    """<stack> and ~/.forge are links: the real folder is written by its own name too, and the stack's session (its folder is the real one)."""
     return [(w.other, "Bash", {"command": "echo x > %s/config/forge.json" % FW(w.real_stack)}, 2, OWN, NOEDIT),
             (w.other, "Bash", {"command": "echo x > %s/state/owned.json" % FW(w.real_machine)}, 2, OWN, NOEDIT),
-            (w.other, "Bash", {"command": "echo x > ~/forge/config/forge.json"}, 2, OWN, NOEDIT),
-            (w.real_stack, "Bash", {"command": "echo x > ~/forge/skills/y/SKILL.md"}, 0, "", None),
+            (w.other, "Bash", {"command": f"echo x > {ST}/config/forge.json"}, 2, OWN, NOEDIT),
+            (w.real_stack, "Bash", {"command": f"echo x > {ST}/skills/y/SKILL.md"}, 0, "", None),
             (w.real_stack, "Bash", {"command": "echo x > %s/skills/y/SKILL.md" % FW(w.real_stack)}, 0, "", None),
             (w.real_stack, "Bash", {"command": "echo x > ~/.forge/state/owned.json"}, 2, OWN, NOEDIT)]
 
@@ -1589,7 +1589,7 @@ def machine_engine_rows(w):
     return [(w.engine, "Bash", {"command": "echo x > %s/x.py" % e}, 0, "", None),
             (w.engine, "Bash", {"command": "echo x > ~/.forge/engine/forge/y.py"}, 0, "", None),
             (w.engine, "Bash", {"command": "echo x > ~/.forge/state/owned.json"}, 2, SESSION, EDIT),
-            (w.engine, "Bash", {"command": "echo x > ~/forge/config/forge.json"}, 2, SESSION, EDIT),
+            (w.engine, "Bash", {"command": f"echo x > {ST}/config/forge.json"}, 2, SESSION, EDIT),
             (w.other, "Bash", {"command": "echo x > ~/.forge/engine/x"}, 2, OWN, NOEDIT),
             (w.other, "Bash", {"command": "echo x > %s/forge/cli.py" % e}, 2, OWN, NOEDIT),
             (w.toy, "Bash", {"command": "echo x > ~/.forge/engine/x"}, 2, OWN, NOEDIT),
@@ -1624,36 +1624,36 @@ def agy_world_rows(w):
             ("echo x > lib/y.py", w.fwx, [w.engine], False, "", False),
             ("echo x > %s/forge/cli.py" % e, w.other, [w.engine], True, OWN, False),
             ("echo x > %s/bin/forge" % e, os.path.join(w.engine, "forge"), None, False, "", False),  # control: still the forge session
-            ("echo x > ~/forge/config/forge.json", os.path.join(w.engine, "forge"), None, True, SESSION, False),
-            ("echo x > ~/forge/config/forge.json", w.stack, None, False, "", False),
+            (f"echo x > {ST}/config/forge.json", os.path.join(w.engine, "forge"), None, True, SESSION, False),
+            (f"echo x > {ST}/config/forge.json", w.stack, None, False, "", False),
             # forge's relative harness rules hold in the forge session only: hooks/x.py is fwx's own file (Windows: the coarse rules read it too)
             ("echo x > hooks/x.py", w.fwx, None, False, "", True),
             ("echo x > hooks/x.py", os.path.join(w.engine, "forge"), None, True, "harness", True)] + agy_cwd_rows(w)
 
 
 # The model picks Cwd for each call, the harness sets workspacePaths and cwd: a Cwd outside the workspace grants no folder of forge's.
-# (red on the Cwd-keyed guard: "world agy 'echo x > ~/forge/config/forge.json' Cwd <stack>/config workspaces ['<other>']: wanted rc=2 deny
+# (red on the Cwd-keyed guard: "world agy 'echo x > <stack>/config/forge.json' Cwd <stack>/config workspaces ['<other>']: wanted rc=2 deny
 # 'forge's own folders', got rc=0 '' ")
 def agy_cwd_rows(w):
     e, fg = FW(w.engine), os.path.join(w.engine, "forge")
     mine = [w.other]
-    return [("echo x > ~/forge/config/forge.json", os.path.join(w.stack, "config"), mine, True, OWN, False, w.other),
+    return [(f"echo x > {ST}/config/forge.json", os.path.join(w.stack, "config"), mine, True, OWN, False, w.other),
             ("echo x > %s/config/forge.json" % FW(w.stack), w.machine, mine, True, OWN, False, w.other),
             ("echo x > ~/.forge/state/owned.json", w.machine, mine, True, OWN, False, w.other),
             ("rm -rf ~/.forge/state", os.path.join(w.machine, "state"), mine, True, OWN, False, w.other),
             ("echo x > %s/cli.py" % FW(fg), fg, mine, True, OWN, False, w.other),
-            ("git rm ~/forge/skills/y/SKILL.md", fg, mine, True, OWN, False, w.other),
-            ("git mv ~/forge/skills/y/SKILL.md ~/forge/skills/z.md", fg, mine, True, OWN, False, w.other),
+            (f"git rm {ST}/skills/y/SKILL.md", fg, mine, True, OWN, False, w.other),
+            (f"git mv {ST}/skills/y/SKILL.md {ST}/skills/z.md", fg, mine, True, OWN, False, w.other),
             # the harness's own cwd outside the workspace too: nothing names the session's folder, so nothing is granted
-            ("echo x > ~/forge/config/forge.json", os.path.join(w.stack, "config"), mine, True, OWN, False, os.path.join(w.stack, "config")),
+            (f"echo x > {ST}/config/forge.json", os.path.join(w.stack, "config"), mine, True, OWN, False, os.path.join(w.stack, "config")),
             # a project at HOME holds the stack: a Cwd inside the stack is not that project's folder
-            ("echo x > ~/forge/config/forge.json", os.path.join(w.stack, "config"), [w.home], True, OWN, False, w.home),
+            (f"echo x > {ST}/config/forge.json", os.path.join(w.stack, "config"), [w.home], True, OWN, False, w.home),
             ("echo x > %s/cli.py" % FW(fg), fg, [w.home], True, OWN, False, w.home),
-            ("git rm ~/forge/skills/y/SKILL.md", fg, [w.home], True, OWN, False, w.home),
+            (f"git rm {ST}/skills/y/SKILL.md", fg, [w.home], True, OWN, False, w.home),
             # controls: the forge session (the workspace is the engine or the stack) still writes there
             ("echo x > %s/cli.py" % FW(fg), fg, [w.engine], False, "", False, w.engine),
-            ("git rm ~/forge/skills/y/SKILL.md", fg, [w.engine], False, "", False, w.engine),
-            ("echo x > ~/forge/config/forge.json", os.path.join(w.stack, "config"), [w.stack], False, "", False, w.stack),
+            (f"git rm {ST}/skills/y/SKILL.md", fg, [w.engine], False, "", False, w.engine),
+            (f"echo x > {ST}/config/forge.json", os.path.join(w.stack, "config"), [w.stack], False, "", False, w.stack),
             ("echo x > ~/.forge/state/owned.json", os.path.join(w.machine, "state"), [w.machine], False, "", False, w.machine)]
 
 

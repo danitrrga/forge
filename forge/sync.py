@@ -44,12 +44,12 @@ from forge import adapters, lib, mcp, memory, plugins, skills, sysutil, world as
 
 CFG = os.path.join(lib.STACK, "config")
 
-# The agents of a project do not write in forge's homes: the stack `~/forge` (lib.STACK), the machine folder `~/.forge` (lib.MACHINE) and
+# The agents of a project do not write in forge's homes: the stack `~/stack` (lib.STACK), the machine folder `~/.forge` (lib.MACHINE) and
 # the engine checkout, one `Edit` rule per home, never read from git (a new folder is covered at once). A deny beats any allow and the
 # permission pattern cannot leave a folder out of itself (measured, tests/test_forge_write_deny.py), so a project inside a home gets no rule
 # for that home but one for each sibling along the way down to it, plus the names an agent session loads or runs (SENSITIVE_NAMES) even
 # when absent: a one-level wildcard would refuse the project's own folder too (measured). Forge's own project gets none; a project that is
-# the stack (`stack`, the registered project whose path is `~/forge`) none for the stack.
+# the stack (`stack`, the registered project whose path is `~/stack`) none for the stack.
 FORGE_PROJECT = "forge"
 # `Edit` alone: an Edit rule covers every built-in file-writing tool, and Claude Code 2.1.308 prints a warning at each session start for a
 # `Write` rule ("never matches, use Edit"); with the Edit rules alone Write was denied too (tests/test_forge_write_deny.py). It covers the

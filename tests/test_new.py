@@ -144,7 +144,7 @@ class World:
         if origin:
             sandbox.git(self.root, "remote", "add", "origin", "https://github.com/example-org/forge.git")
             sandbox.git(self.root, "update-ref", "refs/remotes/origin/master", "HEAD")
-        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")
+        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".forge")
         cfg = os.path.join(self.stack, "config")
         os.makedirs(os.path.join(cfg, "projects"))
         doc = read_json(os.path.join(self.root, "examples", "forge.json"))
@@ -197,7 +197,7 @@ class World:
             return []
 
     def path(self, *parts):
-        """A path of the world: config/ and skills/ are in the stack `~/forge`, credentials/, data/ and plugins/ in the machine folder
+        """A path of the world: config/ and skills/ are in the stack `<stack>`, credentials/, data/ and plugins/ in the machine folder
         `~/.forge`, anything else in the engine copy."""
         home = self.stack if parts[:1] in (("config",), ("skills",)) else self.machine if parts[:1] in (("credentials",), ("data",), ("plugins",)) else self.root
         return os.path.join(home, *parts)

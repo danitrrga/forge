@@ -20,7 +20,7 @@ from . import adapters, sysutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
-STACK = os.path.join(HOME, "forge")  # the person's own setup: config/ and skills/
+STACK = os.path.join(HOME, "stack")  # the person's own setup: config/ and skills/
 MACHINE = os.path.join(HOME, ".forge")  # forge's engine, plugins, credentials, data, logs and state
 STATE = os.path.join(MACHINE, "state")
 LOCK = os.path.join(STATE, "sync.lock")
@@ -47,7 +47,7 @@ INTEGRATION_SERVERS = {}
 
 
 def stack_dir(*parts):
-    """A path inside the stack `~/forge` (config/, skills/), read from STACK at each call."""
+    """A path inside the stack `~/stack` (config/, skills/), read from STACK at each call."""
     return os.path.join(STACK, *parts)
 
 
@@ -181,13 +181,13 @@ def projects(skipped=None, raw=False):
 # `<ROOT>/...`, never as one machine spells it. expand() reads a value for this machine, portable() writes a path back in that form.
 def home_paths(path):
     """`path` and, when it is a symlink or sits behind one, its real path: the names a rule has to cover, since a tool may reach the
-    folder by either (`~/forge` a link to a stack kept elsewhere)."""
+    folder by either (`~/stack` a link to a stack kept elsewhere)."""
     own = os.path.abspath(path)
     return list(dict.fromkeys([own, os.path.realpath(own)]))
 
 
 ROOT_TOKEN = "<ROOT>"
-STACK_TOKEN = "<STACK>"  # the person's own setup, ~/forge (config/, skills/): where a user hook or a rule names a file of it
+STACK_TOKEN = "<STACK>"  # the person's own setup, ~/stack (config/, skills/): where a user hook or a rule names a file of it
 TOKENS = (ROOT_TOKEN, STACK_TOKEN)
 # A token names its folder only where the end of the value or a separator follows it: `<ROOT>xyz` would be a sibling folder of
 # the checkout, so a value holding one is left as written (and refused where a path must be absolute, as the guards refuse it).
@@ -200,7 +200,7 @@ def has_token(text):
 
 
 def replace_tokens(text, root=None, stack=None):
-    """`text` with each token replaced by its folder (`root`, None the checkout; `stack`, None ~/forge), as it is written. No guard: expand()
+    """`text` with each token replaced by its folder (`root`, None the checkout; `stack`, None ~/stack), as it is written. No guard: expand()
     and expand_command() decide whether a token is one."""
     return text.replace(ROOT_TOKEN, ROOT if root is None else root).replace(STACK_TOKEN, STACK if stack is None else stack)
 # The permission rules whose body is a path: Claude Code reads `/x` there relative to the settings file and wants `//x` for an
@@ -252,7 +252,7 @@ def portable(path):
 
 
 def expand_command(command, root=None, stack=None):
-    """A hook command with `<ROOT>` and `<STACK>` expanded (`root`, None is this checkout; `stack`, None is ~/forge). On Windows a command naming `<ROOT>` becomes an exec
+    """A hook command with `<ROOT>` and `<STACK>` expanded (`root`, None is this checkout; `stack`, None is ~/stack). On Windows a command naming `<ROOT>` becomes an exec
     form (hook_command): the checkout's path may hold a space, and Claude Code lets a call through when it cannot start an unquoted
     shell line; FileNotFoundError when its program is on no absolute PATH folder. On POSIX, when the root holds whitespace or
     shell-special characters, each word is expanded and shell-quoted so paths stay one argument. A command that does not split as a
@@ -955,7 +955,7 @@ def holds(path, text):
 # environment names (WRITE_ENV: MISE_CONFIG_DIR, XDG_CONFIG_HOME's mise folder, the packages file, CODEX_HOME) that lie under the home,
 # whatever HOME is (a suite under a toy HOME keeps the user's own MISE_CONFIG_DIR: set_home resets only PROFILE_VARS), except those
 # inside the toy world while HOME is a toy one: a toy world's own places are no stores.
-REAL_STORES = (".forge", "forge", ".claude", ".claude.json", ".gemini", ".codex", ".agents", ".default-python-packages",
+REAL_STORES = (".forge", "stack", ".claude", ".claude.json", ".gemini", ".codex", ".agents", ".default-python-packages",
                os.path.join(".config", "mise"))
 _store_cache = [None, ()]  # [(real home, HOME, the WRITE_ENV values), the canonical roots of its stores]
 _installed_cache = {}  # settings.json -> ((inode, ctime_ns, mtime_ns, size), installed_root's answer): a changed file is read again

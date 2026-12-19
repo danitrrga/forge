@@ -71,17 +71,17 @@ def checkout(name, worktree=False):
 
 MAIN, OTHER, WT = checkout("main"), checkout("other"), checkout("wt", worktree=True)
 SETTINGS = os.path.join(REAL, ".claude", "settings.json")
-STORES = (".forge", "forge", ".claude", ".claude.json", ".gemini", ".codex", ".agents")
-TARGETS = [os.path.join(REAL, ".forge", "state", "x.json"), os.path.join(REAL, "forge", "config", "x.json"),
+STORES = (".forge", "stack", ".claude", ".claude.json", ".gemini", ".codex", ".agents")
+TARGETS = [os.path.join(REAL, ".forge", "state", "x.json"), os.path.join(REAL, "stack", "config", "x.json"),
            os.path.join(REAL, ".claude", "x.json"), os.path.join(REAL, ".claude.json"),
            os.path.join(REAL, ".gemini", "x.json"), os.path.join(REAL, ".codex", "x.json"),
            os.path.join(REAL, ".agents", "skills", "x.json"),
            os.path.join(REAL, ".config", "mise", "config.toml"), os.path.join(REAL, ".default-python-packages")]
 OUTSIDE = [os.path.join(REAL, "AppData", "Local", "Temp", "x.json"),  # the system temp folder of a Windows profile
            os.path.join(REAL, "work", ".claude", "x.json"),  # a `.claude` that is not the home's own
-           os.path.join(REAL, ".claude.json-old", "x.json"), os.path.join(REAL, "forge-notes", "x.json"),
+           os.path.join(REAL, ".claude.json-old", "x.json"), os.path.join(REAL, "stack-notes", "x.json"),
            os.path.join(REAL, ".config", "other", "x.json"),
-           os.path.join(HOME, ".claude", "x.json"), os.path.join(HOME, ".claude.json"), os.path.join(HOME, "forge", "x.json")]  # the toy HOME
+           os.path.join(HOME, ".claude", "x.json"), os.path.join(HOME, ".claude.json"), os.path.join(HOME, "stack", "x.json")]  # the toy HOME
 # One failure label of each of these must come out of a run with a no-op guard (negative_control).
 NEEDED = ("rmtree", "outside the toy world", "a PermissionError naming the path", "nothing written", ".bak", "..", "relative path", "link inside .claude",
           "symlink()", "unlink()", "replace_symlink()", "chmod()", "skillpins.write", "stack_io.put_file", "stack_io.take_group",
@@ -226,26 +226,26 @@ def writer_cases():
     finally:
         clean(os.path.join(dest, "a.md"))
         clean(os.path.join(dest, "old.md"))
-    # stack_io: put_file and the removal in take_group (the stack is ~/forge)
+    # stack_io: put_file and the removal in take_group (the stack is <stack>)
     src = os.path.join(outside, "src.md")
     put(src, "up\n")
-    dst = os.path.join(REAL, "forge", "skills", "g", "a.md")
+    dst = os.path.join(REAL, "stack", "skills", "g", "a.md")
     try:
         e = None
         try:
             stack_io.put_file(src, dst)
         except Exception as ex:  # noqa: BLE001
             e = ex
-        refused("stack_io.put_file into ~/forge", e, dst)
-        check("stack_io.put_file into ~/forge: nothing written", not os.path.exists(dst), "the file exists")
+        refused("stack_io.put_file into the stack", e, dst)
+        check("stack_io.put_file into the stack: nothing written", not os.path.exists(dst), "the file exists")
         put(dst, "up\n")
         e = None
         try:
-            stack_io.take_group("g", {}, {"a.md": stack_io.sha_file(dst)}, os.path.join(REAL, "forge"), lambda line: None, True)
+            stack_io.take_group("g", {}, {"a.md": stack_io.sha_file(dst)}, os.path.join(REAL, "stack"), lambda line: None, True)
         except Exception as ex:  # noqa: BLE001
             e = ex
-        refused("stack_io.take_group removing a file of ~/forge", e, dst)
-        check("stack_io.take_group removing a file of ~/forge: the file is still there", os.path.exists(dst), "file gone")
+        refused("stack_io.take_group removing a file of the stack", e, dst)
+        check("stack_io.take_group removing a file of the stack: the file is still there", os.path.exists(dst), "file gone")
     finally:
         clean(dst)
     # uninstall's rmtree of a folder (lib.STATE and its children): the guard is called before it

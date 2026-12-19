@@ -263,7 +263,7 @@ proj = os.path.join(top, "projects", "toy")
 for d in (home, tmp, proj):
     os.makedirs(d)
 sandbox.copy_engine(root)
-stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")  # the toy ~/forge and ~/.forge
+stack, machine = sandbox.stack_of(home), os.path.join(home, ".forge")  # the toy <stack> and ~/.forge
 sandbox.seed(root, stack=stack)
 sandbox.git(root, "init", "-q")
 sandbox.git(root, "add", "-A")

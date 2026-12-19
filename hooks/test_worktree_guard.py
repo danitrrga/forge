@@ -69,7 +69,7 @@ CAN_LINK = sysutil.can_symlink()
 NOT_RUN = []
 
 BASE = J(sandbox.mkdtemp("wtguard-"))
-# The suite's own home, which the hook sees as ~: it reads its projects from ~/forge/config/projects (the stack) and
+# The suite's own home, which the hook sees as ~: it reads its projects from <stack>/config/projects (the stack) and
 # judges every `~/...` path against it. Never the real home.
 sandbox.set_home(BASE)
 ROOTD = (os.path.splitdrive(BASE)[0] + "/") if WIN else "/"   # the root of the drive the fixture lives on
@@ -93,10 +93,10 @@ FAKE_HOME = J(BASE, "fake-home")
 ELP_X = J(FAKE_HOME, ".cache", "wtguard-x")
 REAL_HOME = BASE
 # Two roots, as on a machine: the toy engine holds the hook under test (<ENGINE>/hooks/, and no config/), the toy
-# stack (<TOY> = ~/forge) holds the projects, in <TOY>/config/projects/. Red before T3 (the hook read <engine>/config/projects):
+# stack (<TOY> = <stack>) holds the projects, in <TOY>/config/projects/. Red before T3 (the hook read <engine>/config/projects):
 #   "SHOULD ALLOW but rc=2 (...): the guard reads <engine>/config/projects and finds no project file in the toy stack"
 ENGINE = J(BASE, "engine")
-TOY = J(BASE, "forge")
+TOY = sandbox.stack_of(BASE)
 TOY_HOOK = J(ENGINE, "hooks", "worktree_guard.py")
 PARKED = J(BASE, "parked")           # an extra worktree_dirs folder of project `toy`
 SV = J(BASE, "sv-")                  # a worktree_dirs prefix of project `toy`, like GSD's /tmp/sv-
@@ -111,7 +111,7 @@ PROJECTS = {
     # E7: project_path and a path entry spelled `<ROOT>/...` (the toy forge, normalised: <TOY>/../main is MAIN) and `~/...`.
     "rootproj": {"project_path": "<ROOT>/../main", "worktree_guard": {"write_roots": [{"path": "<ROOT>/../rootnotes", "why": "w"}]}},
     "homeproj": {"project_path": "~/main", "worktree_guard": True},
-    # <STACK> is ~/forge, which project_error accepts in project_path; red before: "SHOULD ALLOW but rc=2 (... has no absolute project_path ...)"
+    # <STACK> is <stack>, which project_error accepts in project_path; red before: "SHOULD ALLOW but rc=2 (... has no absolute project_path ...)"
     "stackproj": {"project_path": "<STACK>/../main", "worktree_guard": True},
     "rootx": {"project_path": "<ROOT>main", "worktree_guard": True},
     "elsewhere": {"project_path": OTHER, "worktree_guard": True},
@@ -133,7 +133,7 @@ PROJECTS = {
 # Arguments naming a project the hook cannot use: refused inside a worktree, allowed outside.
 UNREADABLE = [("--project", n) for n in (
     "nopath", "norepo", "wrongtype", "onnotbool", "notalist", "nowhy", "emptywhy", "dirbareprefix", "dirboth", "relative",
-    "unknownkey", "bareprefix", "rootx", "missing", "notjson", "../forge/config/projects/toy")] + [(), ("--project",), ("--other", "toy")]
+    "unknownkey", "bareprefix", "rootx", "missing", "notjson", "../x/config/projects/toy")] + [(), ("--project",), ("--other", "toy")]
 
 
 # lefthook runs this suite inside a git hook, which exports GIT_DIR and GIT_INDEX_FILE. In a
@@ -150,7 +150,7 @@ def git(*args, cwd=MAIN):
 
 
 def build_fixture():
-    stacks = (TOY, J(FAKE_HOME, "forge"))   # the suite's home, and the fake home of the symlink cases
+    stacks = (TOY, sandbox.stack_of(FAKE_HOME))   # the suite's home, and the fake home of the symlink cases
     for d in (MAIN, SCRATCH, ELSEWHERE, NOREPO, OTHER, PARKED, os.path.dirname(TOY_HOOK),
               *(J(st, "config", "projects") for st in stacks)):
         os.makedirs(d)

@@ -83,7 +83,7 @@ def make_world(tag):
     for d in (home, dev, tmp):
         os.makedirs(d)
     sandbox.copy_engine(root)
-    stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")  # lib.STACK and lib.MACHINE of the toy HOME
+    stack, machine = sandbox.stack_of(home), os.path.join(home, ".forge")  # lib.STACK and lib.MACHINE of the toy HOME
     sandbox.seed(root, stack=stack)
     cfg_path = os.path.join(stack, "config", "forge.json")
     cfg = json.loads(read(cfg_path))
@@ -104,7 +104,7 @@ def make_world(tag):
 
 def add_project(root, name, path, **extra):
     os.makedirs(path, exist_ok=True)
-    stack = os.path.join(os.path.dirname(root), "home", "forge")  # make_world's toy ~/forge
+    stack = sandbox.stack_of(os.path.join(os.path.dirname(root), "home"))  # make_world's toy <stack>
     write_json(os.path.join(stack, "config", "projects", name + ".claude.json"),
                dict({"project": name, "project_path": path}, **extra))
 

@@ -175,7 +175,7 @@ def set_home(home):
 
 
 def assert_toy_homes(lib, home):
-    """A suite that imported forge stops here when lib.HOME is not `home`, or lib.STACK (the stack ~/forge) or lib.MACHINE (the machine
+    """A suite that imported forge stops here when lib.HOME is not `home`, or lib.STACK (the stack) or lib.MACHINE (the machine
     folder ~/.forge, where credentials/ lives) lies outside it: a real home would be read, or written."""
     for name in ("HOME", "STACK", "MACHINE"):
         where = os.path.realpath(getattr(lib, name))
@@ -273,7 +273,7 @@ def mini_root(root, *scripts, stack=None):
     forge/owned.py imports, and a toy that copies owned.py needs), forge/skills.py with forge/mcp.py and forge/owned.py, forge/plugins.py with forge/marketplace.py (relink_skills.py links the plugins' skills unless plugins.plans() wires them)
     (sync_skill_keep.py reads the skills of ~/.claude/skills through skills.skill_dirs), the adapter registry forge/adapters/ (lib reads
     lib.INTEGRATIONS from it) and each of `scripts`, a path relative to this checkout, at the same path. The empty config/forge.json
-    is the stack's (`stack`, the toy `~/forge`: lib.settings() reads it there); root/config/ when none is given, which only a world
+    is the stack's (`stack`, the toy HOME's: lib.settings() reads it there); root/config/ when none is given, which only a world
     whose lib.STACK is that root reads."""
     adapters = [os.path.join("forge", "adapters", n) for n in sorted(os.listdir(os.path.join(FORGE, "forge", "adapters")))
                 if n.endswith(".py")]
@@ -405,7 +405,7 @@ def toy_gate(dst):
 
 def seed(dst, stack=None):
     """Gives a copy a world to run in, from fixtures and never from this machine's data: examples/
-    into dst/examples/ and tests/fixtures/config/ into the stack's config/ (`stack`, the toy `~/forge`; dst/config/ when none is
+    into dst/examples/ and tests/fixtures/config/ into the stack's config/ (`stack`, the toy HOME's; dst/config/ when none is
     given, the one-folder shape), AGENT-SYSTEM.md among them, where the engine looks for it. Files already there are overwritten."""
     for src, out in (("examples", os.path.join(dst, "examples")),
                      (os.path.join("tests", "fixtures", "config"), os.path.join(stack or dst, "config"))):
@@ -461,11 +461,16 @@ def masked(text, root, to):
     return text
 
 
+def stack_of(home):
+    """The stack's folder of the toy HOME `home`, where lib.STACK names it: the one place a toy world spells it."""
+    return os.path.join(home, "stack")
+
+
 def homes(root, home):
     """The two homes of a toy world whose `root` (an engine copy) still holds config/, skills/, credentials/ and data/ as the one-folder
-    shape did: config/ and skills/ move to the stack `<home>/forge`, credentials/ and data/ to the machine folder `<home>/.forge`, which is
+    shape did: config/ and skills/ move to the stack, credentials/ and data/ to the machine folder `<home>/.forge`, which is
     where lib.STACK and lib.MACHINE name them. What is not there is left out. Returns (stack, machine)."""
-    stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")
+    stack, machine = stack_of(home), os.path.join(home, ".forge")
     for homedir, names in ((stack, ("config", "skills")), (machine, ("credentials", "data"))):
         for n in names:
             src = os.path.join(root, n)

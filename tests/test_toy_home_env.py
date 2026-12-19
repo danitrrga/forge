@@ -213,7 +213,7 @@ def env_cases(tmp):
 
 def toy_homes_cases(home, outside):
     """sandbox.assert_toy_homes(lib, home): the suites call it right after they import forge, so a lib.STACK or lib.MACHINE that is not
-    under the toy HOME (the real ~/forge, ~/.forge) stops the suite before it runs. Seen failing first:
+    under the toy HOME (the real <stack>, ~/.forge) stops the suite before it runs. Seen failing first:
     "AttributeError: module 'sandbox' has no attribute 'assert_toy_homes'"."""
     def verdict(**override):
         saved = {k: getattr(lib, k) for k in ("HOME", "STACK", "MACHINE")}
@@ -245,7 +245,7 @@ def main():
     #   Windows: "may_write, toy HOME with the engine in ~/.forge = (False, 'forge: HOME is a sandbox (<home>) outside its world
     #   (<home>/.forge) -- nothing written on Windows'), want (True, '')"; Linux: "... but projects point outside it (<name>)".
     root = os.path.join(home, ".forge", "engine")
-    stack = os.path.join(home, "forge")
+    stack = sandbox.stack_of(home)
     for d in (home, root, os.path.join(stack, "config", "projects"), os.path.join(world, "projects", "app")):
         os.makedirs(d)
     saved = (lib.ROOT, lib.HOME, lib.PROJECTS, lib.STACK, lib.MACHINE, lib.STATE, lib.LOCK)

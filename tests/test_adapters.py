@@ -55,8 +55,8 @@ def _engine_base():
 
 
 def stack_of(engine):
-    """The stack `~/forge` of the world whose engine is `engine` (world() puts the toy HOME beside it)."""
-    return os.path.join(os.path.dirname(engine), "home", "forge")
+    """The stack `<stack>` of the world whose engine is `engine` (world() puts the toy HOME beside it)."""
+    return sandbox.stack_of(os.path.join(os.path.dirname(engine), "home"))
 
 
 def world(top, adapter_text, edit=None):

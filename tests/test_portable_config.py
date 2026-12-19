@@ -19,7 +19,7 @@ Red on 2bce86c, this file as it is: 14 of 25 checks on Linux, 15 on Windows (the
   FAIL sync --apply: the two worlds write the same files -- ... 'forge/~/dev/Projects/tool/.codex/config.toml', ...
   FAIL sync --apply: the two worlds print the same lines --    claude key: ~/dev/Projects/app
   FAIL unit: ran -- Traceback (most recent call last):
-  FAIL E10: the pointer names the checkout ~/forge when it is under HOME -- <!-- BEGIN FORGE-SYSTEM-POINTER ...
+  FAIL E10: the pointer names the checkout as ~/<its folder> when it is under HOME -- <!-- BEGIN FORGE-SYSTEM-POINTER ...
   FAIL E10: <ROOT> in AGENT-SYSTEM.md is the checkout in the copy --
   FAIL E4: framework.plugin_source <ROOT> -- [None, 'framework.plugin_source.path <ROOT>/plugins/toyfw is not absolute (or ~/...)', ...
   FAIL E4: framework.paths <ROOT> -- {'verdict': '<ROOT>/scripts/design/design.py'}
@@ -54,7 +54,7 @@ Negative controls of the first round on the finished code, each mutation put bac
   resolved_server without lib.expand             -- 1: the two worlds write the same files (home/.claude.json)
   prune_dangling blind to declared names          -- 1: a declared skill this machine lacks stays
   system_doc.doc_text returning the text as is    -- 2: the same files (the AGENT-SYSTEM.md copies), <ROOT> in AGENT-SYSTEM.md
-  ROOT_DOC absolute                               -- 1: the pointer names the checkout ~/forge
+  ROOT_DOC absolute                               -- 1: the pointer names the checkout as ~/<its folder>
   skills._apply_common expanding common_env again -- 1: common_env `~` kept
   lib.portable returning its argument             -- 5: unit: portable, forge new PATH and NAME, forge init (both)
 """
@@ -105,8 +105,8 @@ def py(engine, env, code):
 
 
 def stack_of(engine):
-    """The toy `~/forge` of the world whose checkout is `engine` (lib.STACK: config/ and skills/)."""
-    return os.path.join(os.path.dirname(engine), "home", "forge")
+    """The toy `<stack>` of the world whose checkout is `engine` (lib.STACK: config/ and skills/)."""
+    return sandbox.stack_of(os.path.join(os.path.dirname(engine), "home"))
 
 
 def machine_of(engine):
@@ -122,13 +122,14 @@ def world(top, portable):
     home, tmp = os.path.join(top, "home"), os.path.join(top, "tmp")
     projects = os.path.join(home, PROJECTS_REL)
     engine = os.path.join(top, "forge")
+    stk = stack_of(engine)
     sandbox.copy_checkout(engine, skip=sandbox.ASSETS | {"benchmarks", "docs", "plugins", "tests"})
     os.makedirs(tmp)
     os.makedirs(projects)
-    sandbox.seed(engine, stack=stack_of(engine))
+    sandbox.seed(engine, stack=stk)
     home_t = "~" if portable else home.replace("\\", "/")
     root_t = "<ROOT>" if portable else engine.replace("\\", "/")
-    pdir = os.path.join(stack_of(engine), "config", "projects")
+    pdir = os.path.join(stk, "config", "projects")
     for name in sorted(os.listdir(pdir)):
         p = os.path.join(pdir, name)
         doc = read_json(p)
@@ -156,12 +157,12 @@ def world(top, portable):
                                        "args": [h["command"].split(" ", 1)[1]], "timeout": h["timeout"]} for h in g["hooks"]]
         write_json(p, doc)
     # a relocation in the portable form, and the old key it moves in ~/.claude.json (L1)
-    write_json(os.path.join(stack_of(engine), "config", "project-relocations.json"),
+    write_json(os.path.join(stk, "config", "project-relocations.json"),
                {"relocations": [{"from": home_t + "/dev/Projects/old-app", "to": home_t + "/dev/Projects/app"}]})
     os.makedirs(home, exist_ok=True)
     write_json(os.path.join(home, ".claude.json"),
                {"projects": {os.path.join(projects, "old-app").replace("\\", "/"): {"mcpServers": {"old": {"command": "old"}}}}})
-    reg_p = os.path.join(stack_of(engine), "config", "mcp-registry.json")
+    reg_p = os.path.join(stk, "config", "mcp-registry.json")
     reg = read_json(reg_p)
     reg["servers"]["toy-local"] = {"type": "stdio", "command": root_t + "/scripts/tools/toy-mcp",
                                    "args": [home_t + "/.toy/server.js", "--flag"], "env": {}}
@@ -169,10 +170,10 @@ def world(top, portable):
         s = reg["servers"]["toy-local"]
         s["command"], s["args"][0] = os.path.normpath(s["command"]), os.path.normpath(s["args"][0])
     write_json(reg_p, reg)
-    doc_p = os.path.join(stack_of(engine), "config", "AGENT-SYSTEM.md")
+    doc_p = os.path.join(stk, "config", "AGENT-SYSTEM.md")
     with open(doc_p, "a", encoding="utf-8", newline="\n") as fh:
         fh.write(EXTRA_DOC.replace("<ROOT>", root_t))
-    skill = os.path.join(stack_of(engine), "skills", "toy-common")
+    skill = os.path.join(stk, "skills", "toy-common")
     os.makedirs(skill)
     with open(os.path.join(skill, "SKILL.md"), "w", encoding="utf-8") as fh:
         fh.write("---\nname: toy-common\ndescription: stub\n---\n")
@@ -192,7 +193,7 @@ def tree(home, engine):
     the stack's config/, the machine folder's credentials/ and .git (their own forms differ on purpose)."""
     out = {}
     top = os.path.dirname(engine)
-    skip = {os.path.join(engine, ".git"), os.path.join(home, "forge", "config"), os.path.join(home, ".forge", "credentials")}
+    skip = {os.path.join(engine, ".git"), os.path.join(sandbox.stack_of(home), "config"), os.path.join(home, ".forge", "credentials")}
     for base in (home, engine):
         for d, dirs, files in os.walk(base):
             dirs[:] = [x for x in dirs if os.path.join(d, x) not in skip and x != ".git"]
@@ -244,13 +245,14 @@ def same_output(top):
 
 
 def skill_keep_cases(engine, home, env):
+    stack = stack_of(engine)
     script = os.path.join(engine, "scripts", "sync", "sync_skill_keep.py")
-    app_p = os.path.join(stack_of(engine), "config", "projects", "app.claude.json")
-    cfg_p = os.path.join(stack_of(engine), "config", "forge.json")
+    app_p = os.path.join(stack, "config", "projects", "app.claude.json")
+    cfg_p = os.path.join(stack, "config", "forge.json")
     sandbox.make_skill(os.path.join(home, ".claude", "skills"), "toy-common")
     # toy-gone: declared nowhere, installed nowhere here (on another machine only, or deleted: this one cannot tell), in tool, a
     # project with no extras row (an extras row replaces the list whole, which is no prune)
-    tool_p = os.path.join(stack_of(engine), "config", "projects", "tool.claude.json")
+    tool_p = os.path.join(stack, "config", "projects", "tool.claude.json")
     tool = read_json(tool_p)
     tool["skills_keep"] = ["toy-common", "toy-gone"]
     write_json(tool_p, tool)
@@ -269,7 +271,7 @@ def skill_keep_cases(engine, home, env):
     tool = read_json(tool_p)
     check("skill keep --apply: a project's own skill not installed here is never pruned", "toy-gone" in tool["skills_keep"],
           tool["skills_keep"])
-    fj = read_json(os.path.join(stack_of(engine), "config", "projects", "forge.claude.json"))
+    fj = read_json(os.path.join(stack, "config", "projects", "forge.claude.json"))
     check("skill keep --apply: forge's project_path `<ROOT>` kept", fj.get("project_path") == "<ROOT>", fj.get("project_path"))
     cfg = read_json(cfg_p)
     cfg["skill_keep"]["common_skills"] = ["toy-common", "toy-elsewhere"]  # declared, installed on another machine only
@@ -291,13 +293,14 @@ def skill_keep_cases(engine, home, env):
 
 
 def new_cases(engine, home, env):
+    stack = stack_of(engine)
     folder = os.path.join(home, PROJECTS_REL, "newp")
     os.makedirs(folder)
     code, out = forge(engine, env, "project", "add", folder, "--no-guard", "--no-guard-reason", "a toy world", "--apply")
-    p = os.path.join(stack_of(engine), "config", "projects", "newp.claude.json")
+    p = os.path.join(stack, "config", "projects", "newp.claude.json")
     got = read_json(p).get("project_path") if os.path.exists(p) else None
     check("forge project add PATH writes ~/dev/Projects/newp", got == "~/dev/Projects/newp", "%r (exit %d: %s)" % (got, code, out[-600:]))
-    cfg_p = os.path.join(stack_of(engine), "config", "forge.json")
+    cfg_p = os.path.join(stack, "config", "forge.json")
     cfg = read_json(cfg_p)
     cfg["projects_dir"] = "~/dev/Projects"
     write_json(cfg_p, cfg)
@@ -305,7 +308,7 @@ def new_cases(engine, home, env):
     os.makedirs(cwd, exist_ok=True)
     genv = dict(env, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
     code, out = forge(engine, genv, "project", "add", "demo", "--template", "generic", "--no-guard", "--no-guard-reason", "a toy world", "--apply", cwd=cwd)
-    p = os.path.join(stack_of(engine), "config", "projects", "demo.claude.json")
+    p = os.path.join(stack, "config", "projects", "demo.claude.json")
     got = read_json(p).get("project_path") if os.path.exists(p) else None
     check("forge project add NAME writes ~/dev/Projects/demo", got == "~/dev/Projects/demo", "%r (exit %d: %s)" % (got, code, out[-600:]))
 
@@ -329,7 +332,7 @@ def framework_cases(engine, env):
 
 def doc_cases(engine, home, env):
     """E10. The pointer block, read with HOME the checkout's parent (the desktop's shape: forge under HOME), names the checkout
-    `~/forge`; `<ROOT>` in AGENT-SYSTEM.md is the checkout, in forward slashes, in the project copy sync wrote."""
+    as `~/<its folder>`; `<ROOT>` in AGENT-SYSTEM.md is the checkout, in forward slashes, in the project copy sync wrote."""
     top = os.path.dirname(engine)
     code, out = py(engine, dict(env, HOME=top, USERPROFILE=top), "\n".join([
         "import json, os", "from forge import lib",
@@ -339,8 +342,8 @@ def doc_cases(engine, home, env):
         pointer = json.loads(out.strip().splitlines()[-1])
     except (ValueError, IndexError):
         pointer = out
-    check("E10: the pointer names the checkout ~/forge when it is under HOME",
-          "(`~/forge`)" in pointer and top.replace("\\", "/") not in pointer, pointer[:800])
+    check("E10: the pointer names the checkout as ~/<its folder> when it is under HOME",
+          "(`~/%s`)" % os.path.basename(engine) in pointer and top.replace("\\", "/") not in pointer, pointer[:800])
     copy = os.path.join(home, PROJECTS_REL, "app", ".claude", "AGENT-SYSTEM.md")
     text = open(copy, encoding="utf-8").read() if os.path.exists(copy) else ""
     check("E10: <ROOT> in AGENT-SYSTEM.md is the checkout in the copy",
@@ -350,14 +353,15 @@ def doc_cases(engine, home, env):
 def init_case(top):
     """`forge init`'s writer alone (cli.init_write), in a toy HOME whose machine folder holds a plugins/fwx folder."""
     engine = os.path.join(top, "forge")
+    stack = stack_of(engine)
     sandbox.copy_engine(engine)
     home, tmp = os.path.join(top, "home"), os.path.join(top, "tmp")
     for d in (home, tmp, os.path.join(home, ".forge", "plugins", "fwx")):
         os.makedirs(d, exist_ok=True)
     env = sandbox.bare_env(home, tmp)
     code, out = py(engine, env, "from forge import cli\ncli.init_write({})")
-    cfg_p = os.path.join(stack_of(engine), "config", "forge.json")
-    fj_p = os.path.join(stack_of(engine), "config", "projects", "forge.claude.json")
+    cfg_p = os.path.join(stack, "config", "forge.json")
+    fj_p = os.path.join(stack, "config", "projects", "forge.claude.json")
     src = read_json(cfg_p).get("framework", {}).get("plugin_source") if os.path.exists(cfg_p) else "no file"
     pp = read_json(fj_p).get("project_path") if os.path.exists(fj_p) else None
     check("forge init: forge's project_path is <ROOT>", pp == "<ROOT>", "%r (exit %d: %s)" % (pp, code, out[-600:]))
@@ -633,7 +637,7 @@ print(json.dumps(out))
 
 
 def stack_cases(engine, env):
-    """`<STACK>` (the person's ~/forge) beside `<ROOT>` (the checkout): expanded wherever `<ROOT>` is, with its sibling-word guard,
+    """`<STACK>` (the person's <stack>) beside `<ROOT>` (the checkout): expanded wherever `<ROOT>` is, with its sibling-word guard,
     and a doctor row that names a `<ROOT>/config/` or `<ROOT>/skills/` reference as stale. Red before: "stack: ran -- AttributeError:
     module 'forge.cli' has no attribute 'stale_root_row'" and, with the row stubbed, "stack: <STACK> expands to the stack in a value
     -- ['<STACK>/config/hooks/x.py', '<STACK>', 'Bash(python3 <STACK>/x.py:*)', ...]"."""

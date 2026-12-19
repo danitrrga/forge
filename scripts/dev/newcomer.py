@@ -17,8 +17,8 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-# The newcomer's stack, as forge init writes it (forge/lib.py STACK): config/ lives in ~/forge of this run's HOME, not in the engine.
-STACK = os.path.join(os.path.expanduser("~"), "forge")
+# The newcomer's stack, as forge init writes it (forge/lib.py STACK): config/ lives in ~/stack of this run's HOME, not in the engine.
+STACK = os.path.join(os.path.expanduser("~"), "stack")
 SERVER = "newcomer-echo"
 LINUX_ONLY_ROWS = ("memory", "consent", "profiles")
 

@@ -65,7 +65,7 @@ perm1 = owned.claim("item", ["permissions", "allow", "Bash(ls:*)"], "Bash(ls:*)"
 perm2 = owned.claim("item", ["permissions", "allow", "Bash(git status:*)"], "Bash(git status:*)", "core")
 env = owned.claim("key", ["env", "TOKEN"], FAKE_TOKEN, "toy-project")
 hook = owned.claim("hook", ["hooks", "SessionStart", 0], {"type": "command", "command": "x"}, "gsd")
-lnk = owned.claim("file", [], "skills/x -> /forge/skills/x", "core")
+lnk = owned.claim("file", [], "skills/x -> /engine/skills/x", "core")
 
 # the digest
 check("digest is sha256 of the compact, sorted, non-ASCII-kept JSON",
