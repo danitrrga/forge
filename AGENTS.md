@@ -88,9 +88,10 @@ section 6 of `docs/agent-guide.md`.
   holds `credentials/`, `data/`, `logs/`, `state/` and `plugins/`, never in git.
 - **Decisions and work.** A decision is an ADR in `.fwx/adr/`: read the one that matches before you change its area. Work that is not a phase
   (a batch review, a cleanup, a dependency sweep) is a heal session under `.fwx/milestones/`, which fixes problems, small fixing features included;
-  what would grow the system becomes a phase or a milestone.
-- **The private part.** `@.fwx/AGENTS.local.md`, included below, is the setup of one machine and its owner; it is not part of the engine and
-  never pushed. The check `agents md` counts it in the file's size only when it is there.
+  what would grow the system becomes a phase or a milestone. `.fwx/` is public, in this history (ADR 0001): it lands by pull request like
+  the engine, scrubbed the same way, its decision dates excepted (`DATED_DATA` in `forge/publish.py`).
+- **The private part.** `@.fwx/AGENTS.local.md`, included below, is the setup of one machine and its owner; `.fwx/.gitignore` keeps it out
+  of git, and it is never pushed. The check `agents md` counts it in the file's size only when it is there.
 - **A skill is not deleted** until `scripts/sync/sync_skill_keep.py` says `0 project(s) would change`.
 
 ## Optional integrations

@@ -1,9 +1,6 @@
 # The engine's ignore file. The person's own setup is not in this folder: `~/stack` holds their config/ and skills/, `~/.forge`
 # their credentials, data, logs and state.
 
-# The docs branch (`fwx docs branch`): a worktree of its own, never part of the engine's history.
-/.fwx/
-
 # plugins/: every plugin, fwx included, is a repository of its own (`forge plugin add`), never part of the engine.
 /plugins/
 

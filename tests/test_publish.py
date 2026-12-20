@@ -446,7 +446,12 @@ def private_cases():
             ("a date in the benchmark's own docs", "benchmarks/skill-bench/SOURCES.md", "Researched " + day, True),
             ("a date under a look-alike directory", "benchmarks/skill-bench/tasks-old/x.txt", day, True),
             ("an upload time in the kit's lockfile", "repo-kit/skeleton/python-uv/uv.lock", 'upload-time = "' + day + 'T02:36:22Z"', False),
-            ("a date in another kit file", "repo-kit/skeleton/python-uv/README.md", day, True)):
+            ("a date in another kit file", "repo-kit/skeleton/python-uv/README.md", day, True),
+            # fwx's documents are on the default branch (forge's is protected, so no fwx-docs branch): a date there records a decision.
+            ("a decision date in fwx's documents", ".fwx/adr/0001-x.md", "Owner, " + day + ": yes.", False),
+            ("a private word in fwx's documents", ".fwx/project.md", "secret-word on " + day, True),
+            ("a date under a look-alike .fwx folder", ".fwx-old/x.md", day, True),
+            ("a date in a nested .fwx folder", "repo-kit/.fwx/x.md", day, True)):
         write(root, rel, line + "\n")
         git_out(root, "add", rel)
         code, out = forge(root, "lint", "--all")
