@@ -1,0 +1,545 @@
+{
+ "title": "forge",
+ "sub": "sets up every project's agents (Claude Code, Codex, Antigravity) from one place you own. Every command is a dry-run until --apply.",
+ "legend": {
+  "primary": "yours: you edit it",
+  "start": "forge",
+  "secondary": "what forge does",
+  "tertiary": "what every project gets",
+  "inactive": "forge's own folder"
+ },
+ "cols": 1,
+ "gap": 60,
+ "sections": [
+  {
+   "id": "p1",
+   "t": "1 · The big picture",
+   "sub": "your setup feeds forge; forge writes each project's agent setup",
+   "bare": true,
+   "layout": "tree",
+   "nodes": [
+    {
+     "id": "forge",
+     "t": "forge\nthe engine",
+     "role": "start",
+     "shape": "ellipse",
+     "w": 230,
+     "fs": 20
+    },
+    {
+     "id": "stack",
+     "t": "~/stack\nyour setup, one git repo",
+     "parent": "forge",
+     "role": "primary",
+     "shape": "ellipse",
+     "w": 230,
+     "side": "left"
+    },
+    {
+     "id": "home",
+     "t": "~/.forge\nforge's machinery",
+     "parent": "forge",
+     "role": "inactive",
+     "shape": "ellipse",
+     "w": 230,
+     "side": "left"
+    },
+    {
+     "id": "cc",
+     "t": "Claude Code",
+     "parent": "forge",
+     "role": "tertiary",
+     "shape": "ellipse",
+     "w": 170,
+     "side": "right"
+    },
+    {
+     "id": "cx",
+     "t": "Codex",
+     "parent": "forge",
+     "role": "tertiary",
+     "shape": "ellipse",
+     "w": 170,
+     "side": "right"
+    },
+    {
+     "id": "ag",
+     "t": "Antigravity",
+     "parent": "forge",
+     "role": "tertiary",
+     "shape": "ellipse",
+     "w": 170,
+     "side": "right"
+    },
+    {
+     "id": "am",
+     "t": "AGENTS.md",
+     "parent": "forge",
+     "role": "tertiary",
+     "shape": "ellipse",
+     "w": 170,
+     "side": "right"
+    },
+    {
+     "id": "s1",
+     "t": "skills/ · your skills, in groups",
+     "parent": "stack",
+     "shape": "text",
+     "role": "primary"
+    },
+    {
+     "id": "s2",
+     "t": "config/projects/ · one file per project",
+     "parent": "stack",
+     "shape": "text",
+     "role": "primary"
+    },
+    {
+     "id": "s3",
+     "t": "config/mcp-registry.json · every MCP server once",
+     "parent": "stack",
+     "shape": "text",
+     "role": "primary"
+    },
+    {
+     "id": "s4",
+     "t": "config/forge.json · profiles, integrations",
+     "parent": "stack",
+     "shape": "text",
+     "role": "primary"
+    },
+    {
+     "id": "h1",
+     "t": "engine/ · the program",
+     "parent": "home",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "h2",
+     "t": "plugins/ · fwx, design, ... pinned",
+     "parent": "home",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "h3",
+     "t": "credentials/ · secrets, never in git",
+     "parent": "home",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "h4",
+     "t": "state/, logs/ · what forge owns and did",
+     "parent": "home",
+     "shape": "text",
+     "role": "body"
+    }
+   ],
+   "hgap": 90,
+   "ngap": 22,
+   "fs": 15,
+   "wrap": 52
+  },
+  {
+   "id": "p2",
+   "t": "2 · What forge does",
+   "sub": "the engine's modules, by what they are for",
+   "bare": true,
+   "layout": "tree",
+   "nodes": [
+    {
+     "id": "m",
+     "t": "forge",
+     "role": "start",
+     "shape": "ellipse",
+     "w": 170,
+     "fs": 20
+    },
+    {
+     "id": "m.b0",
+     "t": "configures",
+     "parent": "m",
+     "role": "secondary",
+     "w": 180
+    },
+    {
+     "id": "m.b0.0",
+     "t": "sync · each project's agent config",
+     "parent": "m.b0",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "m.b0.1",
+     "t": "skills · linked and trimmed per project",
+     "parent": "m.b0",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "m.b0.2",
+     "t": "mcp · servers, secrets injected",
+     "parent": "m.b0",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "m.b0.3",
+     "t": "memory · claude-mem-lite, Hindsight",
+     "parent": "m.b0",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "m.b0.4",
+     "t": "plugins · fwx, design, pinned",
+     "parent": "m.b0",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "m.b1",
+     "t": "protects",
+     "parent": "m",
+     "role": "secondary",
+     "w": 180
+    },
+    {
+     "id": "m.b1.0",
+     "t": "command guard · no shell writes into the homes",
+     "parent": "m.b1",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "m.b1.1",
+     "t": "worktree guard · agents stay in their worktree",
+     "parent": "m.b1",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "m.b1.2",
+     "t": "secrets · ${VAR}, never in a file",
+     "parent": "m.b1",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "m.b1.3",
+     "t": "lint + commit · nothing personal published",
+     "parent": "m.b1",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "m.b2",
+     "t": "runs sessions",
+     "parent": "m",
+     "role": "secondary",
+     "w": 180
+    },
+    {
+     "id": "m.b2.0",
+     "t": "profiles · a session's skills and servers",
+     "parent": "m.b2",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "m.b2.1",
+     "t": "launch · claude with a profile",
+     "parent": "m.b2",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "m.b2.2",
+     "t": "session-start · config regenerated",
+     "parent": "m.b2",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "m.b3",
+     "t": "keeps it healthy",
+     "parent": "m",
+     "role": "secondary",
+     "w": 180
+    },
+    {
+     "id": "m.b3.0",
+     "t": "doctor · one PASS / FAIL per check",
+     "parent": "m.b3",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "m.b3.1",
+     "t": "prune · merged worktrees removed",
+     "parent": "m.b3",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "m.b3.2",
+     "t": "update · engine, plugins, stack",
+     "parent": "m.b3",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "m.b3.3",
+     "t": "toolchain · pinned third-party tools",
+     "parent": "m.b3",
+     "shape": "text",
+     "role": "body"
+    }
+   ],
+   "hgap": 70,
+   "ngap": 14,
+   "fs": 14,
+   "wrap": 50
+  },
+  {
+   "id": "p3",
+   "t": "3 · The forge command",
+   "sub": "every subcommand, by the job it does",
+   "bare": true,
+   "layout": "tree",
+   "nodes": [
+    {
+     "id": "c",
+     "t": "forge",
+     "role": "start",
+     "shape": "ellipse",
+     "w": 170,
+     "fs": 20
+    },
+    {
+     "id": "c.b0",
+     "t": "set up",
+     "parent": "c",
+     "role": "secondary",
+     "w": 180
+    },
+    {
+     "id": "c.b0.0",
+     "t": "init · first run: the two homes",
+     "parent": "c.b0",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b0.1",
+     "t": "project · set up a project, new or existing",
+     "parent": "c.b0",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b0.2",
+     "t": "new @NAME · a session profile",
+     "parent": "c.b0",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b0.3",
+     "t": "config · a project's skills, servers, options",
+     "parent": "c.b0",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b0.4",
+     "t": "plugin · add, update, remove a plugin",
+     "parent": "c.b0",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b0.5",
+     "t": "import / export · share skill groups and servers",
+     "parent": "c.b0",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b0.6",
+     "t": "uninstall · take out what forge wrote",
+     "parent": "c.b0",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b1",
+     "t": "work",
+     "parent": "c",
+     "role": "secondary",
+     "w": 180
+    },
+    {
+     "id": "c.b1.0",
+     "t": "start @NAME · claude with a profile",
+     "parent": "c.b1",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b1.1",
+     "t": "switch · change profile in a live session",
+     "parent": "c.b1",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b1.2",
+     "t": "run · one headless session",
+     "parent": "c.b1",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b1.3",
+     "t": "list · every project, a card each",
+     "parent": "c.b1",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b1.4",
+     "t": "shim · `claude @NAME` in your shell",
+     "parent": "c.b1",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b1.5",
+     "t": "completion · shell completion",
+     "parent": "c.b1",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b2",
+     "t": "keep in step",
+     "parent": "c",
+     "role": "secondary",
+     "w": 180
+    },
+    {
+     "id": "c.b2.0",
+     "t": "sync · regenerate every project's config",
+     "parent": "c.b2",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b2.1",
+     "t": "skills · skill links and plugin CLIs",
+     "parent": "c.b2",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b2.2",
+     "t": "toolchain · install the pinned tools",
+     "parent": "c.b2",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b2.3",
+     "t": "update · move the pins that follow upstream",
+     "parent": "c.b2",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b2.4",
+     "t": "lock · record package versions",
+     "parent": "c.b2",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b2.5",
+     "t": "session-start · the SessionStart hook",
+     "parent": "c.b2",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b3",
+     "t": "check",
+     "parent": "c",
+     "role": "secondary",
+     "w": 180
+    },
+    {
+     "id": "c.b3.0",
+     "t": "doctor · what is broken, and the fix",
+     "parent": "c.b3",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b3.1",
+     "t": "test · the engine's suites",
+     "parent": "c.b3",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b3.2",
+     "t": "lint · personal data before it is published",
+     "parent": "c.b3",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b3.3",
+     "t": "metrics · a project's harness metrics",
+     "parent": "c.b3",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b4",
+     "t": "git and PRs",
+     "parent": "c",
+     "role": "secondary",
+     "w": 180
+    },
+    {
+     "id": "c.b4.0",
+     "t": "guard · protected branch, auto-merge, review gate",
+     "parent": "c.b4",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b4.1",
+     "t": "commit · each path to the history that owns it",
+     "parent": "c.b4",
+     "shape": "text",
+     "role": "body"
+    },
+    {
+     "id": "c.b4.2",
+     "t": "prune · worktrees whose PR merged",
+     "parent": "c.b4",
+     "shape": "text",
+     "role": "body"
+    }
+   ],
+   "hgap": 70,
+   "ngap": 10,
+   "fs": 14,
+   "wrap": 52
+  }
+ ]
+}

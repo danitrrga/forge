@@ -1,0 +1,445 @@
+{
+ "title": "forge + fwx · where we stand",
+ "sub": "2026-12-19 · v2: 11/20 done · phase 14: 14.1-14.4 done, 14.5 next · 14.4 merged (forge#448, stack#12)",
+ "legend": {
+  "done": "done",
+  "doing": "running now / next",
+  "todo": "not started",
+  "tertiary": "paused on purpose",
+  "problem": "blocking / broken",
+  "warning": "to watch",
+  "decision": "your call",
+  "secondary": "architecture piece"
+ },
+ "cols": 3,
+ "fs": 15,
+ "wrap": 26,
+ "gap": 40,
+ "sections": [
+  {
+   "id": "bar",
+   "t": "v2 · 20 phases",
+   "sub": "width = number of phases",
+   "layout": "row",
+   "ngap": 0,
+   "nodes": [
+    {
+     "t": "11 done",
+     "role": "done",
+     "w": 770
+    },
+    {
+     "t": "1 running (14)",
+     "role": "doing",
+     "w": 140
+    },
+    {
+     "t": "5 not started",
+     "role": "todo",
+     "w": 350
+    },
+    {
+     "t": "3 paused",
+     "role": "tertiary",
+     "w": 210
+    }
+   ]
+  },
+  {
+   "id": "moved",
+   "t": "12-16 → 12-18 · what moved",
+   "sub": "in order",
+   "layout": "row",
+   "br": true,
+   "wrap": 18,
+   "fs": 14,
+   "nodes": [
+    {
+     "id": "m1",
+     "t": "14.1 model + 14.2 two homes merged (#429)",
+     "role": "done"
+    },
+    {
+     "id": "m2",
+     "t": "Heals 13, 14, 15 done: run reliability, CI, post-move cleanup (#431-436, #438)",
+     "role": "done"
+    },
+    {
+     "id": "m3",
+     "t": "14.3 merged: fwx its own repo at forge/plugins/fwx, gate called from fwx (#437, #439)",
+     "role": "done"
+    },
+    {
+     "id": "m4",
+     "t": "14.3-14.5 plans amended; post-mortem round 7: ok",
+     "role": "done"
+    },
+    {
+     "id": "m5",
+     "t": "Today: heal 16 Wave 0 = C1 done: fwx CI (fwx#6), guard policy (#440), fwx guarded, old clone gone",
+     "role": "done"
+    },
+    {
+     "id": "m6",
+     "t": "Tonight: heal 16 replanned with you (73-run study, 5 council rounds, relay proven live); Wave 2 started, fwx#12 merged",
+     "role": "done"
+    },
+    {
+     "id": "m7",
+     "t": "Heal 16 Wave 2 merged: fwx#11-#16 (reports kept, fixers inherit findings, answers reach workers, PR status comment, prompts, guide)",
+     "role": "done"
+    }
+   ]
+  },
+  {
+   "id": "p14",
+   "t": "Phase 14 · one-package",
+   "sub": "5 parts · 4 done · 14.5 next",
+   "role": "doing",
+   "layout": "row",
+   "br": true,
+   "wrap": 18,
+   "fs": 14,
+   "ngap": 46,
+   "nodes": [
+    {
+     "id": "q1",
+     "t": "14.1 model · merged",
+     "role": "done"
+    },
+    {
+     "id": "q2",
+     "t": "14.2 two homes · merged",
+     "role": "done"
+    },
+    {
+     "id": "q3",
+     "t": "14.3 fwx repository · done: C1 (fwx CI + guard), C3 (live in Antigravity and Codex)",
+     "role": "done"
+    },
+    {
+     "id": "q4",
+     "t": "14.4 hardening · K4, Option B, -P, command_guard default · forge#448 + stack#12",
+     "role": "done"
+    },
+    {
+     "id": "q5",
+     "t": "14.5 distribution · install, guides, memory row",
+     "role": "todo"
+    }
+   ]
+  },
+  {
+   "id": "road",
+   "t": "Roadmap · next, in order",
+   "sub": "I run all of it here; you merge the critical PRs",
+   "role": "doing",
+   "layout": "row",
+   "br": true,
+   "wrap": 16,
+   "fs": 14,
+   "ngap": 40,
+   "nodes": [
+    {
+     "id": "r1",
+     "t": "Heal 16 Wave 0 = 14.3 C1: fwx project file, guard policy (#440), fwx CI (fwx#6), fwx guarded",
+     "role": "done"
+    },
+    {
+     "id": "r2",
+     "t": "14.3 C3 met: agy on, deny canary (#441), fwx CLI on PATH (#442), skills for Codex (#443), live in agy and Codex",
+     "role": "done"
+    },
+    {
+     "id": "r3",
+     "t": "Heal 16 Wave 1: 7 PRs merged (forge 444-446, fwx 7-10): scope rule, consent probe, ignored-file check, chain, tests",
+     "role": "done"
+    },
+    {
+     "id": "r4",
+     "t": "Heal 16 Wave 2: fwx#11-#16 and forge#447 (store guard) merged · heal 16 closed",
+     "role": "done"
+    },
+    {
+     "id": "r5",
+     "t": "14.5 distribution · phase 14 closes",
+     "role": "todo"
+    },
+    {
+     "id": "r6",
+     "t": "After 14: 04 proof in Project-T, 20 GitHub issues",
+     "role": "todo"
+    }
+   ]
+  },
+  {
+   "id": "now",
+   "t": "Now · in flight",
+   "sub": "what I am working on",
+   "role": "doing",
+   "layout": "col",
+   "br": true,
+   "wrap": 34,
+   "fs": 14,
+   "ngap": 14,
+   "nodes": [
+    {
+     "id": "n1",
+     "t": "fwx#11-#16 merged (6 PRs, 2-4 review rounds each); the installed fwx is on the new master",
+     "role": "done"
+    },
+    {
+     "id": "n2",
+     "t": "forge#447 store guard merged by you; heal 16 closed",
+     "role": "done"
+    },
+    {
+     "id": "n3",
+     "t": "14.4 merged (forge#448); guard on for forge and stack (stack#12); C4 checked live. Next: 14.5",
+     "role": "todo"
+    }
+   ]
+  },
+  {
+   "id": "arch",
+   "t": "Architecture · what changed today",
+   "sub": "arrows: who writes or calls what",
+   "layout": 3,
+   "br": true,
+   "wrap": 24,
+   "fs": 14,
+   "ngap": 40,
+   "nodes": [
+    {
+     "id": "a_forge",
+     "t": "forge engine (danitrrga/forge): forge sync writes every harness's setup",
+     "role": "primary"
+    },
+    {
+     "id": "a_fwx",
+     "t": "fwx: its own repo (danitrrga/fwx) nested at forge/plugins/fwx, ignored by forge's git; old clone in Projects removed",
+     "role": "done"
+    },
+    {
+     "id": "a_link",
+     "t": "~/.forge/plugins/fwx: a link to the nested checkout; Orca's fwx repo is the nested one",
+     "role": "secondary"
+    },
+    {
+     "id": "a_claude",
+     "t": "Claude Code: fwx plugin; Claude puts its bin/ on PATH itself",
+     "role": "secondary"
+    },
+    {
+     "id": "a_agy",
+     "t": "Antigravity ON: skills.json, guard hook (allow + deny probed), 27 deny rules, plugins.json → fwx, 12 translated agents",
+     "role": "done"
+    },
+    {
+     "id": "a_codex",
+     "t": "Codex: fwx's 8 skills in .agents/skills (#443), proven live; probes on the personal account",
+     "role": "secondary"
+    },
+    {
+     "id": "a_shim",
+     "t": "~/.local/bin/fwx.cmd: forge links a plugin's CLI for agy and Codex (#442)",
+     "role": "done"
+    },
+    {
+     "id": "a_gh",
+     "t": "GitHub: fwx has its own CI (All checks) and guard (ruleset + Actions policy); forge guard now writes that policy (#440)",
+     "role": "done"
+    },
+    {
+     "id": "a_gate",
+     "t": "Review gate: provided by fwx's repo, called by forge's and fwx's PRs",
+     "role": "secondary"
+    }
+   ]
+  },
+  {
+   "id": "block",
+   "t": "Problems and bottlenecks",
+   "role": "problem",
+   "layout": "col",
+   "br": true,
+   "wrap": 34,
+   "ngap": 12,
+   "fs": 14,
+   "nodes": [
+    {
+     "t": "Gemini quota out again (until ~12-19 15:17): one high PR reviewed on the Opus + Sonnet fallback",
+     "role": "warning"
+    },
+    {
+     "t": "Fixed by Wave 2: refused reports, fixers starting from zero, lost answers (the 73-run study's three causes)",
+     "role": "done"
+    },
+    {
+     "t": "fwx tags arm fails on 'unstable' PRs (DTC-413); kit CI gaps (DTC-411); guard nits (DTC-412)",
+     "role": "warning"
+    },
+    {
+     "t": "test_sysutil kill_group flake (DTC-385) still hits CI",
+     "role": "warning"
+    },
+    {
+     "t": "forge doctor: 8 FAIL, none a heal can fix",
+     "role": "warning"
+    },
+    {
+     "t": "fwx's instruction load 21.2 of 24 KB; Linear near the free limit (completed issues archived)",
+     "role": "warning"
+    }
+   ]
+  },
+  {
+   "id": "you",
+   "t": "Waiting on you",
+   "role": "decision",
+   "layout": "col",
+   "wrap": 32,
+   "ngap": 12,
+   "fs": 14,
+   "nodes": [
+    {
+     "t": "Before 14.5: memory backend for project-t, project-l, stack, or none on purpose",
+     "role": "decision"
+    },
+    {
+     "t": "6 unmerged branches and the old-fwx mirror: keep or delete",
+     "role": "decision"
+    }
+   ]
+  },
+  {
+   "id": "paused",
+   "t": "After 14 · paused or later",
+   "layout": "col",
+   "wrap": 30,
+   "fs": 14,
+   "ngap": 12,
+   "nodes": [
+    {
+     "t": "04 proof in real use, 05 fixes · in Project-T, with the team",
+     "role": "todo"
+    },
+    {
+     "t": "20 GitHub issues · seeded by heal 16",
+     "role": "todo"
+    },
+    {
+     "t": "02 simplify commands, 11 deferred platform",
+     "role": "todo"
+    },
+    {
+     "t": "06 identity · waits for your inspiration",
+     "role": "tertiary"
+    },
+    {
+     "t": "07 factory, 08 weekly improvement · after the proof",
+     "role": "tertiary"
+    }
+   ]
+  }
+ ],
+ "arrows": [
+  [
+   "m1",
+   "m2"
+  ],
+  [
+   "m2",
+   "m3"
+  ],
+  [
+   "m3",
+   "m4"
+  ],
+  [
+   "m4",
+   "m5"
+  ],
+  [
+   "q1",
+   "q2"
+  ],
+  [
+   "q2",
+   "q3"
+  ],
+  [
+   "q3",
+   "q4"
+  ],
+  [
+   "q4",
+   "q5"
+  ],
+  [
+   "r1",
+   "r2"
+  ],
+  [
+   "r2",
+   "r3"
+  ],
+  [
+   "r3",
+   "r4"
+  ],
+  [
+   "r4",
+   "r5"
+  ],
+  [
+   "r5",
+   "r6"
+  ],
+  {
+   "from": "a_forge",
+   "to": "a_claude",
+   "t": "writes"
+  },
+  {
+   "from": "a_forge",
+   "to": "a_agy",
+   "t": "writes"
+  },
+  {
+   "from": "a_forge",
+   "to": "a_codex",
+   "t": "writes"
+  },
+  {
+   "from": "a_link",
+   "to": "a_fwx"
+  },
+  {
+   "from": "a_shim",
+   "to": "a_agy",
+   "t": "fwx on PATH",
+   "dash": true
+  },
+  {
+   "from": "a_gate",
+   "to": "a_gh"
+  },
+  [
+   "m5",
+   "m6"
+  ],
+  [
+   "m6",
+   "m7"
+  ],
+  [
+   "n1",
+   "n2"
+  ],
+  [
+   "n2",
+   "n3"
+  ]
+ ]
+}

@@ -446,7 +446,12 @@ def private_cases():
             ("a date in the benchmark's own docs", "benchmarks/skill-bench/SOURCES.md", "Researched " + day, True),
             ("a date under a look-alike directory", "benchmarks/skill-bench/tasks-old/x.txt", day, True),
             ("an upload time in the kit's lockfile", "repo-kit/skeleton/python-uv/uv.lock", 'upload-time = "' + day + 'T02:36:22Z"', False),
-            ("a date in another kit file", "repo-kit/skeleton/python-uv/README.md", day, True)):
+            ("a date in another kit file", "repo-kit/skeleton/python-uv/README.md", day, True),
+            # fwx's documents are on the default branch (forge's is protected, so no fwx-docs branch): a date there records a decision.
+            ("a decision date in fwx's documents", ".fwx/adr/0001-x.md", "Owner, " + day + ": yes.", False),
+            ("a private word in fwx's documents", ".fwx/project.md", "secret-word on " + day, True),
+            ("a date under a look-alike .fwx folder", ".fwx-old/x.md", day, True),
+            ("a date in a nested .fwx folder", "repo-kit/.fwx/x.md", day, True)):
         write(root, rel, line + "\n")
         git_out(root, "add", rel)
         code, out = forge(root, "lint", "--all")
@@ -492,13 +497,15 @@ def private_cases():
         has(label, out, needle)
 
 
-# The engine's .gitignore is a plain ignore file: the credential, generated and cache lines, the docs branch's folder (.fwx/) and
+# The engine's .gitignore is a plain ignore file: the credential, generated and cache lines and
 # the folder of every plugin (a repository of its own, fwx's nested at plugins/fwx), and no allowlist that ignores the engine's own
 # tracked files. The data history that the allowlist served is gone (the second git directory over this work tree).
 # Red with the allowlist put back (`/*` first, the engine's files let in one by one):
 #   FAIL tracked files that .gitignore ignores = ['install.sh', 'install.ps1', 'CONTRIBUTING.md', 'docs/agent-guide.md'], want []
 # and with `/plugins/` taken out of the plain file:
 #   FAIL ignored by .gitignore, plugins/fwx = False, want True
+# fwx's documents (.fwx/) are tracked here (ADR 0001), all but the machine's own file, which .fwx/.gitignore keeps out.
+# Red with .fwx/.gitignore emptied: FAIL ignored by .gitignore, .fwx/AGENTS.local.md = False, want True
 DATA_HISTORY = j("forge", "-data")  # the name of the second history's folder, never spelled in an engine file
 
 
@@ -512,10 +519,11 @@ def plain_gitignore_cases():
         lines = [l.strip() for l in fh if l.strip() and not l.startswith("#")]
     want(".gitignore: no allowlist line", [l for l in lines if l == "/*" or l.startswith("!")], [])
     want(".gitignore: no line for the second history", [l for l in lines if DATA_HISTORY in l], [])
-    for rel in ("plugins/fwx", "plugins/fwx/forge-plugin.json", ".fwx/x.md", "credentials/token.json", "config/" + "secrets.json",
+    for rel in ("plugins/fwx", "plugins/fwx/forge-plugin.json", ".fwx/AGENTS.local.md", "credentials/token.json", "config/" + "secrets.json",
                 ".mcp.json", ".claude/settings.local.json", "tests/__pycache__/x.pyc"):
         want("ignored by .gitignore, %s" % rel, ignored(rel), True)
-    for rel in ("README.md", "install.sh", "docs/agent-guide.md", "forge/cli.py", "hooks/guard_tool_use.py", "repo-kit/kit.py"):
+    for rel in ("README.md", "install.sh", "docs/agent-guide.md", "forge/cli.py", "hooks/guard_tool_use.py", "repo-kit/kit.py",
+                ".fwx/x.md", ".fwx/adr/0001-one-public-history.md"):
         want("ignored by .gitignore, %s" % rel, ignored(rel), False)
 
 

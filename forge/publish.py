@@ -43,9 +43,10 @@ PUBLIC_ASSETS = {
     "docs/assets/fig-bench.png": "9c4dfecd2307dfd37f2bd87f08fef07368f5cc9f2c58b23ad520853d239a93e5",
     "docs/assets/fig-bench-dark.png": "0c6552f887efd95af7b32aaa976ee805337eef27c9d1dc271a053fa51da0bee5",
 }
-# Where dates are data (a skill-bench task's calendar, its leap day, the upload times of a lockfile), not the record of a decision: in these files a
-# private pattern that matches a bare ISO date is not applied. Every other private pattern still is.
-DATED_DATA = ("benchmarks/skill-bench/tasks/", "repo-kit/skeleton/python-uv/uv.lock")
+# Where dates are data (a skill-bench task's calendar, its leap day, the upload times of a lockfile, fwx's documents, whose dates record its
+# decisions as the docs branch's mode allows): in these files a private pattern that matches a bare ISO date is not applied. Every other
+# private pattern still is. `.fwx/` is on the default branch because forge's is protected (fwx keeps no fwx-docs branch beside that).
+DATED_DATA = ("benchmarks/skill-bench/tasks/", "repo-kit/skeleton/python-uv/uv.lock", ".fwx/")
 SAMPLE_DATE = "-".join(("2000", "01", "31"))  # joined, so this line holds no date
 # The one home name that is documentation, not a person.
 HOME_OK = {"user"}
