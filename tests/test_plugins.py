@@ -464,10 +464,20 @@ check("a project's plugin_settings changes the one value it names, at every dept
     "planner": {"small": "haiku", "big": "opus"}, "runner": {"small": "sonnet"}} and doc.get("rounds") == 7
       and doc.get("limits") == {"on": False, "default_cap": {"supervised": 2, "unattended": 4}}, doc)
 check("a project without plugin_settings gets the same bytes beside one that has it", len(alone) > 2 and both["plain"] == alone, both["plain"])
-doc = json.loads(rich_files(own={"plugin_settings": {"rich": {"rounds": 1, "models": {"runner": "x", "new": {"small": "opus"}}}}})["own"])
-check("a value that is not a table replaces the one below it, and a new key is added", doc.get("rounds") == 1 and doc.get("models") == {
-    "planner": {"small": "opus", "big": "opus"}, "runner": "x", "new": {"small": "opus"}}, (doc.get("rounds"), doc.get("models")))
-for label, value, want in (("a list", [], "plugin_settings is not a JSON object"), ("a plugin's value that is a string", {"ok": {}, "rich": "opus"}, "plugin_settings.rich is not a JSON object")):
+doc = json.loads(rich_files(own={"plugin_settings": {"rich": {"rounds": 1, "models": {"new": {"small": "opus"}}}}})["own"])
+check("a plain value replaces the plain one below it, and a new key is added", doc.get("rounds") == 1 and doc.get("models") == {
+    "planner": {"small": "opus", "big": "opus"}, "runner": {"small": "sonnet"}, "new": {"small": "opus"}}, (doc.get("rounds"), doc.get("models")))
+# A `_` key is a note, beside a plugin's table and in it. Seen failing when a note was read as a plugin:
+# "FAIL notes in plugin_settings: the project is read -- [('own.claude.json', 'plugin_settings._doc is not a JSON object')]".
+NOTES = {"plugin_settings": {"_doc": "why", "rich": {"_doc": "why"}}}
+out, skipped = projects_of(own=dict(NOTES, plugins=["rich"]))
+check("notes in plugin_settings: the project is read", "own" in out and skipped == [], skipped)
+check("notes in plugin_settings: nothing of them reaches the settings file", rich_files(own=NOTES) == rich_files(own={}), None)
+# A plain value over a table of the stack is refused at every depth: document() would drop `"models": "opus"`, and every role would go to the
+# plugin's default without a word. Seen failing: "FAIL plugin_settings of the wrong shape (a string over the stack's table): ... -- []".
+for label, value, want in (("a list", [], "plugin_settings is not a JSON object"), ("a plugin's value that is a string", {"ok": {}, "rich": "opus"}, "plugin_settings.rich is not a JSON object"),
+                           ("a string over the stack's table", {"rich": {"models": "opus"}}, "plugin_settings.rich.models is not a JSON object"),
+                           ("a string over a table in it", {"rich": {"models": {"runner": "opus"}}}, "plugin_settings.rich.models.runner is not a JSON object")):
     out, skipped = projects_of(wrong={"plugins": ["rich"], "plugin_settings": value})
     check("plugin_settings of the wrong shape (%s): the project is skipped with the reason" % label, "wrong" not in out and [w for _, w in skipped] == [want], skipped)
 # which models run is each member's own choice: the team's file may not set it. Control: the field in SHARED_FIELDS:
