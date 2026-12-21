@@ -719,7 +719,7 @@ def write_user_settings(ctx):
     n = sum(1 for row in USER_HOOKS if CLAUDE in row[5])
     current = ["%s=%s" % kv for kv in plain] + [
         "%d hooks" % n,
-        "%s warded off" % ", ".join(HOOK_WARDS[CLAUDE]), "%d secret-read deny rules" % len(SECRET_DENY)]
+        "retired hooks kept out (a built-in list, none removed unless noted): %s" % ", ".join(HOOK_WARDS[CLAUDE]), "%d secret-read deny rules" % len(SECRET_DENY)]
     line = _commit(ctx, USER_SETTINGS, s, notes, ", ".join(current), warnings + deny_warnings)
     owned.record(USER_SETTINGS, claims + key_claims, ctx.apply)
     return line
@@ -771,7 +771,7 @@ def write_codex_hooks(ctx):
     if lib.codex_harness():
         n = sum(1 for row in USER_HOOKS if CODEX in row[5])
         notes, warnings, claims = reconcile_owned(s, CODEX, CODEX_HOOKS)
-        line = _commit(ctx, CODEX_HOOKS, s, notes, "%d hooks, %s warded off" % (n, ", ".join(HOOK_WARDS[CODEX])), warnings)
+        line = _commit(ctx, CODEX_HOOKS, s, notes, "%d hooks, retired hooks kept out (a built-in list): %s" % (n, ", ".join(HOOK_WARDS[CODEX])), warnings)
         owned.record(CODEX_HOOKS, claims, ctx.apply)
         return line
     line = _commit(ctx, CODEX_HOOKS, s, drop_codex_entries(s), "no hook of forge's")

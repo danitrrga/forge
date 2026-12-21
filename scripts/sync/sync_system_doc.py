@@ -412,8 +412,9 @@ def main(argv=None, world=None):
                     if lib.git_ignores(proj_dir, DOC_ENTRY):
                         ensure_doc_copy(proj_dir, changes)
                     else:
-                        changes.append(("SKIP-doc(repo-owned .gitignore does not ignore it)",
-                                        os.path.join(proj_dir, ".claude", "AGENT-SYSTEM.md")))
+                        # Not a change and not a refusal to show at every session start: said on the project's own line, with the two fixes.
+                        idle = ("up to date (repo-owned; the doc copy is not written: .gitignore does not ignore .claude/AGENT-SYSTEM.md -- "
+                                "add that line to it, or set writes_tracked_files true)")
             elif MIGRATE:
                 idle = "up to date"
                 initial = migrate_files(proj_dir, changes)

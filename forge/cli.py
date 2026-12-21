@@ -483,9 +483,9 @@ def _expanded_agents_bytes(agents_path, root=None):
 
 def agents_md_row(only=None):
     """The `agents md` row (C2: nothing silently disables AGENTS.md):
-    - Shadow check: WARNs (the summary is a WARN too) on any CLAUDE.md, CLAUDE.local.md, or .claude/CLAUDE.md in a managed
+    - Shadow check: WARNs (the summary is a WARN beside them) on any CLAUDE.md, CLAUDE.local.md, or .claude/CLAUDE.md in a managed
       project or any ancestor up to the filesystem/drive root (docs/harness-facts.md).
-    - User-scope ~/.claude/CLAUDE.md: WARNs (unproven live whether it drops project AGENTS.md).
+    - User-scope ~/.claude/CLAUDE.md: a note in the summary line, not a row of its own (unproven live whether it drops project AGENTS.md).
     - Stub check: FAILs if AGENTS.md is a symlink or stub pointing to CLAUDE.md.
     - Size check: WARNs (not a FAIL: the file still loads, only agy truncates it) if AGENTS.md expanded with its
       unique local includes exceeds AGENTS_MD_MAX_BYTES (24,000 bytes, agy's truncation cap). The stub FAIL stays.
@@ -497,7 +497,7 @@ def agents_md_row(only=None):
     targets = [(n, p) for n, p in sorted(profs.items()) if only in (None, n) and not p.get("frozen")]
     if not targets:
         return lib.Result("SKIP", "agents md", NOT_ARMED + "no live project to check")
-    fails, warns, checked, agents_count, unread, oversize = [], [], 0, 0, [], 0
+    fails, warns, infos, checked, agents_count, unread, oversize = [], [], [], 0, 0, [], 0
     for name, prof in targets:
         pp = prof.get("project_path")
         if not pp or not os.path.isdir(pp):
@@ -522,8 +522,7 @@ def agents_md_row(only=None):
                                  % (name, lib.short(ag), size, AGENTS_MD_MAX_BYTES))
     user_claude = os.path.join(lib.HOME, ".claude", "CLAUDE.md")
     if os.path.lexists(user_claude):
-        warns.append("%s exists (unproven live whether user-scope ~/.claude/CLAUDE.md shadows project AGENTS.md; rename or remove it if AGENTS.md stops loading)"
-                     % lib.short(user_claude))
+        infos.append("%s exists (unproven live whether it shadows project AGENTS.md; rename or remove it if AGENTS.md stops loading)" % lib.short(user_claude))
     if not checked:
         return lib.Result("FAIL", "agents md", "checked 0 project(s) (missing directory: %s), and a check that saw nothing is not a pass"
                           % ", ".join(unread))
@@ -531,11 +530,10 @@ def agents_md_row(only=None):
         return [lib.Result("FAIL", "agents md", f) for f in fails] + [lib.Result("WARN", "agents md", w) for w in warns]
     note = "; missing directory: %s" % ", ".join(unread) if unread else ""
     summary = "checked %d project(s) (%d AGENTS.md file(s)), no stub%s file%s" % (checked, agents_count, "" if oversize else " or oversize", note)
-    if warns:
+    summary += "".join("; note: " + i for i in infos)  # an unproven claim is information, not a warning
+    if warns:  # no PASS beside a real warning
         return [lib.Result("WARN", "agents md", w) for w in warns] + [lib.Result("WARN", "agents md", summary)]
-    if unread:
-        return lib.Result("WARN", "agents md", summary)
-    return lib.Result("PASS", "agents md", summary)
+    return lib.Result("WARN" if unread else "PASS", "agents md", summary)
 
 
 # The smoke check of docs/command-guard-design.md (in the data history) ("Tests"): for every project with
@@ -2836,6 +2834,14 @@ def _uninstall():
 PROJECT_ARGUMENT = ("sync", "uninstall")
 
 
+def engine_version():
+    """`<short commit>` of the engine's checkout (`<short commit>+dirty` with uncommitted changes), or `unknown` outside git."""
+    head = lib._git_out(lib.ROOT, "rev-parse", "--short=8", "HEAD")
+    if not head:
+        return "unknown (no git checkout)"
+    return head + ("+dirty" if lib._git_out(lib.ROOT, "status", "--porcelain", "--untracked-files=no") else "")
+
+
 def main(argv=None):
     args = sys.argv[1:] if argv is None else list(argv)
     p = build_parser()
@@ -2868,6 +2874,7 @@ def build_parser():
     """The whole argument parser, built and not run: main() parses with it, `forge completion` reads the commands and flags from it,
     and tests/test_discover.py parses every example of the help with it."""
     p = argparse.ArgumentParser(prog="forge", description=__doc__.split("\n")[0])
+    p.add_argument("--version", action="version", version="forge %s" % engine_version(), help="print the engine's commit, for a bug report")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("sync", help="regenerate every project's config")
     s.add_argument("--apply", action="store_true", help="write (needs NAME or --all); without it, only show what would change")
@@ -2980,6 +2987,8 @@ def build_parser():
     t.set_defaults(fn=run.cmd)
     t = sub.add_parser("shim", help="print a shell function `claude`: `claude @NAME` starts that profile of this project, any other claude is the real one",
                        formatter_class=RAW, epilog=examples("forge shim --shell fish > ~/.config/fish/conf.d/forge-claude.fish",
+                                                            "forge shim --shell bash >> ~/.bashrc",
+                                                            "forge shim --shell zsh >> ~/.zshrc",
                                                             "forge shim --check @marketing    # the probe the function calls"))
     which = t.add_mutually_exclusive_group()
     which.add_argument("--shell", choices=shim.SHELLS, help="the shell to print it for (default: the one $SHELL names, said on stderr)")

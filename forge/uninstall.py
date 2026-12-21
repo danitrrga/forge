@@ -597,5 +597,39 @@ def _uninstall(run, scope, claims, had_state):
             return 1
         run.say("nothing left of forge on this machine: no ownership record, no state directory, nothing made by construction")
     if scope.whole:
+        _leftovers(run)
         run.say("To delete the forge checkout itself (never run by forge): rm -rf %s" % lib.ROOT)
     return 1 if run.failed else 0
+
+
+def _leftovers(run):
+    """What forge made once and an uninstall does not remove, each with its own command (never run by forge): the link install.sh made, its PATH
+    block, the toolchain files, the person's own data. Only what is there is named."""
+    home = lib.HOME
+    found = []
+    link = os.path.join(home, ".local", "bin", "forge")
+    if os.path.islink(link):
+        found.append((lib.short(link), "install.sh's link to the engine (it dangles once the checkout is gone)", "rm %s" % link))
+    profile = os.path.join(home, ".profile")
+    try:
+        if "forge: ~/.local/bin on PATH" in open(profile, encoding="utf-8", errors="replace").read():
+            found.append((lib.short(profile), "install.sh's PATH block (two lines headed `# forge: ~/.local/bin on PATH`)", "edit it and delete those two lines"))
+    except OSError:
+        pass
+    for path, what in ((os.path.join(home, ".config", "mise", "conf.d", "forge.toml"), "the toolchain forge.toml of mise (`forge toolchain --fix` wrote it)"),
+                       (os.path.join(home, ".default-python-packages"), "mise's default python packages (check it before removing: it may hold your own)")):
+        if os.path.lexists(path):
+            found.append((lib.short(path), what, "rm %s" % path))
+    plugins_dir = os.path.join(lib.MACHINE, "plugins")
+    for path, what in ((os.path.join(home, ".local", "share", "mise", "installs"), "plugin installs under `http-*` (mise)"),
+                       (plugins_dir, "the plugins you added"),
+                       (os.path.join(lib.MACHINE, "credentials"), "your credentials"),
+                       (os.path.join(lib.MACHINE, "data"), "your data"),
+                       (os.path.join(lib.MACHINE, "logs"), "logs"),
+                       (lib.STACK, "your stack: config and skills (a git repository of your own, perhaps)")):
+        if os.path.lexists(path):
+            found.append((lib.short(path), what, "rm -rf %s" % path if "http-" not in what else "rm -rf %s/http-*" % path))
+    if found:
+        run.say("Left in place (forge never removes these; each with its command, run by hand):")
+        for where, what, cmd in found:
+            run.say("   %s  %s: %s" % (where, what, cmd))
