@@ -3085,23 +3085,16 @@ def build_parser():
     i.set_defaults(fn=cmd_init)
     i = sub.add_parser("new", help="a session profile of this project (forge new @NAME); a project is forge project add", formatter_class=RAW,
                        description="forge new @NAME, run in a project's folder, makes the session profile NAME for it. In a terminal, what no flag "
-                                   "answers is asked, in this order: profiles, skills (groups, then the final list), servers, memory. "
+                                   "answers is asked, in this order: skills (groups, then the final list), servers. "
                                    "Setting up a project, new or already there, is `forge project add`; forge new NAME and --stack exit 2 naming it.",
                        epilog=examples("forge new @review --apply"))
     i.add_argument("path", metavar="@NAME", help="the profile to make for the project of this folder")
     i.add_argument("--stack", metavar="STACK", help=argparse.SUPPRESS)
     i.add_argument("--yes", action="store_true", help="ask nothing, even in a terminal. With one of the question flags, every other question needs its flag (none is an answer) and the error names all that are missing")
     i.add_argument("--apply", action="store_true", help="write; without it, only print the plan")
-    i.add_argument("--profiles", metavar="A,B", help=argparse.SUPPRESS)
-    i.add_argument("--groups", "--sets", dest="sets", action="append", metavar="[@PROFILE:]GROUP,GROUP", help="question 2: the skill groups (the group folders of skills/; --sets is the old name)")
-    i.add_argument("--skills", action="append", metavar="[@PROFILE:]a,b", help="question 2: the final list of skills, replacing what the groups give")
-    i.add_argument("--server", action="append", metavar="[@PROFILE:]NAME", help="question 3: an MCP server of the registry; repeat for each")
-    i.add_argument("--memory", metavar="NAME|none", help=argparse.SUPPRESS)
-    i.add_argument("--check", action="append", metavar="CMD", help=argparse.SUPPRESS)
-    i.add_argument("--plugin", action="append", metavar="NAME", help=argparse.SUPPRESS)
-    i.add_argument("--ui", action="store_true", help=argparse.SUPPRESS)
-    i.add_argument("--command-guard", dest="command_guard", action="store_true", help=argparse.SUPPRESS)
-    i.add_argument("--worktree-guard", dest="worktree_guard", action="store_true", help=argparse.SUPPRESS)
+    i.add_argument("--groups", "--sets", dest="sets", action="append", metavar="[@PROFILE:]GROUP,GROUP", help="question 1: the skill groups (the group folders of skills/; --sets is the old name)")
+    i.add_argument("--skills", action="append", metavar="[@PROFILE:]a,b", help="question 1: the final list of skills, replacing what the groups give")
+    i.add_argument("--server", action="append", metavar="[@PROFILE:]NAME", help="question 2: an MCP server of the registry; repeat for each")
     i.set_defaults(fn=cmd_new)
     pr = sub.add_parser("project", help="set up a project, new or already there, to the whole system", formatter_class=RAW)
     psub = pr.add_subparsers(dest="verb", required=True)
