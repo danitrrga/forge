@@ -10,6 +10,7 @@
   secrets     ~/.claude.json, which carries the MCP servers' secrets, is private to the user (a protected DACL on Windows)
   ${VAR}      a registry server naming a secret that is not in credentials/secrets.json is left out of the sync (a NOT RUN line, #463), and the literal text never
               reaches ~/.claude.json (Claude Code would start the server with it, docs/harness-facts.md)
+  missing     a machine without a claude that runs is told the official install command of its system (missing_cases)
 
 The rendering is checked on every system (the Windows form asked for with sysutil.WINDOWS set in-process); the world (a copy of this
 checkout, a toy HOME, the fixture projects, each command a child process) checks what this system really writes, its Windows rows
@@ -21,7 +22,10 @@ Red before T4 (this file on the commit before it), the in-process rows:
   FAIL Windows row guard_tool_use.py --consent is exec form -- {'command': 'python3 .../guard_tool_use.py --consent'}
   FAIL sync.tool_deny on Windows -- no sync.tool_deny
 """
+import argparse
+import contextlib
 import importlib
+import io
 import json
 import os
 import shutil
@@ -29,6 +33,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fakebin  # noqa: E402
 import sandbox  # noqa: E402
 import test_adapters  # noqa: E402
 
@@ -393,8 +398,47 @@ def upgrade_cases():
     check("upgrade: the retired memory_doctor row is gone -- %d left" % len(left), not left, left)
 
 
+def missing_cases():
+    """A machine whose `claude` is not on PATH, or is there and does not run, is told how to install the official one, with its system's
+    command from https://code.claude.com/docs/en/setup: init's preflight line (detect), `forge start` (claude_missing), the
+    `integrations` row of forge doctor and `forge toolchain`. The one that does not run is the shim mise leaves when
+    config/toolchain.json stops listing claude: measured on mise 2026.12.6, the install and the shim stay, and the shim exits 1 with
+    "No version is set for shim: claude". The control is a claude that runs: nobody says a word."""
+    from forge import adapters, cli, profiles, toolchain
+    commands = {True: "irm https://claude.ai/install.ps1 | iex", False: "curl -fsSL https://claude.ai/install.sh | bash"}
+    here = commands[sysutil.WINDOWS]
+    bins = {k: os.path.join(TOY, "bin-" + k) for k in ("none", "dead", "works")}
+    os.makedirs(bins["none"])
+    fakebin.script(bins["dead"], "claude", "import sys\nsys.exit('mise ERROR No version is set for shim: claude')\n")
+    fakebin.script(bins["works"], "claude", "print('2.1.300 (Claude Code)')\n")
+    saved = os.environ["PATH"], sysutil.WINDOWS, toolchain.MANIFEST
+    toolchain.MANIFEST = os.path.join(TOY, "no-toolchain.json")
+    try:
+        os.environ["PATH"] = bins["none"]
+        for windows, command in commands.items():
+            sysutil.WINDOWS = windows
+            for who, said in (("detect", adapters.get("claude").detect().detail), ("claude_missing", profiles.claude_missing("forge start"))):
+                check("missing: %s names the command of its system (Windows: %s)" % (who, windows),
+                      command in said and commands[not windows] not in said, said)
+        sysutil.WINDOWS = saved[1]
+        for state, path in bins.items():
+            os.environ["PATH"] = path
+            level = adapters.get("claude").detect().level
+            check("missing: detect with claude %s" % state, level == ("PASS" if state == "works" else "WARN"), level)
+            rows = [(r.level, here in r.detail) for r in cli.integrations_row() if "claude" in r.detail.lower()]
+            check("missing: the integrations row with claude %s" % state, rows == ([] if state == "works" else [("WARN", True)]), rows)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = toolchain.cmd(argparse.Namespace(fix=False))
+            said = [(l[:4], here in l) for l in out.getvalue().splitlines() if "claude" in l.lower()]
+            check("missing: forge toolchain with claude %s" % state, (code, said) == (0, [] if state == "works" else [("WARN", True)]), (code, said))
+    finally:
+        os.environ["PATH"], sysutil.WINDOWS, toolchain.MANIFEST = saved
+
+
 def main():
     rendering()
+    missing_cases()
     world()
     machine_cases()
     absent_unregistered_cases()

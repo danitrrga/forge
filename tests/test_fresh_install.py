@@ -146,6 +146,7 @@ class World:
         for name in ("npm", "pnpm", "codex", "systemctl"):
             # `npm root -g` names an empty directory: nothing is installed, and an install does nothing.
             stub(bin_dir, self.logs, name, "if sys.argv[1:3] == ['root', '-g']:\n    print(%r)" % npm_root if name == "npm" else "")
+        sandbox.fake_tool(bin_dir, "claude")  # a stranger has Claude Code: a machine without it gets a WARN (test_adapter_claude.py)
         self.env = sandbox.bare_env(self.home, self.tmp, bin_dir=bin_dir,
                                     FORGE_WRITE_LOG=os.path.join(self.logs, "writes.log"),
                                     GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
