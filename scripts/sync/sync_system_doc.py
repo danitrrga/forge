@@ -247,11 +247,10 @@ def tracked_link(proj_dir):
             or not (lib._git_out(proj_dir, "ls-files", "-s", "--", "AGENTS.md") or "").startswith("120000 ") \
             or lib._git_out(proj_dir, "config", "--get", "--type=bool", "core.symlinks") != "false":
         return None
-    if (_read(agents) or "CLAUDE.md").strip() == "CLAUDE.md":  # git's stand-in for the old link: it holds no text to keep
-        fix = "`git rm AGENTS.md`, then `forge sync --migrate --apply NAME`"
-    else:  # -f: without it git refuses when another version is staged; --cached keeps the file
-        fix = "`git rm --cached -f AGENTS.md`, then `git add AGENTS.md`"
-    return "git tracks it as a symlink and core.symlinks is false, so a commit would make its text the link's target; in its folder run " + fix
+    # The text first, while git still has it staged. -f: without it git refuses when another version is staged; --cached keeps the file.
+    return ("git tracks it as a symlink and core.symlinks is false, so a commit would make its text the link's target; to repair it, in its "
+            "folder: make sure AGENTS.md holds the document's text (it may be missing, or hold only the old link's target), then run "
+            "`git rm --cached -f AGENTS.md` and `git add AGENTS.md`")
 
 
 def agents_md_refused(proj_dir):
