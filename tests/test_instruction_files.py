@@ -28,6 +28,7 @@ Red-first output before implementation (recorded on base 2c951cf):
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -306,46 +307,48 @@ def main():
     def sync5(name, value, *args):
         return run_cmd([sys.executable, os.path.join(root5, SCRIPT), "--project", name, "--apply"] + list(args), root5, symlinks(value))
 
-    def tracked_link(name, on_disk, claude=None):
+    def tracked_link(name, committed, on_disk, staged=None):
         path = os.path.join(dev5, name)
+        agents = os.path.join(path, "AGENTS.md")
         add_project(root5, name, path)
         sandbox.git(path, "init", "-q")
-        write(os.path.join(path, "AGENTS.md"), on_disk or "CLAUDE.md")
+        write(agents, committed)
         blob = sandbox.git(path, "hash-object", "-w", "AGENTS.md").strip()
         sandbox.git(path, "update-index", "--add", "--cacheinfo", "120000,%s,AGENTS.md" % blob)
         sandbox.git(path, "commit", "-q", "-m", "a tracked link")
-        if on_disk is None:
-            os.remove(os.path.join(path, "AGENTS.md"))
-        if claude:
-            write(os.path.join(path, "CLAUDE.md"), claude)
+        if staged:
+            write(agents, staged)
+            git5(path, "add", "AGENTS.md")
+        os.remove(agents)
+        if on_disk is not None:
+            write(agents, on_disk)
+        write(os.path.join(path, "CLAUDE.md"), "# claude\n")
         return path
 
-    whole_doc = ("`git rm --cached -f AGENTS.md`", "`git add AGENTS.md`")
-    start_over = ("`git rm AGENTS.md`", "`forge sync --migrate --apply NAME`")
-    for name, on_disk, claude, repair in (("whole-doc", "# rules\n", None, whole_doc),
-                                          ("placeholder", "CLAUDE.md", "# rules\n", start_over),
-                                          ("missing", None, "# rules\n", start_over)):
-        path = tracked_link(name, on_disk, claude)
+    # The git commands are read from the message. Red on dda5a19a, whose repair for the last three was `git rm AGENTS.md` and a migration:
+    # "error: the following file has local modifications" for a stand-in an editor had ended with a newline.
+    doc = "# rules\n"
+    for name, committed, on_disk, staged in (("document", doc, doc, None), ("document-staged", doc, doc, "# rules, staged\n"),
+                                             ("stand-in", "CLAUDE.md", "CLAUDE.md\n", None), ("missing", doc, None, None),
+                                             ("missing-staged", "CLAUDE.md", None, doc)):
+        path = tracked_link(name, committed, on_disk, staged)
+        agents = os.path.join(path, "AGENTS.md")
         for args, want_rc in (((), 0), (("--migrate",), 1)):
             rc, out = sync5(name, "false", *args)
-            check("tracked link, %s%s: AGENTS.md and CLAUDE.md left alone, the reason and the repair said" % (name, " --migrate" if args else ""),
-                  rc == want_rc and read(os.path.join(path, "AGENTS.md")) == on_disk and read(os.path.join(path, "CLAUDE.md")) == claude
-                  and "git tracks it as a symlink" in out and all(c in out for c in repair), (rc, out[-500:]))
-        if repair is whole_doc:
-            # a staged version and a later edit: `git rm --cached` without -f refuses this one
-            write(os.path.join(path, "AGENTS.md"), "# rules, staged\n")
-            git5(path, "add", "AGENTS.md")
-            write(os.path.join(path, "AGENTS.md"), "# rules\n")
-            steps = [git5(path, "rm", "--cached", "-f", "AGENTS.md"), git5(path, "add", "AGENTS.md"), sync5(name, "false")]
-        else:
-            steps = [git5(path, "rm", "AGENTS.md"), sync5(name, "false", "--migrate")]
-        steps.append(git5(path, "add", "AGENTS.md"))
+            check("tracked link, %s%s: AGENTS.md and CLAUDE.md left alone, the reason said" % (name, " --migrate" if args else ""),
+                  rc == want_rc and read(agents) == on_disk and read(os.path.join(path, "CLAUDE.md")) == "# claude\n"
+                  and "git tracks it as a symlink" in out, (rc, out[-500:]))
+        printed = re.findall("`git ([^`]+)`", out)
+        if on_disk != doc:  # the step the message leaves to the reader
+            write(agents, doc)
+        steps = [git5(path, *c.split()) for c in printed]
+        repaired = read(agents)
+        steps += [sync5(name, "false"), git5(path, "add", "AGENTS.md")]
         mode = git5(path, "ls-files", "-s", "--", "AGENTS.md")[1]
-        got = read(os.path.join(path, "AGENTS.md")) or ""
-        check("tracked link, %s: the printed repair makes it a real file with its text and the pointer" % name,
-              all(rc == 0 for rc, _ in steps) and mode.startswith("100644 ") and got.startswith("# rules\n") and "FORGE-SYSTEM-POINTER" in got,
-              (mode, got[:80], steps))
-    path = tracked_link("links-on", "# rules\n")
+        check("tracked link, %s: the printed repair makes it a real file, keeps its text, and the sync writes it" % name,
+              len(printed) == 2 and all(rc == 0 for rc, _ in steps) and repaired == doc and mode.startswith("100644 ")
+              and (read(agents) or "").startswith(doc) and "FORGE-SYSTEM-POINTER" in read(agents), (printed, mode, repaired, steps))
+    path = tracked_link("links-on", doc, doc)
     rc, out = sync5("links-on", "true")
     check("tracked link with core.symlinks=true: the real file that replaced it gets the pointer",
           rc == 0 and "FORGE-SYSTEM-POINTER" in (read(os.path.join(path, "AGENTS.md")) or ""), (rc, out[-400:]))
