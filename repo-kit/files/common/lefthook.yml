@@ -8,7 +8,8 @@ pre-commit:
         - ref: __DEFAULT_BRANCH__
       run: echo "Direct commits to __DEFAULT_BRANCH__ are blocked. Commit on a branch and open a PR." && exit 1
     # --verbose names each finding's rule, file and line, with the secret still redacted;
-    # without it a refusal said only "leaks found: 1".
+    # without it a refusal said only "leaks found: 1". --ignore-gitleaks-allow, as in ci.yml:
+    # what passes here must pass there.
     - name: gitleaks
-      run: mise x gitleaks@8.30.1 -- gitleaks git --pre-commit --staged --redact --verbose --no-banner
+      run: mise x gitleaks@8.30.1 -- gitleaks git --pre-commit --staged --redact --verbose --no-banner --ignore-gitleaks-allow
     # project jobs below this line are the project's
