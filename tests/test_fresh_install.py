@@ -64,9 +64,10 @@ INTEGRATIONS = ("codex", "agy", "consent")
 # line and no .codex/ with Codex off, and sync_system_doc.py writes the copy of AGENT-SYSTEM.md into a
 # repo-owned project only where the repo's own ignore rules already cover it (it prints SKIP-doc, and that is
 # not a pending write). The one thing add does for such a project is its key in ~/.claude.json.
-# 3.6 U2c: the one exception is .claude/settings.local.json, which holds only the `permissions.deny` rules that keep a project's agents
+# 3.6 U2c: the one file forge writes there is .claude/settings.local.json, which holds only the `permissions.deny` rules that keep a project's agents
 # out of forge (every project but forge's own gets them, a fresh install's demo project included); the test below pins its keys.
-DEMO_UNTRACKED = {".claude/settings.local.json"}
+# forge ignores its own .claude/settings.local.json through one line in .git/info/exclude (#485): nothing of the demo project is untracked
+DEMO_UNTRACKED = set()
 REAL_HOME = sysutil.real_home()
 ASK_CODEX = "Codex found: manage its config too? [Y/n]"
 ASK_GSD = "pnpm found: install GSD (planning skills, unpatched from its package with pnpm dlx @opengsd/gsd-core)? [Y/n]"
