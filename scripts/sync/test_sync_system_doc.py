@@ -452,6 +452,20 @@ def main():
         rc, out = run(t, "--apply")
         if rc or "0 change(s) applied." not in out:
             failures.append("%s: a second --apply is not a no-op: exit %d, %s" % (case, rc, tail(out)))
+    # With a plugin whose instructions hold a verdict paragraph too, the project gets one, its own, and keeps the plugin's other
+    # paragraphs; without a `verdict_command` the plugin's text is whole (the control).
+    generic = "**A UI change that needs a choice from the owner** goes on a verdict page: run `<PLUGIN>/toy.py verdict`."
+    for case, field in (("verdict", {"verdict_command": VERDICT_CMD}), ("ui", {})):
+        t = world(case)
+        write(os.path.join(sandbox.stack_of(os.path.join(t, "home")), "config", "projects", "toy.claude.json"), json.dumps(
+            dict({"project": "toy", "project_path": os.path.join(projects(t), "toy"), "ui": True, "plugins": ["toy"]}, **field)))
+        write(os.path.join(t, "home", ".forge", "plugins", "toy", "forge-plugin.json"),
+              json.dumps({"instructions": generic + "\n\n" + PLUGIN_TEXT}))
+        rc, out = run(t, "--apply")
+        got = text(os.path.join(projects(t), "toy", "AGENTS.md")) or ""
+        if rc or got.count("**A UI change") != 1 or (own in got) != bool(field) or "/plugins/toy/run.py to make the toy" not in got:
+            failures.append("%s + a plugin's verdict paragraph: exit %d, %d verdict paragraphs (want 1), the project's own %s, the "
+                            "plugin's other paragraph %s" % (case, rc, got.count("**A UI change"), own in got, "/toy/run.py" in got))
     t = world("no-ui-verdict")   # the paragraph is for ui projects only
     rc, out = run(t, "--apply")
     got = text(os.path.join(projects(t), "toy", "AGENTS.md")) or ""
