@@ -517,6 +517,11 @@ class Plan:
             raise Refusal("%s:%s is given both --on and --off" % both[0])
         if self.proj.get("frozen"):
             raise Refusal("project '%s' is frozen: forge writes nothing for it, so a change here would do nothing" % self.name)
+        if "shared" in self.proj and not self.profile and any(t in ("skill", "set") for _, t, _ in changes):
+            fields, _ = lib.shared_fields(self.proj)
+            if "skills_keep" in (fields or {}):  # the team's list is the whole list: the tables and the project file do not change it
+                raise Refusal("the skills of project '%s' are listed in its shared file %s (skills_keep), the same for the whole team: "
+                              "change them there" % (self.name, self.proj["shared"]))
         if self.profile:
             bad = [t for _, t, _ in changes if t not in ("skill", "set")]
             if bad:
