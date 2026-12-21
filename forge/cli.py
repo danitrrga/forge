@@ -2756,16 +2756,37 @@ def set_hooks_path():
     return r.returncode == 0
 
 
-def clone_stack(repo):
-    """`git clone REPO ~/stack`; returns why it did not, or None. ~/stack must not exist or be empty: a stack that holds files, a
-    repository above all, is somebody's and nothing is written over it."""
-    stack = lib.stack_dir()
+def clone_stack(repo, stack=None):
+    """`git clone REPO ~/stack` (or into `stack`); returns why it did not, or None. The folder must not exist or be empty: a stack that holds
+    files, a repository above all, is somebody's and nothing is written over it."""
+    stack = stack or lib.stack_dir()
     if os.path.isdir(stack) and os.listdir(stack):
         return "%s holds %s -- nothing written" % (stack, "another repository" if os.path.exists(os.path.join(stack, ".git")) else "files already")
     r = subprocess.run(["git", "clone", "-q", "--", repo, stack], capture_output=True, text=True, env=lib.git_env())
     if r.returncode:
         return "git clone %s failed: %s" % (repo, r.stderr.strip() or "exit %d" % r.returncode)
     print("cloned %s into %s" % (repo, stack))
+    return None
+
+
+def link_stack(repo, dest):
+    """`init --from REPO --path DEST`: clones REPO into DEST and makes ~/stack a symbolic link to it; returns why it did not, or None. Nothing is
+    written when DEST holds anything, ~/stack exists (a link too) or this process may not make a link."""
+    stack = lib.stack_dir()
+    if os.path.lexists(stack):
+        return "%s exists -- nothing written (a stack kept elsewhere needs ~/stack to be absent: move it away first)" % stack
+    if os.path.lexists(dest) and (not os.path.isdir(dest) or os.listdir(dest)):
+        return "%s exists and is not an empty folder -- nothing written" % dest
+    if not sysutil.can_symlink():
+        return "this process cannot make a symbolic link, which ~/stack needs: %s -- nothing written" % sysutil.DEV_MODE
+    why = clone_stack(repo, dest)
+    if why:
+        return why
+    try:
+        sysutil.symlink(dest, stack)
+    except OSError as e:
+        return "cloned into %s, but the link %s failed: %s" % (dest, stack, e)
+    print("linked %s to %s" % (stack, dest))
     return None
 
 
@@ -2780,6 +2801,9 @@ def init_step(label, argv):
 def cmd_init(a):
     if a.track:
         print("! forge init: --track is gone: your stack ~/stack is its own git repository (git init there, or forge init --from REPO)")
+        return 2
+    if getattr(a, "path", None) and not a.from_repo:
+        print("! forge init: --path goes with --from REPO (it says where the clone is kept; ~/stack becomes a link to it)")
         return 2
     have, broken = init_preflight()
     if broken:
@@ -2801,7 +2825,7 @@ def cmd_init(a):
         print("! forge init: %s" % why)
         return 1
     if a.from_repo:
-        why = clone_stack(a.from_repo)
+        why = link_stack(a.from_repo, os.path.abspath(os.path.expanduser(a.path))) if getattr(a, "path", None) else clone_stack(a.from_repo)
         if why:
             print("! forge init --from: %s" % why)
             return 1
@@ -3040,6 +3064,7 @@ def build_parser():
     i.add_argument("--with", dest="with_names", type=names_list, default=[], metavar="a,b", help="switch these integrations on")
     i.add_argument("--without", dest="without_names", type=names_list, default=[], metavar="a,b", help="leave these integrations off")
     i.add_argument("--from", dest="from_repo", metavar="REPO", help="clone this repository into ~/stack as your stack (refused when ~/stack holds anything)")
+    i.add_argument("--path", metavar="DIR", help="with --from: clone into DIR and make ~/stack a symbolic link to it (refused when DIR holds anything or ~/stack exists)")
     i.add_argument("--track", action="store_true", help=argparse.SUPPRESS)
     i.set_defaults(fn=cmd_init)
     i = sub.add_parser("new", help="a session profile of this project (forge new @NAME); a project is forge project add", formatter_class=RAW,

@@ -111,7 +111,7 @@ def parse_at(text):
     return name
 
 
-DOC = 'docs/config-architecture.md, "Session profiles"'
+DOC = 'the README\'s Profiles section and docs/agent-guide.md section 5; `forge new @NAME` makes one'
 
 
 def none_reason(project, prof):

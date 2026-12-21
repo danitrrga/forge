@@ -250,7 +250,7 @@ def one_line_stop(label, world, out, rc, *needles, forbid=("sudo",)):
 def next_steps(out):
     """The commands the closing lines give the agent: every line that starts with two spaces, with its placeholders filled."""
     steps = [m.group(1) for m in re.finditer(r"^  (\S.*?)\s*$", out[out.rfind("next steps"):], re.M)]
-    return [s.replace("<owner>", "acme").replace("<profile>", "work") for s in steps]
+    return [s.replace("<owner>", "acme").replace("<profile>", "work").replace("<dir>", "/tmp/app") for s in steps]
 
 
 def guard_rc(world, cmd):
@@ -271,7 +271,7 @@ def check_option_b(label, world, out):
     with open(os.path.join(sandbox_stack, "config", "guard", "forge.json"), "w", encoding="utf-8") as fh:
         json.dump({"_doc": "toy", "secret_paths": [], "harness_paths": []}, fh)
     steps = next_steps(out)
-    want(label + ": the next steps", [" ".join(s.split(" ")[:2]) for s in steps], ["forge plugin", "forge doctor", "forge start"])
+    want(label + ": the next steps", [" ".join(s.split(" ")[:2]) for s in steps], ["forge plugin", "forge project", "forge doctor"])
     for s in steps:
         rc, err = guard_rc(world, s)
         check(label + ": next step `%s` passes K4 as the forge project" % s, rc == 0, "rc %s: %s" % (rc, err.strip()[:200]))
@@ -364,6 +364,49 @@ def test_sh():
     r = subprocess.run([SH, "-c", "forge skills --apply"], env=dict(w.env, PATH=os.pathsep.join([os.path.dirname(link), w.env["PATH"]])), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     check("install.sh: `forge skills --apply` runs through the link (rc %s)" % r.returncode, r.returncode == 0, (r.stdout + r.stderr)[-300:])
     check("install.sh: `forge skills --apply` leaves the forge link in place", os.path.islink(link))
+
+
+def test_sh_kept_mise():
+    """#472: a mise that is already there is kept, and a version other than the pin is said so (the pin was not applied).
+    Each case puts a fake mise on PATH (and/or in ~/.local/bin), runs install.sh and reads the lines it prints.
+    Seen failing on master's install.sh: no note at all (it printed only `mise is already installed (...), kept`), and on the
+    first draft of the note (`mise --version || bin/mise --version | head -n 1`: `|` binds tighter than `||`, and a substring
+    match): the multi-line, broken-PATH-mise and pin-as-prefix cases."""
+    if sys.platform == "darwin" or not (SH and GIT and os.path.exists(SH_SCRIPT)):
+        return
+    pin = next(iter(pins()[0]), "v0")
+    bare = pin.lstrip("v")
+    older = "2026.12.0"
+    longer = bare + "0"  # the pin as a prefix of another version: a substring match would take it for the pin
+
+    def case(label, path_mise, bin_mise, want_note, want_in=(), want_not_in=()):
+        w = ShWorld("mise")
+        for where, body in ((w.bin, path_mise), (w.path(".local", "bin"), bin_mise)):
+            if body is None:
+                continue
+            os.makedirs(where, exist_ok=True)
+            with open(os.path.join(where, "mise"), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("#!/bin/sh\n" + body)
+            os.chmod(os.path.join(where, "mise"), 0o755)
+        rc, out = w.run()
+        want("install.sh kept mise, %s: exit code" % label, rc, 0)
+        notes = [l for l in lines_of(out) if "note:" in l]
+        check("install.sh kept mise, %s: %s" % (label, "one note, naming the pin" if want_note else "no note"),
+              (len(notes) == 1 and pin in notes[0]) if want_note else not notes, "got %r" % out[:600])
+        for n in want_in:
+            check("install.sh kept mise, %s: the note names %r" % (label, n), any(n in l for l in notes), "got %r" % notes)
+        for n in want_not_in:
+            check("install.sh kept mise, %s: the output does not name %r" % (label, n), n not in out, "got %r" % out[:600])
+
+    one = lambda v: "echo '%s linux-x64'\n" % v
+    case("older, one line", one(older), None, True, want_in=(older,))
+    case("older, multi-line with an update banner naming the pin", "echo '%s linux-x64'\necho 'update available: %s'\n" % (older, bare), None, True,
+         want_in=(older,), want_not_in=("update available",))
+    case("the pin, with an extra line", "echo '%s linux-x64'\necho 'extra line'\n" % bare, None, False, want_not_in=("extra line",))
+    case("the pin", one(bare), None, False)
+    case("pin as a prefix (%s vs %s)" % (bare, longer), one(longer), None, True, want_in=(longer,))
+    # a PATH mise that fails: the kept binary is still the PATH one, so the note must not borrow ~/.local/bin/mise's version
+    case("broken PATH mise, good ~/.local/bin/mise", "exit 1\n", one(bare), True, want_in=("unknown",))
 
 
 # ---------------------------------------------------------------- install.ps1 (Windows)
@@ -590,6 +633,7 @@ try:
     test_pins()
     test_not_ignored()
     test_sh()
+    test_sh_kept_mise()
     test_ps()
 except Exception as e:  # a crash is a failure with the ones found before it printed
     failures.append("the suite crashed: %s: %s" % (type(e).__name__, e))
