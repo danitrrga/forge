@@ -20,8 +20,8 @@ Targets written:
   ~/.claude/settings.json  (user-scope hooks and defaults)
   ~/.codex/hooks.json  (the same hooks, for Codex, with codex_harness true; false takes forge's out; $CODEX_HOME when set)
   data/memory-lite/<project>  (each project's claude-mem-lite store directory)
-  ~/.claude/plugins/known_marketplaces.json  (one `claude plugin marketplace add` per config/forge.json `local_plugins` folder the
-    registry lacks, run in a temporary folder; nothing with the key empty or missing, and a registration is never removed)
+  ~/.claude/plugins/known_marketplaces.json  (one `claude plugin marketplace add` per listed plugin that Claude Code loads and the
+    registry lacks, run in a temporary folder; a registration is never removed)
 
 Default = DRY RUN (prints what would change). Pass --apply to write.
 Writes are atomic (temp -> replace) with a one-time .bak backup. Idempotent.

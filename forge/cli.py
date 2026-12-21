@@ -1407,8 +1407,8 @@ def _guard_pr_problems(guard, r, ask, eng):
 
 
 def local_plugins_row():
-    """The `local plugins` row: every folder of config/forge.json `local_plugins` is registered in the machine's marketplace
-    registry at its path (forge/marketplace.py); a SKIP, NOT RUN, NOT ARMED, with the key empty or missing."""
+    """The `local plugins` row: a FAIL while config/forge.json still has a non-empty `local_plugins`, which nothing reads any more
+    (plugins.local_refusal); a SKIP, NOT RUN, NOT ARMED, with the key empty or missing."""
     from forge import plugins
     if not plugins.local_refusal():
         return lib.Result("SKIP", "local plugins", NOT_ARMED + "local_plugins in config/forge.json is empty or missing, so no local plugin was looked at")

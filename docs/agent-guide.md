@@ -399,7 +399,7 @@ The `doctor_extra` rows of `config/forge.json`: `[name, argv, fix]`, each a comm
 never skipped; with an optional fourth element `needs` it is a SKIP where that program is missing. Fix: what the row's own fix says.
 
 ### doctor: local plugins
-Every folder of `local_plugins` in `config/forge.json` is registered in the machine's marketplace at its path. A SKIP when the key is empty. Fix: `python3 bin/forge sync --apply` registers it; or link the folder with `forge plugin add NAME --edit PATH`.
+A FAIL while `local_plugins` in `config/forge.json` is not empty: nothing reads it any more. A SKIP when the key is empty. Fix: link the folder with `forge plugin add NAME --edit PATH`, then empty `local_plugins`.
 
 ### doctor: developer mode
 Windows: this process may make a symbolic link. A FAIL when Developer Mode is off and the account is not an administrator: forge links each skill and the projects' AGENTS.md, and nothing stands in for a link. Fix: Settings > System >
