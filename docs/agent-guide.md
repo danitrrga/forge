@@ -281,7 +281,7 @@ For each frozen project, the keys of `settings.local.json` that differ from what
 drift is expected. A FAIL means a frozen project exists and none could be compared. Fix: lift `frozen` in the project file to bring the file back to the generator's output, or leave it.
 
 ### doctor: instruction files
-A block that another tool wrote into a project's AGENTS.md or CLAUDE.md (turbo, `next dev`, a `<!-- BEGIN:name -->` marker) is a WARN with its file and line. A FAIL means it read no file. forge never writes
+A block that another tool wrote into a project's AGENTS.md or CLAUDE.md (turbo, `next dev`, a `<!-- BEGIN:name -->` marker) is a WARN with its file and line. A project folder with no AGENTS.md or CLAUDE.md is a SKIP (NOT RUN, NOT ARMED: add one); a FAIL means files exist and none could be read. forge never writes
 in a project, so the change is in that project's repository.
 
 ### doctor: agents md
@@ -299,7 +299,7 @@ Fix: `forge sync --apply NAME`; if the entry is there, `hooks/worktree_guard.py`
 
 ### doctor: ponytail
 For every project that wires `hooks/ponytail_subagent.py`: it runs once under SubagentStart, once under UserPromptSubmit (and once under SessionStart for fwx's reviewer workers). A FAIL names the probe that failed;
-the usual cause is the Ponytail plugin missing: `claude plugin install ponytail@ponytail`. A SKIP when no project wires it.
+the usual cause is the Ponytail plugin missing: `claude plugin install ponytail@ponytail`. A SKIP when no project wires it, and for a wiring project whose folder is not on this machine (nothing is written there, so nothing is probed).
 
 ### doctor: memory
 `scripts/sync/memory_doctor.py`: memory is the one subsystem that fails silently, so each project is checked on its own backend. Exactly one backend per project (`memory-backend` FAILs for none or for two; a project may be
@@ -385,7 +385,7 @@ policy that allows `pull_request_target`. A FAIL names what is missing and the c
 
 ### doctor: profiles
 For every project that declares `profiles`: each offered profile resolves, is not empty and has session files that can be built, and `claude` is on PATH at a version that takes profile instructions. A FAIL names `project/profile` and the
-cause. A SKIP when no project declares profiles. It runs on Windows too.
+cause. A SKIP when no project declares profiles. A project whose folder is not on this machine is left out and named in the detail. It runs on Windows too.
 
 ### doctor: doctor_extra
 The `doctor_extra` rows of `config/forge.json`: `[name, argv, fix]`, each a command that exits 0 when healthy, shown as a row of its own (the last line of its output, and its fix when it fails). A row that is not that shape is a FAIL,

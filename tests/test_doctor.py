@@ -699,8 +699,8 @@ def instruction_cases(tmp):
          inst(world({"CLAUDE.md": OWN, "node_modules/x/AGENTS.md": TURBO, "apps/web/node_modules/y/CLAUDE.md": NEXT,
                      ".claude/worktrees/w/CLAUDE.md": TURBO, "dist/CLAUDE.md": NEXT})),
          [("PASS", "read 1 instruction file(s) in 1 project(s), no tool-managed block")])
-    want("9 no file to read", inst(world({"README.md": "x"})), [("FAIL", "read 0 instruction files in 1 project(s), and a check "
-                                                                    "that saw nothing is not a pass (does project_path hold an AGENTS.md or CLAUDE.md?)")])
+    want("9 no file to read", inst(world({"README.md": "x"})), [("SKIP", "NOT RUN, NOT ARMED: none of the 1 project(s) here holds an AGENTS.md or CLAUDE.md, so "
+                                                                    "no instruction file was read (add one to the project's folder)")])
     want("9 no project at all", inst(inst_world(tmp, "inst-empty", {}))[0][0], "FAIL")
     want("a block four levels down is not seen", inst(world({"CLAUDE.md": OWN, "a/b/c/d/AGENTS.md": TURBO}))[0][0], "PASS")
     want("a block three levels down is", inst(world({"CLAUDE.md": OWN, "a/b/c/AGENTS.md": TURBO}))[0][0], "WARN")
@@ -1170,6 +1170,7 @@ def ponytail_world(tmp, name, stub="ok", events=("SubagentStart", "UserPromptSub
             "hooks": {e: [{"hooks": [{"type": "command", "command": cmd, "timeout": 10}]}] for e in events}}
     if frozen:
         prof["frozen"] = True
+    os.makedirs(prof["project_path"])  # the folder is on this machine: a project whose folder is not is skipped (#480)
     put_project(root, name, prof)
     for o in others:
         put_project(root, o, {"project": o, "project_path": os.path.join(root, o)})
@@ -1177,6 +1178,12 @@ def ponytail_world(tmp, name, stub="ok", events=("SubagentStart", "UserPromptSub
 
 
 def ponytail_cases(tmp):
+    # #480: a wired project whose folder is not on this machine is a SKIP naming it, never a FAIL. Red before: ['FAIL'] (the probe
+    # ran on a hook this machine never wrote) / 'ponytail gone'.
+    root = ponytail_world(tmp, "gone")
+    shutil.rmtree(os.path.join(root, "gone"))
+    rows = smoke(root, "ponytail_row")
+    want("a wired project with no folder here is a SKIP naming it", (levels(rows), "gone" in rows[0][2]), (["SKIP"], True))
     rows = smoke(ponytail_world(tmp, "skip", events=()), "ponytail_row")
     want("no project wires the hook", (levels(rows), rows[0][1], rows[0][2].startswith(cli.NOT_ARMED)),
          (["SKIP"], "ponytail", True))
