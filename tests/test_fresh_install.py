@@ -775,6 +775,52 @@ def from_world():
           "now %s" % sorted(os.listdir(other.stack())))
 
 
+def path_world():
+    """#479: `init --from REPO --path DIR` clones the stack into DIR and makes ~/stack a symbolic link to it; refused: --path without --from,
+    a DIR that exists and is not empty, a ~/stack that exists (a link too), and a machine that cannot make a link (Windows without Developer Mode).
+    Red on master: "FAIL init --from --path clones into DIR and links the stack to it -- exit 2: usage: forge init ... error: unrecognized
+    arguments: --path ..." (the flag does not exist). Negative control: each refusal is a check that writes nothing."""
+    if not sysutil.can_symlink():
+        notrun.append("init --path: this process cannot make a symbolic link (Windows without Developer Mode)")
+        return
+    w = World("path")
+    bare = make_stack_repo(w.top)
+    dest = os.path.join(w.top, "clones", "my-stack")
+    code, out = w.forge("init", "--yes", "--without", "codex", "--from", bare, "--path", dest)
+    check("init --from --path clones into DIR and links the stack to it",
+          code == 0 and os.path.islink(w.stack()) and os.path.realpath(w.stack()) == os.path.realpath(dest)
+          and os.path.isfile(os.path.join(dest, "config", "forge.json")) and os.path.isdir(os.path.join(dest, ".git")), "exit %d: %s" % (code, tail(out)))
+    want("the cloned forge.json is read through the link", (read_json(w.stack("config", "forge.json")) or {}).get("from_marker"), "mine")
+
+    def refused(label, tag, args, prepare=None, needle=""):
+        x = World(tag)
+        repo = make_stack_repo(x.top)
+        if prepare:
+            prepare(x)
+        before = x.snapshot()
+        code, out = x.forge("init", "--yes", "--without", "codex", *[repo if a == "REPO" else a.replace("TOP", x.top) for a in args])
+        check("init %s is refused, exit 1 or 2, saying %r, and writes nothing" % (label, needle),
+              code in (1, 2) and needle in out and "unrecognized" not in out and changed_since(before, x.snapshot()) == [],
+              "exit %d: %s" % (code, tail(out)))
+
+    def full_dir(x):
+        os.makedirs(os.path.join(x.top, "clones", "d"))
+        with open(os.path.join(x.top, "clones", "d", "keep"), "w") as fh:
+            fh.write("x\n")
+
+    def has_stack(x):
+        os.makedirs(x.stack())
+
+    def stack_link(x):
+        os.makedirs(os.path.join(x.top, "elsewhere"))
+        sysutil.symlink(os.path.join(x.top, "elsewhere"), x.stack())
+
+    refused("--path without --from", "path-nofrom", ["--path", "TOP/clones/d"], needle="--from")
+    refused("--path DIR that holds files", "path-full", ["--from", "REPO", "--path", "TOP/clones/d"], prepare=full_dir, needle="clones")
+    refused("--path with ~/stack present", "path-stack", ["--from", "REPO", "--path", "TOP/clones/d"], prepare=has_stack, needle="stack")
+    refused("--path with ~/stack a link", "path-link", ["--from", "REPO", "--path", "TOP/clones/d"], prepare=stack_link, needle="stack")
+
+
 def same_path(p):
     """`p` in one comparable spelling (git writes a Windows path with slashes); '' stays ''."""
     return os.path.normcase(os.path.normpath(p)) if p else p
@@ -874,7 +920,7 @@ def preflight_cases():
 
 
 def main():
-    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, from_world, gitdir_world, kept_world, other_checkout_world):
+    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, from_world, path_world, gitdir_world, kept_world, other_checkout_world):
         try:
             part()
         except Exception as e:  # a part that cannot run is a failure of its own, and the others still run
