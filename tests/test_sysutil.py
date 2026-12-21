@@ -155,6 +155,31 @@ def t_pid_alive(tmp):
             z.wait()
 
 
+def t_pid_gone(tmp):
+    """A process that ends and is reaped between pid_alive's two looks: os.kill found it, /proc no longer has it. Red before the fix:
+      FAIL pid_alive: gone before its /proc file is opened is not alive: got True
+      FAIL pid_alive: gone before its /proc file is read is not alive: got True"""
+    keep = sysutil.WINDOWS, sysutil.find_program, os.kill, os.path.isdir
+    try:
+        sysutil.WINDOWS, sysutil.find_program, os.kill = False, lambda name: None, lambda pid, sig: None
+        for label, error, proc, want in (
+                ("gone before its /proc file is opened is not alive", FileNotFoundError(), True, False),
+                ("gone before its /proc file is read is not alive", ProcessLookupError(), True, False),
+                ("a system without /proc, and no ps to ask, stays alive", FileNotFoundError(), False, True)):
+            def fake_open(*a, **k):
+                raise error
+            sysutil.open, os.path.isdir = fake_open, lambda p: proc
+            got = sysutil.pid_alive(4242)
+            check(got is want, "pid_alive: %s: got %r" % (label, got))
+        del sysutil.open
+        os.path.isdir = keep[3]
+        if sys.platform.startswith("linux"):  # the same against the real /proc
+            check(not sysutil.pid_alive(0x3FFFFFF0), "pid_alive: a pid the real /proc does not have is not alive")
+    finally:
+        sysutil.WINDOWS, sysutil.find_program, os.kill, os.path.isdir = keep
+        vars(sysutil).pop("open", None)
+
+
 GRANDCHILD = ("import subprocess, sys, time\n"
               "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
               "print(g.pid, flush=True)\n"
@@ -526,7 +551,7 @@ def t_rule_path(tmp):
 
 
 def main():
-    for t in (t_lock, t_pid_alive, t_group, t_real_home, t_inside, t_streams, t_spellings, t_private_sddl, t_private, t_symlink, t_interpreter, t_rule_path):
+    for t in (t_lock, t_pid_alive, t_pid_gone, t_group, t_real_home, t_inside, t_streams, t_spellings, t_private_sddl, t_private, t_symlink, t_interpreter, t_rule_path):
         tmp = sandbox.mkdtemp("sysutil-")
         try:
             t(tmp)
