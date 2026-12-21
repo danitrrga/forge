@@ -304,6 +304,46 @@ def machine_cases():
           "line %r, folder %r, key %r\n%s" % (said, os.path.exists(other), keyed, out[-2500:]))
 
 
+def absent_names_unregistered(engine):
+    """The `other` project's folder gone from this machine, and its file naming a server the registry lacks."""
+    stk = test_adapters.stack_of(engine)
+    p = os.path.join(stk, "config", "projects", "other.claude.json")
+    with open(p, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    shutil.rmtree(doc["project_path"])
+    doc["servers"] = list(doc.get("servers", [])) + ["not-in-registry"]
+    with open(p, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=2)
+
+
+def absent_unregistered_cases():
+    """#482: a project whose folder is not on this machine is skipped whole, the registry check included: a server only it
+    names is no `! ... references servers not in registry` line and no exit 1 for every other project. Control: the same name
+    in a project whose folder is here still prints the line.
+    Red before the fix: "an absent project naming an unregistered server: skipped, exit 0 -- exit 1, '! other.claude.json
+    references servers not in registry: ['not-in-registry']'"."""
+    top = os.path.join(TOY, "w-absent-unreg")
+    engine, env, _ = test_adapters.world(top, None, edit=absent_names_unregistered)
+    code, out = test_adapters.forge(engine, env, "sync", "--all")
+    bangs = [l for l in out.splitlines() if "not in registry" in l]
+    check("an absent project naming an unregistered server: skipped, exit 0, no registry line", code == 0 and not bangs,
+          "exit %r, %s" % (code, bangs or out[-1500:]))
+    top = os.path.join(TOY, "w-present-unreg")
+
+    def present(engine):
+        stk = test_adapters.stack_of(engine)
+        p = os.path.join(stk, "config", "projects", "other.claude.json")
+        with open(p, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        doc["servers"] = list(doc.get("servers", [])) + ["not-in-registry"]
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, indent=2)
+    engine, env, _ = test_adapters.world(top, None, edit=present)
+    code, out = test_adapters.forge(engine, env, "sync", "--all")
+    check("control: a present project naming an unregistered server still prints the line and exits 1",
+          code == 1 and any("not in registry" in l for l in out.splitlines()), "exit %r\n%s" % (code, out[-1500:]))
+
+
 def upgrade_cases():
     """A machine whose ~/.claude/settings.json holds the rows forge wrote before `-P` (`python3 <script>`) and the retired
     memory_doctor row: two applies leave exactly one entry per forge row, each with `-P`, none of the old, and the retired row
@@ -354,6 +394,7 @@ def main():
     rendering()
     world()
     machine_cases()
+    absent_unregistered_cases()
     upgrade_cases()
     sandbox.cleanup(failed=bool(failures))
 
