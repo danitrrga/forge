@@ -368,7 +368,8 @@ a visual choice for the owner goes on a verdict page, never into a chat question
 prints (format: `plugins/design/verdict/README.md`). A project that names its own command for it in its `CLAUDE.md`
 takes precedence. `forge new --ui` sets the field. `verdict_command` (project field, a non-empty string such as
 `pnpm verdict <dir>`), beside `ui`, makes `sync_system_doc.py` (`ui_paragraph`) write a paragraph naming that command
-and saying to use it, with or without the plugin.
+and saying to use it, with or without the plugin. A plugin paragraph that opens with the same bold words (`UI_LEAD`) is then
+left out, so the project has one; the plugin's other paragraphs stay.
 
 Permissions are union-merged, so a row a project adds to `permissions` (or
 `additionalDirectories`) survives a revert of the project. Rolling back means deleting the row

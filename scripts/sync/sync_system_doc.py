@@ -84,6 +84,10 @@ POINTER = (
 )
 
 
+# How a verdict paragraph opens, here and in a plugin's `instructions`: a project with its own keeps only that one.
+UI_LEAD = "**A UI change that needs a choice from the owner**"
+
+
 def ui_paragraph(proj_dir, profs):
     """The paragraph a project with a user interface (`"ui": true` in its file) and its own `verdict_command` gets: a visual choice
     goes on a verdict page, never into a chat question, and the command is the project's. A project without the command gets none
@@ -95,16 +99,17 @@ def ui_paragraph(proj_dir, profs):
                 if isinstance(p.get("verdict_command"), str) and p["verdict_command"].strip()), None)
     if not own:
         return ""
-    return ("\n**A UI change that needs a choice from the owner** (variants to compare, review findings to triage, changed "
+    return ("\n" + UI_LEAD + " (variants to compare, review findings to triage, changed "
             "screenshots to accept) goes on a verdict page, never into a chat question. In this project the command is `"
             + own.strip() + "`: use it; this file describes how it is used. End your "
             "message with the `xdg-open` line it prints.\n")
 
 
-def plugins_paragraph(proj_dir, profs):
+def plugins_paragraph(proj_dir, profs, own_ui=False):
     """The `instructions` of each forge plugin a live project of this folder lists (forge/plugins.py), one paragraph each, `<PLUGIN>`
     written as this checkout's home form plus `/plugins/<name>`. A plugin that has no folder, that plugins.load refuses or that has
-    no instructions adds nothing; a project that lists none keeps its block byte for byte."""
+    no instructions adds nothing; a project that lists none keeps its block byte for byte. With `own_ui` (the project has its own
+    verdict paragraph) a plugin's paragraph that opens with UI_LEAD is left out, since the two name different commands."""
     from forge import plugins  # here, not at the top: forge/plugins.py imports lib, as sync_system_doc does
     names = list(dict.fromkeys(n for p in profs.values()
                                if not p.get("frozen") and p.get("project_path") and os.path.normpath(p["project_path"]) == proj_dir
@@ -112,8 +117,11 @@ def plugins_paragraph(proj_dir, profs):
     out = ""
     for name in names:
         spec, _ = plugins.load(name)
-        if spec and spec["instructions"].strip():
-            out += "\n" + plugins.cross(spec["instructions"].strip().replace(plugins.TOKEN, home_form(plugins.folder(name))), lambda n: home_form(plugins.folder(n))) + "\n"
+        text = spec["instructions"].strip() if spec else ""
+        if own_ui:
+            text = "\n\n".join(p for p in text.split("\n\n") if not p.startswith(UI_LEAD))
+        if text:
+            out += "\n" + plugins.cross(text.replace(plugins.TOKEN, home_form(plugins.folder(name))), lambda n: home_form(plugins.folder(n))) + "\n"
     return out
 
 
@@ -145,7 +153,8 @@ def pointer(proj_dir, profs):
     section 1.3 point 3; plan step 4)."""
     frozen = sorted(n for n, p in profs.items() if p.get("frozen") and p.get("project_path")
                     and os.path.normpath(p["project_path"]).startswith(proj_dir + os.sep))
-    extra = ui_paragraph(proj_dir, profs) + plugins_paragraph(proj_dir, profs) + profiles_paragraph(proj_dir, profs)
+    ui = ui_paragraph(proj_dir, profs)
+    extra = ui + plugins_paragraph(proj_dir, profs, bool(ui)) + profiles_paragraph(proj_dir, profs)
     base = POINTER[:-len(END)] + extra + END if extra else POINTER
     if not frozen:
         return base
