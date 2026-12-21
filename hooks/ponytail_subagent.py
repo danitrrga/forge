@@ -99,7 +99,7 @@ def ruleset(level):
     with open(os.path.join(cfg, "plugins", "installed_plugins.json"), encoding="utf-8") as fh:
         rows = json.load(fh).get("plugins", {}).get(PLUGIN) or []
     if not rows:
-        raise LookupError("%s is not installed (claude plugin install %s)" % (PLUGIN, PLUGIN))
+        raise LookupError("%s is not installed (claude plugin marketplace add DietrichGebert/ponytail, then claude plugin install %s)" % (PLUGIN, PLUGIN))
     root = next((r for r in rows if r.get("scope") == "user"), rows[0])["installPath"]
     r = subprocess.run(["node", "-e", BUILD, os.path.join(root, "hooks", "ponytail-instructions.js"), level],
                        capture_output=True, text=True, timeout=10)
