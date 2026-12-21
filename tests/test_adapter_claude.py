@@ -436,9 +436,118 @@ def missing_cases():
         os.environ["PATH"], sysutil.WINDOWS, toolchain.MANIFEST = saved
 
 
+def dead_or_planted_cases():
+    """The second round of missing_cases, on every place that looks for claude and then runs it: detect(), the `profiles` row, `forge start
+    NAME` and the marketplace step (`forge start @NAME` and `forge run` are in test_launch.py and test_run.py).
+      planted  a claude in the current folder is never run: Windows looks there first, and a `.` on PATH names it anywhere
+      dead     the shim mise leaves: the `profiles` row and `forge start` give the official install command too; on POSIX, where forge start
+               becomes claude, before it does and only for a mise shim (a link to `mise`), which asks nothing of the claude
+      detect   asks from the home folder, with no stdin, and says why when claude could not be run at all"""
+    from forge import adapters, launch, marketplace, profiles
+    here = "irm https://claude.ai/install.ps1 | iex" if sysutil.WINDOWS else "curl -fsSL https://claude.ai/install.sh | bash"
+    detect = adapters.get("claude").detect
+    top = os.path.join(TOY, "dead")
+    ran = os.path.join(top, "planted-ran")
+    planted, none, dead, works, project = (os.path.join(top, n) for n in ("planted", "none", "dead", "works", "project"))
+    for d in (none, project):
+        os.makedirs(d)
+    fakebin.script(planted, "claude", "open(%r, 'w').close()\nprint('2.1.300 (Claude Code)')\n" % ran)
+    fakebin.script(dead, "claude", "import sys\nsys.exit('mise ERROR No version is set for shim: claude')\n")
+    fakebin.script(works, "claude", "print('2.1.300 (Claude Code)')\n")
+    execs = []
+
+    def start():
+        """(exit code, what forge start says) of a launcher with no variables."""
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            code = launch.cmd(argparse.Namespace(name="toy", args=[], dry_run=False))
+        return code, said.getvalue()
+
+    saved = (os.environ["PATH"], os.getcwd(), os.environ.pop("NoDefaultCurrentDirectoryInExePath", None), sysutil.WINDOWS, os.execvpe,
+             launch._launchers, lib.projects, profiles._problem, profiles.definition)
+    os.execvpe = lambda *a: execs.append(a[0])  # the real one would end this process
+    launch._launchers = lambda doc: ({"toy": {}}, None)
+    lib.projects = lambda *a: {"app": {"project_path": project, "profiles": {"default": "code", "offered": {"p": {}}}}}
+    profiles._problem = lambda *a: None
+    profiles.definition = lambda name: {"instructions": []}
+    try:
+        os.chdir(planted)
+        for path in (none, "."):
+            os.environ["PATH"] = path
+            for who, call in (("detect", lambda: detect().level == "WARN"), ("the profiles row", lambda: profiles.doctor_row().level == "FAIL"),
+                              ("forge start", lambda: start()[0] == 127),
+                              ("the marketplace step", lambda: "is not on PATH" in marketplace.register(True, "toy", "toy", project)[0])):
+                ok = call()
+                check("planted: %s takes no claude of the current folder (PATH %s)" % (who, "." if path == "." else "with none"),
+                      ok and not os.path.exists(ran) and not execs, (ok, os.path.exists(ran), execs))
+                if os.path.exists(ran):
+                    os.remove(ran)
+                execs.clear()
+        os.chdir(project)
+        os.environ["PATH"] = dead
+        row = profiles.doctor_row()
+        check("dead: the profiles row names the command", row.level == "FAIL" and here in row.detail, row)
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            launch.cannot_exec("forge start", "claude", OSError(2, "no interpreter"))
+        check("dead: a claude that cannot be started names the command and not the pin", here in said.getvalue() and "forge toolchain" not in said.getvalue(),
+              said.getvalue())
+        if sysutil.WINDOWS:
+            code, text = start()
+            check("dead: forge start keeps the exit code and names the command", code == 1 and here in text, (code, text))
+            os.environ["PATH"] = works
+            check("dead: forge start with a claude that works says nothing (control)", start() == (0, ""), "")
+        os.environ["PATH"] = works
+        row = profiles.doctor_row()
+        check("dead: the profiles row with a claude that works is a PASS (control)", row.level == "PASS", row)
+
+        if sysutil.can_symlink():
+            sysutil.WINDOWS = False
+            for d, target in ((os.path.join(top, "shims"), "mise"), (os.path.join(top, "native"), "2.1.300")):
+                os.makedirs(d)
+                with open(os.path.join(d, target), "w") as fh:
+                    fh.write("#!/bin/sh\n")
+                os.chmod(os.path.join(d, target), 0o755)
+                sandbox.link(os.path.join(d, target), os.path.join(d, "claude"))
+                os.environ["PATH"] = d
+                text = start()[1]
+                check("dead: POSIX, forge start becomes claude (%s), and names the command first only for a mise shim" % target,
+                      len(execs) == 1 and ("https://claude.ai/install.sh" in text) == (target == "mise") and (target == "mise" or not text), (execs, text))
+                execs.clear()
+            sysutil.WINDOWS = saved[3]
+        else:
+            print("NOT RUN: the mise shim of a POSIX system: this system refuses symbolic links")
+
+        cwd_dir = os.path.join(top, "project-only")
+        fakebin.script(cwd_dir, "claude", "import os, sys\nsys.exit(int(os.path.realpath(os.getcwd()) != os.path.realpath(%r)))\n" % project)
+        os.environ["PATH"] = cwd_dir
+        check("detect: a claude that only the project's own mise file starts is dead", detect().level == "WARN", detect())
+        check("detect: the hint says that the official one comes before any other claude", "before any other claude" in detect().detail, detect())
+        broken = os.path.join(top, "broken")
+        os.makedirs(broken)
+        exe = os.path.join(broken, "claude.exe" if sysutil.WINDOWS else "claude")
+        with open(exe, "w") as fh:
+            fh.write("not a program\n" if sysutil.WINDOWS else "#!/nonexistent/interpreter\n")
+        os.chmod(exe, 0o755)
+        os.environ["PATH"] = broken
+        check("detect: a claude that could not be run gives the reason", "Error: " in detect().detail and "exit None" not in detect().detail, detect())
+        stdin_dir = os.path.join(top, "stdin")
+        fakebin.script(stdin_dir, "claude", "import sys\nsys.exit(int(bool(sys.stdin.read())))\n")
+        r = subprocess.run([sys.executable, "-c", "from forge import lib, adapters; print(adapters.get('claude').detect().level)"], cwd=sandbox.FORGE,
+                           env=sandbox.bare_env(HOME, TOY, PATH=stdin_dir), input="typed\n", capture_output=True, text=True, timeout=60)
+        check("detect: claude --version gets no stdin", r.stdout.strip() == "PASS", r.stdout + r.stderr)
+    finally:
+        os.environ["PATH"] = saved[0]
+        os.chdir(saved[1])
+        if saved[2] is not None:
+            os.environ["NoDefaultCurrentDirectoryInExePath"] = saved[2]
+        (sysutil.WINDOWS, os.execvpe, launch._launchers, lib.projects, profiles._problem, profiles.definition) = saved[3:]
+
+
 def main():
     rendering()
     missing_cases()
+    dead_or_planted_cases()
     world()
     machine_cases()
     absent_unregistered_cases()

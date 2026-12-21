@@ -65,6 +65,9 @@ import sandbox  # noqa: E402
 import test_profiles as tp  # noqa: E402
 
 FAKE = """import json, os, sys
+if sys.argv[1:] == ["--version"]:  # forge asks it of a claude that ended at once with an error
+    print("2.1.300 (Claude Code)")
+    sys.exit(0)
 with open(os.environ["FAKE_OUT"], "w") as fh:
     json.dump({"argv": sys.argv[1:], "stdin": sys.stdin.read(), "env": dict(os.environ), "cwd": os.getcwd(), "ppid": os.getppid(),
                "pid": os.getpid()}, fh)
@@ -229,6 +232,16 @@ def cases():
              (code, d, tree() == before, "forge run" in se and ("usage" in se or "prompt" in se)), (2, None, True, True))
     code, so, se, d = run(["@toy-b", "hi"], fake=False)
     want("4: claude not on PATH: exit 127 naming it, nothing written", (code, "claude" in se and "PATH" in se, tree() == before), (127, True, True))
+    before_p = set(os.listdir(multi))  # a claude planted in the current folder, which Windows searches first
+    fakebin.script(multi, "claude", FAKE)
+    code, so, se, d = run(["@toy-b", "hi"], fake=False)
+    want("4: a claude planted in the current folder is not run: exit 127", (code, d), (127, None))
+    for name in set(os.listdir(multi)) - before_p:
+        os.remove(os.path.join(multi, name))
+    deadbin = os.path.join(w.root, "deadbin")  # the shim mise leaves once nothing requests claude: on PATH, and it only exits 1
+    fakebin.script(deadbin, "claude", "import sys\nsys.exit('mise ERROR No version is set for shim: claude')\n")
+    code, so, se, d = run(["@toy-b", "hi"], fake=fakebin.path_with(deadbin))
+    want("4: a claude that does not run: its exit code and the official install command", (code, "https://claude.ai/install." in se), (1, True))
     badbin = os.path.join(w.root, "badbin")  # a claude that is found on PATH and cannot start: a script whose interpreter is not there, an .exe that is no program
     os.makedirs(badbin)
     bad = os.path.join(badbin, "claude.exe" if os.name == "nt" else "claude")
