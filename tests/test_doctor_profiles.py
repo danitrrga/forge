@@ -87,6 +87,7 @@ DEFS = {
     "notes": {"description": "only instructions", "instructions": ["Be terse."]},  # review of PR 419: was 'resolves to nothing'
     "toy-sec": {"description": "a server and an env that name a missing secret", "color": "green", "skills": ["toy-a"],
                 "server_kinds": ["vault"], "env": {"TOY_SECRET_ENV": "${TOY_TOKEN}"}},
+    "toy-srv": {"description": "a server that names a missing secret", "skills": ["toy-a"], "server_kinds": ["vault"]},
     "toy-sec-ok": {"description": "secrets the store has", "color": "green", "skills": ["toy-a"], "server_kinds": ["vault"],
                    "env": {"TOY_ENV_OK": "${TOY_TOKEN_ENV_OK}"}},
 }
@@ -97,6 +98,7 @@ PROJECTS = {
     "emptyp": {"profiles": {"default": "code", "offered": {"empty": {}}}},
     "notesp": {"profiles": {"default": "code", "offered": {"notes": {}}}},
     "secbad": {"profiles": {"default": "code", "offered": {"toy-sec": {"servers": {"vault": "toy-sec"}}}}},
+    "secsrv": {"profiles": {"default": "code", "offered": {"toy-srv": {"servers": {"vault": "toy-sec"}}}}},
     "secok": {"profiles": {"default": "code", "offered": {"toy-sec-ok": {"servers": {"vault": "toy-sec-ok"}}}}},
     "noof": {"profiles": {"default": "code", "offered": {}}},
 }
@@ -168,7 +170,7 @@ def row(w, only=None, whole=False, claude=True, **kw):
 def main():
     try:
         # World A: every way a profile fails, and a secret that resolves.
-        a = world(["good", "none", "skillbad", "emptyp", "secbad", "secok", "notesp"])
+        a = world(["good", "none", "skillbad", "emptyp", "secbad", "secok", "secsrv", "notesp"])
         for label, only, whole in (("child, aggregate", None, False), ("forge doctor", None, True),
                                    ("child, project", "skillbad", False), ("forge doctor skillbad", "skillbad", True)):
             lvl, det, out = row(a, only, whole)
@@ -203,6 +205,11 @@ def main():
         lvl, det, out = row(a, "secok", False)
         check("5: a secret that is there is a PASS and its value is not printed", lvl == "PASS" and "1 profile(s)" in det
               and PLANT_B not in out and PLANT_A not in out, "got %s %r" % (lvl, det))
+
+        # forge start leaves out a server whose secret is missing, so that alone is no FAIL; the row names it. Red before: "got FAIL".
+        lvl, det, out = row(a, "secsrv", False)
+        check("5: a server without its secret is a PASS that names it", lvl == "PASS" and "secsrv/toy-srv: toy-sec (TOY_TOKEN)" in det,
+              "got %s %r" % (lvl, det))
 
         # World B: two good profiles, and a project without `profiles` beside them.
         b = world(["good", "none"])

@@ -172,6 +172,8 @@ def profile_cases():
     tp.DEFS["toy-sec"] = {"description": "has a secret", "color": "green", "skills": ["toy-a"], "server_kinds": ["vault"],
                           "permissions": {"allow": ["Read"]}, "env": {"TOY_SECRET_ENV": "${TOY_TOKEN}"}}
     tp.PROJECTS["multi"]["profiles"]["offered"]["toy-sec"] = {"servers": {"vault": "toy-sec"}}
+    tp.DEFS["toy-srv"] = {"description": "a server with a secret", "skills": ["toy-a"], "server_kinds": ["vault"]}
+    tp.PROJECTS["multi"]["profiles"]["offered"]["toy-srv"] = {"servers": {"vault": "toy-sec"}}
     tp.DEFS["toy-ins"] = {"description": "has instructions", "skills": ["toy-a"], "instructions": ["- Line one.", "Tools are in ~/toy-tools."]}
     tp.PROJECTS["multi"]["profiles"]["offered"]["toy-ins"] = {}
     w = tp.World(["multi", "errs", "none", "frozen-p"], skills=tp.SKILLS + ("toy-other",))
@@ -357,6 +359,11 @@ def profile_cases():
     code, so, se, d, _ = start(["@toy-sec"])
     want("1: a secret the store lacks: exit 2, named, claude not run, nothing written", (code, "TOY_TOKEN" in se and "missing" in se, d, tree_of() == before_missing),
          (2, True, None, True))
+    # A profile's server whose secret is missing is left out and named, as sync does; the start goes on. (toy-sec above is refused for its
+    # env.) Red before: "1: a server without its secret: ... : (2, None, True), want (0, {}, True)" (the whole profile was refused).
+    code, so, se, d, _ = start(["@toy-srv"])
+    want("1: a server without its secret: the start goes on without it, and stderr names both",
+         (code, json.loads(d["mcp"]).get("mcpServers") if d and d["mcp"] else None, "toy-sec" in se and "TOY_TOKEN" in se), (0, {}, True))
     # Non-object JSON in secrets.json or mcp-registry.json never crashes session_files with AttributeError/TypeError.
     # Red on 502ab18:
     #   FAIL 1: non-object secrets.json ([]): clean exit 2 refusal, no traceback, claude not run, nothing written: (1, False, None, True), want (2, True, None, True)
