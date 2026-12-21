@@ -247,10 +247,11 @@ def tracked_link(proj_dir):
             or not (lib._git_out(proj_dir, "ls-files", "-s", "--", "AGENTS.md") or "").startswith("120000 ") \
             or lib._git_out(proj_dir, "config", "--get", "--type=bool", "core.symlinks") != "false":
         return None
-    # The text first, while git still has it staged. -f: without it git refuses when another version is staged; --cached keeps the file.
+    # The text first, while git still has it staged. --cached keeps the file. Without -f git refuses to remove a file with another
+    # version staged, and to add one an ignore rule matches.
     return ("git tracks it as a symlink and core.symlinks is false, so a commit would make its text the link's target; to repair it, in its "
             "folder: make sure AGENTS.md holds the document's text (it may be missing, or hold only the old link's target), then run "
-            "`git rm --cached -f AGENTS.md` and `git add AGENTS.md`")
+            "`git rm --cached -f AGENTS.md` and `git add -f AGENTS.md`")
 
 
 def agents_md_refused(proj_dir):
