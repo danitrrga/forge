@@ -1517,6 +1517,19 @@ def hook_programs_row():
 
 
 def server_programs_row():
+    """The `server programs` row: _server_programs' verdict, and beside it a SKIP naming each server the generator leaves out of a
+    project here because its secret is missing (mcp.armed): that is how one machine opts out of a server, so never a FAIL. Without a
+    store that loads nothing is left out, and the `secret store` row FAILs."""
+    unarmed = {}
+    row = _server_programs(unarmed)
+    if not unarmed:
+        return row
+    return [row, lib.Result("SKIP", "server programs", NOT_ARMED + "%d server(s) left out on this machine, a secret of theirs is missing in "
+                            "credentials/secrets.json: %s" % (len(unarmed), "; ".join(
+                                "%s (%s): %s" % (s, ", ".join(ps), names) for (s, names), ps in sorted(unarmed.items()))))]
+
+
+def _server_programs(unarmed):
     """The `server programs` row: the registry servers that the projects on this machine list (a project whose folder is
     here and which is not frozen), and whether this machine can start each (mcp.runnable, the generator's own test: a path that
     is no file here, and on Windows a program that is no .exe, .com or npm cmd-shim; a bare name on Linux or macOS is never
@@ -1524,13 +1537,14 @@ def server_programs_row():
     naming each server left out because its program cannot start here, with the projects that list it: the generator
     leaves it out of them with a plain line, and the shared config keeps it for the machine that has the program. PASS
     saying how many it looked at, and how many it leaves out with their integration off here. SKIP when no project here
-    lists a server."""
+    lists a server. `unarmed` gets {(server, its missing secrets): [projects]} of what is left out for a missing secret."""
     from forge import mcp
     doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"), quiet=True)
     registry = doc.get("servers") if isinstance(doc, dict) else None
     if not isinstance(registry, dict):
         return lib.Result("FAIL", "server programs", "config/mcp-registry.json has no servers object, so no server was looked at")
     here, pairs, checked, missing, off = 0, 0, 0, {}, set()
+    secrets = mcp.load_secrets(quiet=True) if mcp.secrets_loaded() else None
     for name, prof in sorted(lib.projects().items()):
         path = prof.get("project_path")
         if prof.get("frozen") or not path or not os.path.isdir(path):
@@ -1539,7 +1553,10 @@ def server_programs_row():
         sel = [s for s in prof.get("servers") or [] if s in registry]
         pairs += len(sel)
         checked += sum(1 for s in sel if not mcp.off_integration(s) and mcp.program_checked(registry.get(s)))
-        for s, why in mcp.runnable(sel, registry)[1]:
+        kept, left = mcp.runnable(sel, registry)
+        for s, names in mcp.armed(kept, registry, secrets)[1] if secrets is not None else ():
+            unarmed.setdefault((s, ", ".join(names)), []).append(name)
+        for s, why in left:
             if mcp.off_integration(s):
                 off.add(s)
             else:
@@ -1572,7 +1589,10 @@ def absent_projects_row():
         return lib.Result("SKIP", "projects here", NOT_ARMED + "no project is registered, so no folder was looked at")
     if absent:
         return lib.Result("SKIP", "projects here", "%d of %d project(s) have no folder on this machine, so nothing is written for them: "
-                          "%s (a typo in project_path looks the same)" % (len(absent), len(profs), ", ".join(absent)))
+                          "%s (a typo in project_path looks the same) -- a folder that is elsewhere on this machine needs a link at its "
+                          "project_path: %s, then forge sync --apply NAME" % (
+                              len(absent), len(profs), ", ".join(absent),
+                              'cmd /c mklink /J "PROJECT_PATH" "FOLDER"' if sysutil.WINDOWS else "ln -s FOLDER PROJECT_PATH"))
     return lib.Result("PASS", "projects here", "the folder of each of %d project(s) is on this machine" % len(profs))
 
 

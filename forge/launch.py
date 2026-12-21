@@ -185,8 +185,9 @@ def _secret(value, secrets, errors, what):
 
 
 def session_files(project, prof, profile, lists):
-    """(the --settings document, the --mcp-config document, the env keys whose value is a secret) of a profile's `lists`
-    (profiles.resolve), or raises profiles.ProfileError saying what could not be resolved. Nothing is written."""
+    """(the --settings document, the --mcp-config document, the env keys whose value is a secret, [(server, its missing secrets)] left
+    out as sync does, mcp.armed) of a profile's `lists` (profiles.resolve), or raises profiles.ProfileError saying what could not be
+    resolved. Nothing is written."""
     ppath = prof["project_path"]
     keep = set(lists["skills_keep"])
     on_machine = skills.global_skills() | skills.neighbour_skills(ppath)
@@ -205,7 +206,9 @@ def session_files(project, prof, profile, lists):
     registry = reg_doc.get("servers") if isinstance(reg_doc, dict) and isinstance(reg_doc.get("servers"), dict) else {}
     secrets = mcp.load_secrets()
     errors, servers, env, from_secrets = [], {}, {}, set()
-    for name in lists["servers"]:
+    # A store that failed to load says nothing about one secret: nothing is left out on it, and each secret is an error below.
+    wanted, left = mcp.armed(lists["servers"], registry, secrets) if mcp.secrets_loaded() else (lists["servers"], [])
+    for name in wanted:
         if name not in registry:
             errors.append("server '%s' is not in config/mcp-registry.json" % name)
             continue
@@ -222,7 +225,7 @@ def session_files(project, prof, profile, lists):
         doc["permissions"] = perms
     if env:
         doc["env"] = env
-    return doc, {"mcpServers": servers}, from_secrets
+    return doc, {"mcpServers": servers}, from_secrets, left
 
 
 def _describe(doc, from_secrets):
@@ -338,7 +341,9 @@ def _flags(project, prof, profile):
     if profile == prof["profiles"]["default"]:
         return [], None, None, None, None, None, None
     lists = profiles.resolve(project, prof, profile)
-    settings, mcp_file, from_secrets = session_files(project, prof, profile, lists)
+    settings, mcp_file, from_secrets, left = session_files(project, prof, profile, lists)
+    for s, names in left:
+        print("forge: server %s left out: %ssecret %s is EMPTY/missing in credentials/secrets.json" % (s, lib.NOT_ARMED, ", ".join(names)), file=sys.stderr)
     base = os.path.join(lib.STATE, "profile-settings", project)
     settings_path, mcp_path = os.path.join(base, profile + ".json"), os.path.join(base, profile + ".mcp.json")
     # The definition's instructions reach this session only, through a file: argv is readable by every local user (`ps`), has a
