@@ -566,7 +566,7 @@ def ps_cases():
     rc2, out2 = w.run(body, source=True)
     want("install.ps1 second run: exit code (%s)" % out2[-300:], rc2, 0)
     check("install.ps1 second run says nothing changed", "nothing changed" in out2, "got %r" % out2[-300:])
-    after = sandbox.manifest(w.home, skip=skip, mask=True)
+    after = sandbox.manifest(w.home, skip=(w.path(".forge", "state"),), mask=True)
     check("install.ps1 second run: no file of the home differs", before == after, "differs: %s" % sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))[:5])
     r = subprocess.run([os.path.join(bin_home, "forge.cmd"), "skills", "--apply"], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     check("install.ps1: `forge skills --apply` runs (rc %s)" % r.returncode, r.returncode == 0, (r.stdout + r.stderr)[-300:])
