@@ -603,7 +603,8 @@ def _uninstall(run, scope, claims, had_state):
             run.say("   " + lib.short(b))
     held = [f for f, cs in (claims or {}).items() if any(c.get("part") == "bak" for c in cs) and _holds_user_servers(f)]
     if held and scope.has("whole"):
-        run.say("kept, it holds your user-scope MCP servers from before forge (a copy of them is in %s):" % lib.short(mcp.user_scope_copy()))
+        have = os.path.exists(mcp.user_scope_copy())
+        run.say("kept, it holds your user-scope MCP servers from before forge%s:" % (" (a copy of them is in %s)" % lib.short(mcp.user_scope_copy()) if have else ""))
         for b in held:
             run.say("   " + lib.short(b))
     run.say("looked at %d claim(s) and %d item(s) forge made by construction" % (len(chosen), items))

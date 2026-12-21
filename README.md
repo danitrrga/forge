@@ -322,7 +322,7 @@ your own row: put it in `user_hooks` in `config/forge.json`, with its script und
 Next to Orca: forge takes out only the hook rows and servers it wrote, matched by exact command, so Orca's own hook
 rows and the servers it launches stay, and `forge doctor` does not flag them. The user-scope `mcpServers` of
 `~/.claude.json` is cleared on every run by design (a server there reaches every project): the first sync names the
-servers and keeps a copy of them in `~/.forge/data/user-scope-mcp-servers.json` (mode 600, never removed by an uninstall), so add the
+servers and keeps a copy of them in `~/.forge/credentials/user-scope-mcp-servers.json` (mode 600, never removed by an uninstall), so add the
 ones you want to `config/mcp-registry.json` and list them in a project. Each project's servers are rewritten from its project file: do not use Orca's "Move to Orca" on a server forge manages, since the next sync
 puts it back.
 

@@ -823,14 +823,48 @@ check("an empty world, --integration consent: FAIL, looked at zero, exit 1 -- ex
 u = World("userscope", sync=False)
 write_json(u.cj, {"numStartups": 3, "mcpServers": {"mine": {"type": "stdio", "command": "echo"}}, "projects": {}})
 code, out = u.forge("sync", "--all", "--apply")
-copy = os.path.join(u.machine, "data", "user-scope-mcp-servers.json")
-check("user-scope servers: a copy is kept in ~/.forge/data", os.path.exists(copy) and "mine" in (load(copy) if os.path.exists(copy) else {}), out)
+copy = os.path.join(u.machine, "credentials", "user-scope-mcp-servers.json")
+check("user-scope servers: a copy is kept in ~/.forge/credentials", os.path.exists(copy) and "mine" in (load(copy) if os.path.exists(copy) else {}), out)
 check("user-scope servers: the sync names where the copy is", "user-scope-mcp-servers.json" in out, out)
 check("user-scope servers: cleared from ~/.claude.json, as before", not load(u.cj).get("mcpServers"))
 code, out = u.forge("uninstall", "--apply")
 check("uninstall keeps the .bak that holds the user's servers", os.path.exists(u.cj + ".bak") and "mine" in (load(u.cj + ".bak") or {}).get("mcpServers", {}), out)
 check("uninstall keeps the copy of the user's servers", os.path.exists(copy))
 check("uninstall says it kept the .bak", "kept, it holds your user-scope MCP servers" in out, out)
+
+# PR 496 review. (1) The copy holds inline secrets, so the guard must refuse a Read of it: it lives under ~/.forge/credentials.
+# Seen failing at the PR head (copy in ~/.forge/data): the guard answered rc 0 to a Read of it.
+where = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r)\nfrom forge import mcp\nprint(mcp.user_scope_copy())" % u.root], cwd=u.root, env=u.env,
+                       capture_output=True, text=True).stdout.strip()  # the path the engine writes, whatever it is
+p = subprocess.run([sys.executable, os.path.join(u.root, "hooks", "guard_tool_use.py")], capture_output=True, text=True, env=dict(u.env, HOME=u.home, USERPROFILE=u.home),
+                   input=json.dumps({"tool_name": "Read", "tool_input": {"file_path": where}, "cwd": u.app}))
+check("user-scope copy: the guard blocks a Read of %s -- rc %s %s" % (where, p.returncode, p.stderr[-200:]), where and p.returncode == 2)
+if os.name == "posix":
+    check("user-scope copy: mode 600", os.stat(copy).st_mode & 0o777 == 0o600, oct(os.stat(copy).st_mode))
+# (3) a machine whose .bak holds the servers but that has no copy (installed before the copy existed): no "(a copy of them is in" clause.
+# Seen failing at the PR head: the clause named a file that does not exist.
+m = World("nocopy", sync=False)
+write_json(m.cj, {"numStartups": 3, "mcpServers": {"mine": {"type": "stdio", "command": "echo"}}, "projects": {}})
+code, out = m.forge("sync", "--all", "--apply")
+os.remove(os.path.join(m.machine, "credentials", "user-scope-mcp-servers.json"))
+code, out = m.forge("uninstall", "--apply")
+check("uninstall without a copy: kept line printed, no clause naming a missing copy", "kept, it holds your user-scope MCP servers" in out and "a copy of them is in" not in out, out)
+# (2) a malformed copy is not overwritten, the run says so, and the user-scope servers are not cleared.
+# Seen failing at the PR head: the copy became {"mine": ...} (earlier servers lost) and ~/.claude.json lost its mcpServers.
+b = World("badcopy", sync=False)
+bad = os.path.join(b.machine, "credentials", "user-scope-mcp-servers.json")
+os.makedirs(os.path.dirname(bad), exist_ok=True)
+write(bad, "{not json")
+write_json(b.cj, {"numStartups": 3, "mcpServers": {"mine": {"type": "stdio", "command": "echo"}}, "projects": {}})
+code, out = b.forge("sync", "--all", "--apply")
+check("malformed copy: left untouched", open(bad, encoding="utf-8").read() == "{not json", open(bad, encoding="utf-8").read())
+check("malformed copy: a ! line names the file", any(l.lstrip().startswith("!") and "user-scope-mcp-servers.json" in l for l in out.splitlines()), out)
+check("malformed copy: the user-scope servers are not cleared", "mine" in (load(b.cj).get("mcpServers") or {}), load(b.cj))
+# a dry-run writes no copy
+d = World("dryrun", sync=False)
+write_json(d.cj, {"numStartups": 3, "mcpServers": {"mine": {"type": "stdio", "command": "echo"}}, "projects": {}})
+code, out = d.forge("sync", "--all")
+check("dry-run: no copy written", not os.path.exists(os.path.join(d.machine, "credentials", "user-scope-mcp-servers.json")), out)
 
 print("%d checks, %d failed" % (n_checks[0], len(failures)))
 sandbox.cleanup(bool(failures))
