@@ -737,7 +737,15 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, plans=()):
         owned.record(slp, now, ctx.apply)
         return "   %s (content current, %schmod 600 %s)" % (summary, "" if ctx.apply else "would ", ", ".join(loose))
     if ctx.apply:
-        lib.write_json(slp, sl, mode=0o600 if from_secrets else ("keep" if os.path.exists(slp) else None), backup=True)
+        # The once-ever .bak that write_json is about to make would be an untracked file in the project (fwx verify refuses a dirty
+        # tree). It is made only where git ignores it: a line in .git/info/exclude or the project's .gitignore, as for .codex/.
+        keep_bak = True
+        if os.path.exists(slp) and not os.path.exists(slp + ".bak"):
+            repo_owned = lib.repo_owns_tracked_files(prof)
+            entry = ".claude/" + os.path.basename(slp) + ".bak"
+            keep_bak, gi = lib.ensure_ignored(True, prof["project_path"], entry, repo_owned)
+            owned.claim_ignore_line(True, prof["project_path"], entry, gi, repo_owned, "settings-local", prof.get("project") or "")
+        lib.write_json(slp, sl, mode=0o600 if from_secrets else ("keep" if os.path.exists(slp) else None), backup=keep_bak)
         owned.record(slp, now, ctx.apply)
         return "   " + summary
     return "   would write " + summary
