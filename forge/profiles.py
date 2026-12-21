@@ -28,7 +28,7 @@ import subprocess
 import sys
 import time
 
-from forge import lib, plugins, skills, suggest
+from forge import adapters, lib, plugins, skills, suggest
 
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 FIELDS = ("skills", "plugins", "servers")
@@ -150,8 +150,8 @@ def doctor_hint(project):
 
 
 def claude_missing(who):
-    """The line for a claude that is not on PATH, with how forge installs it (what `forge toolchain` pins and installs)."""
-    return "! %s: claude is not on PATH: `forge toolchain --fix` installs it when config/toolchain.json lists it, then run this again" % who
+    """The line for a claude that is not on PATH, with how to install it."""
+    return "! %s: claude is not on PATH: %s and run this again" % (who, adapters.get("claude").install_hint())
 
 
 def state_hint():
@@ -549,7 +549,7 @@ def doctor_row(only=None):
         problems.append("a check that saw no profile is not a pass (does profiles.offered of %s hold one?)" % ", ".join(wanted))
     claude = shutil.which("claude", path=os.environ.get("PATH", os.defpath))
     if not claude:
-        problems.append("claude is not on PATH: forge start @NAME runs it; install Claude Code or put its folder on PATH")
+        problems.append("claude is not on PATH: forge start @NAME runs it; " + adapters.get("claude").install_hint())
     if claude and looked:
         old = _claude_below_floor(claude)
         if old:

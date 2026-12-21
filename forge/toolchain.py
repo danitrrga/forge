@@ -23,7 +23,7 @@ import shutil
 import subprocess
 import sys
 
-from forge import lib, sysutil
+from forge import adapters, lib, sysutil
 
 # config/toolchain.json is user data (the engine's git ignores config/); examples/toolchain.json is the template.
 MANIFEST = os.path.join(lib.STACK, "config", "toolchain.json")
@@ -376,7 +376,7 @@ def install(todo):
 def cmd(a):
     """forge toolchain [--fix]: the check, one line per entry; --fix writes the two files and installs what is
     missing, then checks again. The recheck is the verdict, not an installer's exit code: an install that exits 0
-    into the wrong place is still a FAIL."""
+    into the wrong place is still a FAIL. A machine without a claude that runs is one WARN more."""
     results, todo, where = check()
     if a.fix and (todo["tools"] or todo["pip"] or todo["files"] or todo["plugins"]):
         wrote = write_files(todo["files"])
@@ -387,7 +387,9 @@ def cmd(a):
                    r._replace(detail=r.detail + " (written by --fix)") if r.name in wrote else r for r in results]
     if where:
         print(where)
-    return lib.report(results)
+    # Here and not in check(), which every session start runs: a session has its claude, and asking costs a process.
+    claude = adapters.get("claude").detect()
+    return lib.report(results + ([claude] if claude.level != "PASS" else []))
 
 
 def row():

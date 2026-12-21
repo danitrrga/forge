@@ -14,11 +14,26 @@ CAPABILITIES = {"skills": True, "mcp": True, "hooks": True, "deny": True, "instr
 _run = {}
 
 
+def install_hint():
+    """How a person installs the official Claude Code on this system (https://code.claude.com/docs/en/setup). It updates itself, so forge
+    neither pins nor installs it."""
+    from forge import sysutil
+    how = "`irm https://claude.ai/install.ps1 | iex` in PowerShell" if sysutil.WINDOWS else "`curl -fsSL https://claude.ai/install.sh | bash`"
+    return "install the official Claude Code, which updates itself: %s (it goes in ~/.local/bin, which has to be on PATH), then open a new terminal" % how
+
+
 def detect():
+    """PASS with the path of a `claude` that runs. Being on PATH is not enough: mise leaves its shim behind when nothing requests claude any
+    more, and that shim only exits 1."""
     import shutil
-    from forge import lib
+    from forge import lib, toolchain
     found = shutil.which(TOOL)
-    return lib.Result("PASS" if found else "WARN", "claude", found or "not on PATH: install Claude Code to use what forge writes")
+    if not found:
+        return lib.Result("WARN", "claude", "claude is not on PATH: " + install_hint())
+    code, _, _ = toolchain.tool_run([found, "--version"], 30)
+    if code != 0:
+        return lib.Result("WARN", "claude", "%s does not run (`claude --version`: exit %s): %s" % (lib.short(found), code, install_hint()))
+    return lib.Result("PASS", "claude", found)
 
 
 def skill_dir():

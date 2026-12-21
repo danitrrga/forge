@@ -148,7 +148,8 @@ downloads and unpacks it itself (no mise), then makes its `bin/` commands reacha
 
 ### forge toolchain
 `forge toolchain [--fix]` checks the third-party tools that `config/toolchain.json` pins (mise installs the tools, forge itself the plugin pins, pip the libraries; mise's `forge.toml` and the pip file are needed only when
-the list holds something for them). `--fix` installs what is missing at its pinned version and never upgrades what is present. The `toolchain` row runs the same check.
+the list holds something for them). `--fix` installs what is missing at its pinned version and never upgrades what is present; neither uninstalls anything. A machine without a `claude` that runs gets a WARN with the
+official install command. The `toolchain` row runs the same check, less that WARN, which is in the `integrations` row.
 
 ### forge start
 `forge start NAME [ARGS...]` starts `claude` with the environment of the launcher NAME of `config/forge.json`; `forge start @NAME [--dry-run]` starts it with a profile of this
@@ -326,7 +327,9 @@ means the record cannot be read. A SKIP: nothing was recorded yet. Fix: `forge s
 
 ### doctor: integrations
 One line per integration of `config/forge.json` (`codex`, `agy`, `consent`): a FAIL when it is on and what it needs is missing (the tool is not on PATH), a SKIP when it is off; one per `user_hooks` row that names a script, a
-FAIL when the file is not there (a prompt or tool-call hook that cannot start exits 2 and refuses everything); and a closing count. Fix: install the missing tool, restore the script, or switch the integration off.
+FAIL when the file is not there (a prompt or tool-call hook that cannot start exits 2 and refuses everything); and a closing count. A WARN when `claude` is not on PATH
+or does not run (the shim mise leaves once nothing requests claude), with the official install command of the system: Claude Code updates itself, so forge neither pins nor installs it. Fix: install the missing tool, restore the script,
+or switch the integration off.
 
 ### doctor: consent
 Linux only. While `integrations.consent` is off it is a SKIP. On, the first problem is a FAIL with its fix: `hooks/consent_guard.py` cannot be loaded, `config/gateway.json` is missing or invalid, the adapter is missing
