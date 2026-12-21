@@ -798,7 +798,8 @@ def forge_text(target, harness, what):
                 "use Claude Code's Edit or Write tool, so the change is a reviewable diff; forge's own commands (forge sync, forge skills) "
                 "write those folders as runs." % (what, file, target))
     return ("%s writes to %s (%s) in forge's own folders (the engine checkout, ~/stack, ~/.forge), which an agent of this project does "
-            "not write. Instead, ask the user to make the change, or run it from the session of the project that owns that folder."
+            "not write. Instead, ask the user to run the command in their own terminal, or make the change from a session of the project that "
+            "owns that folder with its file tools (a shell command that writes is refused there too)."
             % (what, file, target))
 
 
