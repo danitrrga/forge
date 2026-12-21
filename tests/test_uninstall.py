@@ -530,6 +530,30 @@ if os.name == "nt":
           code == 0 and left == [] and "toy-py" not in (load(w.cj)["projects"].get(key) or {}).get("mcpServers", {}), sandbox.tail(out, 4))
     check("twin: Claude Code's own trust in the twin stays", (load(w.cj)["projects"].get(twin) or {}).get("hasTrustDialogAccepted") is True)
 
+# A project reached through a link has its servers under the real path (forge/mcp.py project_key), and uninstalling it takes them out
+# of there. Red with the scope naming the path as written only: "linked: uninstall app --apply took the servers out -- ['toy-py']".
+w = World("linked", sync=False)
+moved = w.app + "-real"
+os.rename(w.app, moved)
+if os.name == "nt":  # a junction needs no Developer Mode
+    import _winapi
+    _winapi.CreateJunction(moved, w.app)
+else:
+    os.symlink(moved, w.app)
+key = moved.replace("\\", "/")
+reg = load(os.path.join(w.stack, "config", "mcp-registry.json"))
+reg["servers"]["toy-py"] = {"command": sys.executable, "args": ["-c", "pass"]}
+write_json(os.path.join(w.stack, "config", "mcp-registry.json"), reg)
+pf = os.path.join(w.stack, "config", "projects", "app.claude.json")
+write_json(pf, dict(load(pf), servers=["toy-py"]))
+code, out = w.forge("sync", "--all", "--apply")
+check("linked: the sync writes the servers under the real path -- %s" % sandbox.tail(out, 4),
+      code == 0 and "toy-py" in (load(w.cj)["projects"].get(key) or {}).get("mcpServers", {}))
+write_json(pf, dict(load(pf), frozen=True))
+code, out = w.forge("uninstall", "app", "--apply")
+left = sorted((load(w.cj)["projects"].get(key) or {}).get("mcpServers") or {})
+check("linked: uninstall app --apply took the servers out -- %s" % left, code == 0 and left == [], sandbox.tail(out, 4))
+
 # F2: an unreadable record is refused, and the record and the state directory stay for repair.
 # Red on 34c191b: exit 0 for --apply; '! could not read .../owned.json ... nothing will be removed', then
 # '~/.forge/state -> remove', owned.json gone and every claimed value left in place.

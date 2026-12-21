@@ -200,6 +200,68 @@ line, errs = run_cj(APPLY, (prof(pd, "toy-d"), ["srv"]))
 SECRETS.update(saved)
 check("C7: a project whose secret does not resolve keeps its claims", errs and len(claims(CJ, "mcp:" + kd)) == 1, (errs, claims(CJ)))
 
+# ---------------------------------------------------------------------------------- a project reached through a link
+# Claude Code files a project's servers under its real path, also when the session starts in the link (measured with 2.1.354), so
+# the key forge writes is the real one. What an earlier sync wrote under the link's key holds resolved secrets and goes: only what
+# the ownership record proves is forge's and unchanged. Red before: "linked: the servers are under the real path -- ['<link>']".
+def link_to(target):
+    link = project() + "-link"
+    if os.name == "nt":  # a junction needs no Developer Mode
+        import _winapi
+        _winapi.CreateJunction(target, link)
+    else:
+        os.symlink(target, link)
+    return link
+
+
+def seed_link_key(link, servers, claimed, **entry):
+    """~/.claude.json with `servers` under the link's key, `claimed` of them recorded as forge's, as a sync before the real key left them."""
+    k = link.replace("\\", "/")
+    lib.write_json(CJ, {"projects": {k: dict(entry, mcpServers=servers)}})
+    owned.record(CJ, [owned.claim("key", ["projects", k, "mcpServers", s], servers[s], "toy-l") for s in claimed], True, part="mcp:" + k)
+    return k
+
+
+TOKEN_SRV = {"command": "x", "env": {"T": FAKE_TOKEN}}
+drop_registry()
+real = project()
+link = link_to(real)
+kr, kl = real.replace("\\", "/"), link.replace("\\", "/")
+if os.path.exists(CJ):
+    os.remove(CJ)
+run_cj(APPLY, (prof(link, "toy-l"), ["srv"]))
+doc = cj_doc()["projects"]
+check("linked: the servers are under the real path", "srv" in doc.get(kr, {}).get("mcpServers", {}) and kl not in doc, sorted(doc))
+check("linked: and claimed there", len(claims(CJ, "mcp:" + kr)) == 1 and not claims(CJ, "mcp:" + kl), claims(CJ))
+
+drop_registry()
+seed_link_key(link, {"srv": TOKEN_SRV}, ["srv"])
+run_cj(DRY, (prof(link, "toy-l"), ["srv2"]))
+check("linked: a dry-run leaves the link's key", FAKE_TOKEN in json.dumps(cj_doc()["projects"].get(kl)) and claims(CJ, "mcp:" + kl), cj_doc())
+run_cj(APPLY, (prof(link, "toy-l"), ["srv2"]))
+check("linked: what forge wrote under the link's key is gone, the entry and its claims with it",
+      kl not in cj_doc()["projects"] and claims(CJ, "mcp:" + kl) == [], (sorted(cj_doc()["projects"]), claims(CJ)))
+
+drop_registry()
+mine, edited = {"command": "mine"}, {"command": "edited"}
+seed_link_key(link, {"srv": TOKEN_SRV, "srv2": {"command": "y"}, "mine": mine}, ["srv", "srv2"], hasTrustDialogAccepted=True)
+doc = cj_doc()
+doc["projects"][kl]["mcpServers"]["srv2"] = edited
+lib.write_json(CJ, doc)
+run_cj(APPLY, (prof(link, "toy-l"), ["srv"]))
+check("linked: a server of the user's, an edited one and Claude Code's own keys stay under the link's key",
+      cj_doc()["projects"].get(kl) == {"mcpServers": {"srv2": edited, "mine": mine}, "hasTrustDialogAccepted": True}, cj_doc()["projects"].get(kl))
+drop_registry()
+seed_link_key(link, {"srv": TOKEN_SRV}, [])
+run_cj(APPLY, (prof(link, "toy-l"), ["srv"]))
+check("linked: with no record that forge wrote it, nothing is taken out", "srv" in cj_doc()["projects"][kl]["mcpServers"], cj_doc()["projects"].get(kl))
+
+# A project that is not linked keeps its key as written, a Windows folder typed in another case included.
+other = real[:-1] + real[-1].swapcase() if os.name == "nt" else real
+check("not linked: the key is the path as written", mcp.project_key(other) == other.replace("\\", "/"), mcp.project_key(other))
+from forge import cli  # noqa: E402
+check("linked: forge metrics reads the transcripts of the real path", cli.transcript_key(link) == cli.transcript_key(real), cli.transcript_key(link))
+
 # ------------------------------------------------------------------------------------------ C10
 drop_registry()
 pe = project()
