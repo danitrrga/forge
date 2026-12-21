@@ -2834,6 +2834,14 @@ def _uninstall():
 PROJECT_ARGUMENT = ("sync", "uninstall")
 
 
+class VersionAction(argparse.Action):
+    """`--version`: asks git only when it is given, so no other command runs a git call for it."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        print("forge %s" % engine_version())
+        parser.exit()
+
+
 def engine_version():
     """`<short commit>` of the engine's checkout (`<short commit>+dirty` with uncommitted changes), or `unknown` outside git."""
     head = lib._git_out(lib.ROOT, "rev-parse", "--short=8", "HEAD")
@@ -2874,7 +2882,7 @@ def build_parser():
     """The whole argument parser, built and not run: main() parses with it, `forge completion` reads the commands and flags from it,
     and tests/test_discover.py parses every example of the help with it."""
     p = argparse.ArgumentParser(prog="forge", description=__doc__.split("\n")[0])
-    p.add_argument("--version", action="version", version="forge %s" % engine_version(), help="print the engine's commit, for a bug report")
+    p.add_argument("--version", action=VersionAction, nargs=0, help="print the engine's commit, for a bug report")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("sync", help="regenerate every project's config")
     s.add_argument("--apply", action="store_true", help="write (needs NAME or --all); without it, only show what would change")
