@@ -11,7 +11,7 @@ export function Halo({ className }: { className?: string }) {
     <motion.span
       animate={{ opacity: [0.5, 0], scale: [1, 1.8] }}
       aria-hidden
-      className={cn("absolute inset-0 rounded-full", className)}
+      className={cn("absolute inset-0 rounded-circle", className)}
       data-slot="halo"
       transition={{ duration: duration("loop"), ease: ease("out"), repeat: Number.POSITIVE_INFINITY }}
     />

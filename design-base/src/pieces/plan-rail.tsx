@@ -77,10 +77,10 @@ export function PlanRail({ title = "Plan", steps, footer, loading = false, place
             )}
           </div>
           {empty && !loading ? null : (
-            <div aria-hidden className="mt-2 h-1 overflow-hidden rounded-full bg-muted" data-slot="plan-rail-track">
+            <div aria-hidden className="mt-2 h-1 overflow-hidden rounded-pill bg-muted" data-slot="plan-rail-track">
               <motion.div
                 animate={{ scaleX: loading ? 0 : steps.filter(settled).length / steps.length }}
-                className={cn("h-full origin-left rounded-full", TONE.success.dot)}
+                className={cn("h-full origin-left rounded-pill", TONE.success.dot)}
                 data-slot="plan-rail-indicator"
                 initial={false}
                 transition={spring("settle")}
@@ -138,7 +138,7 @@ function Step({ step, last, open, folded }: { step: PlanStep; last: boolean; ope
         {last ? null : (
           <span
             aria-hidden
-            className={cn("absolute top-6 bottom-1 left-2.25 w-0.5 overflow-hidden rounded-full bg-border", !open && "max-md:hidden")}
+            className={cn("absolute top-6 bottom-1 left-2.25 w-0.5 overflow-hidden rounded-pill bg-border", !open && "max-md:hidden")}
             data-slot="plan-rail-step-track"
           >
             <motion.span
@@ -170,20 +170,20 @@ function Step({ step, last, open, folded }: { step: PlanStep; last: boolean; ope
 const HIDDEN = { opacity: 0, scale: 0.9 };
 
 function Mark({ state }: { state: StepState }) {
-  const { icon: Icon, iconClass = "size-3", mark } = STEP[state];
+  const { icon: Icon, iconClass = "size-3 stroke-[calc(var(--icon-stroke)*1.5)]", mark } = STEP[state];
   return (
     <span aria-hidden className="relative size-5 shrink-0" data-slot="plan-rail-step-icon">
       <AnimatePresence initial={false} mode="popLayout">
         <motion.span
           animate={{ opacity: 1, scale: 1 }}
-          className={cn("relative flex size-5 items-center justify-center rounded-full", mark)}
+          className={cn("relative flex size-5 items-center justify-center rounded-circle", mark)}
           exit={HIDDEN}
           initial={HIDDEN}
           key={state}
           transition={{ duration: duration("base"), ease: ease("out") }}
         >
           {state === "waiting" ? <Halo className={TONE.primary.dot} /> : null}
-          {Icon ? <Icon className={cn("relative", iconClass)} strokeWidth={state === "pending" ? 2 : 3} /> : <Spinner className={ICON_TONE.info} size="lg" />}
+          {Icon ? <Icon className={cn("relative", iconClass)} /> : <Spinner className={ICON_TONE.info} size="lg" />}
         </motion.span>
       </AnimatePresence>
     </span>
@@ -195,7 +195,7 @@ function LoadingSteps() {
     <div className="flex flex-col gap-4" data-slot="plan-rail-skeleton">
       {LOADING_STEPS.map((width, index) => (
         <div className={cn("flex gap-3", index > 0 && "max-md:hidden")} key={index}>
-          <Skeleton className="size-5 shrink-0 rounded-full" />
+          <Skeleton className="size-5 shrink-0 rounded-circle" />
           <div className="flex flex-col gap-2 pt-1">
             <Skeleton className={cn("h-3", width)} />
             <Skeleton className="h-2.5 w-12" />
