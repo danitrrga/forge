@@ -336,8 +336,9 @@ class World:
         # self.root holds config/ (the toolchain manifest, the lock): it is the toy stack, lib.STACK
         lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, toolchain.MANIFEST = self.engine or self.root, self.home, self.root, os.path.join(self.base, "forge.json"), self.manifest
         lib.MACHINE = os.path.join(self.home, ".forge")
-        if win32:
-            sysutil.LINUX, sysutil.WINDOWS = False, True
+        # Both set, never the host's: left real, every pip case failed on macOS: "FAIL dry-run: a pip library with a wheel moves =
+        # ['pip:PyYAML', 'skipped,', 'NOT', 'RUN,'], want ['pip:PyYAML', '6.0.0', '->', '6.0.1']".
+        sysutil.LINUX, sysutil.WINDOWS = not win32, win32
         lib.settings.cache_clear()
         lib.may_write = lambda: may_write
         update.fetch, cli.cmd_skills, urllib.request.urlopen = fake_fetch, fake_skills, no_network
