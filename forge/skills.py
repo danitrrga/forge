@@ -723,6 +723,18 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, plans=()):
     if not isinstance(built, Settings):
         return built
     slp, sl, sl_before, now, summary, from_secrets = built
+    keep_bak = False
+    if ctx.apply:
+        # Generated, with resolved secrets in it, and its once-ever .bak would be untracked in the project too (#485, #461: fwx verify
+        # refuses a dirty tree): ONE line in the clone's own .git/info/exclude covers both, for every project (a tracked .gitignore is
+        # never edited for them). Where git cannot be made to ignore them (an unreadable .gitignore, an unwritable exclude), the file is
+        # still written and no .bak is.
+        entry = ".claude/" + os.path.basename(slp) + "*"
+        try:
+            keep_bak, gi = lib.ensure_ignored(True, prof["project_path"], entry, True)
+            owned.claim_ignore_line(True, prof["project_path"], entry, gi, True, "settings-local", prof.get("project") or "")
+        except lib.Unreadable:
+            keep_bak = False
     # The file carries resolved secrets from here on, so it is 0600 (mcp.loose_secrets, the rule
     # ~/.claude.json follows): set when written, and corrected when the content is current but the
     # mode is not, since Claude Code rewrites this file too.
@@ -737,14 +749,6 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, plans=()):
         owned.record(slp, now, ctx.apply)
         return "   %s (content current, %schmod 600 %s)" % (summary, "" if ctx.apply else "would ", ", ".join(loose))
     if ctx.apply:
-        # The once-ever .bak that write_json is about to make would be an untracked file in the project (fwx verify refuses a dirty
-        # tree). It is made only where git ignores it: a line in .git/info/exclude or the project's .gitignore, as for .codex/.
-        keep_bak = True
-        if os.path.exists(slp) and not os.path.exists(slp + ".bak"):
-            repo_owned = True  # the clone's own .git/info/exclude, for every project: a tracked .gitignore is never edited for a backup
-            entry = ".claude/" + os.path.basename(slp) + ".bak"
-            keep_bak, gi = lib.ensure_ignored(True, prof["project_path"], entry, repo_owned)
-            owned.claim_ignore_line(True, prof["project_path"], entry, gi, repo_owned, "settings-local", prof.get("project") or "")
         lib.write_json(slp, sl, mode=0o600 if from_secrets else ("keep" if os.path.exists(slp) else None), backup=keep_bak)
         owned.record(slp, now, ctx.apply)
         return "   " + summary

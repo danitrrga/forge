@@ -79,6 +79,49 @@ for label, extra in (("repo-owned (writes_tracked_files: false)", {"writes_track
     # the line goes to the clone's .git/info/exclude for every project: a tracked .gitignore is never edited for a backup
     check("%s: forge wrote no tracked file" % label, not os.path.exists(os.path.join(prof["project_path"], ".gitignore")))
 
+# (a) git cannot be made to ignore the .bak: the settings file is still written, no .bak is, nothing shows in git status
+# (backup=keep_bak mutated back to backup=True: "no .bak" goes red). A non-UTF-8 .gitignore makes lib.ensure_ignored raise
+# lib.Unreadable, an exclude path that is a directory makes it unwritable.
+def bad_gitignore(p):
+    with open(os.path.join(p, ".gitignore"), "wb") as fh:
+        fh.write(b"\xff\xfe*.log\n")
+
+
+def exclude_is_dir(p):
+    ex = os.path.join(p, ".git", "info", "exclude")
+    if os.path.exists(ex):
+        os.remove(ex)
+    os.makedirs(ex)
+
+
+for label, spoil in (("non-UTF-8 .gitignore", bad_gitignore), ("exclude is a directory", exclude_is_dir)):
+    prof = repo(writes_tracked_files=False)
+    spoil(prof["project_path"])
+    bak = os.path.join(prof["project_path"], ".claude", "settings.local.json.bak")
+    write(prof, "one")
+    try:
+        write(prof, "two")
+        raised = ""
+    except Exception as e:  # noqa: BLE001
+        raised = repr(e)
+    check("%s: the second write does not raise" % label, not raised, raised)
+    with open(os.path.join(prof["project_path"], ".claude", "settings.local.json"), encoding="utf-8") as fh:
+        check("%s: the settings file is the second write" % label, "Bash(two)" in fh.read())
+    check("%s: no .bak was made" % label, not os.path.exists(bak))
+    check("%s: nothing untracked besides the spoiled file" % label, not untracked(prof), untracked(prof))
+
+# (b) the line is claimed in owned.json under part "settings-local" (lib.may_write stubbed: this checkout may be a worktree)
+lib.may_write = lambda: (True, "")
+from forge import owned  # noqa: E402
+prof = repo(writes_tracked_files=False)
+write(prof, "one")
+write(prof, "two")
+claims = [(f, c) for f, cs in owned.load()[0].items() for c in cs if c.get("part") == "settings-local" and c["kind"] == "item"]
+check("the line is claimed under part settings-local, owner the project", len(claims) == 1 and claims[0][1]["owner"] == prof["project"], claims)
+excl = os.path.join(prof["project_path"], ".git", "info", "exclude")
+check("the claimed line is in the exclude file", claims and claims[0][0].replace("\\", "/") == excl.replace("\\", "/") and
+      claims[0][1]["at"][1] in open(excl, encoding="utf-8").read().splitlines(), claims)
+
 print("looked at %d checks, %d failed" % (looked[0], len(failures)))
 sandbox.cleanup(bool(failures))
 sys.exit(1 if failures else 0)

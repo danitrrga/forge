@@ -654,10 +654,10 @@ check("D1: forge uninstall projb (a directory of the repository) removes projb's
 w_off = World()
 w_off.put(project_file(pa, name="proja", plugins=[], writes_tracked_files=False))
 w_off.run()
-# The once-ever settings.local.json.bak line that forge claims in the exclude (a second write of the project's settings, #461) is
-# not the framework's: only the block goes with the framework, so that line is set aside here.
-bak_free = "".join(l for l in (text(ex) or "").splitlines(True) if not l.strip().endswith("settings.local.json.bak"))
-check("D1: the last one off leaves the exclude as git made it", bak_free == ex0, text(ex))
+# The framework's block is gone and the exclude is what git made it plus exactly proja's own line for its generated settings file and
+# that file's .bak (forge's, claimed under its own part, #485 and #461): one line, anchored to proja's folder, no other project's.
+check("D1: the last one off leaves the exclude as git made it, plus proja's one settings line",
+      text(ex) == ex0 + "/a/.claude/settings.local.json*\n", text(ex))
 
 # the same two-projects-in-one-repository case with the repo's .gitignore written by forge: each its own file
 top = mono("*.md\n", "b")
@@ -878,7 +878,8 @@ for why, kw, site in (("tracked .gitignore", {}, gi), ("info/exclude", dict(writ
           any("would remove" in l for l in blines(out)) and "FORGE-FWX" in (text(site(p)) or ""), blines(out))
     code, out = w.run()
     check("17b: %s: the block is removed, the file is what it was before forge, the SKIP line is there, exit 0 -- %s" % (why, bang(out)),
-          code == 0 and text(gi(p)) == gi_before and text(os.path.join(p, ".git", "info", "exclude")) == ex_before
+          code == 0 and text(gi(p)) == gi_before
+          and text(os.path.join(p, ".git", "info", "exclude")) == ex_before + "/.claude/settings.local.json*\n"  # forge's own settings line stays (#485)
           and any(SKIP_TXT in l for l in out.splitlines()) and not bang(out), (code, out))
     check("17b: %s: no claim of the block is left" % why, not [c for c in owned.previous(site(p))[0] if owned.is_block(c)], owned.previous(site(p))[0])
 # (c) the field absent, true or null-free: the D2 case is still the `!` line and exit 1
@@ -1075,6 +1076,11 @@ both.put(project_file(os.path.join(q, "a"), name="proja", writes_tracked_files=F
 both.put(project_file(os.path.join(q, "b"), name="projb", writes_tracked_files=False))
 exq = os.path.join(q, ".git", "info", "exclude")
 both.run()
+# The first run leaves proja's block before projb's own settings line (#485, appended when projb is reached): the next run moves it
+# to the end once, and from then on a run writes nothing. That one move is run here, so the three below measure the steady state.
+out_warm = both.run()[1]
+check("18.5: the second run moves one block to the end (control: this is what the warm-up is for) -- %s" % blines(out_warm),
+      len([l for l in blines(out_warm) if "moved to the end" in l]) == 1, out_warm)
 writes = []
 real_write_text = lib.write_text
 lib.write_text = lambda path, *a, **k: (writes.append(path), real_write_text(path, *a, **k))[1]
@@ -1286,7 +1292,53 @@ owned.record(exq, owned.previous(exq, "framework")[0] + [owned.claim("item", ["l
 code, out = w.run()
 check("18.11: a claimed single line equal to one inside an intact block is folded, and the block is not called different -- %s" % blines(out),
       code == 0 and any("folded" in l for l in blines(out)) and not any("differed" in l for l in blines(out))
-      and text(exq) == ex_template + btext(), (code, out, text(exq)))
+      and text(exq) == ex_template + "/.claude/settings.local.json*\n" + btext(), (code, out, text(exq)))  # forge's own settings line (#485) before the block
+
+# 21 (#485) the settings-file line of a project in .git/info/exclude is the owner's, as a block is: a root project and a project nested in
+# it, one repository. Seen failing on the head before the fix (scoped by path): `forge uninstall sub` left sub's line and claim in
+# place, and `forge uninstall root` took the nested project's live line out with its own.
+top21 = mono("node_modules/\n", "sub")
+ex21 = os.path.join(top21, ".git", "info", "exclude")
+ROOT_L, SUB_L = "/.claude/settings.local.json*", "/sub/.claude/settings.local.json*"  # whole lines: the first is a substring of the second
+w21 = World()
+w21.put(project_file(top21, name="rootproj", writes_tracked_files=False, plugins=[]))
+w21.put(project_file(os.path.join(top21, "sub"), name="subproj", writes_tracked_files=False, plugins=[]))
+w21.run()
+check("21: setup: both lines are in the exclude, one each", text(ex21).splitlines().count(ROOT_L) == 1 and text(ex21).splitlines().count(SUB_L) == 1, text(ex21))
+
+
+def uninstall_project(world, name, drop):
+    world.drop(drop)
+    sync.CFG, lib.PROJECTS = world.cfg, world.pdir
+    o = io.StringIO()
+    with contextlib.redirect_stdout(o):
+        c = uninstall.main(argparse.Namespace(integration=None, project=name, apply=True))
+    return c, o.getvalue()
+
+
+def line_claims(file):
+    return sorted(c["owner"] for c in owned.previous(file, "settings-local")[0] if c["kind"] == "item" and c["at"][:1] == ["line"])
+
+
+check("21: setup: each project holds its claim", line_claims(ex21) == ["rootproj", "subproj"], line_claims(ex21))
+code, out = uninstall_project(w21, "subproj", "subproj")
+check("21: forge uninstall subproj takes subproj's line and claim and leaves rootproj's -- %s" % sandbox.tail(out, 3),
+      code == 0 and SUB_L not in text(ex21).splitlines() and ROOT_L in text(ex21).splitlines() and line_claims(ex21) == ["rootproj"], (code, out, text(ex21), line_claims(ex21)))
+w21.put(project_file(os.path.join(top21, "sub"), name="subproj", writes_tracked_files=False, plugins=[]))
+w21.run()
+code, out = uninstall_project(w21, "rootproj", "rootproj")
+check("21: forge uninstall rootproj takes its own line and claim and leaves the nested project's live one -- %s" % sandbox.tail(out, 3),
+      code == 0 and ROOT_L not in text(ex21).splitlines() and SUB_L in text(ex21).splitlines() and line_claims(ex21) == ["subproj"], (code, out, text(ex21), line_claims(ex21)))
+
+# 22 (#485) the installed checkout (the engine's own clone, a repo-owned project with a plugin): after a sync, git status is clean -- the
+# generated .claude files are all ignored. Seen failing on the base (6e3f5053): ['?? .claude/'] ("?? .claude/settings.local.json" with -uall).
+p22 = project()
+w22 = World()
+w22.put(project_file(p22, name="engineproj", writes_tracked_files=False))
+code22, out22 = w22.run()
+code22b, _ = w22.run()
+check("22: a repo-owned project's sync exits 0 twice and leaves git status clean -- %s" % status(p22),
+      code22 == 0 and code22b == 0 and os.path.exists(os.path.join(p22, ".claude", "settings.local.json")) and status(p22) == [], (code22, out22, status(p22)))
 
 def finish():
     print("%d check(s), %d failure(s)" % (n_checks[0], len(failures)))
@@ -1409,7 +1461,7 @@ check("20: a set-up docs-branch clone passes the doctor: %s" % ignoreblock.check
       ignoreblock.check(p, NAME) == [], ignoreblock.check(p, NAME))
 check("20: the sync's apply exits 0 and prints no `!` line -- %s" % bang(out), code == 0 and not bang(out), out)
 check("20: the block stays in the tracked .gitignore -- exclude: %r" % text(os.path.join(p, ".git", "info", "exclude")),
-      "FORGE-FWX" in text(gi(p)) and text(os.path.join(p, ".git", "info", "exclude")) == "/.fwx/\n", text(gi(p)))
+      "FORGE-FWX" in text(gi(p)) and text(os.path.join(p, ".git", "info", "exclude")) == "/.fwx/\n/.claude/settings.local.json*\n", text(gi(p)))  # + forge's own settings line (#485)
 check("20: git add -A --dry-run lists nothing under .fwx -- %s" % add_dry(p), not [l for l in add_dry(p) if ".fwx" in l], add_dry(p))
 p, w = docs_clone(worktree=False, team=True, docs_branch=True)
 put(os.path.join(p, ".git", "info", "exclude"), "/.fwx/\n")
