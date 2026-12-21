@@ -45,37 +45,61 @@ export function BoardCard({ code, title, status, agent, age, checks, pullRequest
           animate={{ opacity: 0 }}
           aria-hidden
           className="pointer-events-none absolute -inset-(--border-width) rounded-lg ring ring-foreground/20"
+          data-slot="board-card-arrival"
           initial={{ opacity: 1 }}
           transition={{ duration: duration("arrival"), ease: ease("out") }}
         />
       ) : null}
-      <a aria-current={selected || undefined} aria-labelledby={titleId} className="focus-ring absolute inset-0 rounded-lg" href={href} onClick={openOnPlainClick(onOpen)} />
-      <span className="flex min-w-0 items-center gap-2 text-muted-foreground text-xs">
-        <span className="shrink-0 font-mono">{code}</span>
-        <span className="ms-auto truncate">{agent}</span>
+      <a
+        aria-current={selected || undefined}
+        aria-labelledby={titleId}
+        className="focus-ring absolute inset-0 rounded-lg"
+        data-slot="board-card-link"
+        href={href}
+        onClick={openOnPlainClick(onOpen)}
+      />
+      <span className="flex min-w-0 items-center gap-2 text-muted-foreground text-xs" data-slot="board-card-header">
+        <span className="shrink-0 font-mono" data-slot="board-card-code">
+          {code}
+        </span>
+        <span className="ms-auto truncate" data-slot="board-card-agent">
+          {agent}
+        </span>
       </span>
-      <span className="wrap-break-word line-clamp-2 leading-snug" id={titleId}>
+      <span className="wrap-break-word line-clamp-2 leading-snug" data-slot="board-card-title" id={titleId}>
         {title}
       </span>
       {/* One line at every width: the meta text gives way first, then the status, so the age never wraps or leaves the card. */}
       {detailed ? (
-        <span className="flex min-w-0 items-center gap-2 text-muted-foreground text-xs">
+        <span className="flex min-w-0 items-center gap-2 text-muted-foreground text-xs" data-slot="board-card-footer">
           {status ? <StatusBadge className="max-w-[65%] shrink" status={status} /> : null}
           {checks ? (
-            <span className={cn("inline-flex shrink-0 items-center gap-0.5 tabular-nums", TONE[checks.tone ?? "neutral"].text)} title={checks.label}>
+            <span
+              className={cn("inline-flex shrink-0 items-center gap-0.5 tabular-nums", TONE[checks.tone ?? "neutral"].text)}
+              data-slot="board-card-checks"
+              title={checks.label}
+            >
               <ListChecksIcon aria-hidden className="size-3" />
               <span aria-hidden>{checks.count}</span>
               <span className="sr-only">{checks.label}</span>
             </span>
           ) : null}
           {pullRequest ? (
-            <a className="focus-ring relative z-10 inline-flex shrink-0 items-center gap-0.5 rounded-2xs text-foreground underline-offset-2 hover:underline" href={pullRequest.href}>
+            <a
+              className="focus-ring relative z-10 inline-flex shrink-0 items-center gap-0.5 rounded-2xs text-foreground underline-offset-2 hover:underline"
+              data-slot="board-card-pull-request"
+              href={pullRequest.href}
+            >
               <GitPullRequestIcon aria-hidden className="size-3" />
               {pullRequest.label}
             </a>
           ) : null}
-          <span className="ms-auto min-w-0 shrink-1000 truncate font-mono text-2xs text-faint-foreground">{meta}</span>
-          <span className="shrink-0 tabular-nums">{age}</span>
+          <span className="ms-auto min-w-0 shrink-1000 truncate font-mono text-2xs text-faint-foreground" data-slot="board-card-meta">
+            {meta}
+          </span>
+          <span className="shrink-0 tabular-nums" data-slot="board-card-age">
+            {age}
+          </span>
         </span>
       ) : null}
     </motion.li>

@@ -1,5 +1,5 @@
 // The rules of README.md a script can judge: values come from src/tokens.css, imports stay inside the suite's list, and
-// each component has a demo and a source header. It reads classes as text, so a class built from pieces at run time escapes it.
+// each component has a demo, a source header and its slot. It reads classes as text, so a class built from pieces at run time escapes it.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -147,8 +147,28 @@ function judge(file, code) {
 /** A component file is `ui/x.tsx` or `pieces/x.tsx`; one whose name starts with `_` is internal to another and needs no demo. */
 const isComponent = (file) => /^(?:ui|pieces)\/.*\.tsx$/.test(file) && !/\.(?:demo|test)\.tsx$/.test(file);
 
+/** `BoardCard` is `board-card`. */
+const slotName = (component) => component.replace(/(?<=[a-z0-9])(?=[A-Z])/g, "-").toLowerCase();
+
+/**
+ * Every exported component of a file whose root lacks its slot. The root's slot is the one in the props object of `useRender`,
+ * or else the first one written, since a root's attributes come before its children. A second `return` is not looked at.
+ */
+function unslotted(code) {
+  const bare = withoutComments(code);
+  const components = [...bare.matchAll(/^export (?:default )?function ([A-Z]\w*)/gm)];
+  if (components.length === 0) return [[1, "no slot", "it exports no component"]];
+  return components.flatMap(({ 1: name, index }) => {
+    const body = bare.slice(index).split(/^\}\s*$/m, 1)[0];
+    // A field's root is the box of ui/_control.ts, and the slot with the bare name is the control inside it.
+    const slot = slotName(name) + (body.includes("controlBox(") ? "-control" : "");
+    const found = (/["']data-slot["']:\s*["']([^"']+)/.exec(body) ?? /\sdata-slot=["']([^"']+)/.exec(body))?.[1];
+    return found === slot ? [] : [[bare.slice(0, index).split("\n").length, "no slot", `the root of ${name} needs data-slot="${slot}", the first one found is ${found ?? "missing"}`]];
+  });
+}
+
 function judgeComponent(file, code, hasDemo) {
-  const found = [];
+  const found = basename(file).startsWith("_") ? [] : unslotted(code);
   if (!/^(?:\/\/|\/\*).*?(?:copied-from:|referent:)\s*\S/.test(code)) found.push([1, "no source header", "the first line says copied-from: or referent:"]);
   if (!basename(file).startsWith("_") && !hasDemo) found.push([1, "no demo", file.replace(/\.tsx$/, ".demo.tsx")]);
   return found;
@@ -210,7 +230,7 @@ const UNSLOTTED = [
 ];
 const SLOTTED = [
   'export function Planted({\n  label,\n}: Props) {\n  return <Provider><div data-slot="planted"><b data-slot="planted-label" /></div></Provider>;\n}',
-  'export function Planted() {\n  const defaultProps = { "data-slot": "planted" };\n  return useRender({ props: defaultProps });\n}',
+  'export function Planted() {\n  const defaultProps = { children: <b data-slot="planted-label" />, "data-slot": "planted" };\n  return useRender({ props: defaultProps });\n}',
   'export function Planted() {\n  return <span className={controlBox("flex")} data-slot="planted-control"><input data-slot="planted" /></span>;\n}',
 ];
 

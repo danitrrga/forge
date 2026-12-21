@@ -54,14 +54,25 @@ export function BoardColumn({ label, icon: Icon, tone = "neutral", count, loadin
       className={cn("flex min-h-0 w-[85%] shrink-0 snap-start flex-col gap-1.5 p-2 sm:w-auto sm:min-w-64 sm:max-w-sm sm:flex-1 sm:basis-0", className)}
       data-slot="board-column"
     >
-      <header className="flex h-8 shrink-0 items-center gap-2 px-2">
-        <Icon aria-hidden className={cn("size-3.5 shrink-0", ICON_TONE[tone])} />
-        <h2 className="truncate font-medium">{label}</h2>
-        <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{count}</span>
+      <header className="flex h-8 shrink-0 items-center gap-2 px-2" data-slot="board-column-header">
+        <Icon aria-hidden className={cn("size-3.5 shrink-0", ICON_TONE[tone])} data-slot="board-column-icon" />
+        <h2 className="truncate font-medium" data-slot="board-column-label">
+          {label}
+        </h2>
+        <span className="shrink-0 text-muted-foreground text-xs tabular-nums" data-slot="board-column-count">
+          {count}
+        </span>
       </header>
-      {empty && !loading && placeholder ? <div className="px-2 text-faint-foreground text-xs">{placeholder}</div> : null}
+      {empty && !loading && placeholder ? (
+        <div className="px-2 text-faint-foreground text-xs" data-slot="board-column-placeholder">
+          {placeholder}
+        </div>
+      ) : null}
       {/* popLayout takes a leaving card out of flow; `relative` keeps it inside the column instead of widening the page. */}
-      <ul className="relative -m-2 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto overscroll-y-contain p-2 [scrollbar-width:thin]">
+      <ul
+        className="relative -m-2 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto overscroll-y-contain p-2 [scrollbar-width:thin]"
+        data-slot="board-column-content"
+      >
         {loading ? (
           ["w-4/5", "w-1/2", "w-3/5"].map((width) => <LoadingCard key={width} width={width} />)
         ) : (
@@ -69,7 +80,11 @@ export function BoardColumn({ label, icon: Icon, tone = "neutral", count, loadin
             {children}
           </AnimatePresence>
         )}
-        {action && !loading ? <li className="flex flex-col">{action}</li> : null}
+        {action && !loading ? (
+          <li className="flex flex-col" data-slot="board-column-action">
+            {action}
+          </li>
+        ) : null}
       </ul>
     </section>
   );
@@ -77,7 +92,7 @@ export function BoardColumn({ label, icon: Icon, tone = "neutral", count, loadin
 
 function LoadingCard({ width }: { width: string }) {
   return (
-    <li className="flex shrink-0 flex-col gap-2 rounded-lg border bg-card p-2.5">
+    <li className="flex shrink-0 flex-col gap-2 rounded-lg border bg-card p-2.5" data-slot="board-column-skeleton">
       <div className="flex h-4 items-center justify-between gap-3">
         <Skeleton className="h-3 w-20" />
         <Skeleton className="h-3 w-16" />

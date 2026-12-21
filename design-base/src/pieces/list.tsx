@@ -37,7 +37,7 @@ export function List({ label, loading = false, placeholder, children, className 
 
 function LoadingRow({ width }: { width: string }) {
   return (
-    <div className="flex h-10 items-center gap-3 border-b px-4 last:border-b-0 @3xl:h-9 @3xl:px-5">
+    <div className="flex h-10 items-center gap-3 border-b px-4 last:border-b-0 @3xl:h-9 @3xl:px-5" data-slot="list-skeleton">
       <Skeleton className="hidden h-3 w-20 shrink-0 @md:block" />
       <Skeleton className="size-3.5 shrink-0 rounded-full" />
       <div className="min-w-0 flex-1">
@@ -66,15 +66,19 @@ export interface ListGroupProps extends ItemIcon {
 
 export function ListGroup({ label, icon: Icon, tone = "neutral", count, defaultOpen = true, open, onOpenChange, children }: ListGroupProps) {
   return (
-    <Collapsible defaultOpen={defaultOpen} onOpenChange={onOpenChange} open={open} render={<section />}>
-      <CollapsibleTrigger className="sticky top-0 z-10 h-9 border-b bg-background px-4 @3xl:px-5">
+    <Collapsible data-slot="list-group" defaultOpen={defaultOpen} onOpenChange={onOpenChange} open={open} render={<section />}>
+      <CollapsibleTrigger className="sticky top-0 z-10 h-9 border-b bg-background px-4 @3xl:px-5" data-slot="list-group-header">
         <CollapsibleChevron />
-        <Icon aria-hidden className={cn("size-3.5 shrink-0", ICON_TONE[tone])} />
-        <span className="truncate font-medium text-row">{label}</span>
-        <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{count}</span>
+        <Icon aria-hidden className={cn("size-3.5 shrink-0", ICON_TONE[tone])} data-slot="list-group-icon" />
+        <span className="truncate font-medium text-row" data-slot="list-group-label">
+          {label}
+        </span>
+        <span className="shrink-0 text-muted-foreground text-xs tabular-nums" data-slot="list-group-count">
+          {count}
+        </span>
       </CollapsibleTrigger>
       <CollapsiblePanel>
-        <ul aria-label={label}>
+        <ul aria-label={label} data-slot="list-group-content">
           <AnimatePresence initial={false}>{children}</AnimatePresence>
         </ul>
       </CollapsiblePanel>
@@ -104,24 +108,38 @@ export function ListRow({ code, icon: Icon, iconLabel, tone = "neutral", live = 
       <a
         aria-current={selected || undefined}
         className="focus-ring-inset relative flex h-10 w-full items-center gap-3 px-4 text-left transition-colors hover:bg-accent/60 focus-visible:bg-accent active:bg-accent group-data-active/row:bg-accent group-data-selected/row:bg-accent @3xl:h-9 @3xl:px-5"
+        data-slot="list-row-link"
         href={href}
         onClick={openOnPlainClick(onOpen)}
       >
-        <span aria-hidden className="absolute inset-y-0 left-0 hidden w-0.5 bg-primary group-data-active/row:block group-data-selected/row:block" />
-        <span className="hidden w-20 shrink-0 truncate font-mono text-muted-foreground text-xs @md:block">{code}</span>
+        <span
+          aria-hidden
+          className="absolute inset-y-0 left-0 hidden w-0.5 bg-primary group-data-active/row:block group-data-selected/row:block"
+          data-slot="list-row-indicator"
+        />
+        <span className="hidden w-20 shrink-0 truncate font-mono text-muted-foreground text-xs @md:block" data-slot="list-row-code">
+          {code}
+        </span>
         <Icon
           aria-hidden={iconLabel ? undefined : true}
           aria-label={iconLabel}
           className={cn("size-3.5 shrink-0", ICON_TONE[tone], live && "animate-pulse")}
+          data-slot="list-row-icon"
           role={iconLabel ? "img" : undefined}
         />
-        <span className="min-w-0 flex-1 truncate text-row">{title}</span>
+        <span className="min-w-0 flex-1 truncate text-row" data-slot="list-row-title">
+          {title}
+        </span>
         {/* In the narrowest list only the dot stays, so the title keeps the room; a screen reader still gets the words. */}
         {status ? (
           <StatusBadge className="max-w-[40%] @max-3xs:border-transparent @max-3xs:px-0 @max-3xs:[&>span:last-child]:sr-only @md:max-w-40" status={status} />
         ) : null}
-        <span className="hidden w-40 shrink-0 truncate text-right text-muted-foreground text-xs @3xl:block">{agent}</span>
-        <span className="hidden w-8 shrink-0 text-right text-muted-foreground text-xs tabular-nums @xl:block">{age}</span>
+        <span className="hidden w-40 shrink-0 truncate text-right text-muted-foreground text-xs @3xl:block" data-slot="list-row-agent">
+          {agent}
+        </span>
+        <span className="hidden w-8 shrink-0 text-right text-muted-foreground text-xs tabular-nums @xl:block" data-slot="list-row-age">
+          {age}
+        </span>
       </a>
     </motion.li>
   );

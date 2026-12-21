@@ -63,9 +63,11 @@ export function Badge({
     children: (
       <>
         {loading ? <Spinner /> : null}
-        {dot && !loading ? <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", variant === "default" ? "bg-current" : TONE[tone].dot)} /> : null}
-        {Icon && !loading ? <Icon aria-hidden /> : null}
-        <span className="truncate">{children}</span>
+        {dot && !loading ? <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", variant === "default" ? "bg-current" : TONE[tone].dot)} data-slot="badge-dot" /> : null}
+        {Icon && !loading ? <Icon aria-hidden data-slot="badge-icon" /> : null}
+        <span className="truncate" data-slot="badge-label">
+          {children}
+        </span>
       </>
     ),
     className: cn(badgeVariants({ size, variant }), toneClass(variant, tone, dot || loading), className),

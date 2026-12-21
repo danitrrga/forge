@@ -25,16 +25,28 @@ export function Stat({ label, value, hint, tone = "neutral", loading = false }: 
   if (useContext(Layout) === "rows") {
     return (
       <div aria-busy={loading || undefined} className="flex min-w-0 items-center justify-between gap-3 text-xs" data-slot="stat">
-        <dt className="shrink-0 text-muted-foreground">{label}</dt>
-        <dd className={cn("truncate font-medium tabular-nums", color)}>{loading ? <Skeleton className="h-3 w-12" /> : value}</dd>
+        <dt className="shrink-0 text-muted-foreground" data-slot="stat-label">
+          {label}
+        </dt>
+        <dd className={cn("truncate font-medium tabular-nums", color)} data-slot="stat-value">
+          {loading ? <Skeleton className="h-3 w-12" /> : value}
+        </dd>
       </div>
     );
   }
   return (
     <div aria-busy={loading || undefined} className="min-w-0 bg-background px-4 py-3.5" data-slot="stat">
-      <dt className="truncate text-muted-foreground text-xs">{label}</dt>
-      <dd className={cn("mt-0.5 truncate font-semibold text-xl tabular-nums tracking-tight", color)}>{loading ? <Skeleton className="my-1 h-5 w-20" /> : value}</dd>
-      {hint ? <dd className="mt-0.5 truncate text-faint-foreground text-xs tabular-nums">{loading ? <Skeleton className="my-0.5 h-3 w-16" /> : hint}</dd> : null}
+      <dt className="truncate text-muted-foreground text-xs" data-slot="stat-label">
+        {label}
+      </dt>
+      <dd className={cn("mt-0.5 truncate font-semibold text-xl tabular-nums tracking-tight", color)} data-slot="stat-value">
+        {loading ? <Skeleton className="my-1 h-5 w-20" /> : value}
+      </dd>
+      {hint ? (
+        <dd className="mt-0.5 truncate text-faint-foreground text-xs tabular-nums" data-slot="stat-hint">
+          {loading ? <Skeleton className="my-0.5 h-3 w-16" /> : hint}
+        </dd>
+      ) : null}
     </div>
   );
 }
@@ -66,6 +78,7 @@ export function StatsStrip({ label, layout = "grid", children, className }: Stat
           <dl
             aria-label={label}
             className={cn("grid gap-(--border-width) bg-border @3xs:grid-cols-2 @3xs:[&>:last-child:nth-child(odd)]:col-span-2 @2xl:[&>:last-child:nth-child(odd)]:col-span-1", WIDE_COLUMNS[count - 1])}
+            data-slot="stats-strip-content"
           >
             {children}
           </dl>

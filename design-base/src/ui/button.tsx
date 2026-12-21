@@ -75,7 +75,9 @@ export function Button({
     "aria-disabled": off || undefined,
     children: (
       <>
-        <span className={cn("contents", loading && "text-transparent")}>{children}</span>
+        <span className={cn("contents", loading && "text-transparent")} data-slot="button-label">
+          {children}
+        </span>
         {loading ? <Spinner className="absolute" /> : null}
       </>
     ),

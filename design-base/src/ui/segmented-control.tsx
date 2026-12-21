@@ -59,11 +59,19 @@ export function SegmentedControl<T extends string>({ label, options, value, onVa
               value={option}
             >
               {option === value ? (
-                <motion.span aria-hidden className="absolute -inset-(--border-width) rounded-md bg-background shadow-raised dark:bg-input" layoutId="thumb" transition={spring("move")} />
+                <motion.span
+                  aria-hidden
+                  className="absolute -inset-(--border-width) rounded-md bg-background shadow-raised dark:bg-input"
+                  data-slot="segmented-control-thumb"
+                  layoutId="thumb"
+                  transition={spring("move")}
+                />
               ) : null}
               <span className="relative flex min-w-0 items-center gap-1.5">
-                {Icon ? <Icon aria-hidden className="-ms-0.5 size-4 shrink-0 opacity-80" /> : null}
-                <span className="truncate">{text}</span>
+                {Icon ? <Icon aria-hidden className="-ms-0.5 size-4 shrink-0 opacity-80" data-slot="segmented-control-icon" /> : null}
+                <span className="truncate" data-slot="segmented-control-label">
+                  {text}
+                </span>
               </span>
             </Toggle>
           ))}

@@ -35,7 +35,7 @@ function Wheel({ digit, instant }: { digit: number; instant: boolean }) {
   }, [digit, instant, reduce, turn]);
   useEffect(() => () => turn.stop(), [turn]);
   return (
-    <span className="relative block overflow-hidden [mask-image:linear-gradient(transparent,black_20%,black_80%,transparent)]">
+    <span className="relative block overflow-hidden [mask-image:linear-gradient(transparent,black_20%,black_80%,transparent)]" data-slot="roll-digit">
       <span className="invisible block">0</span>
       {DIGITS.map((n) => (
         <Face key={n} n={n} turn={turn} />

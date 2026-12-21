@@ -27,12 +27,22 @@ export function EmptyPane({ icon: Icon, title, body, action, tone = "neutral", s
       data-slot="empty-pane"
       role={tone === "destructive" ? "alert" : undefined}
     >
-      <span className={cn("flex size-10 items-center justify-center rounded-xl border bg-card shadow-raised", TONE[tone].text)}>
+      <span className={cn("flex size-10 items-center justify-center rounded-xl border bg-card shadow-raised", TONE[tone].text)} data-slot="empty-pane-icon">
         <Icon aria-hidden className="size-5" />
       </span>
-      <p className="mt-4 text-balance font-medium text-foreground text-sm">{title}</p>
-      {body ? <p className="mt-1 max-w-xs text-pretty text-muted-foreground text-xs">{body}</p> : null}
-      {action ? <div className="mt-4 flex flex-wrap justify-center gap-2">{action}</div> : null}
+      <p className="mt-4 text-balance font-medium text-foreground text-sm" data-slot="empty-pane-title">
+        {title}
+      </p>
+      {body ? (
+        <p className="mt-1 max-w-xs text-pretty text-muted-foreground text-xs" data-slot="empty-pane-body">
+          {body}
+        </p>
+      ) : null}
+      {action ? (
+        <div className="mt-4 flex flex-wrap justify-center gap-2" data-slot="empty-pane-action">
+          {action}
+        </div>
+      ) : null}
     </div>
   );
 }

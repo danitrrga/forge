@@ -22,7 +22,7 @@ export function KbdHint({ shortcut, label = shortcut.hint ?? shortcut.label, pla
         ))}
       </KbdGroup>
       <span className="sr-only">{spokenKeys(shortcut.keys, platform)}</span>
-      {label}
+      {label ? <span data-slot="kbd-hint-label">{label}</span> : null}
     </span>
   );
 }

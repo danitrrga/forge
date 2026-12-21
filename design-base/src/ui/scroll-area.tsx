@@ -14,7 +14,7 @@ export interface ScrollAreaProps extends ScrollAreaPrimitive.Root.Props {
 
 export function ScrollArea({ className, children, scrollFade = false, scrollbarGutter = false, overscrollContain = false, ...props }: ScrollAreaProps) {
   return (
-    <ScrollAreaPrimitive.Root className={cn("size-full min-h-0 rounded-[inherit]", className)} {...props}>
+    <ScrollAreaPrimitive.Root className={cn("size-full min-h-0 rounded-[inherit]", className)} data-slot="scroll-area" {...props}>
       <ScrollAreaPrimitive.Viewport
         className={cn(
           "focus-ring-inset h-full rounded-[inherit]",

@@ -31,6 +31,9 @@ Two components never do the same job. One that loses what makes it good once it 
 - **What each motion token drives:** `fast` hover, focus, press and a thing leaving; `base` opening, closing and a thing arriving;
   `slow` a bar filling and the wait before a scrollbar hides; `loop` the spinner, the pulse and the skeleton; `arrival` the fading
   highlight of a thing that just moved. The spring `move` carries a thing to its new place, `settle` fills a bar over `slow`.
+- **Every part a look can reach has a `data-slot`:** `<piece>` on the root (`<piece>-control` on the box around a field) and
+  `<piece>-<part>` on a part, which takes the name of the prop it shows (`label`, `title`, `icon`, `action`...) or `header`,
+  `content`, `footer`, `link`, `thumb`. A Badge, Button, Kbd or Skeleton inside a piece keeps its own slot.
 - **Tones and motion have one owner each:** `src/lib/tones.ts` for a tone's classes, `src/lib/motion.ts` for animations in JS.
 
 ## Add a piece
@@ -39,7 +42,7 @@ Two components never do the same job. One that loses what makes it good once it 
    `copied-from: <repo> <path> @<commit>, with: <the changes>`, or `referent:` when it was rewritten.
 2. `src/<ui or pieces>/<name>.demo.tsx`, which exports a title, a group and named states. The gallery finds it.
 3. An entry in the repository's `NOTICE` when the source is new.
-4. `npm run check`: types, then literals, imports, demos and headers. A new step of a scale goes in `src/tokens.css`, and its
+4. `npm run check`: types, then literals, imports, demos, headers and root slots. A new step of a scale goes in `src/tokens.css`, and its
    name in `src/lib/utils.ts`, or `cn` does not see that it conflicts with the others.
 
 A file whose name starts with `_` is internal to another piece and needs no demo.
