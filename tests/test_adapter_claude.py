@@ -255,7 +255,10 @@ def world():
     top2 = os.path.join(TOY, "w-secret")
     engine2, env2, _ = test_adapters.world(top2, None, edit=add_secret_server)
     code, out = test_adapters.forge(engine2, env2, "sync", "--apply", "--all")
-    check("an unset ${VAR} fails the sync, naming it", code == 1 and MISSING in out, (code, out[-1500:]))
+    # An unset secret leaves out that server only (#463): the sync goes on, exits 0 and names the secret on a NOT RUN, NOT ARMED line.
+    # Seen failing before: "an unset ${VAR} leaves the server out, naming it -- (1, ...)" (the whole project aborted).
+    check("an unset ${VAR} leaves the server out, naming it", code == 0 and MISSING in out and "NOT RUN, NOT ARMED" in out
+          and "left out" in out, (code, out[-1500:]))
     cj2 = os.path.join(env2["HOME"], ".claude.json")
     check("the literal ${VAR} never reaches ~/.claude.json", not os.path.exists(cj2) or "${%s}" % MISSING not in read(cj2),
           read(cj2)[:500] if os.path.exists(cj2) else "")
