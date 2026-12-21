@@ -235,7 +235,7 @@ def snapshot(project, home):
         except OSError:
             out[k] = None
     if out["info/exclude"]:  # the line that ignores forge's own settings file (#485) is newer than BASE: not the plugin's either
-        out["info/exclude"] = b"".join(l for l in out["info/exclude"].splitlines(True) if l.strip() != b"/.claude/settings.local.json")
+        out["info/exclude"] = b"".join(l for l in out["info/exclude"].splitlines(True) if l.strip() != b"/.claude/settings.local.json*")
     if out["settings.local.json"]:  # forge's own write deny names the checkout that ran the sync (BASE's folder or this one): not the plugin's
         doc = json.loads(out["settings.local.json"])
         (doc.get("permissions") or {}).pop("deny", None)
