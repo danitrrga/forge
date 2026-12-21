@@ -276,6 +276,10 @@ def a_old_command(w):
         code, out = w.forge(*args)
         check("forge %s" % " ".join(args[:2]), code == 2 and all(x in out for x in want), "exit %d, want 2 naming %s: %s" % (code, want, tail(out)))
     check("forge new wrote", w.fingerprint() == before, "the world changed")
+    # A profile has two questions, skills and servers. Seen failing: "forge new --help promises a memory question: ... profiles, skills
+    # (groups, then the final list), servers, memory. ...".
+    code, out = w.forge("new", "--help")
+    check("forge new --help", code == 0 and "servers" in out and "memory" not in out, "promises a memory question: %s" % out[:900])
 
 
 def a_plan(w):

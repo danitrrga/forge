@@ -258,6 +258,10 @@ def main():
     # The links, and git.
     for rel in ("AGENTS.md", "examples/AGENT-SYSTEM.md"):
         check("%s links docs/agent-guide.md" % rel, "docs/agent-guide.md" in read(os.path.join(sandbox.FORGE, rel)))
+    # `forge init` copies the example to every new user, and `forge new` makes only profiles: any other form of it exits 2. Seen failing:
+    # "FAIL: examples/AGENT-SYSTEM.md names no `forge new` that exits 2 -- ['forge new <path>`,']".
+    gone = re.findall(r"forge new (?!@)\S+", read(os.path.join(sandbox.FORGE, "examples", "AGENT-SYSTEM.md")))
+    check("examples/AGENT-SYSTEM.md names no `forge new` that exits 2", not gone, gone)
     check("git does not ignore docs/agent-guide.md", not git_ignored("docs/agent-guide.md"))
     check("control: git ignores credentials/token.json (git_ignored can say yes)", git_ignored("credentials/token.json"))
 
