@@ -45,7 +45,7 @@ const WIDE_COLUMNS = ["@2xl:grid-cols-1", "@2xl:grid-cols-2", "@2xl:grid-cols-3"
 export interface StatsStripProps {
   /** What the figures are about, for a screen reader. */
   label: string;
-  /** `grid`: hairlines between big figures, two columns in a narrow place and one row of up to six in a wide one. `rows`: label left, value right. */
+  /** `grid`: hairlines between big figures, one column in the narrowest place, two in a narrow one, one row of up to six in a wide one. `rows`: label left, value right. */
   layout?: StatsLayout;
   /** Stats. */
   children: ReactNode;
@@ -65,7 +65,7 @@ export function StatsStrip({ label, layout = "grid", children, className }: Stat
           {/* The gap shows the border colour behind the cells, so the hairlines meet at any number of columns. */}
           <dl
             aria-label={label}
-            className={cn("grid grid-cols-2 gap-(--border-width) bg-border [&>:last-child:nth-child(odd)]:col-span-2 @2xl:[&>:last-child:nth-child(odd)]:col-span-1", WIDE_COLUMNS[count - 1])}
+            className={cn("grid gap-(--border-width) bg-border @3xs:grid-cols-2 @3xs:[&>:last-child:nth-child(odd)]:col-span-2 @2xl:[&>:last-child:nth-child(odd)]:col-span-1", WIDE_COLUMNS[count - 1])}
           >
             {children}
           </dl>

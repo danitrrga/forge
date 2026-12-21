@@ -78,7 +78,7 @@ export function BoardColumn({ label, icon: Icon, tone = "neutral", count, loadin
 function LoadingCard({ width }: { width: string }) {
   return (
     <li className="flex shrink-0 flex-col gap-2 rounded-lg border bg-card p-2.5">
-      <div className="flex h-4 items-center justify-between">
+      <div className="flex h-4 items-center justify-between gap-3">
         <Skeleton className="h-3 w-20" />
         <Skeleton className="h-3 w-16" />
       </div>
