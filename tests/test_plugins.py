@@ -440,16 +440,14 @@ def rich_files(**extra):
     lib.context = lambda argv: lib.Ctx(True, set(extra), False)
     try:
         with contextlib.redirect_stdout(io.StringIO()) as buf:
-            code = sync.agent_config(["--apply"])
+            sync.agent_config(["--apply"])
     finally:
         lib.context = real_context
-    check("forge sync of %s exits 0 and writes each settings file" % ", ".join(extra), code == 0 and all(map(os.path.exists, files.values())),
-          (code, buf.getvalue()[-400:]))
+    # Not its exit code: that also says whether the plugin was registered through the `claude` program, which a machine may lack.
+    check("forge sync of %s writes each settings file" % ", ".join(extra), all(map(os.path.exists, files.values())), buf.getvalue()[-400:])
     return {n: open(f, "rb").read() if os.path.exists(f) else b"{}" for n, f in files.items()}
 
 
-write(os.path.join(lib.MACHINE, "plugins", "rich", ".claude-plugin", "marketplace.json"),
-      json.dumps({"name": "rich", "owner": {"name": "toy"}, "plugins": [{"name": "rich", "source": "./"}]}))
 write(lib.SETTINGS, json.dumps({"integrations": {}, "plugin_settings": {"rich": {
     "rounds": 7, "models": {"planner": {"small": "opus", "big": "opus"}, "runner": {"small": "sonnet"}},
     "limits": {"on": False, "default_cap": {"supervised": 5, "unattended": 4}}}}}))
