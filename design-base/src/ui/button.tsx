@@ -3,6 +3,7 @@
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { cva } from "class-variance-authority";
+import type { MouseEvent } from "react";
 import { TONE, type Tone } from "@/lib/tones";
 import { cn } from "@/lib/utils";
 import { Spinner } from "./spinner";
@@ -51,6 +52,11 @@ export interface ButtonProps extends useRender.ComponentProps<"button"> {
   loading?: boolean;
 }
 
+function stop(event: MouseEvent) {
+  event.preventDefault();
+  event.stopPropagation();
+}
+
 /** `render={<a href="…" />}` makes it a link that looks like a button. */
 export function Button({
   className,
@@ -76,8 +82,8 @@ export function Button({
     className: cn(buttonVariants({ size, variant }), toneClass(variant, tone), className),
     "data-slot": "button",
     "data-variant": variant,
-    // A link has no `disabled`: without its href and out of the tab order it does nothing.
-    ...(render ? (off ? { href: undefined, tabIndex: -1 } : {}) : { disabled: off, type: "button" as const }),
+    // A link has no `disabled`: it leaves the tab order, and a click that still arrives goes nowhere.
+    ...(render ? (off ? { onClickCapture: stop, tabIndex: -1 } : {}) : { disabled: off, type: "button" as const }),
   };
   return useRender({ defaultTagName: "button", props: mergeProps<"button">(defaultProps, props), render });
 }
