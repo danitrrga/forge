@@ -245,6 +245,35 @@ def runnable(sel, registry):
     return kept, left
 
 
+def missing_secrets(regdef, secrets):
+    """The NAMEs of the `${NAME}` secrets that the registry entry's env and headers refer to and `secrets` lacks (or holds empty),
+    sorted. Only names, never a value."""
+    if not isinstance(regdef, dict):
+        return []
+    secrets = secrets or {}
+    out = set()
+    for block in ("env", "headers"):
+        for v in (regdef.get(block) or {}).values() if isinstance(regdef.get(block), dict) else ():
+            m = VARRE.match(v) if isinstance(v, str) else None
+            if m and secrets.get(m.group(1)) in ("", None):
+                out.add(m.group(1))
+    return sorted(out)
+
+
+def armed(sel, registry, secrets):
+    """(the servers of `sel` whose secrets are all there, [(server, [missing NAMEs])] for each left out): a server with a secret
+    missing is not written, and the rest of its project is (README, Safety). The caller prints each left-out server as a
+    NOT RUN, NOT ARMED line."""
+    kept, left = [], []
+    for s in sel:
+        names = missing_secrets(registry.get(s), secrets)
+        if names:
+            left.append((s, names))
+        else:
+            kept.append(s)
+    return kept, left
+
+
 def loose_files(paths):
     """The `paths` that are regular files group or others can read: the secret-bearing files whose
     mode a run corrects even when their content is current. A symlink is never one -- os.chmod
@@ -872,6 +901,12 @@ def load_secrets(root=None, quiet=False):
             print("  ! credentials/secrets.json is not a JSON object, so no secret resolves")
         return {}
     return {k: v for k, v in doc.items() if not k.startswith("_")}
+
+
+def secrets_loaded(root=None):
+    """Whether the store of `root` loaded as an object: False for one that is missing, unreadable or not an object, whose {} (load_secrets)
+    says nothing about any secret. A caller must not take that {} as "every secret is missing" and drop servers on it."""
+    return isinstance(lib.read_json(secrets_file(root), default=[], quiet=True), dict)
 
 
 def load_inputs(cfg):

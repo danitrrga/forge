@@ -8,7 +8,7 @@
               adds the %APPDATA% GitHub CLI and Vercel stores; every managed project denies the PowerShell tool
   skills      linked with symbolic links (sysutil.symlink), never junctions (where this system allows symbolic links)
   secrets     ~/.claude.json, which carries the MCP servers' secrets, is private to the user (a protected DACL on Windows)
-  ${VAR}      a registry server naming a secret that is not in credentials/secrets.json fails the sync, and the literal text never
+  ${VAR}      a registry server naming a secret that is not in credentials/secrets.json is left out of the sync (a NOT RUN line, #463), and the literal text never
               reaches ~/.claude.json (Claude Code would start the server with it, docs/harness-facts.md)
 
 The rendering is checked on every system (the Windows form asked for with sysutil.WINDOWS set in-process); the world (a copy of this
@@ -255,7 +255,10 @@ def world():
     top2 = os.path.join(TOY, "w-secret")
     engine2, env2, _ = test_adapters.world(top2, None, edit=add_secret_server)
     code, out = test_adapters.forge(engine2, env2, "sync", "--apply", "--all")
-    check("an unset ${VAR} fails the sync, naming it", code == 1 and MISSING in out, (code, out[-1500:]))
+    # An unset secret leaves out that server only (#463): the sync goes on, exits 0 and names the secret on a NOT RUN, NOT ARMED line.
+    # Seen failing before: "an unset ${VAR} leaves the server out, naming it -- (1, ...)" (the whole project aborted).
+    check("an unset ${VAR} leaves the server out, naming it", code == 0 and MISSING in out and "NOT RUN, NOT ARMED" in out
+          and "left out" in out, (code, out[-1500:]))
     cj2 = os.path.join(env2["HOME"], ".claude.json")
     check("the literal ${VAR} never reaches ~/.claude.json", not os.path.exists(cj2) or "${%s}" % MISSING not in read(cj2),
           read(cj2)[:500] if os.path.exists(cj2) else "")

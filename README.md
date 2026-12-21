@@ -382,7 +382,7 @@ licences in `SOURCES.md`.
   `.gitignore` in a project are never written by `forge project add` (a project it makes gets its own, new, `.gitignore`).
 - **Dry-run by default.** `forge sync` without `--apply` lists every file it would write and writes none.
 - **Secrets stay in one place.** The registry refers to a secret as `${VAR}`, resolved from the git-ignored
-  `credentials/secrets.json`. A server whose secret is missing is not written.
+  `credentials/secrets.json`. A server whose secret is missing is not written: `forge sync` prints a `NOT RUN, NOT ARMED` line naming the secret to add and still writes the project's other servers.
 - **No personal data in the public history.** `forge lint --all` scans every engine file for home
   paths, email addresses, private IPv4 ranges, tailnet host names, private-key headers, files over 1 MiB and
   font or image files, except an image pinned by path and sha256 in `PUBLIC_ASSETS` (`forge/publish.py`) after

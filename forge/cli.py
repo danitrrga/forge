@@ -191,6 +191,7 @@ def settings_forge_would_write(name, prof, registry, secrets=None):
     from forge import sync  # not at import: it reads config/forge.json through hooks
     from forge import mcp
     sel = mcp.runnable([s for s in prof.get("servers", []) if s in registry], registry)[0]  # what the generator writes here
+    sel = mcp.armed(sel, registry, secrets or {})[0] if mcp.secrets_loaded() else sel
     pf = os.path.join(lib.PROJECTS, name + ".claude.json")
     inputs = sync.settings_inputs(lib.Ctx(False, {name}, False), name, dict(prof), pf, sel, registry, secrets or {})
     if isinstance(inputs, str):
