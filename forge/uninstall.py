@@ -612,7 +612,9 @@ def _leftovers(run):
         found.append((lib.short(link), "install.sh's link to the engine (it dangles once the checkout is gone)", "rm %s" % link))
     profile = os.path.join(home, ".profile")
     try:
-        if "forge: ~/.local/bin on PATH" in open(profile, encoding="utf-8", errors="replace").read():
+        with open(profile, encoding="utf-8", errors="replace") as fh:
+            has_block = "forge: ~/.local/bin on PATH" in fh.read()
+        if has_block:
             found.append((lib.short(profile), "install.sh's PATH block (two lines headed `# forge: ~/.local/bin on PATH`)", "edit it and delete those two lines"))
     except OSError:
         pass
@@ -627,7 +629,14 @@ def _leftovers(run):
                        (os.path.join(lib.MACHINE, "data"), "your data"),
                        (os.path.join(lib.MACHINE, "logs"), "logs"),
                        (lib.STACK, "your stack: config and skills (a git repository of your own, perhaps)")):
-        if os.path.lexists(path):
+        if "http-" in what:  # named only when an http-* entry is in the folder
+            try:
+                present = any(n.startswith("http-") for n in os.listdir(path))
+            except OSError:
+                present = False
+        else:
+            present = os.path.lexists(path)
+        if present:
             found.append((lib.short(path), what, "rm -rf %s" % path if "http-" not in what else "rm -rf %s/http-*" % path))
     if found:
         run.say("Left in place (forge never removes these; each with its command, run by hand):")

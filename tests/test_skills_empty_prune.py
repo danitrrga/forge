@@ -4,8 +4,6 @@
 Seen failing on the code that returned at "skills/ holds no skill" before the prune:
   "the link of the removed skill is gone after the empty run -- link left: .../.claude/skills/hello"
 Control: with the skill present the link is made (the check is armed by that precondition)."""
-import contextlib
-import io
 import json
 import os
 import shutil
@@ -59,5 +57,6 @@ shutil.rmtree(os.path.join(src, "hello"))
 code, out = run()
 check("the link of the removed skill is gone after the empty run", not os.path.lexists(link), "link left: %s | %s" % (link, out))
 check("the empty run exits 0 and says it pruned", code == 0 and "1 pruned" in out, (code, out))
+sandbox.cleanup(bool(failures))
 print("%d failure(s)" % len(failures) if failures else "ok")
 sys.exit(1 if failures else 0)

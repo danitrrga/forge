@@ -285,7 +285,7 @@ def main():
         user_claude = os.path.join(HOME, ".claude", "CLAUDE.md")
         write(user_claude, "# user global claude\n")
         lv, txt = levels_and_text(row_fn("app"))
-        # Issue 478-era row: it WARNed twice on Omarchy's default symlink, the second line a clean result labelled WARN (seen failing: ['WARN', 'WARN']).
+        # Issue 474 row: it WARNed twice on Omarchy's default symlink, the second line a clean result labelled WARN (seen failing: ['WARN', 'WARN']).
         check("~/.claude/CLAUDE.md is a note in one PASS row, noting unproven live (no WARN for a claim nobody proved)",
               lv == ["PASS"] and "CLAUDE.md" in txt and "unproven" in txt.lower(),
               (lv, txt))

@@ -819,7 +819,7 @@ def add(a, gh=None):  # noqa: C901
             if a.apply:
                 try:
                     run_command(shlex.split(c), cwd=target, extra_env=setup_env(n, {**project, **fields}))
-                except OSError as e:
+                except (OSError, ValueError, subprocess.SubprocessError) as e:
                     if "LINEAR_API_KEY is not set" in str(e):
                         # Optional: Linear is one more thing to set up, not a failure of this project.
                         out.say("skipped (optional, no LINEAR_API_KEY): %s" % text)
