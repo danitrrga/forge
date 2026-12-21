@@ -833,8 +833,8 @@ def _get(url, token):
     if not url.startswith("https://"):
         raise FetchError("%s is not an https address" % url)
     headers = {"User-Agent": "forge-plugin"}
+    token = (token or "").strip()  # a key of only whitespace is no key: no header, as with none
     if token:
-        token = token.strip()
         if not token.isascii() or not token.isprintable() or " " in token:
             raise FetchError("the key holds a character a request header cannot carry (a line break, a space?): fix it in credentials/secrets.json")
         if _github(url):

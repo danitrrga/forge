@@ -283,7 +283,12 @@ sh_shim = open(os.path.join(BIN, "toyc"), newline="").read() if os.path.isfile(o
 check("windows: the sh shim execs the plugin's script by the path through its link, forward slashes, LF lines, with the marker line",
       sh_shim == "#!/bin/sh\n# %s: toy (written by `forge skills`, removed with the plugin)\nexec '%s' \"$@\"\n" % (plugins.BIN_MARK, (plugin_bin() + "/toyc").replace("\\", "/"))
       and "checkouts" not in sh_shim, sh_shim)
-check("windows: the sh shim is forge's own (removed with the plugin)", plugins._ours(os.path.join(BIN, "toyc")) == "toy", plugins._ours(os.path.join(BIN, "toyc")))
+real_windows, plugins._windows = plugins._windows, (lambda: True)  # as sync(windows=True) fakes it
+try:
+    owner = plugins._ours(os.path.join(BIN, "toyc"))
+finally:
+    plugins._windows = real_windows
+check("windows: the sh shim is forge's own (removed with the plugin)", owner == "toy", owner)
 shim = open(os.path.join(BIN, "toyc.cmd"), newline="").read() if os.path.isfile(os.path.join(BIN, "toyc.cmd")) else ""
 here = plugin_bin() + "\\"
 check("windows G4: the shim names plugins/<name>, not the real path of a linked plugin folder", "checkouts" not in shim, shim)

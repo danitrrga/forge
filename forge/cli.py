@@ -2637,10 +2637,13 @@ def init_preflight():
     WARN, an optional one a SKIP; pnpm, node and agy are optional) and returns ({harness or "pnpm": found}, whether a required
     tool is missing)."""
     py = sys.version_info
-    new_enough = py >= (3, 11)
+    import tarfile
+    filtered = hasattr(tarfile, "data_filter")  # 3.11.4 and newer: forge unpacks a plugin's archive with it
+    new_enough = py >= (3, 11) and filtered
     detected = [(a, a.detect()) for a in adapters.registry()]
     found = {a.NAME: res.level == "PASS" for a, res in detected}
-    rows = [("PASS" if new_enough else "FAIL", "python", "%d.%d.%d%s" % (py[0], py[1], py[2], "" if new_enough else ", 3.11 or newer is needed")),
+    rows = [("PASS" if new_enough else "FAIL", "python", "%d.%d.%d%s" % (py[0], py[1], py[2], "" if new_enough else ", 3.11 or newer is needed"
+                                                                         if py < (3, 11) else ", it lacks tarfile's data filter: 3.11.4 or newer is needed")),
             ("PASS" if shutil.which("git") else "FAIL", "git", shutil.which("git") or "not on PATH: forge needs it"),
             *[tuple(res) for _, res in detected],
             ("PASS" if shutil.which("pnpm") else "SKIP", "pnpm", shutil.which("pnpm") or "not on PATH"),
