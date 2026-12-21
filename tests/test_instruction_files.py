@@ -292,6 +292,64 @@ def main():
     check("uninstall removes pointer block from unmigrated CLAUDE.md while keeping user text",
           "FORGE-SYSTEM-POINTER" not in unmig_after and unmig_after == "# unmigrated rules\n", (unmig_after, out_u[-500:]))
 
+    # --- 5. A checkout with core.symlinks=false holds a symlink git tracks as a plain file, and `git add` keeps the link's mode: the
+    # pointer written into it was committed as a link whose target is the whole document. forge writes nothing there and names the
+    # repair, which is run here as printed. With core.symlinks=true git records the real file, so forge writes it (the control).
+    top5, root5, home5, dev5, env5 = make_world("tracked-link")
+
+    def symlinks(value):  # above every config file, so neither this machine nor what `git init` wrote decides
+        return dict(env5, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.symlinks", GIT_CONFIG_VALUE_0=value)
+
+    def git5(path, *args):
+        return run_cmd(["git", "-C", path] + list(args), path, symlinks("false"))
+
+    def sync5(name, value, *args):
+        return run_cmd([sys.executable, os.path.join(root5, SCRIPT), "--project", name, "--apply"] + list(args), root5, symlinks(value))
+
+    def tracked_link(name, on_disk, claude=None):
+        path = os.path.join(dev5, name)
+        add_project(root5, name, path)
+        sandbox.git(path, "init", "-q")
+        write(os.path.join(path, "AGENTS.md"), on_disk or "CLAUDE.md")
+        blob = sandbox.git(path, "hash-object", "-w", "AGENTS.md").strip()
+        sandbox.git(path, "update-index", "--add", "--cacheinfo", "120000,%s,AGENTS.md" % blob)
+        sandbox.git(path, "commit", "-q", "-m", "a tracked link")
+        if on_disk is None:
+            os.remove(os.path.join(path, "AGENTS.md"))
+        if claude:
+            write(os.path.join(path, "CLAUDE.md"), claude)
+        return path
+
+    whole_doc = ("`git rm --cached -f AGENTS.md`", "`git add AGENTS.md`")
+    start_over = ("`git rm AGENTS.md`", "`forge sync --migrate --apply NAME`")
+    for name, on_disk, claude, repair in (("whole-doc", "# rules\n", None, whole_doc),
+                                          ("placeholder", "CLAUDE.md", "# rules\n", start_over),
+                                          ("missing", None, "# rules\n", start_over)):
+        path = tracked_link(name, on_disk, claude)
+        for args, want_rc in (((), 0), (("--migrate",), 1)):
+            rc, out = sync5(name, "false", *args)
+            check("tracked link, %s%s: AGENTS.md and CLAUDE.md left alone, the reason and the repair said" % (name, " --migrate" if args else ""),
+                  rc == want_rc and read(os.path.join(path, "AGENTS.md")) == on_disk and read(os.path.join(path, "CLAUDE.md")) == claude
+                  and "git tracks it as a symlink" in out and all(c in out for c in repair), (rc, out[-500:]))
+        if repair is whole_doc:
+            # a staged version and a later edit: `git rm --cached` without -f refuses this one
+            write(os.path.join(path, "AGENTS.md"), "# rules, staged\n")
+            git5(path, "add", "AGENTS.md")
+            write(os.path.join(path, "AGENTS.md"), "# rules\n")
+            steps = [git5(path, "rm", "--cached", "-f", "AGENTS.md"), git5(path, "add", "AGENTS.md"), sync5(name, "false")]
+        else:
+            steps = [git5(path, "rm", "AGENTS.md"), sync5(name, "false", "--migrate")]
+        steps.append(git5(path, "add", "AGENTS.md"))
+        mode = git5(path, "ls-files", "-s", "--", "AGENTS.md")[1]
+        got = read(os.path.join(path, "AGENTS.md")) or ""
+        check("tracked link, %s: the printed repair makes it a real file with its text and the pointer" % name,
+              all(rc == 0 for rc, _ in steps) and mode.startswith("100644 ") and got.startswith("# rules\n") and "FORGE-SYSTEM-POINTER" in got,
+              (mode, got[:80], steps))
+    path = tracked_link("links-on", "# rules\n")
+    rc, out = sync5("links-on", "true")
+    check("tracked link with core.symlinks=true: the real file that replaced it gets the pointer",
+          rc == 0 and "FORGE-SYSTEM-POINTER" in (read(os.path.join(path, "AGENTS.md")) or ""), (rc, out[-400:]))
+
     print("%d checks, %d failed" % (n_checks[0], len(failures)))
     sandbox.cleanup(bool(failures))
     sys.exit(1 if failures else 0)
