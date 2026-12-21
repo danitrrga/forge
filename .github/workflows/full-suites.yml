@@ -29,12 +29,13 @@ jobs:
         # consent, memory, profiles and their terminal fork (messages, shim, doctor_profiles; launch, run and switch run on Windows since 14.5/T7), the termios screens
         # (selector, configure), shell completion (discover), toolchain and update (skillpins, toy_home_env), the prune timer;
         # tools/features the system lacks: unshare (sync_fixture), fish (macOS), POSIX SIGTERM/symlink/filename cases (Windows,
-        # test_framework_ignore_block.py exits 77).
+        # test_framework_ignore_block.py exits 77). From dispatched run 50909485583, on both: the design plugin's files (design_tokens),
+        # PyYAML and those files (kit), uv and pnpm (skeleton), mise (plugin_pin_mise).
         include:
           - os: windows-latest
-            expect: "hooks/test_consent_guard.py,scripts/sync/test_memory_doctor.py,tests/test_configure.py,tests/test_consent_adapter.py,tests/test_consent_doctor.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_framework_ignore_block.py,tests/test_messages.py,tests/test_prune_worktrees.py,tests/test_selector.py,tests/test_shim.py,tests/test_skillpins.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py,tests/test_update.py"
+            expect: "hooks/test_consent_guard.py,repo-kit/test_design_tokens.py,repo-kit/test_kit.py,repo-kit/test_skeleton.py,scripts/sync/test_memory_doctor.py,tests/test_configure.py,tests/test_consent_adapter.py,tests/test_consent_doctor.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_framework_ignore_block.py,tests/test_messages.py,tests/test_plugin_pin_mise.py,tests/test_prune_worktrees.py,tests/test_selector.py,tests/test_shim.py,tests/test_skillpins.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py,tests/test_update.py"
           - os: macos-latest
-            expect: "hooks/test_consent_guard.py,tests/test_consent_adapter.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_launch.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_shim.py,tests/test_skillpins.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py"
+            expect: "hooks/test_consent_guard.py,repo-kit/test_design_tokens.py,repo-kit/test_kit.py,repo-kit/test_skeleton.py,tests/test_consent_adapter.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_launch.py,tests/test_plugin_pin_mise.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_shim.py,tests/test_skillpins.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
