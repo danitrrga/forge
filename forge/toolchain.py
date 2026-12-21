@@ -259,6 +259,7 @@ def check():
     have, mise_why = mise_state() if tools else ({}, None)  # mise is asked only when it has something to install
     pip_have, pip_why = pip_state() if doc["pip"] else ({}, None)
     results = []
+    forge_file_current = file_state(mise_file(), render_mise(tools)) == "current"
     for e in doc["tools"]:
         on, why_off = wanted(e)
         if not on:
@@ -284,6 +285,13 @@ def check():
             active = [v for v, on in have[name] if on and v != pin]
             results.append(lib.Result("WARN", name, "pin %s is installed, but mise resolves %s (another config requests it); left as it is"
                                       % (pin, ", ".join(active))) if active else lib.Result("PASS", name, pin))
+        elif forge_file_current and [v for v, on in have.get(name, []) if on]:
+            # The pin is not installed, but mise resolves another installed version: another config (a `latest` in
+            # config.toml) requests it and wins, so a download of the pin would be a runtime that nothing uses. Only
+            # while forge's own mise file is current: a stale one (a pin move, a hand edit) can be what makes the old
+            # version active, and --fix rewrites it, so the pin is then missing and installed.
+            results.append(lib.Result("WARN", name, "pin %s is not installed, but mise resolves %s (another config requests it); "
+                                      "not installed, left as it is" % (pin, ", ".join(v for v, on in have[name] if on))))
         else:
             other = [v for v, _ in have.get(name, [])]
             results.append(lib.Result("FAIL", name, "pinned %s, installed only %s" % (pin, ", ".join(other)) if other
