@@ -1735,9 +1735,12 @@ def run_payload(raw, env_extra=None, guard=GUARD, argv=(), out=None):
     env.update(env_extra or {})
     # Claude Code gives the hook 10 s (the project's entry); a guard that runs out of time does
     # not block, so a slow case is a failing case, not a crash of this suite.
+    # It starts the hook in the session's folder. Left in this suite's own folder, the engine, a `D:\a\x` whose backslashes bash drops is
+    # `D:ax`, which Windows reads from the process's folder on D:. Red with the checkout on another drive than TEMP: "blocked for the wrong
+    # reason (BLOCKED - this command writes to a file (D:aforgeforgeconfiggateway.json) ), wanted 'harness'".
     try:
         r = subprocess.run([sys.executable, guard] + list(argv), input=as_bytes(raw), capture_output=True,
-                           env=env, timeout=20)
+                           env=env, cwd=REPO, timeout=20)
     except subprocess.TimeoutExpired:
         return 124, "guard_tool_use: timed out after 20 s"
     if out is not None:
@@ -1750,7 +1753,8 @@ def run_tool(tool, ti, env_extra=None, guard=GUARD, argv=(), cwd=REPO):
 
 
 # The guard's CPU time on large commands, the best of three, in a real subprocess. Claude Code gives the hook 10 s.
-FAST_LIMIT = 1.0
+# Without `resource` it is wall time, which a busy machine stretches: red at 1.0, "took 1.18 s of CPU at best, the limit is 1.0 s".
+FAST_LIMIT = 1.0 if resource else 5.0
 FAST_CASES = [
     ("echo " + "x" * 100000, 0, ""),
     ("cat " + "a/b " * 10000 + ".env", 2, STORE),
