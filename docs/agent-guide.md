@@ -431,8 +431,8 @@ cmd.exe and PowerShell find it (PATHEXT), and the sh shim as Git Bash finds a ba
 Windows: a WARN names each repository where a worktree would put a tracked file at 260 characters or more while its `core.longpaths` is not true. Fix: `git config core.longpaths true` in that repository. Always a PASS elsewhere.
 
 ### doctor: hook programs
-Every hook of `~/.claude/settings.json` can start: a FAIL names each whose program is not an existing file (the interpreter of a deleted virtualenv or an older Python) or whose first word no PATH folder holds. Claude Code lets a call through when its hook cannot
-start, and SessionStart cannot repair itself. Fix: `forge sync --apply --all` rewrites forge's own rows with the current interpreter; remove or repair a row that is not forge's.
+Every hook of `~/.claude/settings.json` can start: a FAIL names each whose program is not an existing file (the interpreter of a deleted virtualenv or an older Python) or whose first word no PATH folder holds. A row that is a shell script (first word `if`, `case`, `[`, `exec`, ...), as Orca's are, has no program to look for: the detail counts it apart, and a settings file of only such rows is a SKIP. Claude Code lets a call through when its hook cannot
+start, and SessionStart cannot repair itself. Fix: `forge sync --apply --all` rewrites forge's own rows with the current interpreter; remove or repair a row that is not forge's (its own tool repairs it; `forge sync` does not).
 
 ### doctor: git hooks
 `core.hooksPath` of forge's own checkout is the absolute path of its `githooks/` (in a linked worktree, the main checkout's, where the shared config lives). A FAIL names the cause: unset, relative (the old `githooks`, which git reads
