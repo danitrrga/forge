@@ -202,12 +202,26 @@ const GOOD = [
   "// marshal has text-[13px] here",
 ];
 
+const UNSLOTTED = [
+  'export function Planted() {\n  return <div><b data-slot="planted-label" /></div>;\n}',
+  'export function Planted() {\n  return <div data-slot="other" />;\n}',
+  'export function Planted() {\n  return <i data-slot="planted" />;\n}\nexport function PlantedRow() {\n  return <i />;\n}',
+  'export function Planted() {\n  return <span className={controlBox("flex")}><input data-slot="planted" /></span>;\n}',
+];
+const SLOTTED = [
+  'export function Planted({\n  label,\n}: Props) {\n  return <Provider><div data-slot="planted"><b data-slot="planted-label" /></div></Provider>;\n}',
+  'export function Planted() {\n  const defaultProps = { "data-slot": "planted" };\n  return useRender({ props: defaultProps });\n}',
+  'export function Planted() {\n  return <span className={controlBox("flex")} data-slot="planted-control"><input data-slot="planted" /></span>;\n}',
+];
+
 function selfCheck() {
   const broken = [];
   for (const [rule, line] of PLANTED) if (!judge("ui/planted.tsx", line).some(([, found]) => found === rule)) broken.push(`let through (${rule}): ${line}`);
   for (const line of GOOD) for (const [, rule, text] of judge("ui/planted.tsx", line)) broken.push(`refused a good line (${rule}: ${text}): ${line}`);
-  if (judgeComponent("ui/planted.tsx", "export {};", false).length !== 2) broken.push("let through a component with no header and no demo");
+  if (judgeComponent("ui/planted.tsx", "export {};", false).length !== 3) broken.push("let through a component with no header, no demo or no slot");
   if (judgeComponent("ui/_planted.tsx", "// referent: x", false).length !== 0) broken.push("refused an internal file with a header");
+  for (const body of UNSLOTTED) if (judgeComponent("ui/planted.tsx", `// referent: x\n${body}`, true).length !== 1) broken.push(`let through a root with no slot: ${body}`);
+  for (const body of SLOTTED) if (judgeComponent("ui/planted.tsx", `// referent: x\n${body}`, true).length !== 0) broken.push(`refused a root with its slot: ${body}`);
   return broken;
 }
 
