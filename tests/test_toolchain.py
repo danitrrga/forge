@@ -508,6 +508,18 @@ def check_cases(tmp):
     want("pin missing, another version active: --fix = (exit, level, installs)", (code, levels(lines)["npm:pnpm"], w.installs()), (0, "WARN", []))
     want("pin missing, another version active: the detail", line_of(lines, "npm:pnpm").endswith(
         "pin 10.32.1 is not installed, but mise resolves 11.0.0 (another config requests it); not installed, left as it is"), True)
+    # A pin move: forge's own stale conf.d/forge.toml still names the old pin and makes it active, so the old pin is not "another
+    # config's" request. --fix writes the file AND installs the new pin; nothing warns.
+    # Seen failing first: "--fix = (exit, level, installs) = (0, 'WARN', []), want (0, 'PASS', ['mise install npm:pnpm@10.32.1'])"
+    # (the WARN fired, the file was rewritten, nothing was installed).
+    w = world(DOC, dict(ALL_TOOLS, **{"npm:pnpm": ["*9.0.0"]}), ALL_PIP, files="stale")
+    code, lines = w.run("toolchain", "--fix")
+    want("pin move over a stale forge.toml: --fix installs the pin = (installs, file)",
+         (w.installs(), "10.32.1" in w.read(w.mise_file)), (["mise install npm:pnpm@10.32.1"], True))
+    # (the stub's mise keeps resolving 9.0.0 after the install, so the re-check line of --fix is not the evidence: the plain run is)
+    w = world(DOC, dict(ALL_TOOLS, **{"npm:pnpm": ["*9.0.0"]}), ALL_PIP, files="stale")
+    code, lines = w.run("toolchain")
+    want("pin move over a stale forge.toml: a FAIL, not a false WARN = (exit, level)", (code, levels(lines)["npm:pnpm"]), (1, "FAIL"))
     # Negative control: the other version installed but NOT the one mise resolves is still a FAIL that --fix installs.
     w = world(DOC, dict(ALL_TOOLS, **{"npm:pnpm": ["11.0.0"]}), ALL_PIP)
     code, lines = w.run("toolchain")
