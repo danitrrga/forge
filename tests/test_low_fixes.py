@@ -8,7 +8,6 @@
                                              (control: with one it is named)
   473 forge shim --help                   -> showed the fish line only
   476 forge --version                     -> printed the usage (exit 2)
-(475, the optional LINEAR_API_KEY of `forge project add`, is checked in tests/test_new.py, a_setup_failures.)
 Controls: the version check also demands the commit be the checkout's own, so an empty answer never passes."""
 import json
 import os

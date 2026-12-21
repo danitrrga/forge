@@ -1055,7 +1055,8 @@ def settings_cases(tmp):
     want("examples/forge.json framework.models is the seed of the model table", fw.get("models"), seed)
     want("examples/forge.json framework.plugin_source is a documentation value",
          fw.get("plugin_source"), {"source": "git", "url": "https://example.org/fwx.git"})
-    want("examples/forge.json framework.linear.labels is empty", fw.get("linear"), {"labels": {}})
+    # Red while forge still wrote a tracker's settings: "examples/forge.json framework has no linear table = True, want False".
+    want("examples/forge.json framework has no linear table", "linear" in fw, False)
     want("examples/forge.json framework: limits off, rounds 3, unattended critique rounds 2, paths empty",
          (fw.get("limits"), fw.get("rounds"), fw.get("critique_rounds_unattended"), fw.get("paths")),
          ({"on": False, "per_project": {}, "ram_min_free_gb": 0}, 3, 2, {}))
