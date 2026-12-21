@@ -116,7 +116,7 @@ from forge import owned  # noqa: E402
 prof = repo(writes_tracked_files=False)
 write(prof, "one")
 write(prof, "two")
-claims = [(f, c) for f, cs in owned.load()[0].items() for c in cs if c.get("part") == "settings-local" and c["kind"] == "item"]
+claims = [(f, c) for f, cs in owned.load()[0].items() for c in cs if c.get("part") == "settings-local" and c["kind"] == "item" and c["owner"] == prof["project"]]  # earlier toy projects' claims may be recorded too (Linux)
 check("the line is claimed under part settings-local, owner the project", len(claims) == 1 and claims[0][1]["owner"] == prof["project"], claims)
 excl = os.path.join(prof["project_path"], ".git", "info", "exclude")
 check("the claimed line is in the exclude file", claims and claims[0][0].replace("\\", "/") == excl.replace("\\", "/") and
