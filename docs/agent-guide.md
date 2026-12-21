@@ -382,7 +382,8 @@ A FAIL names a project that lists the plugin but cannot be served (no `plugins_k
 
 ### doctor: framework tags
 For every project that lists a plugin with a `catalogue`, which tag catalogue it reads (the project's `.github/tags.json` on the default branch, or the plugin's) and how many tags and `protected_paths` globs it counted. A FAIL names the
-project, the cause and the file to edit. A SKIP when none could be asked (no git, no default branch).
+project, the cause and the file to edit. When fwx refuses a `project.repos.NAME.path` entry, the cause is the plugin, not the catalogue: NAME not installed is `forge plugin add OWNER/NAME` (or `forge plugin add NAME --edit PATH`),
+and an entry pointing at a plugin linked outside the workspace (fwx takes only a folder inside it) is fixed by a path inside the workspace or by taking the entry out of `project.repos`. A SKIP when none could be asked (no git, no default branch).
 
 ### doctor: pr guard
 Every guarded repository (`default_branch_protected`) has auto-merge on, a ruleset with a pull-request rule, the review gate's caller on the default branch with one pin, a catalogue holding the protected paths, and, if public, the Actions

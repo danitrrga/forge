@@ -724,6 +724,24 @@ def _catalogue(plugin, project_path):
 NOT_RUN_REASONS = ("NOT RUN", "is not a commit", "not inside a git working tree", "not in a git repository", "no project.default_branch configured")
 
 
+def _repos_fix(why, project):
+    """The fix for fwx's refusal of a `project.repos.NAME.path` entry, or None when `why` is not that. A repos entry that names a plugin
+    forge has not installed is a missing plugin (`forge plugin add`); one that points outside the workspace is a plugin linked elsewhere
+    (`forge plugin add NAME --edit PATH`), which fwx's path rule does not take. Neither is a fault of `.github/tags.json`."""
+    m = re.search(r"project\.repos\.([^.\s]+)\.path ", why)
+    if not m:
+        return None
+    plugin = m.group(1)
+    if not os.path.exists(folder(plugin)):
+        return ("the plugin %s, which the repos entry names, is not installed: run `forge plugin add OWNER/%s` (or `forge plugin add %s --edit PATH`"
+                " for a folder of your own), then forge doctor %s again" % (plugin, plugin, plugin, project))
+    if "not a folder inside the workspace" in why:
+        return ("the repos entry %s points at a plugin linked outside the workspace (`forge plugin add %s --edit PATH`), and fwx takes only a "
+                "path inside it: give the entry a folder inside the workspace, or take it out of project.repos, then forge doctor %s again"
+                % (plugin, plugin, project))
+    return None
+
+
 def tags_row(only=None):
     """The `framework tags` row: for each project that lists a plugin with a `catalogue` command (just `only`, when given), which tag
     catalogue it reads there (its own `.github/tags.json` at the default branch, or the plugin's default), how many tags and globs it looked
@@ -749,8 +767,9 @@ def tags_row(only=None):
             if any(m in why for m in NOT_RUN_REASONS):
                 skipped.append("%s (%s)" % (name, why))
             else:
-                bad.append("%s: fwx failed: %s -- fix: edit and commit %s on %s (or delete it to use fwx's default), then run forge doctor %s again"
-                           % (name, why, os.path.join(pp, ".github", "tags.json"), _default_branch(pp) or "the default branch", name))
+                bad.append("%s: fwx failed: %s -- fix: %s" % (name, why, _repos_fix(why, name) or
+                           "edit and commit %s on %s (or delete it to use fwx's default), then run forge doctor %s again"
+                           % (os.path.join(pp, ".github", "tags.json"), _default_branch(pp) or "the default branch", name)))
             continue
         protected = len([g for g in (prof.get("protected_paths") or []) if isinstance(g, str)])
         looked.append("%s: %s, %d tag(s), %d glob(s); %d protected_paths glob(s) in forge's project file, which fwx counts as area:protected" % (

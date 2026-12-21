@@ -151,6 +151,31 @@ def case_abc(w):
     return bad
 
 
+def case_repos(w):
+    """#484, #495: a `project.repos` entry fwx cannot use is a FAIL that names the plugin and forge's own fix, never `.github/tags.json`.
+    f: plugin cache-tax listed in repos and not installed (no ~/.forge/plugins/cache-tax): `forge plugin add cache-tax`.
+    h: it is installed, but linked outside the workspace (path climbs out): says so, and that the link is the cause.
+    Red on 71f82ab3's code: "f: want a FAIL naming `forge plugin add cache-tax` ...: FAIL framework tags ... fix: edit and commit .../.github/tags.json on master"."""
+    bad = []
+    p = make(w)
+    cfg = os.path.join(p, ".claude", "fwx.json")
+    doc = tn.read_json(cfg)
+    doc.setdefault("project", {})["repos"] = {"cache-tax": {"path": "plugins/cache-tax"}}
+    tn.write_json(cfg, doc)
+    looked[0] += 1
+    r, _ = row(w, "demo")
+    if not r or not r.startswith("FAIL") or "forge plugin add cache-tax" not in r or "not installed" not in r or "tags.json" in r:
+        bad.append("f: repos names a plugin that is not installed: want a FAIL naming `forge plugin add cache-tax`, not the catalogue file: %s" % r)
+    os.makedirs(w.path("plugins", "cache-tax"))  # installed, in the machine's folder
+    doc["project"]["repos"]["cache-tax"]["path"] = "../elsewhere/cache-tax"
+    tn.write_json(cfg, doc)
+    looked[0] += 1
+    r, _ = row(w, "demo")
+    if not r or not r.startswith("FAIL") or "outside the workspace" not in r or "forge plugin add cache-tax" not in r or "tags.json" in r:
+        bad.append("h: repos points at a plugin linked outside the workspace: want a FAIL saying so, not the catalogue file: %s" % r)
+    return bad
+
+
 def case_d(w):
     bad = []
     looked[0] += 1
@@ -240,9 +265,9 @@ def run_case(tag, fn, **kw):
 
 def main():
     failures = ["real: " + f for f in case_unit() + case_exit_1()]
-    for tag, fn, kw in (("tgabc", case_abc, {}), ("tgd", case_d, {}), ("tge", case_e, {"real": False})):
+    for tag, fn, kw in (("tgabc", case_abc, {}), ("tgd", case_d, {}), ("tgr", case_repos, {}), ("tge", case_e, {"real": False})):
         failures += ["real: " + f for f in run_case(tag, fn, **kw)]
-    if looked[0] < 13:
+    if looked[0] < 15:
         failures.append("looked at %d cases, want at least 13" % looked[0])
     for f in failures:
         print("FAIL " + f)

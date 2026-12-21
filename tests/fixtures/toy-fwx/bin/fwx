@@ -28,8 +28,17 @@ def main():
     try:
         with open(os.path.join(".claude", "fwx.json"), encoding="utf-8") as f:
             branch = (json.load(f).get("project") or {}).get("default_branch")
+        repos = (json.load(open(os.path.join(".claude", "fwx.json"), encoding="utf-8")).get("project") or {}).get("repos") or {}
     except OSError:
-        branch = None
+        branch, repos = None, {}
+    root = os.path.realpath(".")
+    for name, entry in repos.items():  # the wording of the real fwx's config.py (_declared), for a repos entry it cannot use
+        where, rel = "project.repos.%s" % name, entry.get("path")
+        real = os.path.realpath(os.path.join(".", rel))
+        if real == root or os.path.commonpath([real, root]) != root:
+            refuse("%s.path is %r, which is not a folder inside the workspace %s" % (where, rel, root))
+        if not os.path.isdir(real):
+            refuse("%s.path is %r, and %s is not a folder" % (where, rel, real))
     if not branch:
         refuse("no project.default_branch configured: say which ref")
     if git("rev-parse", "--verify", branch + "^{commit}").returncode:
