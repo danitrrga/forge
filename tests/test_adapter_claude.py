@@ -8,7 +8,7 @@
               adds the %APPDATA% GitHub CLI and Vercel stores; every managed project denies the PowerShell tool
   skills      linked with symbolic links (sysutil.symlink), never junctions (where this system allows symbolic links)
   secrets     ~/.claude.json, which carries the MCP servers' secrets, is private to the user (a protected DACL on Windows)
-  ${VAR}      a registry server naming a secret that is not in credentials/secrets.json fails the sync, and the literal text never
+  ${VAR}      a registry server naming a secret that is not in credentials/secrets.json is left out of the sync (a NOT RUN line, #463), and the literal text never
               reaches ~/.claude.json (Claude Code would start the server with it, docs/harness-facts.md)
 
 The rendering is checked on every system (the Windows form asked for with sysutil.WINDOWS set in-process); the world (a copy of this

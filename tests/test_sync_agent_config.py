@@ -714,6 +714,21 @@ wrote = json.loads(read(CJ)).get("projects", {}).get(key(dirs["a"]), {}).get("mc
 check(code == 0 and "left out" not in out and sorted(wrote) == ["needs-secret", "ok"],
       "secret present: exit %r, servers written %r" % (code, sorted(wrote)))
 
+# 14d. A secret store that failed to load (corrupt, not an object, missing) is not a store without the secret: the run keeps master's
+# fail-closed behaviour and never drops the secret-bearing server from what is already synced. Red on the PR head (14c's fix alone):
+# "corrupt store: needs-secret kept in ~/.claude.json -- servers left ['ok']" (mcp.armed read the failed {} as every secret missing and
+# the adapters overwrote ~/.claude.json without the server).
+for label, kw in (("corrupt", {"secrets_text": "{broken json"}), ("not an object", {"secrets_text": "[]"}),
+                  ("missing", {"secrets_link": False})):
+    reset_home()
+    code, out, dirs = case("store-ok-" + label, {"a": {"servers": ["ok", "needs-secret"]}}, registry=json.dumps(REG14C),
+                           secrets={"DEMO_TOKEN": "x"})
+    code, out, dirs2 = case("store-bad-" + label, {"a": {"servers": ["ok", "needs-secret"], "project_path": dirs["a"]}},
+                            registry=json.dumps(REG14C), **kw)
+    wrote = json.loads(read(CJ)).get("projects", {}).get(key(dirs["a"]), {}).get("mcpServers") or {}
+    check(sorted(wrote) == ["needs-secret", "ok"] and "left out" not in out,
+          "%s store: needs-secret kept in ~/.claude.json -- servers left %r (exit %r)" % (label, sorted(wrote), code))
+
 # 15. ~/.claude.json is written only if nobody wrote it since the run loaded it: every open Claude
 # Code session saves it too, and our copy written over theirs drops what they just saved. The run
 # has a change of its own to write (a's key), and the file's mtime moves while it generates.

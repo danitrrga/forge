@@ -345,12 +345,15 @@ def _run(argv, rule, world):
         sel, left = mcp.runnable(sel, registry)
         for s, why in left:
             print("   server %s left out here: %s" % (s, why))
+        # A store that failed to load is no store without the secret: nothing is dropped on it, and the adapters fail closed as before.
+        unarmed = []
+        if mcp.secrets_loaded():
+            sel, unarmed = mcp.armed(sel, registry, secrets)
+        for s, names in unarmed:
+            print("   server %s left out: %ssecret %s is EMPTY/missing in credentials/secrets.json" % (s, lib.NOT_ARMED, ", ".join(names)))
 
         # Each harness of the registry (forge/adapters/), in its order. One that stops the project (Claude's, when its inputs
         # fail) ends it there: no later harness writes for it, and its own lines close the section.
-        sel, unarmed = mcp.armed(sel, registry, secrets)
-        for s, names in unarmed:
-            print("   server %s left out: %ssecret %s is EMPTY/missing in credentials/secrets.json" % (s, lib.NOT_ARMED, ", ".join(names)))
         p = adapters.base.Project(ctx, name, pf, prof, sel, registry, secrets, errors)
         for a in adapters.registry():
             lines = a.sync_project(p) if not a.OPTIONAL or lib.on(a.NAME) else a.off_project(p)
