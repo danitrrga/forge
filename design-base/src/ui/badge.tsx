@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { Spinner } from "./spinner";
 
 const badgeVariants = cva(
-  "focus-ring relative inline-flex min-w-0 max-w-full shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-transparent transition-[color,background-color,box-shadow] disabled:pointer-events-none disabled:opacity-64 [&_svg]:pointer-events-none [&_svg]:shrink-0 [button&,a&]:pointer-coarse:after:absolute [button&,a&]:pointer-coarse:after:size-full [button&,a&]:pointer-coarse:after:min-h-11 [button&,a&]:pointer-coarse:after:min-w-11",
+  "focus-ring relative inline-flex min-w-0 max-w-full shrink-0 items-center justify-center whitespace-nowrap rounded-pill border border-transparent transition-[color,background-color,box-shadow] disabled:pointer-events-none disabled:opacity-(--opacity-disabled) [&_svg]:pointer-events-none [&_svg]:shrink-0 [button&,a&]:pointer-coarse:after:absolute [button&,a&]:pointer-coarse:after:size-full [button&,a&]:pointer-coarse:after:min-h-11 [button&,a&]:pointer-coarse:after:min-w-11",
   {
     variants: {
       size: {
@@ -19,8 +19,8 @@ const badgeVariants = cva(
       },
       variant: {
         default: "font-medium [button&,a&]:hover:opacity-90",
-        secondary: "font-medium [button&,a&]:hover:bg-current/12",
-        outline: "border-border [button&,a&]:hover:bg-accent",
+        secondary: "font-medium [button&,a&]:hover:bg-current/(--tint-hover)",
+        outline: "border-border [button&,a&]:hover:bg-fill-hover",
       },
     },
   },
@@ -63,7 +63,7 @@ export function Badge({
     children: (
       <>
         {loading ? <Spinner /> : null}
-        {dot && !loading ? <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", variant === "default" ? "bg-current" : TONE[tone].dot)} data-slot="badge-dot" /> : null}
+        {dot && !loading ? <span aria-hidden className={cn("size-1.5 shrink-0 rounded-circle", variant === "default" ? "bg-current" : TONE[tone].dot)} data-slot="badge-dot" /> : null}
         {Icon && !loading ? <Icon aria-hidden data-slot="badge-icon" /> : null}
         <span className="truncate" data-slot="badge-label">
           {children}

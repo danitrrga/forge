@@ -9,7 +9,7 @@ function Changing({ instant = false }: { instant?: boolean }) {
   const [at, setAt] = useState(0);
   return (
     <div className="flex flex-wrap items-center gap-4">
-      <Roll className="font-semibold text-3xl tracking-tight" instant={instant} value={VALUES[at % VALUES.length] ?? ""} />
+      <Roll className="font-semibold text-3xl tracking-title" instant={instant} value={VALUES[at % VALUES.length] ?? ""} />
       <Button onClick={() => setAt(at + 1)} size="sm" variant="outline">
         Next value
       </Button>

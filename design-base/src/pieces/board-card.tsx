@@ -28,8 +28,8 @@ export function BoardCard({ code, title, status, agent, age, checks, pullRequest
       {...item}
       animate={{ opacity: 1, scale: 1 }}
       className={cn(
-        "focus-ring relative flex min-w-0 shrink-0 scroll-my-2 list-none flex-col gap-2 rounded-lg border bg-card p-2.5 text-left transition-[background-color,border-color,scale] hover:bg-accent/40 active:scale-[0.98] motion-reduce:active:scale-100 data-active:border-input data-active:bg-accent/40",
-        selected && "border-primary bg-accent/40 ring ring-hairline ring-primary data-active:border-primary",
+        "focus-ring relative flex min-w-0 shrink-0 scroll-my-2 list-none flex-col gap-2 rounded-lg border bg-card p-2.5 text-left transition-[background-color,border-color,scale] hover:bg-fill-hover/40 active:scale-(--press-scale) motion-reduce:active:scale-100 data-active:border-input data-active:bg-fill-selected/40",
+        selected && "border-primary bg-fill-selected/40 ring ring-hairline ring-primary data-active:border-primary",
         className,
       )}
       data-selected={selected || undefined}

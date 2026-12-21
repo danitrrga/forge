@@ -39,7 +39,7 @@ export function Stat({ label, value, hint, tone = "neutral", loading = false }: 
       <dt className="truncate text-muted-foreground text-xs" data-slot="stat-label">
         {label}
       </dt>
-      <dd className={cn("mt-0.5 truncate font-semibold text-xl tabular-nums tracking-tight", color)} data-slot="stat-value">
+      <dd className={cn("mt-0.5 truncate font-semibold text-xl tabular-nums tracking-title", color)} data-slot="stat-value">
         {loading ? <Skeleton className="my-1 h-5 w-20" /> : value}
       </dd>
       {hint ? (

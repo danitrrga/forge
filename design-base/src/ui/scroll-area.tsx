@@ -43,7 +43,7 @@ function ScrollBar({ orientation }: { orientation: "vertical" | "horizontal" }) 
       data-slot="scroll-area-scrollbar"
       orientation={orientation}
     >
-      <ScrollAreaPrimitive.Thumb className="relative flex-1 rounded-full bg-foreground/20" data-slot="scroll-area-thumb" />
+      <ScrollAreaPrimitive.Thumb className="relative flex-1 rounded-pill bg-foreground/20" data-slot="scroll-area-thumb" />
     </ScrollAreaPrimitive.Scrollbar>
   );
 }

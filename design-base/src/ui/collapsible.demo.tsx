@@ -29,7 +29,7 @@ export default {
     ),
     "The details of a row, closed at first": () => (
       <Collapsible className="max-w-md rounded-lg transition-colors data-open:bg-muted">
-        <CollapsibleTrigger className="rounded-lg p-2 text-xs hover:bg-accent">
+        <CollapsibleTrigger className="rounded-lg p-2 text-xs hover:bg-fill-hover">
           <TerminalIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">Ran the tests of the limiter</span>
           <span className="text-muted-foreground tabular-nums">13s</span>

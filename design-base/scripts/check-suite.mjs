@@ -11,6 +11,7 @@ const tokens = readFileSync(join(src, "tokens.css"), "utf8");
 /** The steps src/tokens.css declares for a scale: `text` gives 3xs, 2xs, xs… */
 const steps = (scale) => new Set([...tokens.matchAll(new RegExp(`^\\s*--${scale}-([a-z0-9]+(?:-[a-z0-9]+)*):`, "gm"))].map((match) => match[1]));
 const TEXT = steps("text");
+const TRACKING = steps("tracking");
 const RADIUS = steps("radius");
 const SHADOW = steps("shadow");
 const INSET_SHADOW = steps("inset-shadow");
@@ -41,6 +42,7 @@ function utility(token) {
 function classRule(token) {
   const name = utility(token);
   const value = /\[(.*)\]/.exec(name)?.[1] ?? "";
+  const variants = token.slice(0, token.lastIndexOf(name));
   const masked = /^mask-|^\[mask/.test(name);
 
   if (new RegExp(`(?:^|-)(?:${PALETTE})-\\d{2,3}(?:/|$)`).test(name) || new RegExp(`--color-(?:${PALETTE}|black|white)\\b`).test(name)) return "colour";
@@ -52,7 +54,14 @@ function classRule(token) {
   if (/^\[font-size:/.test(name)) return "text size";
 
   const radius = /^rounded(?:-(?:[trblse]|[tb][lr]|[se][se]))?(?:-(.+))?$/.exec(name);
-  if (radius && !["full", "none"].includes(radius[1]) && !(radius[1]?.startsWith("[") || radius[1]?.startsWith("(") ? !LENGTH.test(radius[1]) : RADIUS.has(radius[1]))) return "radius";
+  if (radius && radius[1] !== "none" && !(radius[1]?.startsWith("[") || radius[1]?.startsWith("(") ? !LENGTH.test(radius[1]) : RADIUS.has(radius[1]))) return "radius";
+
+  const tracking = /^tracking-(.+)$/.exec(name)?.[1];
+  if (tracking && !TRACKING.has(tracking)) return "letter spacing";
+
+  // A number here is out of a theme's reach. 100 switches the effect off.
+  if (/(?<!\bnot-(?:[a-z]+-)?)\bdisabled\b/.test(variants) && /^opacity-(?!100$)[\d[]/.test(name)) return "disabled opacity";
+  if (/(?:^|:|\b(?:group|peer)-)active\b/.test(variants) && /^scale-(?:[xyz]-)?(?!100$)[\d[]/.test(name)) return "press scale";
 
   const shadow = /^(inset-|drop-|text-)?shadow(?:-(.+?))?(?:\/\d+)?$/.exec(name);
   if (shadow) {

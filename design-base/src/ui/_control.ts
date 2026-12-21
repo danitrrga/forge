@@ -8,7 +8,7 @@ export type ControlSize = "sm" | "default" | "lg";
 export const controlBox = (className?: string) =>
   cn(
     "relative w-full rounded-lg border border-input bg-background text-base shadow-raised ring-ring/24 transition-[border-color,box-shadow] not-dark:bg-clip-padding before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-var(--border-width))] sm:text-sm dark:bg-input/32",
-    "not-has-disabled:not-has-focus-visible:not-has-aria-invalid:before:shadow-edge has-focus-visible:border-ring has-focus-visible:ring has-[:disabled,:focus-visible,[aria-invalid]]:shadow-none has-disabled:opacity-64",
+    "not-has-disabled:not-has-focus-visible:not-has-aria-invalid:before:shadow-edge has-focus-visible:border-ring has-focus-visible:ring has-[:disabled,:focus-visible,[aria-invalid]]:shadow-none has-disabled:opacity-(--opacity-disabled)",
     "has-aria-invalid:border-destructive/64 has-focus-visible:has-aria-invalid:border-destructive has-focus-visible:has-aria-invalid:ring-destructive/24",
     className,
   );

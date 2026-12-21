@@ -50,7 +50,7 @@ export function SegmentedControl<T extends string>({ label, options, value, onVa
           {options.map(({ value: option, label: text, icon: Icon, disabled: off }) => (
             <Toggle
               className={cn(
-                "focus-ring relative inline-flex min-w-0 select-none items-center justify-center rounded-md border border-transparent font-medium text-base text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-64 data-pressed:text-foreground sm:text-sm",
+                "focus-ring relative inline-flex min-w-0 select-none items-center justify-center rounded-md border border-transparent font-medium text-base text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-(--opacity-disabled) data-pressed:text-foreground sm:text-sm",
                 SIZE[size],
               )}
               data-slot="segmented-control-item"

@@ -16,7 +16,7 @@ export function CollapsibleTrigger({ className, ...props }: Styled<CollapsiblePr
   return (
     <CollapsiblePrimitive.Trigger
       className={cn(
-        "group/trigger focus-ring-inset flex w-full min-w-0 items-center gap-2 text-left transition-colors data-disabled:pointer-events-none data-disabled:opacity-64",
+        "group/trigger focus-ring-inset flex w-full min-w-0 items-center gap-2 text-left transition-colors data-disabled:pointer-events-none data-disabled:opacity-(--opacity-disabled)",
         className,
       )}
       data-slot="collapsible-trigger"

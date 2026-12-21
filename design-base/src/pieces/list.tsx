@@ -39,11 +39,11 @@ function LoadingRow({ width }: { width: string }) {
   return (
     <div className="flex h-10 items-center gap-3 border-b px-4 last:border-b-0 @3xl:h-9 @3xl:px-5" data-slot="list-skeleton">
       <Skeleton className="hidden h-3 w-20 shrink-0 @md:block" />
-      <Skeleton className="size-3.5 shrink-0 rounded-full" />
+      <Skeleton className="size-3.5 shrink-0 rounded-circle" />
       <div className="min-w-0 flex-1">
         <Skeleton className={cn("h-3", width)} />
       </div>
-      <Skeleton className="size-3.5 shrink-0 rounded-full @3xs:h-5 @3xs:w-20" />
+      <Skeleton className="size-3.5 shrink-0 rounded-circle @3xs:h-5 @3xs:w-20 @3xs:rounded-pill" />
       <div className="hidden w-40 shrink-0 justify-end @3xl:flex">
         <Skeleton className="h-3 w-24" />
       </div>
@@ -107,7 +107,7 @@ export function ListRow({ code, icon: Icon, iconLabel, tone = "neutral", live = 
     >
       <a
         aria-current={selected || undefined}
-        className="focus-ring-inset relative flex h-10 w-full items-center gap-3 px-4 text-left transition-colors hover:bg-accent/60 focus-visible:bg-accent active:bg-accent group-data-active/row:bg-accent group-data-selected/row:bg-accent @3xl:h-9 @3xl:px-5"
+        className="focus-ring-inset relative flex h-10 w-full items-center gap-3 px-4 text-left transition-colors hover:bg-fill-hover/60 focus-visible:bg-fill-selected active:bg-fill-pressed group-data-active/row:bg-fill-selected group-data-selected/row:bg-fill-selected @3xl:h-9 @3xl:px-5"
         data-slot="list-row-link"
         href={href}
         onClick={openOnPlainClick(onOpen)}

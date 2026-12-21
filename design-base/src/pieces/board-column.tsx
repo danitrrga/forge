@@ -101,7 +101,7 @@ function LoadingCard({ width }: { width: string }) {
         <Skeleton className={cn("h-3.5", width)} />
       </div>
       <div className="flex h-5 items-center justify-between">
-        <Skeleton className="h-5 w-20 rounded-full" />
+        <Skeleton className="h-5 w-20 rounded-pill" />
         <Skeleton className="h-3 w-6" />
       </div>
     </li>

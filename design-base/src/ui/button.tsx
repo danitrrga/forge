@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { Spinner } from "./spinner";
 
 const buttonVariants = cva(
-  "focus-ring relative inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-transparent font-medium text-base transition-[color,background-color,border-color,box-shadow] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-var(--border-width))] disabled:pointer-events-none disabled:opacity-64 aria-disabled:pointer-events-none aria-disabled:opacity-64 pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 sm:text-sm [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:-mx-0.5 [&_svg]:shrink-0",
+  "focus-ring relative inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-transparent font-medium text-base transition-[color,background-color,border-color,box-shadow] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-var(--border-width))] disabled:pointer-events-none disabled:opacity-(--opacity-disabled) aria-disabled:pointer-events-none aria-disabled:opacity-(--opacity-disabled) pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 sm:text-sm [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:-mx-0.5 [&_svg]:shrink-0",
   {
     variants: {
       size: {
@@ -25,10 +25,10 @@ const buttonVariants = cva(
       variant: {
         default:
           "shadow-raised not-disabled:inset-shadow-shine hover:opacity-90 active:inset-shadow-dent active:shadow-none disabled:shadow-none data-pressed:inset-shadow-dent",
-        secondary: "hover:bg-current/12 active:bg-current/16 data-pressed:bg-current/16",
+        secondary: "hover:bg-current/(--tint-hover) active:bg-current/(--tint-pressed) data-pressed:bg-current/(--tint-pressed)",
         outline:
-          "border-input bg-popover shadow-raised not-dark:bg-clip-padding not-disabled:not-active:not-data-pressed:before:shadow-edge hover:bg-accent active:shadow-none disabled:shadow-none data-pressed:bg-accent data-pressed:shadow-none dark:bg-input/32 dark:data-pressed:bg-input/64 dark:hover:bg-input/64",
-        ghost: "hover:bg-current/8 active:bg-current/12 data-pressed:bg-current/8",
+          "border-input bg-popover shadow-raised not-dark:bg-clip-padding not-disabled:not-active:not-data-pressed:before:shadow-edge hover:bg-fill-hover active:shadow-none disabled:shadow-none data-pressed:bg-fill-selected data-pressed:shadow-none dark:bg-input/32 dark:data-pressed:bg-input/64 dark:hover:bg-input/64",
+        ghost: "hover:bg-current/(--tint-rest) active:bg-current/(--tint-hover) data-pressed:bg-current/(--tint-rest)",
         link: "underline-offset-4 hover:underline data-pressed:underline",
       },
     },
