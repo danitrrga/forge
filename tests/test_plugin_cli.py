@@ -61,6 +61,7 @@ sandbox.assert_toy_homes(lib, HOME)
 failures = []
 NOT_RUN = []
 REAL_WINDOWS = os.name == "nt"
+HOST_GIT = shutil.which("git")  # before the cases set PATH
 BIN = os.path.join(HOME, ".local", "bin")
 SYMLINKS = sysutil.can_symlink()
 EMPTY = os.path.join(TOY, "empty")
@@ -271,10 +272,18 @@ else:
 reset()
 root = plugin("toy", entries=("toyc", "bare"), cmds=("toyc", "solo"))  # toyc with a .cmd beside it, bare without, solo only a .cmd
 lines, failed = sync(False, windows=True)
-check("windows: a dry-run says it would write the shims and writes nothing", not failed and len([l for l in acts(lines) if "would be linked" in l]) == 2 and not os.path.lexists(BIN), (lines, failed))
+check("windows: a dry-run says it would write the shims and writes nothing", not failed and len([l for l in acts(lines) if "would be linked" in l]) == 4 and not os.path.lexists(BIN), (lines, failed))
 lines, failed = sync(True, windows=True)
-check("windows: apply writes a .cmd for an entry with a .cmd and for a lone .cmd, none for one without", not failed and listing() == ["solo.cmd", "toyc.cmd"], (lines, listing()))
-check("windows: an entry without a .cmd is said", any("bare" in l and "no .cmd" in l for l in lines), lines)
+# #456: Git Bash runs no .cmd by its bare name, so each sh script of bin/ also gets an extensionless sh shim. Seen failing before the sh shim:
+#   FAIL windows: apply writes a .cmd shim per .cmd and an sh shim per sh script ... ['solo.cmd', 'toyc.cmd']
+check("windows: apply writes a .cmd shim per .cmd and an sh shim per sh script (Git Bash), so an entry without a .cmd is still reachable there",
+      not failed and listing() == ["bare", "solo.cmd", "toyc", "toyc.cmd"], (lines, listing()))
+check("windows: an entry without a .cmd is said to be reachable from Git Bash only", any("bare" in l and "no .cmd" in l and "Git Bash only" in l for l in lines), lines)
+sh_shim = open(os.path.join(BIN, "toyc"), newline="").read() if os.path.isfile(os.path.join(BIN, "toyc")) else ""
+check("windows: the sh shim execs the plugin's script by the path through its link, forward slashes, LF lines, with the marker line",
+      sh_shim == "#!/bin/sh\n# %s: toy (written by `forge skills`, removed with the plugin)\nexec '%s' \"$@\"\n" % (plugins.BIN_MARK, (plugin_bin() + "/toyc").replace("\\", "/"))
+      and "checkouts" not in sh_shim, sh_shim)
+check("windows: the sh shim is forge's own (removed with the plugin)", plugins._ours(os.path.join(BIN, "toyc")) == "toy", plugins._ours(os.path.join(BIN, "toyc")))
 shim = open(os.path.join(BIN, "toyc.cmd"), newline="").read() if os.path.isfile(os.path.join(BIN, "toyc.cmd")) else ""
 here = plugin_bin() + "\\"
 check("windows G4: the shim names plugins/<name>, not the real path of a linked plugin folder", "checkouts" not in shim, shim)
@@ -429,6 +438,26 @@ if REAL_WINDOWS:
 else:
     NOT_RUN.append("the shim run through cmd.exe (not Windows): the shim's text is checked, its arguments and exit code are not")
 
+# #456: the sh shim, run by Git Bash by its bare name (as Claude Code's Bash tool runs `fwx`): arguments and the exit code pass through.
+# Seen failing before the sh shim: "bash: toyc: command not found" (exit 127).
+GIT_BASH = None
+if REAL_WINDOWS and HOST_GIT:
+    up = os.path.dirname(HOST_GIT)
+    for _ in range(4):
+        for rel in (("bin",), ("usr", "bin")):
+            if GIT_BASH is None and os.path.isfile(os.path.join(up, *rel, "bash.exe")):
+                GIT_BASH = os.path.join(up, *rel, "bash.exe")
+        up = os.path.dirname(up)
+if GIT_BASH:
+    reset()
+    root = plugin("toy", cmds=("toyc",))
+    write(os.path.join(root, "bin", "toyc"), "#!/bin/sh\nprintf '%s|' \"$@\"\nexit 7\n")
+    sync(True)
+    p = subprocess.run([GIT_BASH, "-c", "PATH=\"$(cygpath -u '%s'):/usr/bin\"; toyc a 'b c' \"\\$HOME\"" % BIN], capture_output=True, text=True)
+    check("windows: Git Bash runs the sh shim by its bare name, arguments and exit code through", (p.returncode, p.stdout) == (7, "a|b c|$HOME|"), (p.returncode, p.stdout, p.stderr))
+else:
+    NOT_RUN.append("the sh shim run by Git Bash (not Windows, or no Git Bash beside git)")
+
 # --- `forge skills` itself: scripts/sync/relink_skills.py calls the step, also when the checkout holds no skill ------------------------
 import contextlib  # noqa: E402
 import io  # noqa: E402
@@ -464,7 +493,8 @@ for shape, windows in (("posix", False), ("windows", True)):
     r = row(windows=windows)
     name = "toyc.cmd" if windows else "toyc"
     if REAL_WINDOWS == windows or not windows and not REAL_WINDOWS:
-        check("row %s: PASSes and says how many it looked at" % shape, r.level == "PASS" and "1 entry" in r.detail and "1 plugin" in r.detail, (r.level, r.detail))
+        check("row %s: PASSes and says how many it looked at" % shape, r.level == "PASS" and ("2 entries" if windows else "1 entry") in r.detail and "1 plugin" in r.detail
+              and ("1 as Git Bash finds" in r.detail) == windows, (r.level, r.detail))
     else:
         NOT_RUN.append("row %s PASS: shutil.which on this system does not find a %s" % (shape, "shim" if windows else "link"))
     # another toyc earlier on PATH
@@ -500,13 +530,15 @@ for shape, windows in (("posix", False), ("windows", True)):
     lines, failed = sync(False, windows=windows)
     check("shadow %s: a dry-run names the entry and what it would shadow" % shape, any("toyc" in l and "already resolves" in l and "usr-bin" in l for l in lines), lines)
     lines, failed = sync(True, windows=windows)
-    check("shadow %s control: a name found elsewhere on PATH is not linked, the others are" % shape, listing() == ["fine.cmd" if windows else "fine"] and not failed, (lines, listing()))
+    # on real Windows the other toyc is a .cmd, which Git Bash does not find: its sh shim is made; a faked Windows finds the other by its bare name
+    shadowed = (["fine", "fine.cmd", "toyc"] if REAL_WINDOWS else ["fine", "fine.cmd"]) if windows else ["fine"]
+    check("shadow %s control: a name found elsewhere on PATH is not linked, the others are" % shape, listing() == shadowed and not failed, (lines, listing()))
     set_path(os.path.join(TOY, "usr-bin"), BIN)
     r = row(windows=windows)
     check("shadow %s: the row FAILs naming it" % shape, r.level == "FAIL" and "already resolves" in r.detail and "toyc" in r.detail, (r.level, r.detail))
     os.remove(os.path.join(TOY, "usr-bin", "toyc.cmd" if REAL_WINDOWS else "toyc"))
     lines, failed = sync(True, windows=windows)
-    check("shadow %s: with the other gone the entry is linked" % shape, listing() == (["fine.cmd", "toyc.cmd"] if windows else ["fine", "toyc"]), (lines, listing()))
+    check("shadow %s: with the other gone the entry is linked" % shape, listing() == (["fine", "fine.cmd", "toyc", "toyc.cmd"] if windows else ["fine", "toyc"]), (lines, listing()))
 
 # the gate: a non-Claude harness on (agy or codex), else nothing is written and the row is a SKIP
 for shape, windows in (("posix", False), ("windows", True)):
@@ -546,7 +578,7 @@ for shape, windows in (("posix", False), ("windows", True)):
         os.symlink(outside, os.path.join(root, "bin", "esc"))
     lines, failed = sync(True, windows=windows)
     have = listing()
-    check("names %s: only the plain, inside entry is linked" % shape, have == ["fine.cmd" if windows else "fine"] and not failed, (lines, have))
+    check("names %s: only the plain, inside entry is linked" % shape, have == (["fine", "fine.cmd"] if windows else ["fine"]) and not failed, (lines, have))
     check("names %s: each refused entry is named" % shape, all(any(n in l and "not made reachable" in l for l in lines) for n in ("-dash", "has space", "esc")), lines)
     set_path(BIN)
     r = row(windows=windows)
@@ -554,7 +586,8 @@ for shape, windows in (("posix", False), ("windows", True)):
 
 # G3: a plugin with nothing reachable still says what it left out, and the row says so
 reset()
-plugin("toy", entries=("bare",))  # on Windows an entry with no .cmd beside it: nothing is reachable
+plugin("toy")  # on Windows an entry that is neither a .cmd nor an sh script, with no .cmd beside it: nothing is reachable
+write(os.path.join(plugin_bin(), "bare.ps1"), "Write-Output bare\r\n")
 lines, failed = sync(True, windows=True)
 check("notes: a plugin with nothing reachable still prints what it left out", any("bare" in l and "no .cmd" in l for l in lines) and not failed, lines)
 r = row(windows=True)

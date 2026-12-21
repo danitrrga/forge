@@ -98,17 +98,23 @@ else
     changed=1
 fi
 
-# ~/.local/bin on PATH: in ~/.profile for every later shell, and in this run.
+# ~/.local/bin on PATH: in ~/.profile for every later login shell and in ~/.bashrc (when there is one) for every later interactive bash,
+# which reads no ~/.profile; and in this run.
+session_had=1
 case ":$PATH:" in
     *":$bin:"*) ;;
     *)
-        if grep -qs 'forge: ~/.local/bin on PATH' "$HOME/.profile" 2>/dev/null; then
-            say "$HOME/.profile already puts ~/.local/bin on PATH, kept"
-        else
-            printf '\n# forge: ~/.local/bin on PATH (install.sh)\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$HOME/.profile" || stop "could not write $HOME/.profile"
-            say "put ~/.local/bin on PATH in $HOME/.profile (a new shell reads it)"
-            changed=1
-        fi
+        session_had=0
+        for rc in "$HOME/.profile" "$HOME/.bashrc"; do
+            [ "$rc" = "$HOME/.profile" ] || [ -f "$rc" ] || continue
+            if grep -qs 'forge: ~/.local/bin on PATH' "$rc" 2>/dev/null; then
+                say "$rc already puts ~/.local/bin on PATH, kept"
+            else
+                printf '\n# forge: ~/.local/bin on PATH (install.sh)\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$rc" || stop "could not write $rc"
+                say "put ~/.local/bin on PATH in $rc (a new shell reads it)"
+                changed=1
+            fi
+        done
         PATH="$bin:$PATH"
         export PATH
         ;;
@@ -131,6 +137,7 @@ else
 fi
 
 [ "$changed" -ne 0 ] || say "nothing changed: forge is already installed"
+[ "$session_had" -eq 1 ] || say "this session started before $bin was on PATH, so its shells do not find forge yet: a new terminal does, and so does the agent once restarted. Until then run it by its path: ~/.local/bin/forge"
 cat <<'EOF'
 install.sh: next steps for the agent, each a run of forge (none writes into ~/stack or ~/.forge by the shell):
   forge plugin add <owner>/fwx

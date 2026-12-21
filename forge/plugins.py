@@ -18,19 +18,23 @@ a table of `workflow` (the reusable workflow), `script` (the gate script it runs
 folder holding the packages the script imports), each a path in the plugin; `forge guard` finds the provider by this section, never by a name). `<PLUGIN>` in a string is this plugin's folder, `<PLUGIN:other>`
 another plugin's.
 
-A plugin's folder is a link to what `forge plugin add` made: with REPO a pin of REPO's archive (an `http:<name>` tool of
-config/toolchain.json that mise installs, its `headers` naming the key as `{{ env.VAR | default(value='') }}`, so a mise command
-renders it with VAR unset too), with `--edit PATH` a link to PATH. The key reaches the one mise call that installs, in a copy of the
-environment, and nothing else: no file, no output, no `os.environ` of forge's."""
+A plugin's folder is a link to what `forge plugin add` made: with REPO a pin of REPO's archive (an `http:<name>` entry of
+config/toolchain.json, its `headers` naming the key as `{{ env.VAR | default(value='') }}`), which forge downloads and unpacks itself into
+~/.forge/data/plugins/<name>/<commit> (no mise: Windows' Smart App Control blocks an unsigned mise.exe, and a plugin needs nothing but the
+Python forge runs in); with `--edit PATH` a link to PATH. The key reaches the one download, as its bearer token, and nothing else: no file,
+no output, no `os.environ` of forge's."""
 import collections
 import contextlib
 import copy
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 import urllib.error
 import urllib.request
 
@@ -46,6 +50,8 @@ REPO = re.compile(r"^(?:https://github\.com/)?([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Z
 DEFAULT_KEY = "GITHUB_TOKEN"
 KEY_CLASSES = "the `gh` login token (`gh auth token`) or a classic personal access token with the `repo` scope (never a fine-grained one)"
 CALL_TIMEOUT, INSTALL_TIMEOUT = 60, 900
+MAX_ARCHIVE = 512 * 2**20  # a plugin archive larger than this is refused, never unpacked
+SHA = re.compile(r"^[0-9a-f]{40}$")
 NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 ENVVAR = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 SKILL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -791,26 +797,88 @@ def _secret(var):
     return value if isinstance(value, str) else ""
 
 
+def pin_dir(entry):
+    """Where forge unpacks the pin `entry` (a pin_entry): <machine folder>/data/plugins/<plugin>/<commit>."""
+    return os.path.join(lib.MACHINE, "data", "plugins", entry["plugin"], entry["version"])
+
+
+def _get(url, token):
+    """The bytes at `url`, with `token` as the bearer token when there is one: the one download of a plugin's archive."""
+    headers = {"User-Agent": "forge-plugin"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=INSTALL_TIMEOUT) as r:
+        data = r.read(MAX_ARCHIVE + 1)
+    if len(data) > MAX_ARCHIVE:
+        raise ValueError("the archive is larger than %d MB" % (MAX_ARCHIVE // 2**20))
+    return data
+
+
+def _unpack(data, dest):
+    """None, or why the gzip tar `data` was not unpacked into `dest`: unpacked beside it with tarfile's `data` filter (no path out of the
+    folder, no device, no absolute link), its one top folder (GitHub's `<repo>-<commit>/`) taken as the root, then renamed into place, so
+    `dest` exists only whole."""
+    if not hasattr(tarfile, "data_filter"):
+        return "Python %d.%d.%d cannot unpack an archive safely (tarfile's data filter is 3.11.4 and newer): upgrade Python" % sys.version_info[:3]
+    parent = os.path.dirname(dest)
+    lib.makedirs(parent)
+    tmp = tempfile.mkdtemp(prefix=".unpack-", dir=parent)
+    try:
+        try:
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+                tar.extractall(tmp, filter="data")
+        except (tarfile.TarError, OSError, EOFError, ValueError) as e:
+            return "the archive cannot be unpacked (%s: %s)" % (type(e).__name__, e)
+        top = os.listdir(tmp)
+        root = os.path.join(tmp, top[0]) if len(top) == 1 and os.path.isdir(os.path.join(tmp, top[0])) else tmp
+        try:
+            os.replace(root, dest)
+        except OSError as e:
+            if not os.path.isdir(dest):  # another run that unpacked the same pin first is no failure
+                return "%s cannot be made (%s)" % (lib.short(dest), e.strerror or e)
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _install(entry):
-    """(the install's folder, None) or (None, why): `mise install` of the pin with the key's variable set in a copy of the environment
-    for this one call (an empty value when the store lacks it), then `mise where` in forge's own environment."""
-    from forge import toolchain
-    tool = "%s@%s" % (entry["name"], entry["version"])
-    env = dict(os.environ, **{entry["key_var"]: _secret(entry["key_var"])})
-    code, _, err = _run(["mise", "install", tool], INSTALL_TIMEOUT, env)
-    if code != 0:
-        return None, _failure(entry, err)
-    code, out, err = _run(["mise", "where", tool], CALL_TIMEOUT)
-    path = out.strip().splitlines()[-1] if code == 0 and out.strip() else ""
-    if not path or not os.path.isdir(path):
-        return None, "`mise where %s` found no install (%s)" % (tool, err or "no output")
-    return path, None
+    """(the install's folder, None) or (None, why): the pin's archive downloaded with the key's value as the bearer token (none when the
+    store lacks it) and unpacked into pin_dir; a pin already there is not fetched again."""
+    if name_error(entry.get("plugin")) or not SHA.match(str(entry.get("version"))):
+        return None, "the pin %r is not a plugin name at a 40-character commit" % ((entry.get("plugin"), entry.get("version")),)
+    dest = pin_dir(entry)
+    if os.path.isdir(dest):
+        return dest, None
+    url = entry["options"]["url"].replace("{{ version }}", entry["version"])
+    try:
+        data = _get(url, _secret(entry.get("key_var") or DEFAULT_KEY))
+    except urllib.error.HTTPError as e:
+        return None, not_found(entry) if e.code == 404 else "GitHub answered %s for %s" % (e.code, url)
+    except (OSError, ValueError) as e:
+        return None, "could not download %s (%s)" % (url, getattr(e, "reason", None) or e)
+    why = _unpack(data, dest)
+    return (None, why) if why else (dest, None)
 
 
-def _failure(entry, err):
-    if "404" in err:
-        return not_found(entry)
-    return "`mise install %s@%s` failed: %s" % (entry["name"], entry["version"], err)
+def _pin_link(link):
+    """Whether the link `link` names a pin's install (a folder named after a commit: forge's own, or mise's from before forge unpacked
+    them), not a folder of the person's own that `forge plugin add --edit` linked."""
+    try:
+        return os.path.islink(link) and bool(SHA.match(os.path.basename(os.path.normpath(os.readlink(link)))))
+    except OSError:
+        return False
+
+
+def ensure(entry):
+    """None, or why the pin `entry` is not installed: `forge toolchain --fix`'s step for a plugin pin. It is installed, and plugins/<name>
+    is linked to it unless that is a folder or an `--edit` link of the person's own."""
+    path, why = _install(entry)
+    if why:
+        return why
+    link = folder(entry["plugin"])
+    if not os.path.lexists(link) or _pin_link(link):
+        return _link(entry["plugin"], path)
+    return None
 
 
 def not_found(entry):
@@ -844,9 +912,11 @@ def _write_pins(doc):
     from forge import toolchain
     lib.makedirs(os.path.dirname(toolchain.MANIFEST))
     lib.write_text(toolchain.MANIFEST, lib.dumps(doc) + "\n")
-    tools = [e for e in doc.get("tools", []) if toolchain.wanted(e)[0]]
+    tools = toolchain.mise_tools(doc.get("tools", []))
     text = toolchain.render_mise(tools)
     state = toolchain.file_state(toolchain.mise_file(), text)
+    if not tools and state in ("missing", "foreign", "unreadable"):  # nothing for mise to install: no file is needed, and a foreign one is not forge's to judge
+        return None
     if state in ("foreign", "unreadable"):
         return "%s is %s: forge left it alone" % (toolchain.mise_file(), "not forge's" if state == "foreign" else "unreadable")
     if state != "current":
@@ -865,7 +935,7 @@ def _link(name, target):
 
 
 BIN_MARK = "forge plugin cli shim"  # the marker line of a shim forge wrote; a symlink is forge's only when it names <plugins>/<name>/bin/<file>
-_SHIM_OWNER = re.compile(r"^rem " + BIN_MARK + r": (\S+)", re.M)
+_SHIM_OWNER = re.compile(r"^(?:rem|#) " + BIN_MARK + r": (\S+)", re.M)  # `rem` in a .cmd shim, `#` in the sh one Git Bash runs
 _SELF_REF = re.compile(r"%~?[a-z]*0(?!\d)", re.I)  # %0, %~0, %~f0, %~dpnx0 ...: a batch file naming itself
 _DP0 = re.compile(r"%~dp0", re.I)
 BIN_HARNESSES = ("agy", "codex")  # the harnesses that need it: Claude Code puts an enabled plugin's bin/ on its own PATH
@@ -905,6 +975,22 @@ def _shim(name, source):
     return "@echo off\r\nrem %s: %s (written by `forge skills`, removed with the plugin)\r\n%s" % (BIN_MARK, name, body), None
 
 
+def _sh_shim(name, source):
+    """The text of the sh shim of the plugin `name`'s `source` (an sh script of its bin/), for Git Bash, which runs no .cmd file by its bare
+    name: it execs the script by the path through the plugin folder's link, written with forward slashes (C:/...), which Git Bash takes."""
+    path = os.path.join(folder(name), "bin", os.path.basename(source)).replace("\\", "/")
+    return "#!/bin/sh\n# %s: %s (written by `forge skills`, removed with the plugin)\nexec '%s' \"$@\"\n" % (BIN_MARK, name, path.replace("'", "'\\''"))
+
+
+def _is_script(path):
+    """Whether `path` starts with `#!`: a script Git Bash can run."""
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(2) == b"#!"
+    except OSError:
+        return False
+
+
 def _exact(path):
     """(plugin, file) when the symlink `path` names exactly <plugins>/<plugin>/bin/<file> and is itself called <file> (forge's own links are:
     a link of the person's under another name is theirs), else None (also for any other kind of file)."""
@@ -931,7 +1017,7 @@ def _ours(path):
     if found:
         return found[0]
     try:
-        if os.path.isfile(path) and not os.path.islink(path) and path.lower().endswith(".cmd"):
+        if os.path.isfile(path) and not os.path.islink(path):
             with open(path, encoding="utf-8", errors="replace") as fh:
                 m = _SHIM_OWNER.search(fh.read(2048))
             return m.group(1) if m else None
@@ -956,10 +1042,11 @@ def search_path(with_home):
     return os.pathsep.join(keep)
 
 
-def which(name, path):
-    """The first file `name` names in the folders of `path` (a search_path() string), or None: PATHEXT on Windows, the execute bit elsewhere.
-    Only those folders: shutil.which also searches the current folder on Windows, where a planted or merely nearby file would be found."""
-    exts = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e] if sysutil.WINDOWS else [""]
+def which(name, path, sh=False):
+    """The first file `name` names in the folders of `path` (a search_path() string), or None: PATHEXT on Windows, the execute bit elsewhere;
+    with `sh` on Windows, as Git Bash looks a bare name up (the name itself, or with .exe: never a .cmd). Only those folders: shutil.which
+    also searches the current folder on Windows, where a planted or merely nearby file would be found."""
+    exts = (["", ".exe"] if sh else [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]) if sysutil.WINDOWS else [""]
     for d in sysutil._path_dirs(path):
         for e in exts:
             p = os.path.join(d, name + e)
@@ -987,7 +1074,7 @@ def _bin_entries(name):
             plain.append(n)
     files = plain
     if not _windows():
-        return [(n, os.path.join(base, n), None) for n in files if not n.lower().endswith(".cmd")], [], refused
+        return [(n, n, os.path.join(base, n), None) for n in files if not n.lower().endswith(".cmd")], [], refused
     found, left = {}, []
     folded = {f.lower() for f in files}
     for n in files:
@@ -996,15 +1083,19 @@ def _bin_entries(name):
             if why:
                 refused.append(why)
             else:
-                found[n[:-4]] = (os.path.join(base, n), text)
+                found[(n[:-4], n[:-4] + ".cmd")] = (os.path.join(base, n), text)
+        elif "." not in n and _is_script(os.path.join(base, n)):  # an sh script: Git Bash's own shim, beside the .cmd one
+            found[(n, n)] = (os.path.join(base, n), _sh_shim(name, n))
+            if n.lower() + ".cmd" not in folded:
+                left.append("%s/bin/%s has no .cmd beside it, so it is reachable from Git Bash only, not from cmd.exe or PowerShell" % (name, n))
         elif n.lower() + ".cmd" not in folded:
             left.append("%s/bin/%s has no .cmd beside it, so it is not reachable on Windows" % (name, n))
-    return [(c, s, t) for c, (s, t) in sorted(found.items())], left, refused
+    return [(c, link, s, t) for (c, link), (s, t) in sorted(found.items())], left, refused
 
 
 def bin_plan():
     """What `forge skills` would do for the plugins' `bin/` entries: a dict of `active` (a harness that needs them is on: with none, nothing is
-    made and what forge wrote is removed), `refused` (an entry that cannot be made a shim, and why), `rows` (plugin, name, source, link, text, state: ok, new, update, foreign or refused, with `why` for
+    made and what forge wrote is removed), `refused` (an entry that cannot be made a shim, and why), `rows` (plugin, name, source, link, text, sh (on Windows, the shim Git Bash runs), state: ok, new, update, foreign or refused, with `why` for
     a refused one: a name that already resolves elsewhere on PATH is not shadowed), `stale` ((link, plugin) of what forge wrote that nothing wants
     now), `notes` (what is left out, and a name two plugins hold: the first plugin by name keeps it) and `plugins` (the installed plugins that
     have a bin/ entry)."""
@@ -1017,16 +1108,17 @@ def bin_plan():
         refused += no
         if entries or no:
             having.append(name)
-        for cmd, source, text in entries if active else ():
-            link = os.path.join(bin_home(), cmd + (".cmd" if _windows() else ""))
+        for cmd, link_name, source, text in entries if active else ():
+            link = os.path.join(bin_home(), link_name)
+            sh = _windows() and link_name == cmd  # on Windows the extensionless one is Git Bash's
             key = os.path.normcase(link)
             if key in taken:
                 notes.append("%s/bin/%s is not made reachable, %s holds the name" % (name, cmd, taken[key]))
                 continue
             taken[key] = name
-            row = {"plugin": name, "name": cmd, "source": source, "link": link, "text": text, "state": "new", "why": ""}
+            row = {"plugin": name, "name": cmd, "source": source, "link": link, "text": text, "state": "new", "why": "", "sh": sh}
             rows.append(row)
-            found = which(cmd, path)
+            found = which(cmd, path, sh)
             if found:
                 row["state"] = "refused"
                 row["why"] = "%s already resolves to %s, so forge does not shadow it" % (cmd, lib.short(found))
@@ -1138,15 +1230,9 @@ def move_pin(name, apply):
         else:
             print("plugin %s: plugins/%s is a folder of its own, left alone" % (name, name))
         return 0
-    if os.path.isdir(link) and os.path.islink(link):  # a pin kept after `add --edit`: its link is the person's clone, not the install
-        code, out, err = _run(["mise", "where", "%s@%s" % (entry["name"], entry["version"])], CALL_TIMEOUT)
-        if code != 0 or not out.strip():
-            print("! plugin %s: mise could not say where %s@%s is installed, so the link was not checked and nothing moved (%s)"
-                  % (name, entry["name"], entry["version"], err or "no answer"))
-            return 1
-        if os.path.realpath(out.strip().splitlines()[-1]) != os.path.realpath(link):
-            print("plugin %s: linked to %s (forge plugin add --edit), left alone" % (name, lib.short(os.path.realpath(link))))
-            return 0
+    if os.path.isdir(link) and os.path.islink(link) and not _pin_link(link):  # a pin kept after `add --edit`: its link is the person's clone
+        print("plugin %s: linked to %s (forge plugin add --edit), left alone" % (name, lib.short(os.path.realpath(link))))
+        return 0
     code, out, err = _run(["git", "ls-remote", "https://github.com/%s.git" % entry["repo"], "HEAD"], CALL_TIMEOUT, env=lib.git_env(GIT_TERMINAL_PROMPT="0"))
     sha = out.split()[0] if code == 0 and out.split() else ""
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
@@ -1201,7 +1287,7 @@ def _add(a):
             return 1
         why = _link(name, os.path.realpath(os.path.expanduser(a.edit)))
         print("! " + why if why else "plugins/%s -> %s" % (name, lib.short(os.path.realpath(os.path.expanduser(a.edit)))))
-        return 1 if why else 0
+        return 1 if why else _commands()
     m = REPO.match(a.target)
     if not m:
         print("! forge plugin add %s: not OWNER/REPO (or https://github.com/OWNER/REPO), optionally @<40-character commit>" % a.target)
@@ -1240,7 +1326,16 @@ def _add(a):
         print("! " + why)
         return 1
     print("plugins/%s -> %s (%s at %s)" % (name, lib.short(path), entry["repo"], sha[:7]))
-    return 0
+    return _commands()
+
+
+def _commands():
+    """The step of `forge skills` that makes the plugins' `bin/` commands reachable from ~/.local/bin, run at the end of a `plugin add` or
+    `remove`, so a new plugin's command is there (and a removed one's gone) without a second command; its lines printed, exit 1 when it failed."""
+    lines, failed = bin_sync(True)
+    for line in lines:
+        print(line)
+    return 1 if failed else 0
 
 
 def _remove(name):
@@ -1263,7 +1358,7 @@ def _remove(name):
             print("! " + why)
             return 1
     print("removed plugin %s%s" % (name, " and its pin" if entry else ""))
-    return 0
+    return _commands()
 
 
 def _list():

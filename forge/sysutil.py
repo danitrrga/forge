@@ -425,6 +425,30 @@ def can_symlink():
         shutil.rmtree(d, ignore_errors=True)
 
 
+WINERROR_APP_CONTROL = 4551  # "An Application Control policy has blocked this file": Smart App Control refused an unsigned program
+
+
+def smart_app_control():
+    """Windows' Smart App Control: "on" (it runs only programs that are signed or known), "evaluation" (it watches, and may turn itself on),
+    "off", or None (not Windows, or the value cannot be read)."""
+    if os.name != "nt":
+        return None
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\CI\Policy") as key:
+            value, _ = winreg.QueryValueEx(key, "VerifiedAndReputablePolicyState")
+    except OSError:
+        return None
+    return {0: "off", 1: "on", 2: "evaluation"}.get(value)
+
+
+def app_control_why(program):
+    """Why `program` cannot run under Smart App Control, and what that means for forge."""
+    return ("Windows' Smart App Control blocks %s, which is not a signed program. forge and its plugins do not need it; only a tool you "
+            "pin in config/toolchain.json does. Turning Smart App Control off (Windows Security > App & browser control) is the only way "
+            "to run it, and Windows cannot turn it back on without a reset" % program)
+
+
 def _path_dirs(path=None):
     """The absolute directories of PATH (or `path`): quotes stripped on Windows, empty and relative entries (`.`, `bin`) skipped."""
     out = []

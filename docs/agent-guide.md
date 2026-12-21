@@ -14,8 +14,9 @@ The installed copy is `~/.forge/engine/docs/agent-guide.md`. `README.md` is the 
 | `~/stack` | the person's setup: `config/` (`forge.json`, `projects/NAME.claude.json`, `mcp-registry.json`, `AGENT-SYSTEM.md`, `toolchain.json`) and `skills/` | the person and their agent, with file tools; a git repository of their own when they keep one |
 | `~/.forge` | the machine: `credentials/secrets.json`, `data/`, `logs/`, `state/`, `plugins/` | forge's commands |
 
-A plugin (fwx, a design plugin) is a repository of its own that `forge plugin add OWNER/REPO` pins in `config/toolchain.json`; mise installs
-it under `~/.forge/plugins/NAME`. A plugin's `forge-plugin.json` declares what it brings, from the keys in `forge/plugins.py` `KEYS`: `skills`,
+A plugin (fwx, a design plugin) is a repository of its own that `forge plugin add OWNER/REPO` pins in `config/toolchain.json`; forge downloads
+and unpacks it itself into `~/.forge/data/plugins/NAME/COMMIT` (no mise, so Windows' Smart App Control has no unsigned program to block)
+and links `~/.forge/plugins/NAME` to it. A plugin's `forge-plugin.json` declares what it brings, from the keys in `forge/plugins.py` `KEYS`: `skills`,
 `scripts`, `instructions`, `harness`, `permissions_file`, `ignore`, `settings`, `setup`, `guide`, `worktrees`, `env`, `catalogue` and `gate`.
 forge names no plugin in its code: every doctor row below that concerns plugins is written for any of them.
 
@@ -53,10 +54,12 @@ entry holds a literal secret is refused.
 
 ## 4. Plugins and harness adapters
 
-`forge plugin add OWNER/REPO[@COMMIT]` pins a repository (mise installs it, a private one reads the secret named by `--key-var`, default
+`forge plugin add OWNER/REPO[@COMMIT]` pins a repository (forge downloads and unpacks it, a private one reads the secret named by `--key-var`, default
 `GITHUB_TOKEN`); `forge plugin add NAME --edit PATH` links a folder of one's own. A project lists a plugin in its `plugins` field and
 `forge sync --apply NAME` brings its skills, instructions, settings file and hooks to that project. `forge skills --apply` links each plugin's
-`bin/` entries into `~/.local/bin` (a link, on Windows a `.cmd` shim), so a bare plugin command resolves in any shell.
+`bin/` entries into `~/.local/bin` (a link; on Windows a `.cmd` shim for cmd.exe and PowerShell and an extensionless sh shim for Git Bash,
+which runs no `.cmd` by its bare name), so a bare plugin command resolves in any shell; `forge plugin add` and `forge plugin remove` run that
+step themselves.
 
 Harness adapters (`forge/adapters/`) write for each agent: `claude` always, `codex` and `agy` (Antigravity) while their switch is on in
 `config/forge.json` (`integrations`). What each gets is the generated table `docs/harness-support.md`; this guide never copies it. With an
@@ -144,8 +147,8 @@ runs in the plugin's own repository, so a group argument is refused.
 installs it with mise; `update` moves the pin (a dry-run without `--apply`). Windows needs Developer Mode, since a plugin's skills are linked.
 
 ### forge toolchain
-`forge toolchain [--fix]` checks the third-party tools that `config/toolchain.json` pins (installed by mise, pip libraries included). `--fix` installs what is missing at its pinned
-version and never upgrades what is present. The `toolchain` row runs the same check.
+`forge toolchain [--fix]` checks the third-party tools that `config/toolchain.json` pins (mise installs the tools, forge itself the plugin pins, pip the libraries; mise's `forge.toml` and the pip file are needed only when
+the list holds something for them). `--fix` installs what is missing at its pinned version and never upgrades what is present. The `toolchain` row runs the same check.
 
 ### forge start
 `forge start NAME [ARGS...]` starts `claude` with the environment of the launcher NAME of `config/forge.json`; `forge start @NAME [--dry-run]` starts it with a profile of this
@@ -310,7 +313,9 @@ server is a FAIL naming the URL). The check never writes a memory. **With no cli
 `npx @vectorize-io/hindsight-coding-agents install claude-code``: another machine runs that Hindsight, and the row is neither a PASS nor a FAIL. Codex checks (`codex-trust`, `codex-untrusted`) run while Codex is on. The row runs on Windows too.
 
 ### doctor: toolchain
-`config/toolchain.json`'s tools (mise), npm and pip libraries and files are installed at their pinned versions. A FAIL lists each failing entry; a WARN a pip library present at another version, which nothing here changes. Fix:
+`config/toolchain.json`'s tools (mise; a plugin pin is forge's own download), npm and pip libraries and files are installed at their pinned
+versions, a file counting as current when the list holds nothing for it. On Windows with Smart App Control on, mise cannot run (it is not signed)
+and the FAIL says so; only a tool pinned for mise needs it. A FAIL lists each failing entry; a WARN a pip library present at another version, which nothing here changes. Fix:
 `forge toolchain --fix` installs what is missing and never upgrades what is present.
 
 ### doctor: owned
@@ -418,7 +423,8 @@ Each forge plugin a project lists is a folder of `~/.forge/plugins/` with a `for
 Fix: `forge plugin add OWNER/REPO`, or correct the manifest.
 
 ### doctor: plugin cli
-Each entry of an installed plugin's `bin/` resolves, from a plain process's PATH, to the link or shim `forge skills` made in `~/.local/bin` (how Antigravity and Codex, and any shell, reach a bare `fwx`). A FAIL names the entry and the fix:
+Each entry of an installed plugin's `bin/` resolves, from a plain process's PATH, to the link or shim `forge skills` made in `~/.local/bin` (how Antigravity and Codex, and any shell, reach a bare `fwx`). On Windows each entry is looked up twice: the `.cmd` shim as
+cmd.exe and PowerShell find it (PATHEXT), and the sh shim as Git Bash finds a bare name (never a `.cmd`). A FAIL names the entry and the fix:
 `forge skills --apply`, or add `~/.local/bin` to PATH (a new shell), or rename a command that already resolves elsewhere. A SKIP when no installed plugin has a `bin/` entry.
 
 ### doctor: long paths

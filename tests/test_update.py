@@ -47,6 +47,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -252,7 +253,7 @@ class World:
         json.dump([{"name": e["name"], "version": e["version"]} for e in self.doc["pip"]], open(self.pip_state, "w"))
         self.mise_file = os.path.join(b, "mise-config", "conf.d", "forge.toml")
         self.pip_file = os.path.join(b, "default-python-packages")
-        for p, text in ((self.mise_file, toolchain.render_mise([e for e in self.doc["tools"] if "when" not in e])),
+        for p, text in ((self.mise_file, toolchain.render_mise([e for e in self.doc["tools"] if "when" not in e and not e.get("plugin")])),
                         (self.pip_file, toolchain.render_pips(self.doc["pip"]))):
             os.makedirs(os.path.dirname(p), exist_ok=True)
             with open(p, "w") as fh:
@@ -308,9 +309,16 @@ class World:
         e = dict(self.env, **env)
         saved = {k: os.environ.get(k) for k in e}
         keep = (lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen,
-                lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS)
+                lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS, plugins._get)
         pages = web() if web_pages is None else web_pages
-        seen = {"fetched": [], "skills": []}
+        seen = {"fetched": [], "skills": [], "downloads": []}
+
+        def fake_download(url, token):
+            """plugins._get: a pin's archive, forge's own download (no mise); FAKE_DOWNLOAD_FAIL makes GitHub answer 500."""
+            seen["downloads"].append((url, token))
+            if os.environ.get("FAKE_DOWNLOAD_FAIL"):
+                raise urllib.error.HTTPError(url, 500, "Server Error", {}, None)
+            return archive(url.rsplit("/", 1)[1].split(".")[0], ("forge-plugin.json",))
 
         def fake_fetch(url):
             seen["fetched"].append(url)
@@ -333,6 +341,7 @@ class World:
         lib.settings.cache_clear()
         lib.may_write = lambda: may_write
         update.fetch, cli.cmd_skills, urllib.request.urlopen = fake_fetch, fake_skills, no_network
+        plugins._get = fake_download
         os.environ.update(e)
         out = io.StringIO()
         try:
@@ -354,7 +363,7 @@ class World:
                 else:
                     os.environ[k] = v
             (lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen,
-             lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS) = keep
+             lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS, plugins._get) = keep
             lib.settings.cache_clear()
         return code, out.getvalue(), seen
 
@@ -688,9 +697,9 @@ def plugin_world(tmp, name, pinned=True, linked=False, pips=False):
         d["tools"].append(plugins.pin_entry("fwx", "o/fwx", PIN_OLD))
     w = World(tmp, name, d)
     w.env["FAKE_REAL_GIT"], w.env["FAKE_WORLD"] = REAL_GIT, w.base
-    old, new = (os.path.join(w.base, "installs", "fwx-" + v) for v in ("old", "new"))
-    for p in (old, new):
-        os.makedirs(p)
+    # the old pin as mise installed it before forge unpacked pins itself (<installs>/http-fwx/<commit>); the new one is where forge unpacks it
+    old, new = os.path.join(w.base, "installs", "http-fwx", PIN_OLD), os.path.join(w.home, ".forge", "data", "plugins", "fwx", PIN_NEW)
+    os.makedirs(old)
     plug = os.path.join(w.home, ".forge", "plugins")
     os.makedirs(plug)
     mine = os.path.join(w.base, "mine")
@@ -701,7 +710,6 @@ def plugin_world(tmp, name, pinned=True, linked=False, pips=False):
     with open(os.path.join(w.home, ".forge", "credentials", "secrets.json"), "w") as fh:
         json.dump({"GITHUB_TOKEN": KEY}, fh)
     w.link, w.old, w.new, w.mine = os.path.join(plug, "fwx"), old, new, mine
-    w.env["FAKE_WHERE"] = json.dumps({"http:fwx@" + PIN_NEW: new, "http:fwx@" + PIN_OLD: old})
     w.env["FAKE_LS"] = json.dumps({"https://github.com/o/fwx.git": PIN_NEW})
     return w
 
@@ -741,12 +749,13 @@ def plugin_cases(tmp):
     for spelling in (("update", "fwx", "--apply"), ("plugin", "update", "fwx", "--apply")):
         w = plugin_world(tmp, "pin")
         code, out, fetched = w.run(*spelling)
+        url = "https://github.com/o/fwx/archive/%s.tar.gz" % PIN_NEW
         seen[spelling[0]] = (code, norm(w, out))
         label = " ".join(spelling)
         want("%s: exit 0" % label, code, 0)
         want("%s: the pin is the upstream's newest commit" % label, pin_version(w), PIN_NEW)
-        want("%s: mise installed it with the key filled as at plugin add" % label,
-             [l.split(" | ")[0] for l in w.calls() if l.startswith("mise install") or l.startswith("mise-env")], ["mise install http:fwx@%s" % PIN_NEW, "mise-env GITHUB_TOKEN=%s" % KEY])
+        want("%s: forge downloaded the new pin itself, the key as its bearer token as at plugin add, and no mise install ran" % label,
+             (fetched["downloads"], [l for l in w.calls() if l.startswith("mise install")]), ([(url, KEY)], []))
         want("%s: the link follows the new install" % label, os.path.realpath(w.link), os.path.realpath(w.new))
         want("%s: no toolchain entry was asked and nothing was fetched" % label, ([l for l in w.calls() if l.startswith("mise latest")], fetched["fetched"]), ([], []))
         want("%s: the line says what moved" % label, "plugin fwx: %s -> %s" % (PIN_OLD[:7], PIN_NEW[:7]) in out, True)
@@ -759,7 +768,7 @@ def plugin_cases(tmp):
     before = w.read(w.manifest)
     code, out, _ = w.run("update", "fwx")
     want("dry-run: (exit, manifest unchanged, no install, link unchanged, says would move)",
-         (code, w.read(w.manifest) == before, [l for l in w.calls() if "install" in l], os.path.realpath(w.link) == os.path.realpath(w.old), "would move" in out), (0, True, [], True, True))
+         (code, w.read(w.manifest) == before, [l for l in w.calls() if "install" in l] + _["downloads"], os.path.realpath(w.link) == os.path.realpath(w.old), "would move" in out), (0, True, [], True, True))
 
     # the pin is already the newest: nothing installs
     w = plugin_world(tmp, "pinsame")
@@ -769,7 +778,7 @@ def plugin_cases(tmp):
     # an install that fails leaves the old pin and the old link: nothing half moved
     w = plugin_world(tmp, "pinfail")
     before = w.read(w.manifest)
-    code, out, _ = w.run("update", "fwx", "--apply", FAKE_MISE_INSTALL_FAIL="1")
+    code, out, _ = w.run("update", "fwx", "--apply", FAKE_DOWNLOAD_FAIL="1")
     want("failed install: (exit, a `!` line, the pin is back, the link is the old one)",
          (code, errline(out, "plugin fwx"), pin_version(w), os.path.realpath(w.link) == os.path.realpath(w.old)), (1, True, PIN_OLD, True))
     want("failed install: the key is not in what it printed", KEY in out, False)
@@ -795,7 +804,7 @@ def plugin_cases(tmp):
         label = "forge %s, may_write refuses" % " ".join(spelling)
         want("%s: (exit, refusal printed, manifest, link and both HEADs unchanged)" % label, (code, refusal in out, after), (1, True, before))
         want("%s: no mise install, ls-remote or pull, nothing fetched" % label,
-             ([l for l in w.calls() if "install" in l or "ls-remote" in l or " pull" in l], seen["fetched"]), ([], []))
+             ([l for l in w.calls() if "install" in l or "ls-remote" in l or " pull" in l], seen["fetched"] + seen["downloads"]), ([], []))
 
     # a linked (--edit) plugin is left alone with one line
     w = plugin_world(tmp, "linked", pinned=False, linked=True)
