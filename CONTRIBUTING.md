@@ -8,7 +8,7 @@ things go), and [`docs/agent-guide.md`](docs/agent-guide.md) is the reference fo
 - Open an issue first for anything bigger than a fix, so the direction is agreed before the code is written.
 - Work on a branch (`feat/...`, `fix/...`, `chore/...`) in a git worktree or a clone of your own. The default branch takes changes by
   pull request only, and only the installed checkout of a machine writes to that machine's files.
-- forge needs Python 3.11 or newer and git. Nothing else is installed to build or test it.
+- forge needs Python 3.11.4 or newer (it unpacks a plugin with tarfile's data filter) and git. Nothing else is installed to build or test it.
 
 ## A change
 
