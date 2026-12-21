@@ -1378,15 +1378,20 @@ def _add(a):
         print("! %s cannot be read (%s)" % (lib.short(toolchain.MANIFEST), e))
         return 1
     entry = pin_entry(name, "%s/%s" % (owner, repo), sha, var)
-    doc["tools"] = [t for t in doc.get("tools", []) if t.get("name") != entry["name"]] + [entry]
-    doc.setdefault("pip", [])
-    why = _write_pins(doc)
-    if why:
-        print("! " + why)
-        return 1
-    path, why = _install(entry)
-    if why:
-        print("! forge plugin add %s: %s (the pin stays in %s; `forge plugin add` again retries)" % (name, why, lib.short(toolchain.MANIFEST)))
+    earlier = [t for t in doc.get("tools", []) if t.get("name") == entry["name"]]
+    path, why = _install(entry)  # first: it reads neither toolchain.json nor mise's file, so a failed install leaves both as they were
+    if not why:
+        doc["tools"] = [t for t in doc.get("tools", []) if t.get("name") != entry["name"]] + [entry]
+        doc.setdefault("pip", [])
+        why = _write_pins(doc)
+        if why:
+            print("! " + why)
+            return 1
+    else:
+        if why.startswith("GitHub answered 404") and not _secret(var).strip():
+            why = ("%s/%s is a private repository, or the commit does not exist: no %s in credentials/secrets.json, so GitHub was asked without a key; "
+                   "set %s there, or link a clone of your own with `forge plugin add %s --edit PATH`" % (owner, repo, var, var, name))
+        print("! forge plugin add %s: %s (%s)" % (name, why, "the earlier pin at %s stays" % earlier[0].get("version", "")[:7] if earlier else "no pin was written"))
         return 1
     why = _link(name, path)
     if why:

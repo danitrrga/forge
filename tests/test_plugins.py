@@ -847,6 +847,25 @@ try:
     write(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "{}")
     code, out = run_cli("plugin", "add", "owner/secretplug")
     check("a private pin answered 404: plugin add exits 1", code == 1 and "owner/secretplug" in out, (code, out))
+    # #494: a failed install takes the pin back out (it left `forge doctor` FAILing `toolchain` until removed by hand), and a missing key is named.
+    # Seen failing at base: pin left in toolchain.json, and the message had no "GITHUB_TOKEN" / "--edit".
+    left = [e.get("name") for e in (lib.read_json(toolchain.MANIFEST) or {}).get("tools", [])]
+    check("#494 a failed install removes the pin it wrote", "http:secretplug" not in left, (left, out))
+    check("#494 a private repository without the key: the message names the key, the secrets file and --edit",
+          "GITHUB_TOKEN" in out and "secrets.json" in out and "--edit" in out, out)
+    # PR 504 review: on a machine with no toolchain.json a failed add leaves no file, so the doctor row is SKIP, not "lists 0 entries".
+    # Seen failing at the PR head: the file existed as {"tools": [], "pip": []} and toolchain.row() was FAIL.
+    os.remove(toolchain.MANIFEST)
+    code, out = run_cli("plugin", "add", "owner/secretplug")
+    check("#494 no toolchain.json before a failed add: none after, the toolchain row is SKIP", code == 1 and not os.path.exists(toolchain.MANIFEST)
+          and toolchain.row().level == "SKIP", (code, os.path.exists(toolchain.MANIFEST), toolchain.row()))
+    # a pin that was there before a failed re-add stays as it was
+    old_pin = plugins.pin_entry("secretplug", "owner/" + "secretplug", "1" * 40, plugins.DEFAULT_KEY)
+    plugins._write_pins({"tools": [old_pin], "pip": []})
+    code, out = run_cli("plugin", "add", "owner/secretplug@" + "2" * 40)
+    left = [(e.get("name"), e.get("version")) for e in (lib.read_json(toolchain.MANIFEST) or {}).get("tools", [])]
+    check("#494 control: a failed re-add keeps the earlier pin and says so, with its commit",
+          code == 1 and left == [("http:secretplug", "1" * 40)] and "1111111 stays" in out and "no pin" not in out, (code, left, out))
     row = plugins_row(a={"plugins": ["secretplug"]})
     check("plugins row: FAIL naming the repository and the two key classes", row.level == "FAIL" and "owner/secretplug" in row.detail
           and "gh" in row.detail and "classic" in row.detail and "repo" in row.detail, row)
