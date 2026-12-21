@@ -245,6 +245,12 @@ def runnable(sel, registry):
     return kept, left
 
 
+def user_scope_copy():
+    """The file that keeps the servers forge cleared from the top level of ~/.claude.json (forge sync clears them: they would leak
+    into every project). In ~/.forge/data, which `forge uninstall` leaves alone."""
+    return os.path.join(lib.MACHINE, "data", "user-scope-mcp-servers.json")
+
+
 def loose_files(paths):
     """The `paths` that are regular files group or others can read: the secret-bearing files whose
     mode a run corrects even when their content is current. A symlink is never one -- os.chmod
@@ -935,6 +941,7 @@ class ClaudeJson:
         self.before = lib.dumps(doc)
         self.claims = {}  # project key -> the claims of the servers this run wrote there
         self.moved = set()  # project keys a relocation took out of the document
+        self.apply = False  # set by open(): whether this run writes
 
     @classmethod
     def open(cls, ctx):
@@ -962,7 +969,9 @@ class ClaudeJson:
             doc, err = lib.read_owned(path), None
         except lib.Unreadable as e:
             doc, err = {}, e  # the project loop still runs; the file is never written
-        return cls(path, doc, err, mtime)
+        run = cls(path, doc, err, mtime)
+        run.apply = ctx.apply
+        return run
 
     def relocate(self, ctx, loaded, relocations):
         """Apply the `relocations` (config/project-relocations.json) that are in this run's scope,
@@ -973,6 +982,19 @@ class ClaudeJson:
             for old, new in migrate_project_keys(self.doc, kept):
                 print("project key relocation:", old, "->", new)
                 self.moved.add(old)
+
+    def keep_user_scope(self, top):
+        """Where the user-scope servers `top` that this run clears are kept: USER_SCOPE_COPY, 0600 (they hold secrets), outside
+        ~/.forge/state, which an uninstall removes. A name already kept is not overwritten, so a second run never replaces the
+        copy of an earlier one. Written only on --apply."""
+        path = user_scope_copy()
+        if self.apply:
+            have = lib.read_json(path, quiet=True)
+            have = have if isinstance(have, dict) else {}
+            new = {k: v for k, v in top.items() if k not in have}
+            if new:
+                lib.write_json(path, dict(have, **new), mode=0o600, newline=True)
+        return path
 
     def project(self, prof, sel, registry, secrets, errors):
         """Give one project its servers `sel`, resolved. A secret that does not resolve
@@ -985,7 +1007,9 @@ class ClaudeJson:
         # by a project remain in that project's own mcpServers below.
         top = self.doc.get("mcpServers") or {}
         if top:
-            print("   ! clearing user-scope (top-level) mcpServers -- leak into ALL projects: %s" % sorted(top.keys()))
+            kept = self.keep_user_scope(top)
+            print("   ! clearing user-scope (top-level) mcpServers -- leak into ALL projects: %s (a copy is kept in %s; give a server "
+                  "to a project through config/mcp-registry.json)" % (sorted(top.keys()), lib.short(kept)))
             self.doc["mcpServers"] = {}
         projects = self.doc.setdefault("projects", {})
         # INVARIANT: exactly one canonical forward-slash project key. Fold in any duplicate path

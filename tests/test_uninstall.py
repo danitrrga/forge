@@ -817,6 +817,21 @@ code, out = e.forge("uninstall", "--integration", "consent")
 check("an empty world, --integration consent: FAIL, looked at zero, exit 1 -- exit %d: %s" % (code, sandbox.tail(out, 3)),
       code == 1 and "FAIL" in out and "looked at zero" in out, out)
 
+# The user's own user-scope MCP servers (top-level mcpServers of ~/.claude.json) that the first sync clears: a copy is kept outside
+# ~/.forge/state, and an uninstall deletes neither the copy nor the .bak that holds them. Red before: "FAIL user-scope servers: a copy is kept
+# -- False" and "FAIL uninstall keeps the .bak that holds the user's servers -- False" (the .bak was deleted, the servers gone for good).
+u = World("userscope", sync=False)
+write_json(u.cj, {"numStartups": 3, "mcpServers": {"mine": {"type": "stdio", "command": "echo"}}, "projects": {}})
+code, out = u.forge("sync", "--all", "--apply")
+copy = os.path.join(u.machine, "data", "user-scope-mcp-servers.json")
+check("user-scope servers: a copy is kept in ~/.forge/data", os.path.exists(copy) and "mine" in (load(copy) if os.path.exists(copy) else {}), out)
+check("user-scope servers: the sync names where the copy is", "user-scope-mcp-servers.json" in out, out)
+check("user-scope servers: cleared from ~/.claude.json, as before", not load(u.cj).get("mcpServers"))
+code, out = u.forge("uninstall", "--apply")
+check("uninstall keeps the .bak that holds the user's servers", os.path.exists(u.cj + ".bak") and "mine" in (load(u.cj + ".bak") or {}).get("mcpServers", {}), out)
+check("uninstall keeps the copy of the user's servers", os.path.exists(copy))
+check("uninstall says it kept the .bak", "kept, it holds your user-scope MCP servers" in out, out)
+
 print("%d checks, %d failed" % (n_checks[0], len(failures)))
 sandbox.cleanup(bool(failures))
 sys.exit(1 if failures else 0)
