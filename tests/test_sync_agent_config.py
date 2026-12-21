@@ -110,7 +110,7 @@ def case(name, projects, relocations=(), only=None, globals_=False, secrets_link
     global run_ctx
     base = os.path.join(TOY, name)
     cfg, pdir = os.path.join(base, "config"), os.path.join(base, "config", "projects")
-    os.makedirs(pdir)
+    os.makedirs(pdir, exist_ok=True)
     if registry is not False:
         seed(os.path.join(cfg, "mcp-registry.json"), '{"servers": {}}' if registry is None else registry)
     # The store every reader opens, credentials/secrets.json of the machine folder (lib.MACHINE is the toy HOME's, so
@@ -127,7 +127,7 @@ def case(name, projects, relocations=(), only=None, globals_=False, secrets_link
         seed(os.path.join(cfg, "secrets.json"), "{}")
     if isinstance(relocations, str):  # the file's text, written unparsed
         seed(os.path.join(cfg, "project-relocations.json"), relocations)
-    else:
+    elif relocations:
         with open(os.path.join(cfg, "project-relocations.json"), "w") as f:
             json.dump({"relocations": list(relocations)}, f)
     dirs = {}
@@ -1051,6 +1051,19 @@ code, out, _ = case("reloc-broken", {"a": {}}, relocations="{broken")
 said = [l.strip() for l in out.splitlines() if "project-relocations.json" in l]
 check(code == 1 and len(said) == 1 and said[0].startswith("! could not read "),
       "an unparsable relocations file: exit %r, lines %r" % (code, said))
+
+# 26. forge once moved the ~/.claude.json keys that config/project-relocations.json named. A stack may still hold the file: it is
+# not read, whatever its shape. Red before: "a leftover relocations file {broken: exit 1, '!' line True, /old/a kept True" and,
+# for the valid one, "exit 0, '!' line False, /old/a kept False".
+for i, text in enumerate(("{broken", "[]", json.dumps({"relocations": [{"from": "/old/a", "to": "/new/a"}]}))):
+    reset_home()
+    os.makedirs(os.path.join(TOY, "reloc-ignored-%d" % i, "config", "projects"))
+    seed(os.path.join(TOY, "reloc-ignored-%d" % i, "config", "project-relocations.json"), text)
+    seed(CJ, json.dumps({"projects": {"/old/a": {"allowedTools": ["y"]}}}))
+    code, out, _ = case("reloc-ignored-%d" % i, {"a": {}})
+    kept = json.loads(read(CJ))["projects"].get("/old/a") == {"allowedTools": ["y"]}
+    check(code == 0 and not BANG.search(out) and kept, "a leftover relocations file %s: exit %r, '!' line %s, /old/a kept %s"
+          % (text[:20], code, bool(BANG.search(out)), kept))
 
 # 27. A registry server's top-level keys that start with '_' are notes, never config: none reaches
 # ~/.claude.json (plan step 2). The registry carries `_doc` on twelve servers and `_deny_tools_doc`
