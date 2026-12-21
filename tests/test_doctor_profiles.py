@@ -253,6 +253,14 @@ def main():
         lvl, det, out = row(c, None, False, claude=False)
         check("7: ... and claude is not looked for", lvl == "SKIP" and "claude" not in det, "got %s %r" % (lvl, det))
 
+        # #480: a project whose folder is not on this machine is not looked at (a FAIL before: "skillbad/...: unknown skill").
+        g = world(["good", "skillbad"])
+        shutil.rmtree(g.pp("skillbad"))
+        lvl, det, out = row(g, None, False)
+        check("480: a project with no folder here is left out of the row, which names it",
+              lvl == "PASS" and "no folder on this machine: skillbad" in det and "skillbad/" not in det.split("no folder")[0],
+              "got %s %r" % (lvl, det))
+
         # 6: profiles declared, zero looked at.
         e = world(["noof"])
         for label, only, whole in (("child, aggregate", None, False), ("forge doctor", None, True),

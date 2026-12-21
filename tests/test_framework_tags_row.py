@@ -59,25 +59,25 @@ def git(path, *args):
         raise AssertionError("git %s: %s" % (" ".join(args), r.stderr.strip()))
 
 
-BEYOND = "fails beyond `instruction files`"  # the line `forge project add` prints for a doctor FAIL it did not expect
+BEYOND = " fails: "  # the line `forge project add` prints for a doctor FAIL
 
 
 def exit_1_cause(real, out):
     """None when the 1 of `forge project add --plugin <framework> --apply` has the cause this toy world gives it, else what is missing. Not
     the handoff sentence about the `instruction files` row: `project add` prints it whenever the project has a handoff, whatever else failed.
-    Real fwx: its setup command runs with no LINEAR_API_KEY (a failed `missing` row) and doctor fails on nothing but `instruction files` (the check).
+    Real fwx: its setup command runs with no LINEAR_API_KEY (a failed `missing` row) and doctor fails on nothing (the `instruction files` row is a SKIP for a fresh project).
     Toy plugin (no marketplace.json): the sync dry-run fails, so doctor's `generated` row fails too, and no other row."""
     beyond = [l for l in out.splitlines() if l.startswith("! forge project add:") and BEYOND in l]
     if real:
         if beyond:
-            return "doctor fails on something besides `instruction files`: %s" % beyond[0]
+            return "doctor fails: %s" % beyond[0]
         # fwx's setup (`fwx linear project ensure`) fails with no LINEAR_API_KEY. Its stderr wording reaches `out` on one platform
         # and not another, so the cause is held by the rows: no failed row but fwx's setup. (A runner with no `claude` also fails the sync row: world() gives the world a stub claude, DTC-382.)
         failed = [l for l in out.splitlines() if re.match(r"^  \S.* exited \d+", l)]
         other = [l for l in failed if not l.lstrip().startswith("fwx setup")]
         return "a failed row that is not fwx's setup: %s" % other[0].strip() if other else None
     if len(beyond) != 1 or "FAIL  generated" not in beyond[0] or " | FAIL" in beyond[0]:
-        return "doctor does not fail on `generated` alone: %s" % (beyond or "no `fails beyond` line")
+        return "doctor does not fail on `generated` alone: %s" % (beyond or "no `fails:` line")
     return None
 
 
@@ -213,9 +213,9 @@ def case_exit_1():
     """The rule of make() on outputs written here: each refusal is the case the handoff sentence alone used to let through.
     Red on 410d3a76 (the rule was `1 with the handoff sentence`): the first three cases below were all tolerated, "FAIL exit 1: ... want a
     refusal, got None"."""
-    hand = "the `instruction files` row of `forge doctor demo` fails until the project has one\n"
+    hand = "the `instruction files` row of `forge doctor demo` is a SKIP until the project has one\n"
     setup = "  fwx setup      python exited 2: LINEAR_API_KEY is not set\n"
-    beyond = "! forge project add: demo is registered, but forge doctor demo fails beyond `instruction files`: "
+    beyond = "! forge project add: demo is registered, but forge doctor demo fails: "
     bad = []
     for label, real, out, want in (
             ("real, doctor fails on `project` too", True, hand + setup + beyond + "FAIL  project   unreadable\n", True),
@@ -230,6 +230,22 @@ def case_exit_1():
     return bad
 
 
+def case_doctor_fails():
+    """PR 489 review, point 3: forge project add no longer filters the `instruction files` row out of the doctor's FAILs (that row is a SKIP for a
+    fresh project now, so a FAIL there is a real one, e.g. an unreadable file). Red on 48e8d62c: "doctor_fails: an `instruction files` FAIL
+    is hidden: [...]"."""
+    sys.path.insert(0, sandbox.FORGE)
+    from forge import new
+    sys.path.remove(sandbox.FORGE)
+    looked[0] += 1
+    out = "PASS  project   ok\nFAIL  " + "instruction files".ljust(22) + " read 0 instruction files in 1 project(s) (1 exist but none could be read)\nFAIL  " + "generated".ljust(22) + " x\n"
+    got = new.doctor_fails(out)
+    bad = []
+    if len(got) != 2 or "instruction files" not in got[0]:
+        bad.append("doctor_fails: an `instruction files` FAIL is hidden: %s" % got)
+    return bad
+
+
 def run_case(tag, fn, **kw):
     w = world(tag, **kw)
     try:
@@ -239,10 +255,10 @@ def run_case(tag, fn, **kw):
 
 
 def main():
-    failures = ["real: " + f for f in case_unit() + case_exit_1()]
+    failures = ["real: " + f for f in case_unit() + case_exit_1() + case_doctor_fails()]
     for tag, fn, kw in (("tgabc", case_abc, {}), ("tgd", case_d, {}), ("tge", case_e, {"real": False})):
         failures += ["real: " + f for f in run_case(tag, fn, **kw)]
-    if looked[0] < 13:
+    if looked[0] < 14:
         failures.append("looked at %d cases, want at least 13" % looked[0])
     for f in failures:
         print("FAIL " + f)

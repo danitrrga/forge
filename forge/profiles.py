@@ -527,8 +527,11 @@ def doctor_row(only=None):
     newer wherever a profile was looked at."""
     wanted = {n: p for n, p in sorted(lib.projects().items()) if isinstance(p.get("profiles"), dict) and (only is None or n == only)}
     frozen = [n for n, p in wanted.items() if p.get("frozen")]
-    wanted = {n: p for n, p in wanted.items() if n not in frozen}
+    away = [n for n, p in wanted.items() if n not in frozen and lib.not_here(p)]
+    wanted = {n: p for n, p in wanted.items() if n not in frozen and n not in away}
     note = "; not looked at, frozen (it receives none): %s" % ", ".join(frozen) if frozen else ""
+    if away:
+        note += "; not looked at, no folder on this machine: %s" % ", ".join(away)
     if not wanted:
         who = "project %s declares no profiles" % only if only else "no project declares profiles"
         return lib.Result("SKIP", "profiles", lib.NOT_ARMED + "%s%s, so no profile was looked at" % (who, note))

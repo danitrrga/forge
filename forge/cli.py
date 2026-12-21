@@ -315,10 +315,15 @@ def instruction_file_blocks(only=None):
                     if p.get("project_path") and not p.get("frozen") and n not in skip),
                    key=lambda r: (-len(r[0]), r[1]))
     owner, found = {}, []  # real path -> project; (project:file:line, marker, fix)
+    present = 0  # instruction files that exist, readable or not
+    seen = set()  # a real path is looked at once, for the deepest project that holds it
     for root, name in roots:
         for real in instruction_paths(root):
-            if real in owner:
+            if real in seen:
                 continue
+            seen.add(real)
+            if only in (None, name):
+                present += 1
             try:
                 with open(real, encoding="utf-8", errors="replace") as fh:
                     lines = fh.read().splitlines()
@@ -335,9 +340,14 @@ def instruction_file_blocks(only=None):
     found = [f for f in found if only in (None, f[0].split(":")[0])]
     count = "read %d instruction file(s) in %d project(s)" % (len(owner), len(set(owner.values())))
     if not owner:
+        names = len({n for _, n in roots if only in (None, n)})
+        here = [n for r, n in roots if only in (None, n) and os.path.isdir(r)]
+        if not present and here:  # forge never writes the file, so a folder without one is a project to add it to, not a failure
+            return lib.Result("SKIP", "instruction files", NOT_ARMED + "none of the %d project(s) here holds an AGENTS.md or CLAUDE.md, so "
+                              "no instruction file was read (add one to the project's folder)" % len(here))
         return lib.Result("FAIL", "instruction files", "read 0 instruction files in %d project(s), and a check that saw "
-                          "nothing is not a pass (does project_path hold an AGENTS.md or CLAUDE.md?)"
-                          % len({n for _, n in roots if only in (None, n)}))
+                          "nothing is not a pass (%s)" % (names, "%d exist but none could be read" % present if present
+                                                         else "does project_path hold an AGENTS.md or CLAUDE.md?"))
     if found:
         return [lib.Result("WARN", "instruction files", "%s %s: %s" % row) for row in sorted(found)] + [
             lib.Result("WARN", "instruction files", "%s, %d tool-managed block(s)" % (count, len(found)))]
@@ -819,7 +829,9 @@ def ponytail_row(only=None):
     saying how many are wired; a SKIP when none does. With `only`, that project alone, and a PASS when it
     does not wire it."""
     wired = [(n, p, e) for n, p in sorted(lib.projects().items()) for e in [ponytail_entries(p)] if e]
-    rows = []
+    away = [n for n, p, _ in wired if lib.not_here(p)]  # no folder here: the hook is not written here, so there is nothing to probe
+    wired = [w for w in wired if w[0] not in away]
+    rows = [lib.not_here_result("ponytail " + n, n) for n in away if only in (None, n)]  # each absent project, named
     for name, prof, entries in wired:
         if only in (None, name):
             why = ponytail_problem(prof, entries)
