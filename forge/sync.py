@@ -320,7 +320,8 @@ def _run(argv, rule, world):
             continue
         want = prof.get("servers", [])
         missing = [s for s in want if s not in registry]
-        if missing:
+        # A project whose folder is not on this machine is skipped whole below: a server only it names is not this machine's problem.
+        if missing and not (prof.get("project_path") and not os.path.isdir(prof["project_path"])):
             print("  ! %s references servers not in registry: %s" % (os.path.basename(pf), missing))
         sel = [s for s in want if s in registry]
         errors = []
@@ -345,6 +346,12 @@ def _run(argv, rule, world):
         sel, left = mcp.runnable(sel, registry)
         for s, why in left:
             print("   server %s left out here: %s" % (s, why))
+        # A store that failed to load is no store without the secret: nothing is dropped on it, and the adapters fail closed as before.
+        unarmed = []
+        if mcp.secrets_loaded():
+            sel, unarmed = mcp.armed(sel, registry, secrets)
+        for s, names in unarmed:
+            print("   server %s left out: %ssecret %s is EMPTY/missing in credentials/secrets.json" % (s, lib.NOT_ARMED, ", ".join(names)))
 
         # Each harness of the registry (forge/adapters/), in its order. One that stops the project (Claude's, when its inputs
         # fail) ends it there: no later harness writes for it, and its own lines close the section.

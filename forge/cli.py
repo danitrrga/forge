@@ -191,6 +191,7 @@ def settings_forge_would_write(name, prof, registry, secrets=None):
     from forge import sync  # not at import: it reads config/forge.json through hooks
     from forge import mcp
     sel = mcp.runnable([s for s in prof.get("servers", []) if s in registry], registry)[0]  # what the generator writes here
+    sel = mcp.armed(sel, registry, secrets or {})[0] if mcp.secrets_loaded() else sel
     pf = os.path.join(lib.PROJECTS, name + ".claude.json")
     inputs = sync.settings_inputs(lib.Ctx(False, {name}, False), name, dict(prof), pf, sel, registry, secrets or {})
     if isinstance(inputs, str):
@@ -1461,6 +1462,11 @@ def long_paths_row():
     return lib.Result("PASS", "long paths", "%d repositories stay under %d characters or have core.longpaths on" % (looked, MAX_PATH))
 
 
+# a command that starts with one of these is a shell script (an `if [ -z "${HOME-}" ]; then ...` line), not a program to start
+SHELL_WORDS = frozenset(("if", "case", "for", "while", "until", "[", "[[", "{", "(", "!", "exec", ".", "source", "eval", "set", "test",
+                         "export", "cd", ":", "trap", "command"))
+
+
 def hook_programs_row():
     """The `hook programs` row: every hook of ~/.claude/settings.json must start. FAIL naming each hook whose program is not an
     existing file (an exec form's absolute program, such as the interpreter of a deleted virtualenv or of an older Python, or a
@@ -1475,7 +1481,7 @@ def hook_programs_row():
     found = lib.hook_entries(doc)[0] if doc is not None else []
     if not found:
         return lib.Result("SKIP", "hook programs", NOT_ARMED + "%s holds no hook, so no program was looked at" % lib.short(hooks.USER_SETTINGS))
-    missing = []
+    missing, snippets = [], 0
     for event, _, _, hook in found:
         parts = lib.hook_parts(lib.hook_line(hook))
         if parts is None:
@@ -1483,13 +1489,22 @@ def hook_programs_row():
                 parts = shlex.split(hook.get("command") or "")
             except ValueError:
                 parts = []
+            if parts and parts[0] in SHELL_WORDS:
+                snippets += 1  # a shell script of another tool's (Orca's rows): no program to look for, and forge sync does not own it
+                continue
         if parts and not sysutil.find_program(parts[0]):
             missing.append("%s: %s" % (event, parts[0]))
+    looked = len(found) - snippets
+    note = ", %d shell snippet(s) not looked at" % snippets if snippets else ""
     if missing:
         return lib.Result("FAIL", "hook programs", "%d of %d hooks name a program that is not there, so they cannot start and every call "
-                          "goes through unguarded (%s) -- run forge sync --apply --all with the Python you keep (not a virtualenv's), "
-                          "or install the program" % (len(missing), len(found), "; ".join(missing[:5])))
-    return lib.Result("PASS", "hook programs", "%d hooks of %s, each program is a file" % (len(found), lib.short(hooks.USER_SETTINGS)))
+                          "goes through unguarded (%s) -- if a row is forge's, run forge sync --apply --all with the Python you keep "
+                          "(not a virtualenv's); a row of another tool's is repaired by that tool; or install the program"
+                          % (len(missing), looked, "; ".join(missing[:5])))
+    if not looked:
+        return lib.Result("SKIP", "hook programs", NOT_ARMED + "all %d hooks of %s are shell snippets, so no program was looked at"
+                          % (snippets, lib.short(hooks.USER_SETTINGS)))
+    return lib.Result("PASS", "hook programs", "%d hooks of %s, each program is a file%s" % (looked, lib.short(hooks.USER_SETTINGS), note))
 
 
 def server_programs_row():

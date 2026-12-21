@@ -1334,6 +1334,9 @@ HOME_CASES = [
     # Flipped by T2 (it was an allow row): another project's shell write into the stack is refused. Red before: "home Bash ...: wanted rc=2
     # "forge's own folders", got rc=0".
     ("Bash", {"command": f"cp x {ST}/skills/y/SKILL.md"}, HOME_ENV, 2, "forge's own folders"),
+    # #465: the refusal names a route that works (the user's terminal, or the owning session's file tools), not a session that is
+    # refused the same shell command. Red before: "... or run it from the session of the project that owns that folder".
+    ("Bash", {"command": f"cp x {ST}/skills/y/SKILL.md"}, HOME_ENV, 2, "in their own terminal"),
 ]
 # Through links: the stack and the machine folder are reached by their link name and by the real path.
 HOME2_CASES = [

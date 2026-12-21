@@ -8,7 +8,7 @@
               adds the %APPDATA% GitHub CLI and Vercel stores; every managed project denies the PowerShell tool
   skills      linked with symbolic links (sysutil.symlink), never junctions (where this system allows symbolic links)
   secrets     ~/.claude.json, which carries the MCP servers' secrets, is private to the user (a protected DACL on Windows)
-  ${VAR}      a registry server naming a secret that is not in credentials/secrets.json fails the sync, and the literal text never
+  ${VAR}      a registry server naming a secret that is not in credentials/secrets.json is left out of the sync (a NOT RUN line, #463), and the literal text never
               reaches ~/.claude.json (Claude Code would start the server with it, docs/harness-facts.md)
 
 The rendering is checked on every system (the Windows form asked for with sysutil.WINDOWS set in-process); the world (a copy of this
@@ -255,7 +255,10 @@ def world():
     top2 = os.path.join(TOY, "w-secret")
     engine2, env2, _ = test_adapters.world(top2, None, edit=add_secret_server)
     code, out = test_adapters.forge(engine2, env2, "sync", "--apply", "--all")
-    check("an unset ${VAR} fails the sync, naming it", code == 1 and MISSING in out, (code, out[-1500:]))
+    # An unset secret leaves out that server only (#463): the sync goes on, exits 0 and names the secret on a NOT RUN, NOT ARMED line.
+    # Seen failing before: "an unset ${VAR} leaves the server out, naming it -- (1, ...)" (the whole project aborted).
+    check("an unset ${VAR} leaves the server out, naming it", code == 0 and MISSING in out and "NOT RUN, NOT ARMED" in out
+          and "left out" in out, (code, out[-1500:]))
     cj2 = os.path.join(env2["HOME"], ".claude.json")
     check("the literal ${VAR} never reaches ~/.claude.json", not os.path.exists(cj2) or "${%s}" % MISSING not in read(cj2),
           read(cj2)[:500] if os.path.exists(cj2) else "")
@@ -302,6 +305,46 @@ def machine_cases():
     keyed = any(os.path.normcase(os.path.normpath(k)) == os.path.normcase(os.path.normpath(other)) for k in keys)
     check("the absent project: one plain line, no folder, no ~/.claude.json key", said and not os.path.exists(other) and not keyed,
           "line %r, folder %r, key %r\n%s" % (said, os.path.exists(other), keyed, out[-2500:]))
+
+
+def absent_names_unregistered(engine):
+    """The `other` project's folder gone from this machine, and its file naming a server the registry lacks."""
+    stk = test_adapters.stack_of(engine)
+    p = os.path.join(stk, "config", "projects", "other.claude.json")
+    with open(p, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    shutil.rmtree(doc["project_path"])
+    doc["servers"] = list(doc.get("servers", [])) + ["not-in-registry"]
+    with open(p, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=2)
+
+
+def absent_unregistered_cases():
+    """#482: a project whose folder is not on this machine is skipped whole, the registry check included: a server only it
+    names is no `! ... references servers not in registry` line and no exit 1 for every other project. Control: the same name
+    in a project whose folder is here still prints the line.
+    Red before the fix: "an absent project naming an unregistered server: skipped, exit 0 -- exit 1, '! other.claude.json
+    references servers not in registry: ['not-in-registry']'"."""
+    top = os.path.join(TOY, "w-absent-unreg")
+    engine, env, _ = test_adapters.world(top, None, edit=absent_names_unregistered)
+    code, out = test_adapters.forge(engine, env, "sync", "--all")
+    bangs = [l for l in out.splitlines() if "not in registry" in l]
+    check("an absent project naming an unregistered server: skipped, exit 0, no registry line", code == 0 and not bangs,
+          "exit %r, %s" % (code, bangs or out[-1500:]))
+    top = os.path.join(TOY, "w-present-unreg")
+
+    def present(engine):
+        stk = test_adapters.stack_of(engine)
+        p = os.path.join(stk, "config", "projects", "other.claude.json")
+        with open(p, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        doc["servers"] = list(doc.get("servers", [])) + ["not-in-registry"]
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, indent=2)
+    engine, env, _ = test_adapters.world(top, None, edit=present)
+    code, out = test_adapters.forge(engine, env, "sync", "--all")
+    check("control: a present project naming an unregistered server still prints the line and exits 1",
+          code == 1 and any("not in registry" in l for l in out.splitlines()), "exit %r\n%s" % (code, out[-1500:]))
 
 
 def upgrade_cases():
@@ -354,6 +397,7 @@ def main():
     rendering()
     world()
     machine_cases()
+    absent_unregistered_cases()
     upgrade_cases()
     sandbox.cleanup(failed=bool(failures))
 

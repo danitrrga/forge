@@ -171,6 +171,17 @@ def doctor_cases(good):
           row.level == "FAIL" and "1 of 2" in row.detail and "python.exe" in row.detail, row)
     write([{"type": "command", "command": "nosuchprog-xyz x.py"}])
     check("a shell line whose first word is on no PATH folder is a FAIL", cli.hook_programs_row().level == "FAIL")
+    # an Orca-style shell snippet is no program to find (RED before: FAIL ... (PreToolUse: if))
+    snippet = {"type": "command", "command": 'if [ -z "${HOME-}" ]; then exit 0; fi; true'}
+    write([{"type": "command", "command": good.replace("\\", "/"), "args": ["x.py"]}, snippet])
+    row = cli.hook_programs_row()
+    check("a shell snippet is not a missing program and the row counts it apart",
+          row.level == "PASS" and row.detail.startswith("1 hooks") and "1 shell snippet" in row.detail, row)
+    write([snippet])
+    check("only shell snippets is a SKIP", cli.hook_programs_row().level == "SKIP")
+    write([snippet, {"type": "command", "command": "nosuchprog-xyz x.py"}])
+    row = cli.hook_programs_row()
+    check("a snippet beside a missing program: FAIL counts only the looked-at hooks", row.level == "FAIL" and "1 of 1" in row.detail, row)
     with open(settings, "w") as fh:
         fh.write("{}")
     check("a file with no hook is a SKIP", cli.hook_programs_row().level == "SKIP")
