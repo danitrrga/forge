@@ -152,7 +152,7 @@ the list holds something for them). `--fix` installs what is missing at its pinn
 
 ### forge start
 `forge start NAME [ARGS...]` starts `claude` with the environment of the launcher NAME of `config/forge.json`; `forge start @NAME [--dry-run]` starts it with a profile of this
-project, by flags alone. `--dry-run` prints the arguments, the environment and the files and starts nothing. An unknown name exits 2, no `claude` on PATH exits 127.
+project, by flags alone. `--dry-run` prints the arguments, the environment and the files and starts nothing. An unknown name exits 2, no `claude` on PATH exits 127. A profile's server whose secret is missing is left out and named on stderr; an `env` value whose secret is missing still refuses the start.
 
 ### forge list
 `forge list [NAME | @ | @NAME] [--json] [--names] [--session ID]` shows every project with a short card, one project's full card (where each skill comes from), the profiles this
@@ -235,6 +235,11 @@ a project's `.agents/skills` links, the guard hook entries, the copies of `AGENT
 checks its SHA-256, clones the engine into `~/.forge/engine`, makes `forge` resolve from `~/.local/bin` in Git Bash and PowerShell, runs `forge init` (`--from REPO` for the person's own stack) and ends by
 saying where it left things. Then `forge plugin add danitrrga/fwx`, `forge project add DIR`, `forge doctor`; `forge new @NAME` makes a profile before `forge start @NAME` has one to start. The scripts and these commands do the writes into `~/stack` and `~/.forge`; anything else there is
 a file-tool edit from a session of the forge project (section 6). Windows needs Developer Mode on (`developer mode` row).
+
+**A second machine with the same stack.** A project whose folder is elsewhere there needs a link at its `project_path` (the `projects here` row prints the command); forge writes its MCP servers under
+the folder's real path, where Claude Code reads them. To leave a tool out on one system, give its entry in the stack's `config/toolchain.json` an `os` list (`"os": ["linux"]`; also `windows`, `macos`): two machines with the
+same system get the same tools. A server is left out by not having what it needs: leave its secret out of that machine's `credentials/secrets.json`, or do not install its program (off Windows this is seen only
+for a `command` that is a path). `forge sync` and the `server programs` row name what was left out.
 
 **Adopt a project.** `forge project add ~/code/app` (dry-run), read the plan, then `--apply`; `forge doctor app` says what is left. A clone that holds `.claude/forge-project.json` is a team's: forge registers it
 with `shared` pointing at that file and the team's fields come from the repository.
@@ -396,7 +401,7 @@ policy that allows `pull_request_target`. A FAIL names what is missing and the c
 
 ### doctor: profiles
 For every project that declares `profiles`: each offered profile resolves, is not empty and has session files that can be built, and `claude` is on PATH at a version that takes profile instructions. A FAIL names `project/profile` and the
-cause. A SKIP when no project declares profiles. A project whose folder is not on this machine is left out and named in the detail. It runs on Windows too.
+cause. A SKIP when no project declares profiles. A project whose folder is not on this machine is left out and named in the detail, and so is a profile's server whose secret is missing. It runs on Windows too.
 
 ### doctor: doctor_extra
 The `doctor_extra` rows of `config/forge.json`: `[name, argv, fix]`, each a command that exits 0 when healthy, shown as a row of its own (the last line of its output, and its fix when it fails). A row that is not that shape is a FAIL,
@@ -419,10 +424,11 @@ A FAIL names each reference and its `<STACK>` form. Fix: write the `<STACK>` for
 
 ### doctor: server programs
 The registry servers that the projects on this machine list, and whether this machine can start each (a path that is no file, a program that is not an `.exe` on Windows). A WARN names each server left out here and the projects that list it:
-the generator leaves it out of them and the shared config keeps it for the machine that has the program. Fix: install the program, or leave it.
+the generator leaves it out of them and the shared config keeps it for the machine that has the program. Fix: install the program, or leave it. A SKIP line of the same row names each server left out because its secret is missing
+in `credentials/secrets.json`, with the secret's name: add it with `forge sync --apply --all` after, or leave it out on this machine.
 
 ### doctor: projects here
-The registered projects whose folder is not on this machine, named on one SKIP line: forge writes nothing for them, and a `project_path` with a typo looks the same, so it stays visible. Fix: correct `project_path` if it is a typo.
+The registered projects whose folder is not on this machine, named on one SKIP line: forge writes nothing for them, and a `project_path` with a typo looks the same, so it stays visible. Fix: correct `project_path` if it is a typo; if the folder is elsewhere on this machine, make a link at that path with the command the row prints, then `forge sync --apply NAME`.
 
 ### doctor: plugins
 Each forge plugin a project lists is a folder of `~/.forge/plugins/` with a `forge-plugin.json` the reader takes. A FAIL names a missing one with where to get it, or why its manifest was refused (and a `guide` it names that is not a file).
