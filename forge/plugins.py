@@ -515,6 +515,18 @@ def _env_lines(spec, prof, secrets, n):
             for var, field in spec["env"].items() if not secrets.get((prof.get(field) if field else None) or var)]
 
 
+TRACKED_FIX = "tracked by the repo: untrack it or set writes_tracked_files to true in the project file"
+
+
+def tracked_generated(prof, file):
+    """True when the project must never write a tracked file (`writes_tracked_files: false`) and git tracks `file` in it: the generated
+    file a plugin writes (.claude/<plugin>.json holds this machine's paths) may have been committed from another machine, and an
+    overwrite would dirty the repository. False where git cannot say anything (no repository)."""
+    ppath = prof.get("project_path")
+    return bool(lib.repo_owns_tracked_files(prof) and ppath and lib.in_git_repo(ppath)
+                and lib.git_tracks(ppath, os.path.relpath(file, ppath).replace(os.sep, "/")))
+
+
 def _write_file(ctx, prof, n, name, file):
     """The generated file and the ignore block that keeps it out of git status. Returns the lines to print."""
     from forge import ignoreblock, owned  # here: relink_skills.py loads this module in a toy root with lib alone
@@ -535,6 +547,8 @@ def _write_file(ctx, prof, n, name, file):
             return block + ["   ! plugin %s -> %s NOT written: it is not known to be ignored" % (n, short)]
     if not spec["settings"]:
         return block
+    if tracked_generated(prof, file):
+        return block + ["   ! plugin %s -> %s NOT written: %s" % (n, short, TRACKED_FIX)]
     if os.path.islink(file):
         return block + ["   ! plugin %s -> %s NOT written: it is a link, which forge never writes through" % (n, short)]
     doc = document(prof, n, name)
@@ -631,6 +645,11 @@ def ignore_row(only=None):
     and a SKIP of the same wording when no other is."""
     from forge import ignoreblock  # here: relink_skills.py loads this module in a toy root with lib alone
     wanted = _asks("ignore", only)
+    tracked = ["%s: %s is %s" % (n, lib.short(os.path.join(p["project_path"], ".claude", x + ".json")), TRACKED_FIX)
+               for n, (p, have) in wanted.items() for x in have if (load(x)[0] or {}).get("settings")
+               and tracked_generated(p, os.path.join(p.get("project_path") or "", ".claude", x + ".json"))]
+    if tracked:  # the sync leaves it as committed (#502), so the project stays dirty-free but the framework file is not the generated one
+        return lib.Result("FAIL", "framework ignore", " | ".join(tracked))
     off = [n for n, (p, _) in wanted.items() if p.get("framework_ignore_block") is False]
     away = [n for n, (p, _) in wanted.items() if n not in off and lib.not_here(p)]  # no folder here: nothing to ask git about
     wanted = {n: v for n, v in wanted.items() if n not in off and n not in away}
