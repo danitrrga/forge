@@ -153,7 +153,8 @@ official install command. The `toolchain` row runs the same check, less that WAR
 
 ### forge start
 `forge start NAME [ARGS...]` starts `claude` with the environment of the launcher NAME of `config/forge.json`; `forge start @NAME [--dry-run]` starts it with a profile of this
-project, by flags alone. `--dry-run` prints the arguments, the environment and the files and starts nothing. An unknown name exits 2, no `claude` on PATH exits 127.
+project, by flags alone. `--dry-run` prints the arguments, the environment and the files and starts nothing. An unknown name exits 2, no `claude` on PATH exits 127. A `claude` that is there and does not run (the shim mise leaves)
+keeps its own exit code, and forge adds the official install command; a launcher on Linux and macOS, which becomes `claude`, says it before, for a mise shim only.
 
 ### forge list
 `forge list [NAME | @ | @NAME] [--json] [--names] [--session ID]` shows every project with a short card, one project's full card (where each skill comes from), the profiles this
@@ -398,8 +399,8 @@ Every guarded repository (`default_branch_protected`) has auto-merge on, a rules
 policy that allows `pull_request_target`. A FAIL names what is missing and the command: `forge guard NAME --apply`. A SKIP when no repository asks, or `gh`, its login or the network is missing.
 
 ### doctor: profiles
-For every project that declares `profiles`: each offered profile resolves, is not empty and has session files that can be built, and `claude` is on PATH at a version that takes profile instructions. A FAIL names `project/profile` and the
-cause. A SKIP when no project declares profiles. A project whose folder is not on this machine is left out and named in the detail. It runs on Windows too.
+For every project that declares `profiles`: each offered profile resolves, is not empty and has session files that can be built, and a `claude` that runs is on PATH, at a version that takes profile instructions. A FAIL names `project/profile` and the
+cause, or gives the official install command. A SKIP when no project declares profiles. A project whose folder is not on this machine is left out and named in the detail. It runs on Windows too.
 
 ### doctor: doctor_extra
 The `doctor_extra` rows of `config/forge.json`: `[name, argv, fix]`, each a command that exits 0 when healthy, shown as a row of its own (the last line of its output, and its fix when it fails). A row that is not that shape is a FAIL,

@@ -23,7 +23,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import time
@@ -547,11 +546,11 @@ def doctor_row(only=None):
     head = "looked at %d project(s) (%s), %d profile(s)" % (len(wanted), ", ".join(wanted), looked)
     if not looked:
         problems.append("a check that saw no profile is not a pass (does profiles.offered of %s hold one?)" % ", ".join(wanted))
-    claude = shutil.which("claude", path=os.environ.get("PATH", os.defpath))
-    if not claude:
-        problems.append("claude is not on PATH: forge start @NAME runs it; " + adapters.get("claude").install_hint())
-    if claude and looked:
-        old = _claude_below_floor(claude)
+    claude = adapters.get("claude").detect()
+    if claude.level != "PASS":
+        problems.append("forge start @NAME runs claude: " + claude.detail)
+    elif looked:
+        old = _claude_below_floor(claude.detail)
         if old:
             problems.append("every resume, continue and switch of a profile session needs claude %s or newer (--system-prompt-snapshot off)%s: "
                             "%s; upgrade Claude Code" % (".".join(map(str, INSTRUCTIONS_FLOOR)),
@@ -559,7 +558,7 @@ def doctor_row(only=None):
     if problems:
         return lib.Result("FAIL", "profiles", "%s%s: %s" % (head, note, " | ".join(problems)))
     return lib.Result("PASS", "profiles", "%s%s: each resolves, adds something of its own and has session files that build; claude is at %s"
-                      % (head, note, lib.short(claude)))
+                      % (head, note, lib.short(claude.detail)))
 
 
 def session_path(session_id):

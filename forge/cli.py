@@ -1609,7 +1609,7 @@ def plugin_cli_row():
         if r["state"] != "ok":
             bad.append("%s: %s is missing or out of date: run `forge skills --apply`" % (r["name"], lib.short(want)))
             continue
-        found = plugins.which(r["name"], path, r["sh"])
+        found = sysutil.which(r["name"], path, r["sh"])
         if found and sysutil.same(os.path.dirname(found), home) and os.path.basename(found).lower() == os.path.basename(want).lower():
             continue
         if found:

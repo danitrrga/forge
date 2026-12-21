@@ -474,6 +474,19 @@ def find_program(name, path=None):
     return None
 
 
+def which(name, path=None, sh=False):
+    """The first file `name` names in the absolute folders of `path` (PATH when None), or None: PATHEXT on Windows, the execute bit elsewhere;
+    with `sh` on Windows, as Git Bash looks a bare name up (the name itself, or with .exe: never a .cmd). Only those folders: shutil.which
+    also searches the current folder on Windows, where a planted or merely nearby file would be found."""
+    exts = (["", ".exe"] if sh else [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]) if WINDOWS else [""]
+    for d in _path_dirs(path):
+        for e in exts:
+            p = os.path.join(d, name + e)
+            if os.path.isfile(p) and (WINDOWS or os.access(p, os.X_OK)):
+                return p
+    return None
+
+
 def program(name, path=None):
     """find_program(), or FileNotFoundError: never a bare name, which Windows would resolve against the current directory."""
     found = find_program(name, path)

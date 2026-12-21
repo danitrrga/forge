@@ -25,13 +25,12 @@ included, takes claude with it (sysutil.spawn_group: the parent-death signal on 
 import json
 import os
 import shlex
-import shutil
 import sys
 import tempfile
 import time
 import uuid
 
-from forge import launch, lib, profiles
+from forge import launch, lib, profiles, sysutil
 
 WHO = "forge run"
 PERMISSION_MODES = ("default", "plan", "acceptEdits", "dontAsk")  # never bypassPermissions, whoever asks
@@ -92,7 +91,7 @@ def cmd(a):
         return launch._refuse(str(e) + profiles.doctor_hint(project), WHO)
     sid = str(uuid.uuid4())
     env = dict(launch.session_env(profile, project, sid), FORGE_RUN_DEPTH=str(depth + 1))
-    claude = shutil.which("claude", path=env.get("PATH", os.defpath))
+    claude = sysutil.which("claude", env.get("PATH", os.defpath))
     if not claude:
         print(profiles.claude_missing(WHO), file=sys.stderr)
         return 127
@@ -127,6 +126,7 @@ def cmd(a):
         if not late and time.monotonic() - began > a.timeout:  # the child ended between two looks of the watch, after the deadline
             late.append(True)
         if not late:
+            launch.say_if_dead(WHO, code, began, env)
             fout.seek(0)
             text = fout.read().decode("utf-8", "replace")
     if late:
