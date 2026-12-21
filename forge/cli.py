@@ -8,7 +8,7 @@
   forge doctor [NAME]    one line per check: what is broken, and the command that fixes it;
                          with a project's name, only the checks that concern it, scoped to it
   forge test             run every test_*.py in the repo
-  forge toolchain [--fix]  the third-party tools in config/toolchain.json, installed by mise at their pin
+  forge toolchain [--fix]  the third-party tools in config/toolchain.json, installed at their pin (by mise; a plugin pin by forge)
                          (and the two files forge writes for mise); --fix writes the files and installs what is missing
   forge start NAME [ARGS...]  claude started with the environment the launcher NAME of config/forge.json declares
   forge start @NAME [--dry-run] [ARGS...]  claude started with this project's session profile NAME, by flags alone (forge/launch.py)
@@ -1554,7 +1554,8 @@ def absent_projects_row():
 
 def plugin_cli_row():
     """The `plugin cli` row: each entry of an installed plugin's `bin/` (forge/plugins.py bin_plan) resolves, from a plain process's PATH, to the
-    link or shim `forge skills` made in ~/.local/bin, which is how Antigravity and Codex reach a bare `fwx` (Claude Code adds the plugin's bin/
+    link or shim `forge skills` made in ~/.local/bin (on Windows the .cmd one as PATHEXT finds it, and the sh one as Git Bash finds a bare name,
+    which is never a .cmd), which is how Antigravity and Codex reach a bare `fwx` (Claude Code adds the plugin's bin/
     to its own PATH, so with neither agy nor codex on the row is a SKIP). The plugin's own bin/ is left out of the PATH searched, since only
     Claude Code carries it. PASS says how many entries of how many plugins it looked at; FAIL names each entry with the fix (an entry refused
     because its name already resolves elsewhere, or because its .cmd cannot be a shim, with it); SKIP (NOT RUN, NOT ARMED) when no installed
@@ -1581,19 +1582,22 @@ def plugin_cli_row():
         if r["state"] != "ok":
             bad.append("%s: %s is missing or out of date: run `forge skills --apply`" % (r["name"], lib.short(want)))
             continue
-        found = plugins.which(r["name"], path)
+        found = plugins.which(r["name"], path, r["sh"])
         if found and sysutil.same(os.path.dirname(found), home) and os.path.basename(found).lower() == os.path.basename(want).lower():
             continue
         if found:
-            bad.append("%s: %s comes first on PATH, ahead of forge's %s (remove it, or put %s first)" % (r["name"], lib.short(found), lib.short(want), lib.short(home)))
+            bad.append("%s%s: %s comes first on PATH, ahead of forge's %s (remove it, or put %s first)" % (
+                r["name"], " (Git Bash)" if r["sh"] else "", lib.short(found), lib.short(want), lib.short(home)))
         elif not on_path:
             bad.append("%s: %s is not on PATH: add it" % (r["name"], lib.short(home)))
         else:
             bad.append("%s: not found on PATH although %s is: run `forge skills --apply`" % (r["name"], lib.short(want)))
     if bad:
         return lib.Result("FAIL", "plugin cli", "; ".join(bad))
-    return lib.Result("PASS", "plugin cli", "looked at %d entr%s of %d plugin(s), each resolves from PATH to %s" % (
-        len(plan["rows"]), "y" if len(plan["rows"]) == 1 else "ies", len(plan["plugins"]), lib.short(home)))
+    shells = sum(r["sh"] for r in plan["rows"])
+    return lib.Result("PASS", "plugin cli", "looked at %d entr%s of %d plugin(s)%s, each resolves from PATH to %s" % (
+        len(plan["rows"]), "y" if len(plan["rows"]) == 1 else "ies", len(plan["plugins"]),
+        " (%d as Git Bash finds a bare name, never a .cmd)" % shells if shells else "", lib.short(home)))
 
 
 def plugins_row():
@@ -2633,10 +2637,13 @@ def init_preflight():
     WARN, an optional one a SKIP; pnpm, node and agy are optional) and returns ({harness or "pnpm": found}, whether a required
     tool is missing)."""
     py = sys.version_info
-    new_enough = py >= (3, 11)
+    import tarfile
+    filtered = hasattr(tarfile, "data_filter")  # 3.11.4 and newer: forge unpacks a plugin's archive with it
+    new_enough = py >= (3, 11) and filtered
     detected = [(a, a.detect()) for a in adapters.registry()]
     found = {a.NAME: res.level == "PASS" for a, res in detected}
-    rows = [("PASS" if new_enough else "FAIL", "python", "%d.%d.%d%s" % (py[0], py[1], py[2], "" if new_enough else ", 3.11 or newer is needed")),
+    rows = [("PASS" if new_enough else "FAIL", "python", "%d.%d.%d%s" % (py[0], py[1], py[2], "" if new_enough else ", 3.11 or newer is needed"
+                                                                         if py < (3, 11) else ", it lacks tarfile's data filter: 3.11.4 or newer is needed")),
             ("PASS" if shutil.which("git") else "FAIL", "git", shutil.which("git") or "not on PATH: forge needs it"),
             *[tuple(res) for _, res in detected],
             ("PASS" if shutil.which("pnpm") else "SKIP", "pnpm", shutil.which("pnpm") or "not on PATH"),
@@ -2910,13 +2917,13 @@ def build_parser():
     t.set_defaults(fn=cmd_test)
     t = sub.add_parser("plugin", help="add, list, update or remove a forge plugin: a pin of a GitHub repository, or a link to a folder of your own")
     t.add_argument("verb", choices=("add", "list", "remove", "update"))
-    t.add_argument("target", nargs="?", metavar="REPO|NAME", help="add: OWNER/REPO[@COMMIT] (a pin in config/toolchain.json, installed by mise), or NAME with --edit; remove: NAME")
+    t.add_argument("target", nargs="?", metavar="REPO|NAME", help="add: OWNER/REPO[@COMMIT] (a pin in config/toolchain.json, downloaded by forge), or NAME with --edit; remove: NAME")
     t.add_argument("--edit", metavar="PATH", help="add NAME as a link to this folder of your own, changes in it are the plugin's")
     t.add_argument("--name", help="the plugin's name when it is not the repository's")
     t.add_argument("--key-var", metavar="VAR", help="the secret of credentials/secrets.json that reads a private repository (default GITHUB_TOKEN)")
     t.add_argument("--apply", action="store_true", help="update: move the pin and install it (a dry-run without it, as `forge update NAME`)")
     t.set_defaults(fn=lambda a: plugins_cmd(a, t))
-    t = sub.add_parser("toolchain", help="the third-party tools config/toolchain.json pins, installed by mise")
+    t = sub.add_parser("toolchain", help="the third-party tools config/toolchain.json pins, installed by mise (a plugin pin by forge)")
     t.add_argument("--fix", action="store_true", help="install the missing ones at their pinned version; never upgrades what is present")
     t.set_defaults(fn=toolchain.cmd)
     t = sub.add_parser("start", help="start claude: with the environment of a launcher of config/forge.json, or with a session profile of this project",

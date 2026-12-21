@@ -163,17 +163,22 @@ macOS: the installer does not support it yet.
 ### Windows 11
 
 1. Turn on Developer Mode first: Settings > System > For developers > Developer Mode. forge links skills with symbolic links,
-   which Windows refuses without it; `install.ps1` stops before it clones anything and says so until it is on. Nothing else needs an admin.
-2. Have Python 3.11 or newer, Git for Windows (its Bash is what Claude Code runs commands in), Orca and its command line (`orca` on `PATH`;
+   which Windows refuses without it; `install.ps1` stops before it clones anything and says so until it is on. Nothing else needs an admin,
+   and nothing else needs changing: leave Smart App Control as it is. It blocks mise, which is not signed, so with it on `install.ps1` leaves
+   mise out; forge and its plugins do not need it (`forge plugin add` downloads a plugin itself), only a tool you pin in `config/toolchain.json` does.
+2. Have Python 3.11.4 or newer, Git for Windows (its Bash is what Claude Code runs commands in), Orca and its command line (`orca` on `PATH`;
    `fwx wave run` needs it) and Claude Code. When git or Python is missing, the script prints the `winget install` line.
 3. In PowerShell:
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/danitrrga/forge/master/install.ps1 -OutFile install.ps1
 powershell -ExecutionPolicy Bypass -File install.ps1
-forge plugin add <owner>/fwx       # in a new shell: install.ps1 put ~/.local/bin on your PATH
+forge plugin add <owner>/fwx       # with agy or codex on, it also puts `fwx` in ~/.local/bin
 forge doctor
 ```
+
+`install.ps1` puts `~/.local/bin` on your user PATH, so every new terminal finds `forge`. A shell or agent session that was already open keeps
+the PATH it started with: the script says so, and until that session restarts it runs forge by the full path the script prints.
 
 The scripts and forge's own commands do every write the install needs in the two homes, `~/stack` and `~/.forge`. Any other change there is made with the
 agent's file tools, from a session of the forge project (`~/.forge/engine`): the guard refuses a shell write into them.
@@ -305,7 +310,7 @@ instead of guessing.
 `forge sync` writes the per-project keys in `~/.claude.json`, each project's `.claude/settings.local.json`,
 the hook rows in `~/.claude/settings.json` (merged, never replaced) and, with Codex on, `~/.codex/` and each
 project's `.codex/config.toml`. `forge skills` writes what belongs to the user rather than to a project: the
-online skills, the links in `~/.claude/skills` and each installed plugin's `bin/` entries in `~/.local/bin` (a symlink; on Windows a `<name>.cmd` shim holding the plugin's own `.cmd` text), so Antigravity and Codex find a plugin's command the way Claude Code does by itself; it runs only with `agy` or `codex` on (with neither on, `forge skills --apply` makes nothing and removes what it made), a file there that forge did not write is left alone, and so is a name that already resolves elsewhere on PATH. `forge doctor`'s `plugin cli` row checks the command resolves from PATH. These files are generated and overwritten on
+online skills, the links in `~/.claude/skills` and each installed plugin's `bin/` entries in `~/.local/bin` (a symlink; on Windows a `<name>.cmd` shim holding the plugin's own `.cmd` text, and for Git Bash, which runs no `.cmd` by its bare name, an sh shim `<name>`; `forge plugin add` and `remove` run this step too), so Antigravity and Codex find a plugin's command the way Claude Code does by itself; it runs only with `agy` or `codex` on (with neither on, `forge skills --apply` makes nothing and removes what it made), a file there that forge did not write is left alone, and so is a name that already resolves elsewhere on PATH. `forge doctor`'s `plugin cli` row checks the command resolves from PATH. These files are generated and overwritten on
 every run, so edit the project file, not them. The SessionStart hook runs `forge session-start`, which syncs only
 the project you opened, reports only what changed or failed, and always exits 0: a broken sync never blocks a
 session. A project marked `frozen` gets nothing.
@@ -429,7 +434,7 @@ forge prune [--apply]                                       the worktrees whose 
 forge plugin add OWNER/REPO | list | remove NAME | update NAME   add, list, remove or update a forge plugin (fwx is one): a pin of a GitHub repository, or `add NAME --edit PATH` a link to a folder of your own
 forge guard [NAME | --all] [--apply]                        set up the PR guard (auto-merge, the ruleset, the gate's caller PR, and for a public repository the Actions policy that allows `pull_request_target`) in each repository whose settings say `default_branch_protected`: a dry-run unless `--apply`; `forge doctor` has the `pr guard` row (a FAIL names `forge guard NAME --apply`; a private repository out of Actions minutes holds every PR)
 forge test [--mutants]                                      every tracked test_*.py, up to 4 at once at nice 19 (--jobs N; 1 is serial; --expect-not-run P,..); a group argument is refused: fwx's suite runs in its own repository
-forge toolchain [--fix]                                     the third-party tools config/toolchain.json pins, installed by mise
+forge toolchain [--fix]                                     the third-party tools config/toolchain.json pins, installed by mise (a plugin pin by forge)
 forge start NAME [ARGS...]                                  claude started with the environment a launcher of config/forge.json declares
 forge start @NAME [--dry-run] [ARGS...]                     claude started with a profile of this project, by flags alone: no file of the project is written
 forge list [NAME] [--json] [--names]                        every project with a short card, or one project's full card (where each skill comes from); `--json` says the same as the text
@@ -479,7 +484,7 @@ schtasks /create /tn "forge prune" /sc hourly /tr "python <checkout>\bin\forge p
 ## Requirements
 
 - Linux, or Windows 11 with Developer Mode on (the installer does not support macOS yet).
-- Python 3.11 or newer, git, and Claude Code (`claude`).
+- Python 3.11.4 or newer (forge unpacks a plugin with tarfile's data filter), git, and Claude Code (`claude`).
 - Optional: `codex` for the Codex integration, `node` for the read-injection scanner hook.
 
 `forge init` checks each one and says which are missing.

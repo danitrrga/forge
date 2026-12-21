@@ -3,8 +3,9 @@
 #   powershell -ExecutionPolicy Bypass -File install.ps1 [-From STACK_REPO]
 #
 # It checks git and Python (and says the `winget install` line when one is missing and winget is there, the download page when it is
-# not: it installs neither), checks Developer Mode, fetches mise at the pinned version from its release archive and checks the
-# archive's SHA-256 before it unpacks anything, clones the engine's default branch into ~/.forge/engine, makes `forge` resolve from
+# not: it installs neither), checks Developer Mode (the one setting forge needs), fetches mise at the pinned version from its release
+# archive and checks the archive's SHA-256 before it unpacks anything (not while Smart App Control is on, which blocks mise as an unsigned
+# program: forge and its plugins do not need mise, only a tool pinned in config/toolchain.json does), clones the engine's default branch into ~/.forge/engine, makes `forge` resolve from
 # ~/.local/bin (forge.cmd for cmd and PowerShell, an `sh` wrapper named forge for Git Bash, which does not run .cmd files and
 # whose Windows has no python3), puts that folder on the user PATH, runs `forge --help` once in Git Bash and once in PowerShell and
 # `forge init`, which makes the stack at ~/stack (-From clones your own stack repository there). It does not install Claude Code.
@@ -61,7 +62,8 @@ function Test-Python311 {
     foreach ($c in @(@('python'), @('py', '-3'))) {
         if (-not (Get-Command $c[0] -ErrorAction SilentlyContinue)) { continue }
         $rest = @($c | Select-Object -Skip 1)
-        & $c[0] @rest -c 'import sys; sys.exit(sys.version_info < (3, 11))' *> $null
+        # tarfile.data_filter (3.11.4 and newer): forge unpacks a plugin's archive with it; a Python without it raises AttributeError here
+        & $c[0] @rest -c 'import sys, tarfile; tarfile.data_filter; sys.exit(sys.version_info < (3, 11))' *> $null
         if ($LASTEXITCODE -eq 0) { return $true }
     }
     return $false
@@ -78,6 +80,15 @@ function Write-Exact([string]$Path, [string]$Text) {
     if ((Read-Exact $Path) -ceq $Text) { return $false }
     [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false))
     return $true
+}
+
+# Windows' Smart App Control: 1 on (it blocks a program that is not signed, mise.exe among them), 2 evaluation, 0 off; $null unknown.
+function Get-SmartAppControl {
+    try {
+        return (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -Name VerifiedAndReputablePolicyState -ErrorAction Stop).VerifiedAndReputablePolicyState
+    } catch {
+        return $null
+    }
 }
 
 function Find-GitBash {
@@ -109,16 +120,21 @@ function Install-Forge {
         Stop-Install 'git is missing: install Git for Windows from https://git-scm.com/download/win, then open a new PowerShell and run install.ps1 again'
     }
     if (-not (Test-Python311)) {
-        if ($winget) { Stop-Install 'Python 3.11 or newer is missing: run `winget install --id Python.Python.3.12 -e`, then open a new PowerShell and run install.ps1 again' }
-        Stop-Install 'Python 3.11 or newer is missing: install it from https://www.python.org/downloads/, then open a new PowerShell and run install.ps1 again'
+        if ($winget) { Stop-Install 'Python 3.11.4 or newer is missing: run `winget install --id Python.Python.3.12 -e`, then open a new PowerShell and run install.ps1 again' }
+        Stop-Install 'Python 3.11.4 or newer is missing: install it from https://www.python.org/downloads/, then open a new PowerShell and run install.ps1 again'
     }
     if (-not (Test-DeveloperMode)) {
         Stop-Install 'Windows refused to make a symbolic link: forge needs Developer Mode. Turn it on in Settings > System > For developers > Developer Mode, then run install.ps1 again.'
     }
 
-    # mise, at the pinned version: the archive is checked before anything is unpacked, and nothing is run from the download.
+    # mise, at the pinned version: the archive is checked before anything is unpacked, and nothing is run from the download. forge and its
+    # plugins do not need it (forge downloads a plugin itself); only a tool pinned in config/toolchain.json does. Smart App Control blocks it,
+    # since it is not signed, so with Smart App Control on it is left out and the install goes on: turning that off cannot be undone.
+    $sac = Get-SmartAppControl
     if ((Get-Command mise -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath (Join-Path $bin 'mise.exe'))) {
         Say 'mise is already installed, kept'
+    } elseif ($sac -eq 1) {
+        Say 'Smart App Control is on and blocks programs that are not signed, mise among them, so mise was not installed. forge and its plugins do not need it; only a tool you pin in config/toolchain.json does (forge doctor says so then). Leave Smart App Control on: Windows cannot turn it back on without a reset.'
     } else {
         $work = Join-Path ([IO.Path]::GetTempPath()) ('forge-install-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $work | Out-Null
@@ -134,6 +150,7 @@ function Install-Forge {
             New-Item -ItemType Directory -Path $bin -Force | Out-Null
             Copy-Item -LiteralPath $exe -Destination (Join-Path $bin 'mise.exe') -Force
             Say "installed mise $MiseVersion into $bin"
+            if ($sac -eq 2) { Say 'Smart App Control is in evaluation mode: if Windows turns it on, it blocks mise (not signed). forge and its plugins do not need mise; only a tool pinned in config/toolchain.json does.' }
             $changed = $true
         } finally {
             Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
@@ -158,14 +175,14 @@ function Install-Forge {
     $cmd = "@`"%~dp0..\..\.forge\engine\bin\forge.cmd`" %*`r`n"
     $wrapper = @'
 #!/bin/sh
-# forge for Git Bash, written by install.ps1: bin/forge of the engine through the first Python 3.11+ that runs.
+# forge for Git Bash, written by install.ps1: bin/forge of the engine through the first Python 3.11.4+ (tarfile's data filter) that runs.
 here=$(cd "$(dirname "$0")" && pwd)
 forge="$here/../../.forge/engine/bin/forge"
 for c in python3 python; do
-    if command -v "$c" >/dev/null 2>&1 && "$c" -P -c "import sys; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1; then exec "$c" -P "$forge" "$@"; fi
+    if command -v "$c" >/dev/null 2>&1 && "$c" -P -c "import sys, tarfile; tarfile.data_filter; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1; then exec "$c" -P "$forge" "$@"; fi
 done
-if command -v py >/dev/null 2>&1 && py -3 -P -c "import sys; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1; then exec py -3 -P "$forge" "$@"; fi
-echo "forge: neither python3, python nor the py launcher runs Python 3.11 or newer; install it from https://www.python.org/downloads/" >&2
+if command -v py >/dev/null 2>&1 && py -3 -P -c "import sys, tarfile; tarfile.data_filter; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1; then exec py -3 -P "$forge" "$@"; fi
+echo "forge: neither python3, python nor the py launcher runs Python 3.11.4 or newer; install it from https://www.python.org/downloads/" >&2
 exit 1
 '@
     $wrapper = ($wrapper -replace "`r`n", "`n") + "`n"
@@ -190,7 +207,9 @@ exit 1
         Say "put $bin on the user PATH (a new shell reads it)"
         $changed = $true
     }
-    if (-not (@(($env:Path -split ';') | Where-Object { $_ -and ($_.TrimEnd('\') -ieq $bin.TrimEnd('\')) }).Count -gt 0)) { $env:Path = "$bin;$env:Path" }
+    # A program started before this run (the agent that runs it, and every shell that agent opens) keeps the PATH it started with.
+    $sessionHad = @(($env:Path -split ';') | Where-Object { $_ -and ($_.TrimEnd('\') -ieq $bin.TrimEnd('\')) }).Count -gt 0
+    if (-not $sessionHad) { $env:Path = "$bin;$env:Path" }
 
     # The proof, in each shell an agent types in.
     $bash = Find-GitBash
@@ -214,6 +233,9 @@ exit 1
     }
 
     if (-not $changed) { Say 'nothing changed: forge is already installed' }
+    if (-not $sessionHad) {
+        Say "this session started before $bin was on PATH, so its shells do not find forge yet: a new terminal does, and so does the agent once restarted. Until then run it by its path: ~/.local/bin/forge in Git Bash, $bin\forge.cmd in PowerShell."
+    }
     Write-Host @'
 install.ps1: next steps for the agent, each a run of forge (none writes into ~/stack or ~/.forge by the shell):
   forge plugin add <owner>/fwx

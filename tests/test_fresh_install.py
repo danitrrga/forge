@@ -853,6 +853,24 @@ def preflight_cases():
                   "broken=%r, line=%r" % (broken, py_line))
     finally:
         sys.version_info = real_ver
+    # PR 458: a Python without tarfile's data filter (3.11.0 to 3.11.3) cannot unpack a plugin, so the row FAILs naming it.
+    # Seen failing before: "FAIL init_preflight with no tarfile data filter -> FAIL ... line='PASS  python   3.11.2'".
+    import tarfile
+    real_filter = getattr(tarfile, "data_filter", None)  # a Python below 3.11.4 has none to take away
+    try:
+        sys.version_info = (3, 11, 2)
+        if real_filter is not None:
+            del tarfile.data_filter
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            _, broken = cli.init_preflight()
+        py_line = next((l for l in buf.getvalue().splitlines() if " python " in l), "")
+        check("init_preflight with no tarfile data filter -> FAIL naming it", py_line.startswith("FAIL") and "data filter" in py_line and broken,
+              "broken=%r, line=%r" % (broken, py_line))
+    finally:
+        sys.version_info = real_ver
+        if real_filter is not None:
+            tarfile.data_filter = real_filter
 
 
 def main():

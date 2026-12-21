@@ -475,10 +475,17 @@ check("settings.local.json of an untrimmed project: the plugin on, its marketpla
       d.get("enabledPlugins", {}).get("wt@wt") is True and d.get("extraKnownMarketplaces", {}).get("wt", {}).get("source", {}).get("source") == "directory"
       and d.get("worktree") == {"baseRef": "head"}, d)
 
-# 13. `forge plugin add|list|remove`, against a fake git and a fake mise (the real mise: tests/test_plugin_pin_mise.py)
+# 13. `forge plugin add|list|remove`, against a fake git and a fake download (plugins._get): forge downloads and unpacks a pin itself, so
+# no mise runs (Windows' Smart App Control blocks an unsigned mise.exe: #454). A fake mise stays on PATH only to prove it is never called.
+# Seen failing on the code that installed through mise (mise ran, the fake download was never asked):
+#   FAIL plugin add: one download of the pin's archive, with the key as its bearer token -- []
+#   FAIL plugin add: no mise runs -- [{'tool': 'mise', 'argv': ['install', 'http:pinned@c0ffee...'], ...}]
+import argparse  # noqa: E402
 import subprocess  # noqa: E402,F811
+import tarfile  # noqa: E402
+import urllib.error  # noqa: E402
 import fakebin  # noqa: E402
-from forge import toolchain  # noqa: E402
+from forge import sysutil, toolchain  # noqa: E402
 KEY = "ghp" + "_PLANTEDKEY0123456789abcdefghijklmnopqr"  # built at run time: a literal ghp_ value is a gitleaks hit
 SHA = "c0ffee" * 6 + "c0ff"
 BIN, LOG = os.path.join(TOY, "bin"), os.path.join(TOY, "calls.jsonl")
@@ -486,22 +493,43 @@ os.makedirs(BIN)
 RECORD = ('import json, os, sys\nrec = {"tool": %r, "argv": sys.argv[1:], "key": os.environ.get("GITHUB_TOKEN") == %r}\n'
           'open(%r, "a").write(json.dumps(rec) + "\\n")\n') % ("%s", KEY, LOG)
 fakebin.script(BIN, "git", RECORD % "git" + 'if sys.argv[1:2] == ["ls-remote"]:\n    print(%r + "\\tHEAD")\n' % SHA)
-INSTALLS = os.path.join(TOY, "installs")
-fakebin.script(BIN, "mise", RECORD % "mise" + (
-    'a = sys.argv[1:]\nroot = %r\n'
-    'if a[:1] == ["install"]:\n    n, sha = a[1].split("@")\n    n = n.split(":")[1]\n'
-    '    if os.path.exists(os.path.join(root, "private")) and os.environ.get("GITHUB_TOKEN") != %r:\n'
-    '        sys.stderr.write("mise ERROR HTTP status client error (404 Not Found) for url (https://github.com/owner/%%s/archive/%%s.tar.gz)\\n" %% (n, sha))\n'
-    '        sys.exit(1)\n'
-    '    d = os.path.join(root, "installs", n, sha)\n    os.makedirs(d, exist_ok=True)\n'
-    '    open(os.path.join(d, "forge-plugin.json"), "w").write(\'{"instructions": "pinned"}\')\n'
-    'if a[:1] == ["where"]:\n    if os.path.exists(os.path.join(root, "where-fails")):\n        sys.stderr.write("mise ERROR where blew up\\n")\n        sys.exit(1)\n    n, sha = a[1].split("@")\n    print(os.path.join(root, "installs", n.split(":")[1], sha))\n'
-    'if a[:2] == ["ls", "--json"]:\n    print("{}")\n') % (TOY, KEY))
+fakebin.script(BIN, "mise", RECORD % "mise")
 OLD_PATH = os.environ["PATH"]
 os.environ["PATH"] = fakebin.path_with(BIN)
 os.environ["MISE_CONFIG_DIR"] = os.path.join(TOY, "mise")
+os.environ["MISE_PYTHON_DEFAULT_PACKAGES_FILE"] = os.path.join(TOY, "default-python-packages")
 toolchain.MANIFEST = os.path.join(lib.STACK, "config", "toolchain.json")
 write(os.path.join(lib.MACHINE, "credentials", "secrets.json"), json.dumps({"GITHUB_TOKEN": KEY}))
+
+
+def archive(top, files):
+    """A gzip tar holding `files` ({relative path: text}) under the folder `top` (GitHub's `<repo>-<commit>/`), as bytes."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for rel, text in files.items():
+            data = text.encode("utf-8")
+            info = tarfile.TarInfo(top + "/" + rel if top else rel)
+            info.size, info.mode = len(data), 0o755
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+ARCHIVES = {}  # url -> the bytes the fake download answers; any other url gets a toy archive of the repository at that commit
+GOT = []
+
+
+def fake_get(url, token):
+    GOT.append({"url": url, "key": token == KEY})
+    if os.path.exists(os.path.join(TOY, "private")) and token != KEY:
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+    if url in ARCHIVES:
+        return ARCHIVES[url]
+    repo, sha = url.split("/")[4], url.rsplit("/", 1)[1].split(".")[0]
+    return archive("%s-%s" % (repo, sha), {"forge-plugin.json": '{"instructions": "pinned"}', "bin/%scli" % repo: "#!/bin/sh\necho hi\n"})
+
+
+REAL_GET = plugins._get
+plugins._get = fake_get
 
 
 def calls():
@@ -527,20 +555,26 @@ try:
     check("plugin add: the header names the key with a default and holds no value",
           pin.get("options", {}).get("headers", {}).get("Authorization") == "Bearer {{ env.GITHUB_TOKEN | default(value='') }}", pin)
     link = os.path.join(lib.MACHINE, "plugins", "pinned")
-    check("plugin add: the plugin folder is a link to the install", os.path.islink(link) and os.path.realpath(link) == os.path.realpath(os.path.join(INSTALLS, "pinned", SHA)), (out, os.path.lexists(link)))
+    store = os.path.join(lib.MACHINE, "data", "plugins", "pinned", SHA)
+    check("plugin add: the plugin folder is a link to the unpacked pin, its top folder taken as the root",
+          os.path.islink(link) and os.path.realpath(link) == os.path.realpath(store) and os.path.isfile(os.path.join(store, "forge-plugin.json")), (out, os.path.lexists(link)))
+    check("plugin add: one download of the pin's archive, with the key as its bearer token",
+          [(g["url"], g["key"]) for g in GOT] == [("https://github.com/owner/pinned/archive/%s.tar.gz" % SHA, True)], GOT)
     done = calls()
-    inst = [c for c in done if c["tool"] == "mise" and c["argv"][:1] == ["install"]]
-    check("plugin add: one mise install of the pin, with the key", len(inst) == 1 and inst[0]["argv"] == ["install", "http:pinned@" + SHA] and inst[0]["key"], done)
-    check("plugin add: no other call holds the key", [c for c in done if c["key"] and c not in inst] == [], done)
+    check("plugin add: no mise runs", [c for c in done if c["tool"] == "mise"] == [], done)
+    check("plugin add: no program it ran holds the key", [c for c in done if c["key"]] == [], done)
     check("plugin add: forge's own environment never held the key", os.environ.get("GITHUB_TOKEN") == before, os.environ.get("GITHUB_TOKEN"))
-    for tool, argv in (("git", ["status"]), ("mise", ["where", "http:pinned@" + SHA])):
-        subprocess.run([shutil.which(tool)] + argv, capture_output=True, env=os.environ.copy())
-    check("a git and a mise where run after the install do not hold the key", [c for c in calls()[len(done):] if c["key"]] == [], calls()[len(done):])
+    check("plugin add: toolchain.json lists no tool for mise, so mise's file is not written", not os.path.exists(toolchain.mise_file()), toolchain.mise_file())
+    # #457: the toolchain check right after the first plugin add: the pin is installed, and neither mise's file nor the pip file is
+    # needed (no tool for mise, an empty pip list). Seen failing at base: "FAIL file:pip ~/.default-python-packages missing".
+    results, _, _ = toolchain.check()
+    check("toolchain right after plugin add: every line passes, none asks mise", [r.level for r in results] == ["PASS"] * 3 and
+          [c for c in calls() if c["tool"] == "mise"] == [], [(r.level, r.name, r.detail) for r in results])
     leaks = []
     for base, _, names in os.walk(TOY):
         for n in names:
             p = os.path.join(base, n)
-            if os.path.islink(p) or p.endswith(("secrets.json", "calls.jsonl", "mise.py", "git.py", "mise.cmd", "git.cmd", "mise", "git")) or os.sep + "installs" + os.sep in p:
+            if os.path.islink(p) or p.endswith(("secrets.json", "calls.jsonl", "mise.py", "git.py", "mise.cmd", "git.cmd", "mise", "git")):
                 continue
             try:
                 if KEY in open(p, encoding="utf-8", errors="ignore").read():
@@ -548,6 +582,103 @@ try:
             except OSError:
                 pass
     check("the planted key is in no file forge wrote and in no output", leaks == [] and KEY not in out, (leaks, out))
+    n = len(GOT)
+    code, out = run_cli("plugin", "add", "owner/pinned")
+    check("plugin add again: the pin already unpacked is not downloaded again", code == 0 and len(GOT) == n, (code, out, GOT[n:]))
+
+    # an archive with a path out of its folder is refused whole: nothing lands outside, the pin is not made (tarfile's data filter).
+    # Seen failing with `tar.extractall(tmp)` (no filter): the archive's ../escaped.txt was written beside the store.
+    bad = "e" * 40
+    ARCHIVES["https://github.com/owner/evil/archive/%s.tar.gz" % bad] = archive("", {"evil-x/forge-plugin.json": "{}", "../escaped.txt": "x"})
+    code, out = run_cli("plugin", "add", "owner/evil@" + bad)
+    escaped = [os.path.join(b, f) for b, _, fs in os.walk(TOY) for f in fs if f == "escaped.txt"]
+    check("an archive with a path out of its folder: exit 1, nothing written outside, no pin folder",
+          code == 1 and escaped == [] and not os.path.exists(os.path.join(lib.MACHINE, "data", "plugins", "evil", bad)), (code, out, escaped))
+    ARCHIVES["https://github.com/owner/torn/archive/%s.tar.gz" % bad] = b"not a gzip archive"
+    code, out = run_cli("plugin", "add", "owner/torn@" + bad)
+    torn = os.path.join(lib.MACHINE, "data", "plugins", "torn")
+    check("an archive that is not one: exit 1 saying so, no pin folder", code == 1 and "cannot be unpacked" in out and
+          (not os.path.exists(torn) or os.listdir(torn) == []), (code, out))
+
+    # PR 458 review: the real download never prints the key and sends it only to GitHub over https; nothing here reaches a network.
+    # Seen failing before the fix: a key with a trailing line break made urllib raise "ValueError: Invalid header value b'Bearer ghp_...\n'",
+    # which `plugin add` printed whole ("FAIL a key with a line break: refused, the key in no word of the error").
+    def raised(fn):
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001
+            return e
+        return None
+    # PR 458 review (Neon): a trailing line break is stripped first, so the key here holds one inside; and the opener must never be reached.
+    # Seen failing with the key KEY + "\n" the test first used: the check was never run ("could not reach 127.0.0.1").
+    real_opener = plugins.urllib.request.build_opener
+    sent = []
+
+    class Capture:
+        def open(self, req, *a, **k):  # urlopen passes (req, data, timeout)
+            req = req if hasattr(req, "header_items") else plugins.urllib.request.Request(req)
+            sent.append(dict(req.header_items()))
+
+            class R:
+                status = 200
+
+                def read(self, n=-1):
+                    return b""
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+            return R()
+    plugins.urllib.request.build_opener = lambda *a: Capture()
+    try:
+        e = raised(lambda: REAL_GET("https://github.com/o/r/archive/x.tar.gz", KEY + "\nmore"))
+        check("a key with a line break inside: refused before anything is sent, saying why, the key in no word of the error",
+              isinstance(e, getattr(plugins, "FetchError", ())) and "request header" in str(e) and KEY not in str(e) and sent == [], (repr(e)[:200], sent))
+        e = raised(lambda: REAL_GET("https://github.com/o/r/archive/x.tar.gz", " \n "))
+        check("a key of only whitespace sends no Authorization header", e is None and len(sent) == 1 and "Authorization" not in sent[-1], (e, sent))
+        REAL_GET("https://elsewhere.example.test/o/r/archive/x.tar.gz", KEY)
+        check("an archive address off GitHub gets no key", "Authorization" not in sent[-1], sent[-1])
+        status = plugins.archive_status("https://elsewhere.example.test/o/r/archive/x.tar.gz", KEY)
+        check("doctor's 404 probe sends no key off GitHub", status == 200 and "Authorization" not in sent[-1], sent[-1])
+        plugins.archive_status("https://github.com/o/r/archive/x.tar.gz", KEY)
+        check("doctor's 404 probe sends the key to GitHub (control)", sent[-1].get("Authorization") == "Bearer " + KEY, sent[-1])
+        n = len(sent)
+        check("doctor's 404 probe asks nothing of an http address", plugins.archive_status("http://github.com/o/r/archive/x.tar.gz", KEY) is None and len(sent) == n, sent[n:])
+    finally:
+        plugins.urllib.request.build_opener = real_opener
+    # a plugin entry whose options is no object is a validation line, not a crash (Neon)
+    why = raised(lambda: toolchain._entry_error({"name": "http:x", "version": "a" * 40, "why": "w", "plugin": "x", "options": ["bad"]}))
+    check("a plugin pin whose options is a list is refused with a reason, not a crash", why is None and toolchain._entry_error(
+          {"name": "http:x", "version": "a" * 40, "why": "w", "plugin": "x", "options": ["bad"]}), why)
+    e = raised(lambda: REAL_GET("http://github.com/o/r/archive/x.tar.gz", KEY))
+    check("an http (not https) archive address is refused, the key never sent", isinstance(e, getattr(plugins, "FetchError", ())) and KEY not in str(e), repr(e)[:200])
+    import urllib.request as _ur  # noqa: E402
+    hop = getattr(plugins, "_KeepKeyOnGitHub", _ur.HTTPRedirectHandler)()
+    for target, keeps in (("https://codeload.github.com/o/r/tar.gz/x", True), ("https://elsewhere.example.test/x", False), ("http://codeload.github.com/x", False)):
+        req = _ur.Request("https://github.com/o/r/archive/x.tar.gz", headers={"Authorization": "Bearer " + KEY})
+        new = hop.redirect_request(req, None, 302, "Found", {}, target)
+        check("a redirect to %s %s the key" % (target, "keeps" if keeps else "drops"), new.has_header("Authorization") == keeps, new.header_items())
+    # an archive whose files add up to more than forge allows is refused before anything is written
+    real_max = plugins.MAX_UNPACKED if hasattr(plugins, "MAX_UNPACKED") else None
+    plugins.MAX_UNPACKED = 10
+    try:
+        big = os.path.join(lib.MACHINE, "data", "plugins", "big", "f" * 40)
+        why = plugins._unpack(archive("big-x", {"forge-plugin.json": "x" * 100}), big)
+    finally:
+        plugins.MAX_UNPACKED = real_max
+    check("an archive that unpacks past the cap is refused, nothing made", bool(why) and "MB" in why and not os.path.exists(big), why)
+    # an archive whose one top entry is a link to `.` is not taken as the root: the pin folder is a folder, never a link (Neon)
+    if sysutil.can_symlink():
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            info = tarfile.TarInfo("top")
+            info.type, info.linkname = tarfile.SYMTYPE, "."
+            tar.addfile(info)
+        dot = os.path.join(lib.MACHINE, "data", "plugins", "dot", "a" * 40)
+        why = plugins._unpack(buf.getvalue(), dot)
+        check("an archive whose only top entry links to `.`: the pin folder is a real folder, not a link", not os.path.islink(dot), (why, os.path.islink(dot)))
     code, out = run_cli("plugin", "list")
     check("plugin list: shows the plugin with its pin", code == 0 and "pinned" in out and SHA[:7] in out, out)
     code, out = run_cli("plugin", "add", "owner/pinned@" + "d" * 40)
@@ -615,16 +746,101 @@ try:
         code = plugins.move_pin("pinned2", True)
     check("a pinned plugin switched to --edit keeps its clone link on update",
           code == 0 and os.path.realpath(link2) == os.path.realpath(mine) and "left alone" in out.getvalue(), (code, out.getvalue(), os.path.realpath(link2)))
-    # `mise where` failing is no foreign link: the update could not look, and says so with mise's words instead of 'left alone'.
-    # Seen failing: "FAIL a failing mise where is told apart from a foreign link" -- the line was 'plugin pinned2: linked to ... (forge plugin add --edit), left alone', exit 0.
-    open(os.path.join(TOY, "where-fails"), "w").close()
+    run_cli("plugin", "remove", "pinned2")
+
+    # a pin that mise installed before forge unpacked them itself (its link names mise's <installs>/http-<name>/<commit>) is no --edit link:
+    # the update moves it to forge's own install, and `forge toolchain --fix` installs a missing pin and relinks it the same way.
+    old = "d" * 40
+    run_cli("plugin", "add", "owner/pinned3@" + old)
+    legacy = os.path.join(TOY, "mise-installs", "http-pinned3", old)
+    write(os.path.join(legacy, "forge-plugin.json"), "{}")
+    link3 = os.path.join(lib.MACHINE, "plugins", "pinned3")
+    lib.replace_symlink(legacy, link3)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = plugins.move_pin("pinned2", True)
-    check("a failing mise where is told apart from a foreign link",
-          code == 1 and "mise ERROR where blew up" in out.getvalue() and "left alone" not in out.getvalue(), (code, out.getvalue()))
-    os.remove(os.path.join(TOY, "where-fails"))
-    run_cli("plugin", "remove", "pinned2")
+        code = plugins.move_pin("pinned3", True)
+    check("a pin mise installed is moved on update to forge's own install, not left alone as an --edit link",
+          code == 0 and os.path.realpath(link3) == os.path.realpath(os.path.join(lib.MACHINE, "data", "plugins", "pinned3", SHA)) and "left alone" not in out.getvalue(),
+          (code, out.getvalue(), os.path.realpath(link3)))
+    lib.replace_symlink(legacy, link3)  # back to mise's install of the pin
+    shutil.rmtree(os.path.join(lib.MACHINE, "data", "plugins", "pinned3"))
+    with contextlib.redirect_stdout(io.StringIO()):
+        toolchain.cmd(argparse.Namespace(fix=True))
+    check("toolchain --fix: a pin forge has not unpacked is downloaded and plugins/<name> follows it",
+          os.path.realpath(link3) == os.path.realpath(os.path.join(lib.MACHINE, "data", "plugins", "pinned3", SHA)), os.path.realpath(link3))
+    run_cli("plugin", "remove", "pinned3")
+
+    # PR 458 review: a machine upgraded from mise-installed pins is not told a working plugin is missing; a commit-named folder of the
+    # person's own (an --edit link) is never taken for a pin. Seen failing before: "FAIL toolchain: a pin mise installed, still linked at
+    # this commit, PASSes" ('FAIL', 'http:pinned4', 'missing, pinned ...') and "FAIL a commit-named --edit folder is not a pin link" (True).
+    run_cli("plugin", "add", "owner/pinned4@" + old)
+    shutil.rmtree(os.path.join(lib.MACHINE, "data", "plugins", "pinned4"))
+    legacy4 = os.path.join(TOY, "mise-installs", "http-pinned4", old)
+    write(os.path.join(legacy4, "forge-plugin.json"), "{}")
+    link4 = os.path.join(lib.MACHINE, "plugins", "pinned4")
+    lib.replace_symlink(legacy4, link4)
+    row4 = next((r for r in toolchain.check()[0] if r.name == "http:pinned4"), None)
+    check("toolchain: a pin mise installed, still linked at this commit, PASSes", row4 is not None and row4.level == "PASS", row4)
+    own = os.path.join(TOY, "src", old)  # a clone of the person's own that happens to be named like a commit
+    write(os.path.join(own, "forge-plugin.json"), "{}")
+    lib.replace_symlink(own, link4)
+    check("a commit-named --edit folder is not a pin link", plugins._pin_link(link4, "pinned4") is False, os.readlink(link4))
+    row4 = next((r for r in toolchain.check()[0] if r.name == "http:pinned4"), None)
+    check("toolchain: a pin whose link is the person's own folder is not installed", row4 is not None and row4.level == "FAIL", row4)
+    with contextlib.redirect_stdout(io.StringIO()):
+        toolchain.cmd(argparse.Namespace(fix=True))
+    check("toolchain --fix downloads that pin but leaves the person's link alone", os.path.realpath(link4) == os.path.realpath(own)
+          and os.path.isdir(os.path.join(lib.MACHINE, "data", "plugins", "pinned4", old)), os.path.realpath(link4))
+    lib.unlink(link4)
+    run_cli("plugin", "remove", "pinned4")
+
+    # Smart App Control: a program it blocks (WinError 4551) is named as such, with what it means for forge.
+    # Seen failing before: "FAIL a program Smart App Control blocks is named so" (the line was 'OSError: blocked').
+    import subprocess as _sp  # noqa: E402
+    from forge import sysutil  # noqa: E402
+    blocked = OSError("blocked")
+    blocked.winerror = 4551
+    real_run = _sp.run
+
+    def refuse(*a, **k):
+        raise blocked
+    _sp.run = refuse
+    try:
+        code_, _, why_ = toolchain.tool_run(["mise", "ls"], 5)
+    finally:
+        _sp.run = real_run
+    check("a program Smart App Control blocks is named so", code_ is None and "Smart App Control" in why_ and "config/toolchain.json" in why_, why_)
+    check("smart_app_control answers None off Windows, a known state on it", sysutil.smart_app_control() in ((None,) if os.name != "nt" else (None, "on", "off", "evaluation")),
+          sysutil.smart_app_control())
+
+    # a download cut mid-stream (http.client.IncompleteRead, no OSError) is a `!` line, not a traceback
+    import http.client as _hc  # noqa: E402
+
+    class Cut:
+        def open(self, *a, **k):
+            raise _hc.IncompleteRead(b"partial")
+    real_opener = plugins.urllib.request.build_opener
+    plugins.urllib.request.build_opener = lambda *a: Cut()
+    try:
+        e = raised(lambda: REAL_GET("https://github.com/o/r/archive/x.tar.gz", KEY))
+    finally:
+        plugins.urllib.request.build_opener = real_opener
+    check("a download cut mid-stream is a FetchError naming no key", isinstance(e, getattr(plugins, "FetchError", ())) and KEY not in str(e), repr(e)[:200])
+
+    # #455: `plugin add` makes the plugin's command reachable from ~/.local/bin at once (with agy or codex on), and `plugin remove` takes it
+    # away, with no `forge skills --apply` between. Seen failing before: "FAIL plugin add: the plugin's command is in ~/.local/bin -- []".
+    settings_before = open(lib.SETTINGS, encoding="utf-8").read()
+    write(lib.SETTINGS, json.dumps(dict(json.loads(settings_before), integrations={"agy": True})))
+    lib.settings.cache_clear()
+    home_bin = os.path.join(lib.HOME, ".local", "bin")
+    code, out = run_cli("plugin", "add", "owner/tooly")
+    made = sorted(os.listdir(home_bin)) if os.path.isdir(home_bin) else []
+    check("plugin add: the plugin's command is in ~/.local/bin", code == 0 and "toolycli" in made, (code, out, made))
+    code, out = run_cli("plugin", "remove", "tooly")
+    made = sorted(os.listdir(home_bin)) if os.path.isdir(home_bin) else []
+    check("plugin remove: the plugin's command is gone from ~/.local/bin", code == 0 and not any(m.startswith("toolycli") for m in made), (code, out, made))
+    write(lib.SETTINGS, settings_before)
+    lib.settings.cache_clear()
 
     # a private pin that GitHub answers 404: the plugins row names the repository and the two key classes
     open(os.path.join(TOY, "private"), "w").close()

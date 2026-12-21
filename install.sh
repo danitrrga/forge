@@ -44,8 +44,9 @@ install_line() { # $1 the tool, $2 its package on apt, dnf, zypper and apk, $3 i
 [ "$(uname -s)" = "Linux" ] || stop "this script is for Linux; on Windows run install.ps1 (macOS is not supported yet)"
 [ "$(uname -m)" = "x86_64" ] || stop "forge installs on x64 only; this machine is $(uname -m)"
 command -v git >/dev/null 2>&1 || stop "git is missing: $(install_line git git git), then run install.sh again"
-if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
-    stop "Python 3.11 or newer is missing: $(install_line python3 python3 python), then run install.sh again"
+if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys, tarfile; tarfile.data_filter; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
+    # tarfile.data_filter (3.11.4 and newer): forge unpacks a plugin's archive with it
+    stop "Python 3.11.4 or newer is missing: $(install_line python3 python3 python), then run install.sh again"
 fi
 command -v curl >/dev/null 2>&1 || stop "curl is missing: $(install_line curl curl curl), then run install.sh again"
 command -v tar >/dev/null 2>&1 || stop "tar is missing: $(install_line tar tar tar), then run install.sh again"
@@ -98,17 +99,23 @@ else
     changed=1
 fi
 
-# ~/.local/bin on PATH: in ~/.profile for every later shell, and in this run.
+# ~/.local/bin on PATH: in ~/.profile for every later login shell and in ~/.bashrc (when there is one) for every later interactive bash,
+# which reads no ~/.profile; and in this run.
+session_had=1
 case ":$PATH:" in
     *":$bin:"*) ;;
     *)
-        if grep -qs 'forge: ~/.local/bin on PATH' "$HOME/.profile" 2>/dev/null; then
-            say "$HOME/.profile already puts ~/.local/bin on PATH, kept"
-        else
-            printf '\n# forge: ~/.local/bin on PATH (install.sh)\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$HOME/.profile" || stop "could not write $HOME/.profile"
-            say "put ~/.local/bin on PATH in $HOME/.profile (a new shell reads it)"
-            changed=1
-        fi
+        session_had=0
+        for rc in "$HOME/.profile" "$HOME/.bashrc"; do
+            [ "$rc" = "$HOME/.profile" ] || [ -f "$rc" ] || continue
+            if grep -qs 'forge: ~/.local/bin on PATH' "$rc" 2>/dev/null; then
+                say "$rc already puts ~/.local/bin on PATH, kept"
+            else
+                printf '\n# forge: ~/.local/bin on PATH (install.sh)\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$rc" || stop "could not write $rc"
+                say "put ~/.local/bin on PATH in $rc (a new shell reads it)"
+                changed=1
+            fi
+        done
         PATH="$bin:$PATH"
         export PATH
         ;;
@@ -131,6 +138,7 @@ else
 fi
 
 [ "$changed" -ne 0 ] || say "nothing changed: forge is already installed"
+[ "$session_had" -eq 1 ] || say "this session started before $bin was on PATH, so its shells do not find forge yet: a new terminal does, and so does the agent once restarted. Until then run it by its path: ~/.local/bin/forge"
 cat <<'EOF'
 install.sh: next steps for the agent, each a run of forge (none writes into ~/stack or ~/.forge by the shell):
   forge plugin add <owner>/fwx

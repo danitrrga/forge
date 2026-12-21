@@ -319,8 +319,15 @@ def test_sh():
     archive = os.path.join(w.top, "mise.tar.gz")
     sha = mise_archive(archive, windows=False)
     script = with_pin(SH_SCRIPT, script_pins()["install.sh"][1], sha, os.path.join(w.top, "install.sh"))
+    with open(w.path(".bashrc"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("# the person's own\n")
     rc, out = w.run(script=script, archive=archive)
     want("install.sh: exit code (%s)" % out[-400:], rc, 0)
+    # an interactive bash reads ~/.bashrc and no ~/.profile, and the agent that ran the script keeps its PATH until it restarts.
+    # Seen failing before: "FAIL install.sh: ~/.local/bin is put on PATH in ~/.bashrc too" and "... says how this session reaches forge".
+    bashrc = read(w.path(".bashrc"))
+    check("install.sh: ~/.local/bin is put on PATH in ~/.bashrc too, after the person's own lines", bashrc.startswith("# the person's own\n") and ".local/bin" in bashrc, bashrc)
+    check("install.sh: says how this session reaches forge before a restart", "run it by its path: ~/.local/bin/forge" in out, out[-500:])
     engine = w.path(".forge", "engine")
     check("install.sh: the engine is cloned at ~/.forge/engine", os.path.isfile(os.path.join(engine, "bin", "forge")) and os.path.isdir(os.path.join(engine, ".git")))
     link = w.path(".local", "bin", "forge")
@@ -347,8 +354,31 @@ def test_sh():
 
 
 # ---------------------------------------------------------------- install.ps1 (Windows)
+# Every case that runs Install-Forge stubs what reaches past the toy home: the user PATH in the registry (Save-UserPath, Get-UserPath)
+# and the host's Smart App Control state, which decides whether mise is fetched at all. A case's own body overrides these. PR 458 review
+# (Neon): the badsum case stubbed neither, so on a host with Smart App Control on it skipped the checksum, ran to the end and wrote its
+# temp folder into the real HKCU Path.
 PS_PREAMBLE = """. '%(script)s' -Source
+function Save-UserPath($dir) {}
+function Get-UserPath { '' }
+function Get-SmartAppControl { 0 }
 """
+
+
+def real_user_path():
+    """The real HKCU Path value and its type (Windows), or None."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+            return winreg.QueryValueEx(k, "Path")
+    except (ImportError, OSError):
+        return None
+
+
+def restore_user_path(saved):
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, "Path", 0, saved[1], saved[0])
 
 
 class PsWorld:
@@ -414,6 +444,19 @@ def test_ps():
     if not (WINDOWS and PS and GIT):
         notrun.append("install.ps1: Windows PowerShell and Git for Windows are needed")
         return
+    saved = real_user_path()
+    try:
+        ps_cases()
+    finally:
+        # control: no case may change the real user PATH; one that did is a FAIL, and the value is put back
+        after = real_user_path()
+        check("install.ps1 cases leave the real user PATH as it was", after == saved,
+              "new entries: %s" % sorted(set((after or ("",))[0].split(";")) - set((saved or ("",))[0].split(";"))))
+        if saved is not None and after != saved:
+            restore_user_path(saved)
+
+
+def ps_cases():
     w = PsWorld("nogit", git=False, python=True)
     rc, out = w.run()
     one_line_stop("install.ps1 without git or winget", w, out, rc, "https://git-scm.com/download/win", forbid=("winget",))
@@ -443,6 +486,22 @@ def test_ps():
     rc, out = w.run(body, source=True)
     check("install.ps1 wrong archive: want exit 1 on a wrong SHA-256, got %s %r" % (rc, out[-200:]), rc == 1 and "SHA-256" in out)
     check("install.ps1 wrong archive: nothing installed", not os.path.lexists(w.path(".local", "bin", "mise.exe")) and not os.path.lexists(w.path(".forge")))
+    # #454: Smart App Control on blocks mise.exe (not signed): the install leaves mise out, says why, and goes on; nothing is downloaded.
+    # Seen failing before the check existed: "FAIL install.ps1 Smart App Control on: ... rc 0, mise.exe there=True, downloads=[mise url]".
+    w = PsWorld("sac")
+    archive = os.path.join(w.top, "mise.zip")
+    sha = mise_archive(archive, windows=True)
+    body = ("function Get-Download($url, $out) { Add-Content '%s' $url; Copy-Item '%s' $out }\n"
+            "function Save-UserPath($dir) {}\nfunction Get-UserPath { '' }\n"
+            "function Get-SmartAppControl { 1 }\n"
+            "$MiseSha256 = '%s'\n" % (w.log, archive, sha))
+    rc, out = w.run(body, source=True)
+    downloads = read(w.log).split() if os.path.exists(w.log) else []
+    check("install.ps1 Smart App Control on: exit 0, says why mise is left out, no mise.exe, nothing downloaded",
+          rc == 0 and "Smart App Control is on" in out and not os.path.lexists(w.path(".local", "bin", "mise.exe")) and downloads == [],
+          "rc %s, mise.exe there=%s, downloads=%s, out=%r" % (rc, os.path.lexists(w.path(".local", "bin", "mise.exe")), downloads, out[-400:]))
+    check("install.ps1 Smart App Control on: the engine and forge are still installed",
+          os.path.isfile(w.path(".forge", "engine", "bin", "forge")) and os.path.isfile(w.path(".local", "bin", "forge.cmd")))
     # the whole run
     w = PsWorld("full")
     archive = os.path.join(w.top, "mise.zip")
@@ -451,9 +510,13 @@ def test_ps():
     body = ("function Get-Download($url, $out) { Copy-Item '%s' $out }\n"
             "function Save-UserPath($dir) { Add-Content '%s' $dir }\n"
             "function Get-UserPath { if (Test-Path '%s') { (Get-Content '%s') -join ';' } else { '' } }\n"
+            "function Get-SmartAppControl { 0 }\n"
             "$MiseSha256 = '%s'\n" % (archive, userpath, userpath, userpath, sha))
     rc, out = w.run(body, source=True)
     want("install.ps1: exit code (%s)" % out[-500:], rc, 0)
+    # the agent that ran it started before ~/.local/bin was on PATH: the output says how to reach forge until it restarts.
+    # Seen failing before the line existed: "FAIL install.ps1: says how this session reaches forge before a restart".
+    check("install.ps1: says how this session reaches forge before a restart", "~/.local/bin/forge in Git Bash" in out and "forge.cmd in PowerShell" in out, out[-600:])
     engine = w.path(".forge", "engine")
     check("install.ps1: the engine is cloned at ~/.forge/engine", os.path.isfile(os.path.join(engine, "bin", "forge")))
     bin_home = w.path(".local", "bin")
