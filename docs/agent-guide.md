@@ -304,6 +304,7 @@ Fix: `forge sync --apply NAME`; if the entry is there, `hooks/worktree_guard.py`
 ### doctor: ponytail
 For every project that wires `hooks/ponytail_subagent.py`: it runs once under SubagentStart, once under UserPromptSubmit (and once under SessionStart for fwx's reviewer workers). A FAIL names the probe that failed;
 the usual cause is the Ponytail plugin missing: `claude plugin install ponytail@ponytail`. A SKIP when no project wires it, and for a wiring project whose folder is not on this machine (nothing is written there, so nothing is probed).
+Fix for a missing plugin: `claude plugin marketplace add DietrichGebert/ponytail` first (Claude Code must know the marketplace), then the `claude plugin install` above.
 
 ### doctor: memory
 `scripts/sync/memory_doctor.py`: memory is the one subsystem that fails silently, so each project is checked on its own backend. Exactly one backend per project (`memory-backend` FAILs for none or for two; a project may be
@@ -383,7 +384,8 @@ A FAIL names a project that lists the plugin but cannot be served (no `plugins_k
 
 ### doctor: framework tags
 For every project that lists a plugin with a `catalogue`, which tag catalogue it reads (the project's `.github/tags.json` on the default branch, or the plugin's) and how many tags and `protected_paths` globs it counted. A FAIL names the
-project, the cause and the file to edit. A SKIP when none could be asked (no git, no default branch).
+project, the cause and the file to edit. When fwx refuses a `project.repos.NAME.path` entry, the cause is the plugin, not the catalogue: NAME not installed is `forge plugin add OWNER/NAME` (or `forge plugin add NAME --edit PATH`),
+and an entry pointing at a plugin linked outside the workspace (fwx takes only a folder inside it) is fixed by a path inside the workspace or by taking the entry out of `project.repos`. A SKIP when none could be asked (no git, no default branch).
 
 ### doctor: pr guard
 Every guarded repository (`default_branch_protected`) has auto-merge on, a ruleset with a pull-request rule, the review gate's caller on the default branch with one pin, a catalogue holding the protected paths, and, if public, the Actions

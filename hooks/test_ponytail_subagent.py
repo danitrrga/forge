@@ -23,7 +23,7 @@ without it ("off: (silent, executor, planner, a new session) = (True, 'full', '-
 ... (True, 'ultra', '-', 'full'), want (True, '-', '-', 'full')"; a bare /ponytail always full, "lite then
 bare: ... 'full' ... want ... 'lite'".
 """
-import json, os, subprocess, sys
+import json, os, re, subprocess, sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "tests"))
 import sandbox  # noqa: E402
@@ -120,6 +120,12 @@ r = run(toy(with_plugin=False), start("fwx:reviewer"))
 if r.stdout.strip() or r.returncode != 1 or "ponytail@ponytail" not in r.stderr:
     fails.append("no plugin: want exit 1, no stdout, stderr naming ponytail@ponytail; got exit %d, stdout %r, stderr %r"
                  % (r.returncode, r.stdout[:120], r.stderr[-200:]))
+
+# #491: that error names the marketplace first (a plugin cannot be installed from a marketplace Claude Code does not know).
+# Red before the fix: "no plugin: want `claude plugin marketplace add DietrichGebert/ponytail` before `claude plugin install`; got stderr ... (claude plugin install ponytail@ponytail)".
+checked += 1
+if not re.search(r"marketplace add DietrichGebert/ponytail.*plugin install ponytail@ponytail", r.stderr):
+    fails.append("no plugin: want `claude plugin marketplace add DietrichGebert/ponytail` before `claude plugin install`; got stderr %r" % r.stderr[-200:])
 
 # An install whose ruleset does not build (the builder throws): the reviewers still get the review sentence, nothing
 # else, and the error is on stderr; any other agent still gets nothing.
