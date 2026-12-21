@@ -238,6 +238,22 @@ def ensure_gitignore(proj_dir, changes, entry=DOC_ENTRY):
     return ignored
 
 
+def tracked_link(proj_dir):
+    """Why AGENTS.md is not written where git tracks it as a symlink and core.symlinks is false, with the repair, or None. The file
+    here is then plain text (or missing), but `git add` keeps the link's mode, so the commit would hold a link whose target is the
+    whole document. With core.symlinks true git records the real file, such as the one --migrate has just put in a link's place."""
+    agents = os.path.join(proj_dir, "AGENTS.md")
+    if os.path.islink(agents) or not lib.in_git_repo(proj_dir) \
+            or not (lib._git_out(proj_dir, "ls-files", "-s", "--", "AGENTS.md") or "").startswith("120000 ") \
+            or lib._git_out(proj_dir, "config", "--get", "--type=bool", "core.symlinks") != "false":
+        return None
+    if (_read(agents) or "CLAUDE.md").strip() == "CLAUDE.md":  # git's stand-in for the old link: it holds no text to keep
+        fix = "`git rm AGENTS.md`, then `forge sync --migrate --apply NAME`"
+    else:  # -f: without it git refuses when another version is staged; --cached keeps the file
+        fix = "`git rm --cached -f AGENTS.md`, then `git add AGENTS.md`"
+    return "git tracks it as a symlink and core.symlinks is false, so a commit would make its text the link's target; in its folder run " + fix
+
+
 def agents_md_refused(proj_dir):
     """Why AGENTS.md is not written, or None. lib.write_text writes a symlink's target, so a
     symlinked AGENTS.md (such as an unmigrated AGENTS.md -> CLAUDE.md or a foreign link) or a hard
@@ -248,7 +264,8 @@ def agents_md_refused(proj_dir):
     if os.path.isfile(agents) and os.path.isfile(claude_md) and not os.path.islink(claude_md) \
             and os.path.samefile(agents, claude_md):
         return "SKIP-agents-md(the same file as CLAUDE.md)"
-    return None
+    why = tracked_link(proj_dir)
+    return "SKIP-agents-md(%s)" % why if why else None
 
 
 class MarkerError(ValueError):
@@ -327,6 +344,9 @@ def migrate_files(proj_dir, changes):
     claude_local = os.path.join(proj_dir, "CLAUDE.local.md")
     agents_local = os.path.join(proj_dir, "AGENTS.local.md")
 
+    why = tracked_link(proj_dir)
+    if why:
+        raise MigrateError("AGENTS.md: " + why)
     old_agents_link = False
     if os.path.islink(agents_md):
         target = os.readlink(agents_md)
