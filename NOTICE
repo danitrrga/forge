@@ -87,3 +87,53 @@ Kaneo
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
+
+coss ui (cosscom/ui)
+  https://github.com/cosscom/ui, commit 30e2d2bc4fdfa71087dd9d14cb309323023e7fd2, MIT licence.
+  Copyright (c) 2025 coss.com and Origin UI
+
+  - design-base/src/ui/: the primitives (button, badge, spinner, kbd, input, textarea, scroll area, skeleton and those added
+    later) are copies of apps/ui/registry/default/ui/ with local edits; the segmented control is reimplemented from the same
+    folder. Each file's first line names its source and the changes.
+
+marshal-factory-v2
+  https://github.com/ski043/marshal-factory-v2, commit 641b310ada40535c1968960d925a7ab44d2f217a, MIT licence.
+  Copyright (c) 2026 Jan Marshal
+
+  - design-base/src/tokens.css is a copy of apps/web/src/app/globals.css with local edits.
+  - design-base/src/pieces/ and the keyboard code in design-base/src/lib/ (use-list-keys, shortcuts) come from
+    apps/web/src/components/, cut down to plain props: the empty state, board card and column, list, stats, rolling number, key
+    hints, activity list, plan rail, inbox card, charts and command palette. Each file's first line names its source and the changes.
+
+devl.dev
+  https://github.com/sean-brydon/devl.dev, commit 4484fc08d1a461c08772b74612e1a2b5f725dcfd, MIT licence for its own code.
+  Copyright (c) 2026 Sean Brydon
+
+  - The origin of most of the marshal-factory-v2 components above, which adapted them. Nothing is taken from its
+    src/components/ui/ folder, which has a licence of its own.
+
+  The licence text of coss ui, marshal-factory-v2 and devl.dev follows, each with its copyright line above.
+
+  MIT License
+
+  Copyright (c) 2025 coss.com and Origin UI
+  Copyright (c) 2026 Jan Marshal
+  Copyright (c) 2026 Sean Brydon
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
