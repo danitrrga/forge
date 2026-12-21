@@ -348,6 +348,9 @@ def _run(argv, rule, world):
 
         # Each harness of the registry (forge/adapters/), in its order. One that stops the project (Claude's, when its inputs
         # fail) ends it there: no later harness writes for it, and its own lines close the section.
+        sel, unarmed = mcp.armed(sel, registry, secrets)
+        for s, names in unarmed:
+            print("   server %s left out: %ssecret %s is EMPTY/missing in credentials/secrets.json" % (s, lib.NOT_ARMED, ", ".join(names)))
         p = adapters.base.Project(ctx, name, pf, prof, sel, registry, secrets, errors)
         for a in adapters.registry():
             lines = a.sync_project(p) if not a.OPTIONAL or lib.on(a.NAME) else a.off_project(p)

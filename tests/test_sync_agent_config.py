@@ -695,6 +695,25 @@ code, out, _ = case("secrets-notobj-ctl", {"a": {}}, secrets_text="{}")
 check(not [l for l in out.splitlines() if "is not a JSON object" in l and "credentials/secrets.json" in l],
       "an object store prints no 'is not a JSON object' line (exit %r)" % code)
 
+# 14c. A server whose ${SECRET} is missing is left out with a NOT RUN, NOT ARMED line naming the secret; the project's other
+# servers are written and the run exits 0 (README, Safety). Red before: "missing secret: exit 1, ['! server 'needs-secret' env TOKEN
+# -> secret DEMO_TOKEN is EMPTY/missing'], ok server written False" (the whole project aborted).
+reset_home()
+REG14C = {"servers": {"ok": {"command": sys.executable, "args": ["x"]},
+                      "needs-secret": {"command": sys.executable, "args": ["y"], "env": {"TOKEN": "${DEMO_TOKEN}"}}}}
+code, out, dirs = case("secret-missing", {"a": {"servers": ["ok", "needs-secret"]}}, registry=json.dumps(REG14C))
+left = [l for l in out.splitlines() if "needs-secret" in l and "NOT RUN, NOT ARMED" in l and "DEMO_TOKEN" in l]
+wrote = (json.loads(read(CJ)).get("projects", {}).get(key(dirs["a"]), {}).get("mcpServers") or {}) if os.path.exists(CJ) else {}
+check(code == 0 and len(left) == 1 and list(wrote) == ["ok"],
+      "missing secret: exit %r, left-out lines %r, servers written %r" % (code, left, list(wrote)))
+# Negative control: with the secret there, both servers are written and nothing is left out.
+reset_home()
+code, out, dirs = case("secret-present", {"a": {"servers": ["ok", "needs-secret"]}}, registry=json.dumps(REG14C),
+                       secrets={"DEMO_TOKEN": "x"})
+wrote = json.loads(read(CJ)).get("projects", {}).get(key(dirs["a"]), {}).get("mcpServers") or {}
+check(code == 0 and "left out" not in out and sorted(wrote) == ["needs-secret", "ok"],
+      "secret present: exit %r, servers written %r" % (code, sorted(wrote)))
+
 # 15. ~/.claude.json is written only if nobody wrote it since the run loaded it: every open Claude
 # Code session saves it too, and our copy written over theirs drops what they just saved. The run
 # has a change of its own to write (a's key), and the file's mtime moves while it generates.
