@@ -175,14 +175,14 @@ function Install-Forge {
     $cmd = "@`"%~dp0..\..\.forge\engine\bin\forge.cmd`" %*`r`n"
     $wrapper = @'
 #!/bin/sh
-# forge for Git Bash, written by install.ps1: bin/forge of the engine through the first Python 3.11+ that runs.
+# forge for Git Bash, written by install.ps1: bin/forge of the engine through the first Python 3.11.4+ (tarfile's data filter) that runs.
 here=$(cd "$(dirname "$0")" && pwd)
 forge="$here/../../.forge/engine/bin/forge"
 for c in python3 python; do
-    if command -v "$c" >/dev/null 2>&1 && "$c" -P -c "import sys; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1; then exec "$c" -P "$forge" "$@"; fi
+    if command -v "$c" >/dev/null 2>&1 && "$c" -P -c "import sys, tarfile; tarfile.data_filter; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1; then exec "$c" -P "$forge" "$@"; fi
 done
-if command -v py >/dev/null 2>&1 && py -3 -P -c "import sys; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1; then exec py -3 -P "$forge" "$@"; fi
-echo "forge: neither python3, python nor the py launcher runs Python 3.11 or newer; install it from https://www.python.org/downloads/" >&2
+if command -v py >/dev/null 2>&1 && py -3 -P -c "import sys, tarfile; tarfile.data_filter; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1; then exec py -3 -P "$forge" "$@"; fi
+echo "forge: neither python3, python nor the py launcher runs Python 3.11.4 or newer; install it from https://www.python.org/downloads/" >&2
 exit 1
 '@
     $wrapper = ($wrapper -replace "`r`n", "`n") + "`n"

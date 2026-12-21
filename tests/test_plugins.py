@@ -485,7 +485,7 @@ import subprocess  # noqa: E402,F811
 import tarfile  # noqa: E402
 import urllib.error  # noqa: E402
 import fakebin  # noqa: E402
-from forge import toolchain  # noqa: E402
+from forge import sysutil, toolchain  # noqa: E402
 KEY = "ghp" + "_PLANTEDKEY0123456789abcdefghijklmnopqr"  # built at run time: a literal ghp_ value is a gitleaks hit
 SHA = "c0ffee" * 6 + "c0ff"
 BIN, LOG = os.path.join(TOY, "bin"), os.path.join(TOY, "calls.jsonl")
@@ -609,9 +609,49 @@ try:
         except Exception as e:  # noqa: BLE001
             return e
         return None
-    e = raised(lambda: REAL_GET("https://127.0.0.1:1/o/r/archive/x.tar.gz", KEY + "\n"))
-    check("a key with a line break: refused before anything is sent, the key in no word of the error",
-          isinstance(e, getattr(plugins, "FetchError", ())) and KEY not in str(e) and "ghp" not in str(e), repr(e)[:200])
+    # PR 458 review (Neon): a trailing line break is stripped first, so the key here holds one inside; and the opener must never be reached.
+    # Seen failing with the key KEY + "\n" the test first used: the check was never run ("could not reach 127.0.0.1").
+    real_opener = plugins.urllib.request.build_opener
+    sent = []
+
+    class Capture:
+        def open(self, req, *a, **k):  # urlopen passes (req, data, timeout)
+            req = req if hasattr(req, "header_items") else plugins.urllib.request.Request(req)
+            sent.append(dict(req.header_items()))
+
+            class R:
+                status = 200
+
+                def read(self, n=-1):
+                    return b""
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+            return R()
+    plugins.urllib.request.build_opener = lambda *a: Capture()
+    try:
+        e = raised(lambda: REAL_GET("https://github.com/o/r/archive/x.tar.gz", KEY + "\nmore"))
+        check("a key with a line break inside: refused before anything is sent, saying why, the key in no word of the error",
+              isinstance(e, getattr(plugins, "FetchError", ())) and "request header" in str(e) and KEY not in str(e) and sent == [], (repr(e)[:200], sent))
+        e = raised(lambda: REAL_GET("https://github.com/o/r/archive/x.tar.gz", " \n "))
+        check("a key of only whitespace sends no Authorization header", e is None and len(sent) == 1 and "Authorization" not in sent[-1], (e, sent))
+        REAL_GET("https://elsewhere.example.test/o/r/archive/x.tar.gz", KEY)
+        check("an archive address off GitHub gets no key", "Authorization" not in sent[-1], sent[-1])
+        status = plugins.archive_status("https://elsewhere.example.test/o/r/archive/x.tar.gz", KEY)
+        check("doctor's 404 probe sends no key off GitHub", status == 200 and "Authorization" not in sent[-1], sent[-1])
+        plugins.archive_status("https://github.com/o/r/archive/x.tar.gz", KEY)
+        check("doctor's 404 probe sends the key to GitHub (control)", sent[-1].get("Authorization") == "Bearer " + KEY, sent[-1])
+        n = len(sent)
+        check("doctor's 404 probe asks nothing of an http address", plugins.archive_status("http://github.com/o/r/archive/x.tar.gz", KEY) is None and len(sent) == n, sent[n:])
+    finally:
+        plugins.urllib.request.build_opener = real_opener
+    # a plugin entry whose options is no object is a validation line, not a crash (Neon)
+    why = raised(lambda: toolchain._entry_error({"name": "http:x", "version": "a" * 40, "why": "w", "plugin": "x", "options": ["bad"]}))
+    check("a plugin pin whose options is a list is refused with a reason, not a crash", why is None and toolchain._entry_error(
+          {"name": "http:x", "version": "a" * 40, "why": "w", "plugin": "x", "options": ["bad"]}), why)
     e = raised(lambda: REAL_GET("http://github.com/o/r/archive/x.tar.gz", KEY))
     check("an http (not https) archive address is refused, the key never sent", isinstance(e, getattr(plugins, "FetchError", ())) and KEY not in str(e), repr(e)[:200])
     import urllib.request as _ur  # noqa: E402
@@ -629,6 +669,16 @@ try:
     finally:
         plugins.MAX_UNPACKED = real_max
     check("an archive that unpacks past the cap is refused, nothing made", bool(why) and "MB" in why and not os.path.exists(big), why)
+    # an archive whose one top entry is a link to `.` is not taken as the root: the pin folder is a folder, never a link (Neon)
+    if sysutil.can_symlink():
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            info = tarfile.TarInfo("top")
+            info.type, info.linkname = tarfile.SYMTYPE, "."
+            tar.addfile(info)
+        dot = os.path.join(lib.MACHINE, "data", "plugins", "dot", "a" * 40)
+        why = plugins._unpack(buf.getvalue(), dot)
+        check("an archive whose only top entry links to `.`: the pin folder is a real folder, not a link", not os.path.islink(dot), (why, os.path.islink(dot)))
     code, out = run_cli("plugin", "list")
     check("plugin list: shows the plugin with its pin", code == 0 and "pinned" in out and SHA[:7] in out, out)
     code, out = run_cli("plugin", "add", "owner/pinned@" + "d" * 40)

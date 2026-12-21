@@ -354,8 +354,31 @@ def test_sh():
 
 
 # ---------------------------------------------------------------- install.ps1 (Windows)
+# Every case that runs Install-Forge stubs what reaches past the toy home: the user PATH in the registry (Save-UserPath, Get-UserPath)
+# and the host's Smart App Control state, which decides whether mise is fetched at all. A case's own body overrides these. PR 458 review
+# (Neon): the badsum case stubbed neither, so on a host with Smart App Control on it skipped the checksum, ran to the end and wrote its
+# temp folder into the real HKCU Path.
 PS_PREAMBLE = """. '%(script)s' -Source
+function Save-UserPath($dir) {}
+function Get-UserPath { '' }
+function Get-SmartAppControl { 0 }
 """
+
+
+def real_user_path():
+    """The real HKCU Path value and its type (Windows), or None."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+            return winreg.QueryValueEx(k, "Path")
+    except (ImportError, OSError):
+        return None
+
+
+def restore_user_path(saved):
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, "Path", 0, saved[1], saved[0])
 
 
 class PsWorld:
@@ -421,6 +444,19 @@ def test_ps():
     if not (WINDOWS and PS and GIT):
         notrun.append("install.ps1: Windows PowerShell and Git for Windows are needed")
         return
+    saved = real_user_path()
+    try:
+        ps_cases()
+    finally:
+        # control: no case may change the real user PATH; one that did is a FAIL, and the value is put back
+        after = real_user_path()
+        check("install.ps1 cases leave the real user PATH as it was", after == saved,
+              "new entries: %s" % sorted(set((after or ("",))[0].split(";")) - set((saved or ("",))[0].split(";"))))
+        if saved is not None and after != saved:
+            restore_user_path(saved)
+
+
+def ps_cases():
     w = PsWorld("nogit", git=False, python=True)
     rc, out = w.run()
     one_line_stop("install.ps1 without git or winget", w, out, rc, "https://git-scm.com/download/win", forbid=("winget",))

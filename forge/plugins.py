@@ -872,7 +872,8 @@ def _unpack(data, dest):
         except (tarfile.TarError, OSError, EOFError, ValueError) as e:
             return "the archive cannot be unpacked (%s: %s)" % (type(e).__name__, e)
         top = os.listdir(tmp)
-        root = os.path.join(tmp, top[0]) if len(top) == 1 and os.path.isdir(os.path.join(tmp, top[0])) else tmp
+        one = os.path.join(tmp, top[0]) if len(top) == 1 else ""
+        root = one if one and os.path.isdir(one) and not os.path.islink(one) else tmp  # a top link (to `.`) is no folder to take as the root
         try:
             os.replace(root, dest)
         except OSError as e:
@@ -947,14 +948,18 @@ def not_found(entry):
 
 
 def archive_status(url, token):
-    """The HTTP status GitHub answers a read of `url` with the key as a bearer token (none when `token` is empty), or None when it cannot be asked."""
-    req = urllib.request.Request(url, method="HEAD", headers={"Authorization": "Bearer " + token} if token else {})
+    """The HTTP status GitHub answers a read of `url` with the key as a bearer token (none when `token` is empty), or None when it cannot be
+    asked. As in _get, the key goes only to GitHub over https, a redirect elsewhere drops it, and a key a header cannot carry is not sent."""
+    if not url.startswith("https://"):
+        return None
+    token = (token or "").strip()
+    headers = {"Authorization": "Bearer " + token} if token and _github(url) and token.isascii() and token.isprintable() and " " not in token else {}
     try:
-        with urllib.request.urlopen(req, timeout=CALL_TIMEOUT) as r:
+        with urllib.request.build_opener(_KeepKeyOnGitHub).open(urllib.request.Request(url, method="HEAD", headers=headers), timeout=CALL_TIMEOUT) as r:
             return r.status
     except urllib.error.HTTPError as e:
         return e.code
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):
         return None
 
 
@@ -1116,9 +1121,11 @@ def which(name, path, sh=False):
 
 
 def _bin_entries(name):
-    """([(command name, the file it runs, the shim's text or None)], [what a plugin's bin/ holds that is left out], [an entry refused, and why]). Where
-    `_windows()` is false each file of bin/ but a `.cmd` is an entry. Where it is true an entry is reachable through a `.cmd` (cmd.exe and
-    PowerShell run no other file): `X.cmd` is the file of the command X, and an `X` with no `X.cmd` beside it is left out and said."""
+    """([(command name, the name of its link in ~/.local/bin, the file it runs, the shim's text or None)], [what a plugin's bin/ holds that is
+    left out], [an entry refused, and why]). Where `_windows()` is false each file of bin/ but a `.cmd` is an entry, its link named as it is.
+    Where it is true `X.cmd` gives the command X a `X.cmd` shim (cmd.exe and PowerShell run no other file), and an sh script `X` (no dot, `#!`)
+    a `X` sh shim for Git Bash (which runs no .cmd by its bare name); an `X` with no `X.cmd` beside it is said to be reachable from Git Bash
+    only, and any other file without a `.cmd` is left out and said."""
     base = os.path.join(folder(name), "bin")
     try:
         files = sorted(n for n in os.listdir(base) if not n.startswith((".", "_")) and os.path.isfile(os.path.join(base, n)))

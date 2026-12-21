@@ -87,7 +87,7 @@ def _entry_error(e):
         return ('with a `when` that is not {"integration": "<one of %s>"} (remove the entry, or use `integration`)'
                 % ", ".join(lib.INTEGRATIONS))
     if "plugin" in e and not (isinstance(e["plugin"], str) and PLUGIN_NAME.match(e["plugin"]) and re.fullmatch(r"[0-9a-f]{40}", e["version"])
-                              and isinstance((e.get("options") or {}).get("url"), str)):
+                              and isinstance(e.get("options"), dict) and isinstance(e["options"].get("url"), str)):
         return "with a `plugin` that is not a plain lowercase name, a version that is not a 40-character commit, or no options.url to download it from"
     opts = e.get("options", {})
     # mise reads conf.d in every directory, so a file it cannot parse breaks every mise command: what cannot be
