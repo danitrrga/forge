@@ -302,7 +302,7 @@ Fix: `forge sync --apply NAME`; if the entry is there, `hooks/worktree_guard.py`
 
 ### doctor: ponytail
 For every project that wires `hooks/ponytail_subagent.py`: it runs once under SubagentStart, once under UserPromptSubmit (and once under SessionStart for fwx's reviewer workers). A FAIL names the probe that failed;
-the usual cause is the Ponytail plugin missing: `claude plugin install ponytail@ponytail`. A SKIP when no project wires it.
+the usual cause is the Ponytail plugin missing: `claude plugin marketplace add DietrichGebert/ponytail` then `claude plugin install ponytail@ponytail`. A SKIP when no project wires it.
 
 ### doctor: memory
 `scripts/sync/memory_doctor.py`: memory is the one subsystem that fails silently, so each project is checked on its own backend. Exactly one backend per project (`memory-backend` FAILs for none or for two; a project may be
