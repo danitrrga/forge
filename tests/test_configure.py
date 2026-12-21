@@ -22,7 +22,9 @@ Cases (the plan's control list of 4.4 U3b; (h), the screen, belongs to the secon
   i  `forge config P @x --off skill:s` changes the profile's row and not the project's extras row.
   k  every printed undo, run as printed, restores the files; l  a server with a missing secret is refused; m  the last skills are
      not taken out; o  the rollback of the first file; differing  its own control; r  the screen's rows say where each skill comes from
-     (seen failing with the origins read from the project file alone: "FAIL r: ... -- {'skill:toy-a': 'toy-a', ...").
+     (seen failing with the origins read from the project file alone: "FAIL r: ... -- {'skill:toy-a': 'toy-a', ...");
+     s  the skills of a project whose shared file sets `skills_keep` are refused, naming that file (seen failing: "FAIL s: --on
+     skill:toy-b is exit 2, names the shared file and writes nothing -- exit 1, wrote: [...'plain.claude.json'...").
   j  the rest of the refusals (a project that keeps every skill, a frozen project, a flag given on and off, a malformed TYPE:NAME,
      no flag and no terminal), `forge list @` and `@NAME` as they were, and that no read changes a file.
 
@@ -820,6 +822,24 @@ def case_q():
     check("q: a project with neither key still keeps every skill", configure.card("t", {})["skills"] == "*", configure.card("t", {}))
 
 
+def case_s():
+    """`skills_keep` in the team's shared file is the project's whole list, so neither the project file nor the tables can change it."""
+    w = World()
+    path = os.path.join(w.stack, "config", "projects", "plain.claude.json")
+    doc = dict(w.proj("plain"), shared="team.json", plugins_keep=["p-def@m"])
+    del doc["skills_keep"]
+    write_json(path, doc)
+    write_json(os.path.join(w.pp("plain"), "team.json"), {"skills_keep": ["toy-a"]})
+    check("s: (control) the project keeps the shared list", w.kept("plain") == ["toy-a"], w.kept("plain"))
+    before = w.tree()
+    for flags in (["--on", "skill:toy-b"], ["--off", "skill:toy-a"], ["--off", "skill:toy-common"]):
+        code, out, err = w.forge_cmd(["config", "plain"] + flags + ["--apply"])
+        check("s: %s is exit 2, names the shared file and writes nothing" % " ".join(flags), code == 2 and "team.json" in err and w.tree() == before,
+              "exit %d, wrote: %s; %s%s" % (code, changed(before, w.tree()), out, err))
+    code, out, err = w.forge_cmd(["config", "plain", "--off", "option:ui", "--apply"])
+    check("s: a field the shared file does not set is still changed", code == 0 and w.proj("plain")["ui"] is False, (code, out, err))
+
+
 SECTIONS_DRIVER = """import json, sys
 sys.path.insert(0, sys.argv[1])
 from forge import configure
@@ -841,7 +861,7 @@ def main():
     w = World()
     for fn in (case_a, case_c, case_j, case_r):
         attempt(fn, w)
-    for fn in (case_differing, case_b, case_f, case_g, case_i, case_k, case_l, case_m, case_o, case_p, case_q):
+    for fn in (case_differing, case_b, case_f, case_g, case_i, case_k, case_l, case_m, case_o, case_p, case_q, case_s):
         attempt(fn)
     sandbox.cleanup()
     if failures:
