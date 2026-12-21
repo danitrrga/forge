@@ -1,20 +1,10 @@
 import type { MouseEvent, ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { Button } from "@/ui/button";
+import { SegmentedControl } from "@/ui/segmented-control";
 import { GROUPS, PIECES } from "./pieces";
 import { ALL, go, THEMES, type View, viewHref, WIDTHS } from "./view";
 
-function Choice<T extends string>({ label, options, value, onChange }: { label: string; options: readonly T[]; value: T; onChange: (value: T) => void }) {
-  return (
-    <div aria-label={label} className="flex gap-1" role="group">
-      {options.map((option) => (
-        <Button aria-pressed={option === value} key={option} onClick={() => onChange(option)} size="sm" variant={option === value ? "secondary" : "ghost"}>
-          {option}
-        </Button>
-      ))}
-    </div>
-  );
-}
+const options = <T extends string>(values: readonly T[]) => values.map((value) => ({ value, label: value }));
 
 function PieceLink({ view, id, children }: { view: View; id: string; children: ReactNode }) {
   const target = { ...view, piece: id };
@@ -58,8 +48,8 @@ export function Gallery({ view }: { view: View }) {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b px-3 py-2">
           <h1 className="me-auto font-medium">Design base</h1>
-          <Choice label="Theme" onChange={(theme) => go({ ...view, theme })} options={THEMES} value={view.theme} />
-          <Choice label="Width" onChange={(width) => go({ ...view, width })} options={WIDTHS} value={view.width} />
+          <SegmentedControl label="Theme" onValueChange={(theme) => go({ ...view, theme })} options={options(THEMES)} size="sm" value={view.theme} />
+          <SegmentedControl label="Width" onValueChange={(width) => go({ ...view, width })} options={options(WIDTHS)} size="sm" value={view.width} />
         </header>
         <div className={cn("flex min-h-0 flex-1 overflow-x-auto", view.width === "full" ? "flex-col lg:flex-row" : "justify-center gap-6 bg-muted p-4")}>
           {themes.map((theme) => (
