@@ -903,7 +903,7 @@ def record_cases(tmp):
 
 
 def settings_cases(tmp):
-    """lib.settings(), lib.on() and INTEGRATIONS (in the data history: docs/portable-design.md sections 4 and 5, T2): the
+    """lib.settings(), lib.on() and INTEGRATIONS (.fwx/durable/portable-design.md sections 4 and 5, T2): the
     one data file the engine reads, and the switch every integration is gated by. Red on the code
     before them: "AttributeError: module 'forge.lib' has no attribute 'SETTINGS'" and, with that one
     constant added, "AttributeError: module 'forge.lib' has no attribute 'settings'", which is every
@@ -1270,7 +1270,7 @@ def may_write_world_cases(tmp):
 
 def main():
     # The world's forge.json is the toy all-on fixture, never this checkout's config/forge.json: a
-    # stranger's engine copy has none. Red there before (M1, in the data history: docs/archive/audits/portable-measure.md):
+    # stranger's engine copy has none. Red there before (M1):
     # "FileNotFoundError: .../config/forge.json" from settings_cases' read of it.
     lib.SETTINGS = os.path.join(FIXTURES, "forge.json")
     lib.settings.cache_clear()
@@ -1652,7 +1652,7 @@ def main():
                         % (os.path.join(dev, "app"), seen_env))
 
     # A session start runs the two steps that write a project, in every session, forge's too: skill links
-    # left it for forge skills (step 2 of docs/toolchain-design.md (in the data history)). Red on 26a3ed5:
+    # left it for forge skills (step 2 of .fwx/durable/toolchain-design.md). Red on 26a3ed5:
     # "session start in forge ran ['scripts/sync/relink_skills.py', 'scripts/sync/sync_gsd_runtime.py',
     # 'scripts/sync/sync_agent_config.py', 'scripts/sync/sync_system_doc.py'], want
     # ['scripts/sync/sync_agent_config.py', 'scripts/sync/sync_system_doc.py']".

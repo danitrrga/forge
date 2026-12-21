@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""forge/selector.py and forge/render.py: the key selector, a list moved with the arrows and toggled with space
-(in the data history: framework-discuss plan 4.4 U3a). Tested on its own: `Selector.press` (a state machine fed key
+"""forge/selector.py and forge/render.py: the key selector, a list moved with the arrows and toggled with space.
+Tested on its own: `Selector.press` (a state machine fed key
 names) and `run` refusing a stream that is not a terminal.
 
 Written first and run against a tree without forge/selector.py: "ImportError: cannot import name 'render' from 'forge'"
