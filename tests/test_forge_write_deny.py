@@ -152,8 +152,6 @@ class World:
         os.makedirs(self.pdir)
         with open(os.path.join(self.cfg, "mcp-registry.json"), "w") as f:
             f.write('{"servers": {}}')
-        with open(os.path.join(self.cfg, "project-relocations.json"), "w") as f:
-            f.write('{"relocations": []}')
         self.names = set()
 
     def put(self, prof):

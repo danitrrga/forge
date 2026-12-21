@@ -85,7 +85,7 @@ def fence(pdir):
     run_ctx's apply=True skips lib.may_write, the rule that keeps a copy of forge off the real
     projects, while lib.PROJECTS names the real checkout's projects. The generator lists its
     projects from lib.PROJECTS, so left at the real directory it would write the 19 real projects;
-    sync.CFG is still where it reads the registry, the secrets and the relocations. So both are the
+    sync.CFG is still where it reads the registry and the secrets. So both are the
     toy ones, and no toy project names a directory outside TOY."""
     if lib.PROJECTS != pdir or os.path.join(sync.CFG, "projects") != pdir:
         sys.exit("FENCE: projects are read from %s and %s, not the toy %s -- nothing run"
@@ -102,10 +102,9 @@ def fence(pdir):
             sys.exit("FENCE: %s names %s, outside the toy world %s -- nothing run" % (f, pp, TOY))
 
 
-def case(name, projects, relocations=(), only=None, globals_=False, secrets_link=True, registry=None, secrets=None, secrets_text=None):
+def case(name, projects, only=None, globals_=False, secrets_link=True, registry=None, secrets=None, secrets_text=None):
     """A fresh toy config/ and project dirs; returns (exit code, stdout, {name: project dir}).
-    A project given as a string is written as that text, unparsed, and so is `relocations` given
-    as a string. `registry` is the registry's text, written unparsed; None is an empty servers
+    A project given as a string is written as that text, unparsed. `registry` is the registry's text, written unparsed; None is an empty servers
     object, False no registry file at all."""
     global run_ctx
     base = os.path.join(TOY, name)
@@ -125,11 +124,6 @@ def case(name, projects, relocations=(), only=None, globals_=False, secrets_link
              '{"ADDED_SINCE": "fake"}' if secrets_link == "copy" else "{}" if secrets is None else json.dumps(secrets))
     if secrets_link == "copy":
         seed(os.path.join(cfg, "secrets.json"), "{}")
-    if isinstance(relocations, str):  # the file's text, written unparsed
-        seed(os.path.join(cfg, "project-relocations.json"), relocations)
-    elif relocations:
-        with open(os.path.join(cfg, "project-relocations.json"), "w") as f:
-            json.dump({"relocations": list(relocations)}, f)
     dirs = {}
     for pname, prof in projects.items():
         if isinstance(prof, str):
@@ -173,15 +167,11 @@ def exit_rule(name, code, out):
     too. Red on 0ad2214, before the rule, for 28 runs, each "exit 0 with a '!' line":
     "env-null-first: exit 0 with a '!' line, first '   ! env is not an object, left alone' -- the
     exit rule" (and env-null-again, env-list-first, env-list-again); "dupmerge: ... first '   !
-    removing duplicate project key: <toy>/dupmerge/projects/a/'"; reloc-frozen and
-    reloc-frozen-scoped ("! relocation ... skipped: a frozen project's key is never touched");
+    removing duplicate project key: <toy>/dupmerge/projects/a/'";
     gi-link-outside, gi-link-inside, codex-link-config-toml, codex-link-codex ("! codex mcp -> ...
     NOT written"); mirror-gi-link and agents-file-0/1/2 (the codex or mirror NOT written/linked
     line); no-secrets-link ("!! config/secrets.json is missing, so no secret resolves.", now the same line for
-    credentials/secrets.json); secrets-copy ("!! config/secrets.json is a COPY ...", a line that went); reloc-shape-0..4, reloc-entry-0..4 and
-    reloc-broken ("  ! config/project-relocations.json holds a list, not an object -- no
-    relocation applied", "  ! could not read <toy>/reloc-broken/config/project-relocations.json:
-    ...")."""
+    credentials/secrets.json); secrets-copy ("!! config/secrets.json is a COPY ...", a line that went)."""
     bang = BANG.search(out)
     if bool(bang) != (code != 0):
         first = out[bang.start():].lstrip("\n").splitlines()[0] if bang else None
@@ -265,44 +255,10 @@ check(os.path.exists(hooks.USER_SETTINGS) and os.path.exists(os.path.join(CODEX_
       "clean toy run did not create settings.json and $CODEX_HOME/hooks.json, or wrote ~/.codex: "
       "the generator's hooks.json is %s" % hooks.CODEX_HOOKS.replace(HOME, "~"))
 
-# 3. A key relocation never touches a frozen project's key, and a scoped run relocates only its own projects' keys.
-reset_home()
-portal = os.path.join(TOY, "reloc-frozen", "projects", "portal")
-seeded = {"projects": {portal: {"hasTrustDialogAccepted": True},
-                       "/old/into-portal": {"allowedTools": ["x"]}}}
-seed(CJ, json.dumps(seeded))
-code, out, _ = case("reloc-frozen", {"portal": {"frozen": True}, "a": {}},
-                    relocations=[{"from": portal, "to": "/elsewhere"}, {"from": "/old/into-portal", "to": portal}])
-got = json.loads(read(CJ))["projects"]
-check(got.get(portal) == seeded["projects"][portal] and "/old/into-portal" in got and "/elsewhere" not in got,
-      "a relocation touched the frozen project's key: %r" % {k: got.get(k) for k in (portal, "/old/into-portal", "/elsewhere")})
-check(sum(1 for l in out.splitlines() if l.lstrip().startswith("! relocation")) == 2,
-      "no '! relocation ... skipped' warning for each frozen relocation:\n" + out)
-
-# Scoped to another project, a relocation onto the frozen key is still refused.
-reset_home()
-portal = os.path.join(TOY, "reloc-frozen-scoped", "projects", "portal")
-a = os.path.join(TOY, "reloc-frozen-scoped", "projects", "a")
-seed(CJ, json.dumps({"projects": {a: {"allowedTools": ["x"]}}}))
-code, out, _ = case("reloc-frozen-scoped", {"portal": {"frozen": True}, "a": {}},
-                    relocations=[{"from": a, "to": portal}], only={"a"})
-check(portal not in json.loads(read(CJ))["projects"], "a run scoped to 'a' relocated a's key onto the frozen one")
-
 # A frozen project gets nothing from forge, so it need not even name a directory.
 reset_home()
-code, out, _ = case("frozen-no-path", {"portal": {"frozen": True, "project_path": None}, "a": {}},
-                    relocations=[{"from": "/old/a", "to": "/new/a"}])
+code, out, _ = case("frozen-no-path", {"portal": {"frozen": True, "project_path": None}, "a": {}})
 check(code == 0, "a frozen project without project_path: exit %r\n%s" % (code, out[-300:]))
-
-for only, moved in (({"a"}, False), ({"b"}, True), (None, True)):
-    reset_home()
-    name = "reloc-only-%s" % (",".join(sorted(only)) if only else "all")
-    b = os.path.join(TOY, name, "projects", "b")
-    seed(CJ, json.dumps({"projects": {"/old/b": {"allowedTools": ["y"]}}}))
-    code, out, _ = case(name, {"a": {}, "b": {}}, relocations=[{"from": "/old/b", "to": b}], only=only)
-    got = json.loads(read(CJ))["projects"]
-    check(("/old/b" not in got and got.get(key(b), {}).get("allowedTools") == ["y"]) == moved,
-          "run scoped to %r: relocation of b's key %s" % (only, "not applied" if moved else "applied anyway"))
 
 # 4. One key per project, in the form Claude Code writes: a trailing slash in a project does not
 # become the key (that turned the real key into the "duplicate" and deleted it every session),
@@ -368,25 +324,6 @@ if WINDOWS:
     got = json.loads(read(CJ))["projects"]
     check(bs not in got and got.get(key(a), {}).get("allowedTools") == ["kept"],
           "a backslash spelling of the twin was kept: %r" % sorted(got))
-
-# The same fold when a relocation lands on a key that already exists.
-reset_home()
-b = os.path.join(TOY, "relocmerge", "projects", "b")
-seed(CJ, json.dumps({"projects": {"/old/b": dict(entry), key(b): {"allowedTools": ["canonical wins"]}}}))
-code, out, _ = case("relocmerge", {"b": {}}, relocations=[{"from": "/old/b", "to": b}])
-got = json.loads(read(CJ))["projects"]
-check("/old/b" not in got and all(got.get(key(b), {}).get(k) == v for k, v in want.items()),
-      "a relocation onto an existing key lost part of the old entry: %r" % got.get(key(b)))
-
-# A relocation's ends are keys too, compared and written in project_key() form: a trailing
-# slash or a `.` in config/project-relocations.json used to miss the key, or move it onto a
-# non-canonical one, or move it onto itself.
-for label, cj, item, want in (
-        ("a from with a trailing slash", {"/old/b": {"k": 1}}, {"from": "/old/b/", "to": "/new/./b"}, {"/new/b": {"k": 1}}),
-        ("a to equal to its from", {"/p/x": {"k": 1}}, {"from": "/p/x", "to": "/p/x/"}, {"/p/x": {"k": 1}})):
-    cj = {"projects": cj}
-    moved = mcp.migrate_project_keys(cj, [item])
-    check(cj["projects"] == want, "relocation %s %r: keys %r, want %r (moved %r)" % (label, item, cj["projects"], want, moved))
 
 # 5. A file written 0600 is never anything else, not for an instant: every chmod and replace the
 # write does is recorded with the mode its target has at that moment. Before the fix the temp
@@ -651,7 +588,7 @@ for label, link in (("a symlinked .gitignore", True), ("a plain .gitignore", Fal
               and len(line) == 1 and "+1" in line[0] and "+gitignore" in line[0])
     check(ok, "%s: .agents/skills/s1 %s, lines %r" % (label, "linked" if os.path.lexists(agents) else "absent", line))
 
-# 12. main() reads each project once: for the relocation scope and again in the project loop, a
+# 12. main() reads each project once: read twice, a
 # malformed one printed its '! could not read' warning twice.
 reset_home()
 code, out, _ = case("bad-project", {"a": {}, "bad": "{not json"})
@@ -769,8 +706,8 @@ check(code == 0 and head == ["registry servers: 0 | secrets: 1 | projects: 1"] a
 # later projects, ~/.claude.json and the user scope still run. Red before the table:
 # `"servers": null` raised "TypeError: 'NoneType' object is not iterable" in the project loop and
 # `[5]` "AttributeError: 'int' object has no attribute 'startswith'" in check_retired_memory, a
-# project that is a JSON list raised "AttributeError: 'list' object has no attribute 'get'" in
-# relocations_in_scope, before any project ran, and `"project_path": 5` "TypeError: _path_normpath:
+# project that is a JSON list raised "AttributeError: 'list' object has no attribute 'get'" 
+# before any project ran, and `"project_path": 5` "TypeError: _path_normpath:
 # path should be string, bytes or os.PathLike, not int" there too; `"frozen": "false"` froze the
 # project with exit 0, and an env value 1 reached settings.local.json as a number with exit 0.
 # Each crash also skipped the user scope ("stub(s) ... never ran").
@@ -792,19 +729,6 @@ for i, (label, bad, why) in enumerate((
           % (label, code, [l for l in lines if l.lstrip().startswith("!")],
              "reached" if "claude key: %s" % key(dirs.get("c") or "") in out else "never reached",
              "reached" if "== ~/.claude.json" in out else "never reached"))
-
-# ... and its key is never relocated: the loop says nothing was written for it, so a relocation
-# onto it would be a write the output denies. Red before: the run raised the TypeError above.
-reset_home()
-bad_dir = os.path.join(TOY, "bad-type-reloc", "projects", "bad")
-seed(CJ, json.dumps({"projects": {"/old/bad": {"allowedTools": ["x"]}}}))
-code, out, _ = case("bad-type-reloc", {"bad": {"servers": None}, "a": {}},
-                    relocations=[{"from": "/old/bad", "to": bad_dir}])
-got = json.loads(read(CJ))["projects"]
-said = [l for l in out.splitlines() if l.lstrip().startswith("! relocation")]
-check(code == 1 and "/old/bad" in got and bad_dir not in got and len(said) == 1
-      and "servers is not a list of strings" in said[0],
-      "a relocation onto a badly typed project's key: exit %r, keys %r, relocation lines %r" % (code, sorted(got), said))
 
 def attempt(fn, *a):
     try:
@@ -980,77 +904,6 @@ for i, text in enumerate(("{broken", "[]", "{}", '{"servers": []}', False)):
     check(code == 1 and REFUSE in out.splitlines() and (read(CJ), read(toml)) == before,
           "%s: exit %r, '!' line %s, ~/.claude.json kept %s (a's mcpServers %r), .codex/config.toml kept %s"
           % (what, code, REFUSE in out.splitlines(), read(CJ) == before[0], ms, read(toml) == before[1]))
-
-# 25. A relocations file of the wrong shape is read as no relocations, after one '!' line naming
-# the file and the shape, and the run goes on and exits 1 under agent_config's exit rule -- as an
-# unreadable one does after lib.read_json's "could not read" line. Both exited 0 until the rule.
-# A bad entry is skipped alone: the valid one beside it still moves its key.
-# Red before, every run raised before any project: "relocations '[]': exit "raised
-# AttributeError: 'list' object has no attribute 'get'", lines [], /old/a kept True, a's key
-# written False", the same for '42' and 'null'; '{"relocations": 5}' "raised TypeError: 'int'
-# object is not iterable" (and 'NoneType' for null); "relocation entry '/old/x': exit "raised
-# AttributeError: 'str' object has no attribute 'get'", lines [], the valid entry beside it
-# applied False", the same for 5 and None; and {'from': 5, ...} "raised TypeError: _path_normpath:
-# path should be string, bytes or os.PathLike, not int" (not list, for a list `to`). The control
-# below passes before and after; with load_relocations' `doc.get("relocations", [])` made
-# `doc.get("relocations")` it fails, "an unparsable relocations file: exit 0, lines ['! could not
-# read <toy>/project-relocations.json: Expecting property name ...', '! config/project-relocations
-# .json: `relocations` is null, not a list -- no relocation applied']".
-RELOC = "! config/project-relocations.json"
-for i, (text, want) in enumerate((
-        ("[]", "! config/project-relocations.json holds a list, not an object -- no relocation applied"),
-        ("42", "! config/project-relocations.json holds a number, not an object -- no relocation applied"),
-        ("null", "! config/project-relocations.json holds null, not an object -- no relocation applied"),
-        ('{"relocations": 5}',
-         "! config/project-relocations.json: `relocations` is a number, not a list -- no relocation applied"),
-        ('{"relocations": null}',
-         "! config/project-relocations.json: `relocations` is null, not a list -- no relocation applied"))):
-    reset_home()
-    name = "reloc-shape-%d" % i
-    a = os.path.join(TOY, name, "projects", "a")
-    seed(CJ, json.dumps({"projects": {"/old/a": {"allowedTools": ["y"]}}}))
-    code, out, _ = case(name, {"a": {}}, relocations=text)
-    said = [l.strip() for l in out.splitlines() if l.strip().startswith(RELOC)]
-    got = json.loads(read(CJ))["projects"]
-    check(code == 1 and said == [want] and "/old/a" in got and key(a) in got,
-          "relocations %r: exit %r, lines %r, /old/a kept %s, a's key written %s"
-          % (text, code, said, "/old/a" in got, a in got))
-
-for i, (bad, want) in enumerate((
-        ("/old/x", "! config/project-relocations.json: relocations[0] is a string, not an object -- skipped"),
-        (5, "! config/project-relocations.json: relocations[0] is a number, not an object -- skipped"),
-        (None, "! config/project-relocations.json: relocations[0] is null, not an object -- skipped"),
-        ({"from": 5, "to": "/new/x"},
-         "! config/project-relocations.json: relocations[0] has a `from` that is a number, not a path -- skipped"),
-        ({"from": "/old/x", "to": ["/new/x"]},
-         "! config/project-relocations.json: relocations[0] has a `to` that is a list, not a path -- skipped"))):
-    reset_home()
-    name = "reloc-entry-%d" % i
-    a = os.path.join(TOY, name, "projects", "a")
-    seed(CJ, json.dumps({"projects": {"/old/a": {"allowedTools": ["y"]}}}))
-    code, out, _ = case(name, {"a": {}}, relocations=json.dumps({"relocations": [bad, {"from": "/old/a", "to": a}]}))
-    said = [l.strip() for l in out.splitlines() if l.strip().startswith(RELOC)]
-    got = json.loads(read(CJ))["projects"]
-    moved = "/old/a" not in got and got.get(key(a), {}).get("allowedTools") == ["y"]
-    check(code == 1 and said == [want] and moved,
-          "relocation entry %r: exit %r, lines %r, the valid entry beside it applied %s" % (bad, code, said, moved))
-
-# Control: an unparsable file keeps its one lib.read_json line, and gets no second line from the
-# shape check -- the path the shapes above were made consistent with. It exits 1: that line is
-# printed inside lib, and agent_config's rule reads the run's whole stdout, not only the lines
-# sync.py prints itself (simplify-2 T11 item 6). On 0ad2214, whose hand-set flags saw only
-# sync.py's own lines, it was "reloc-broken: exit 0 with a '!' line, first '  ! could not read
-# <toy>/reloc-broken/config/project-relocations.json: Expecting property name enclosed in double
-# quotes: line 1 column 2 (char 1)' -- the exit rule". With lib.Rule.write's `self.failed = ...`
-# line deleted, 103 checks fail here (re-run after simplify-3 T1 moved the class from sync.py to
-# lib.py: still 103 of 235), this one with "an unparsable relocations file: exit 0, lines
-# ['! could not read <toy>/reloc-broken/config/project-relocations.json: Expecting property name
-# enclosed in double quotes: line 1 column 2 (char 1)']".
-reset_home()
-code, out, _ = case("reloc-broken", {"a": {}}, relocations="{broken")
-said = [l.strip() for l in out.splitlines() if "project-relocations.json" in l]
-check(code == 1 and len(said) == 1 and said[0].startswith("! could not read "),
-      "an unparsable relocations file: exit %r, lines %r" % (code, said))
 
 # 26. forge once moved the ~/.claude.json keys that config/project-relocations.json named. A stack may still hold the file: it is
 # not read, whatever its shape. Red before: "a leftover relocations file {broken: exit 1, '!' line True, /old/a kept True" and,

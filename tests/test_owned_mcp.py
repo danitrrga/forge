@@ -30,7 +30,7 @@ already-current path not recording (2); a dry-run recording (1); one shared part
 claim kind item (2); record_claims always rewriting (1); a line claimed whether or not forge added it (5); a
 claim not kept on later runs (4); the claims of other lines of the part erased (2); the ignore line never
 claimed (9); a repo-owned project's line looked for in .gitignore (3); config.toml never claimed (4), claimed
-without its part (2), its claim left when codex_harness goes off (1), a relocated key's claims left behind (1)."""
+without its part (2), its claim left when codex_harness goes off (1)."""
 import contextlib
 import io
 import json
@@ -93,15 +93,13 @@ def prof(p, name, **keys):
     return dict({"project": name, "project_path": p}, **keys)
 
 
-def run_cj(ctx, *pairs, relocations=()):
-    """One ~/.claude.json run over (project, servers) pairs, as sync.py drives it: open, relocate, project
+def run_cj(ctx, *pairs):
+    """One ~/.claude.json run over (project, servers) pairs, as sync.py drives it: open, project
     each, commit."""
     errors = []
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         cj = mcp.ClaudeJson.open(ctx)
-        if relocations:
-            cj.relocate(ctx, {"toy.claude.json": pairs[0][0]}, list(relocations))
         for pr, sel in pairs:
             cj.project(pr, sel, REGISTRY, SECRETS, errors)
         line = cj.commit(ctx)
@@ -183,19 +181,6 @@ line, _ = run_cj(APPLY, (prof(pa, "toy-a"), ["srv"]), (prof(pb, "toy-b"), ["srv2
 check("C7: a server taken out of B's project loses its claim, A's and B's other claim stay",
       sorted(tuple(c["at"])[3] for c in claims(CJ, "mcp:" + kb)) == ["srv2"] and len(claims(CJ, "mcp:" + ka)) == 1,
       claims(CJ))
-
-# A project that moved (config/project-relocations.json): its key is gone from ~/.claude.json, so its claims go
-# with it, and the claims of the new key are recorded; a project that did not move keeps its own.
-drop_registry()
-pr1, pr2 = project(), project()
-k1, k2 = mcp.project_key(pr1), mcp.project_key(pr2)
-run_cj(APPLY, (prof(pr1, "toy-r"), ["srv"]), (prof(pb, "toy-b"), ["srv2"]))
-check("control: the project is claimed under its first key", len(claims(CJ, "mcp:" + k1)) == 1, claims(CJ))
-run_cj(APPLY, (prof(pr2, "toy-r"), ["srv"]), relocations=[{"from": pr1, "to": pr2}])
-check("control: the relocation moved the key", k1 not in cj_doc()["projects"] and k2 in cj_doc()["projects"], list(cj_doc()["projects"]))
-check("C7: a relocated project's claims under the old key are gone", claims(CJ, "mcp:" + k1) == [], claims(CJ))
-check("C7: and the new key's are recorded, another project's stay",
-      len(claims(CJ, "mcp:" + k2)) == 1 and len(claims(CJ, "mcp:" + kb)) == 1, claims(CJ))
 
 drop_registry()
 pc = project()

@@ -17,7 +17,7 @@ and may name, each with the default below: NAME (the module's name, never anothe
 capitalised), OPTIONAL (True: an integration of config/forge.json, a name of lib.INTEGRATIONS, written only while it is on; False:
 written always), TOOL (the program detect() looks for), ORDER (where its
 lines print among the harnesses, lowest first), skill_dir() (the user-scope folder relink_skills mirrors skills/ into, or None),
-start(ctx, load) (called once before the projects; `load()` returns {project file: its contents}), finish(ctx) (the lines it prints
+start(ctx) (called once before the projects), finish(ctx) (the lines it prints
 once after every project).
 
 sync calls sync_project and sync_user only for an adapter that writes on this run (adapters.active()); for an optional one that is
@@ -34,7 +34,7 @@ RESERVED = ("consent",)
 REQUIRED = ("CAPABILITIES", "detect", "sync_project", "sync_user", "doctor_rows", "uninstall")
 FEATURES = ("skills", "mcp", "hooks", "deny", "instructions")
 # OPTIONAL defaults to True: a file dropped here writes nothing until config/forge.json switches it on.
-DEFAULTS = {"OPTIONAL": True, "ORDER": 50, "TOOL": None, "skill_dir": lambda: None, "start": lambda ctx, load: None,
+DEFAULTS = {"OPTIONAL": True, "ORDER": 50, "TOOL": None, "skill_dir": lambda: None, "start": lambda ctx: None,
             "finish": lambda ctx: [], "off_project": lambda p: [], "off_user": lambda ctx: []}
 
 # What sync hands an adapter for one project: the run's context, the project's name, its file's path and contents, the

@@ -34,31 +34,6 @@ def resolve_secrets(env, secrets, errors, server, block="env"):
     return out
 
 
-def migrate_project_keys(cj, relocations):
-    """Move explicitly registered old project keys before project generation.
-
-    The generator deliberately preserves unrelated Claude project entries, so repository
-    relocations need an explicit canonical migration rather than broad orphan pruning.
-    """
-    projects = cj.setdefault("projects", {})
-    changed = []
-    for item in relocations:
-        old, new = item.get("from"), item.get("to")
-        if not old or not new:
-            continue
-        # Both ends in the key form, or a trailing slash misses the key or moves it onto itself.
-        old, new = project_key(old), project_key(new)
-        if old == new or old not in projects:
-            continue
-        old_state = projects.pop(old)
-        if new not in projects:
-            projects[new] = old_state
-        else:
-            merge_project_entry(projects[new], old_state)
-        changed.append((old, new))
-    return changed
-
-
 def project_key(path):
     """A project's ~/.claude.json key: the forward-slash, normalised path, case kept -- the form
     Claude Code itself writes. A project's `/x/proj/` used to become the key as written, which
@@ -932,36 +907,6 @@ def load_inputs(cfg):
     return registry, secrets
 
 
-def relocations_in_scope(ctx, loaded, relocations):
-    """A relocation writes a project's key, so it follows the same scope as the project loop: a
-    scoped run moves only its own projects' keys, and a frozen project's key is never moved
-    into or out of (the loop's frozen skip promises it is left exactly as it is). Returns the
-    relocations to apply, after one line for each one skipped for a frozen or skipped end."""
-    # No project_path, no key to move or protect; a frozen project may name none (2c1cc85).
-    every = {os.path.basename(pf)[:-len(".claude.json")]: p for pf, p in loaded.items()
-             if isinstance(p, dict) and isinstance(p.get("project_path"), str) and p["project_path"]}
-    # A project the loop skips for a wrong type (lib.project_error) is held like a frozen one: the
-    # loop says nothing was written for it, so its key is not moved either.
-    held = {}
-    for p in every.values():
-        bad = lib.project_error(p)
-        if bad or p.get("frozen"):
-            held[project_key(p["project_path"])] = (
-                "its project file is skipped (%s)" % bad if bad else "a frozen project's key is never touched")
-    mine = None if ctx.only is None else {project_key(p["project_path"]) for n, p in every.items() if n in ctx.only}
-    kept = []
-    for item in relocations:
-        ends = {project_key(item[k]) for k in ("from", "to") if item.get(k)}
-        if mine is not None and not ends & mine:
-            continue
-        hit = sorted(ends & held.keys())
-        if hit:
-            print("  ! relocation %s -> %s skipped: %s" % (item.get("from"), item.get("to"), held[hit[0]]))
-            continue
-        kept.append(item)
-    return kept
-
-
 class ClaudeJson:
     """~/.claude.json, which holds every project's MCP servers with their secrets resolved.
 
@@ -975,7 +920,6 @@ class ClaudeJson:
         self.path, self.doc, self.err, self.mtime = path, doc, err, mtime
         self.before = lib.dumps(doc)
         self.claims = {}  # project key -> the claims of the servers this run wrote there
-        self.moved = set()  # project keys a relocation took out of the document
         self.apply = False  # set by open(): whether this run writes
 
     @classmethod
@@ -1007,16 +951,6 @@ class ClaudeJson:
         run = cls(path, doc, err, mtime)
         run.apply = ctx.apply
         return run
-
-    def relocate(self, ctx, loaded, relocations):
-        """Apply the `relocations` (config/project-relocations.json) that are in this run's scope,
-        given every project as {project file: project}, printing one line per key moved. It runs
-        before the project loop, which then finds each project under its new key."""
-        kept = relocations_in_scope(ctx, loaded, relocations)
-        if kept:
-            for old, new in migrate_project_keys(self.doc, kept):
-                print("project key relocation:", old, "->", new)
-                self.moved.add(old)
 
     def keep_user_scope(self, top):
         """(where the user-scope servers `top` that this run clears are kept, whether they are): user_scope_copy(), 0600 (they hold
@@ -1099,9 +1033,6 @@ class ClaudeJson:
     def _record(self, ctx):
         """The ownership record (forge/owned.py) of the servers forge wrote this run, one part per project
         key: the file is every project's, so a run over one project leaves the others' claims. Only the
-        projects this run wrote, and the keys a relocation moved away (their claims go), are touched; only the
-        hash of each definition is kept (it holds secrets)."""
-        for fk in self.moved - self.claims.keys():
-            owned.record(self.path, [], ctx.apply, part="mcp:" + fk)
+        projects this run wrote are touched; only the hash of each definition is kept (it holds secrets)."""
         for fk, claims in self.claims.items():
             owned.record(self.path, claims, ctx.apply, part="mcp:" + fk)

@@ -164,8 +164,6 @@ class World:
         os.makedirs(os.path.join(lib.MACHINE, "credentials"), exist_ok=True)  # the secret store is the toy HOME's machine folder
         with open(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "w") as f:
             f.write("{}")
-        with open(os.path.join(self.cfg, "project-relocations.json"), "w") as f:
-            f.write('{"relocations": []}')
 
     def run(self, apply=True):
         """(exit code, everything the run printed)."""

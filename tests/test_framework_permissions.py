@@ -117,8 +117,6 @@ class World:
         os.makedirs(os.path.join(lib.MACHINE, "credentials"), exist_ok=True)  # the store is the toy HOME's ~/.forge
         with open(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "w") as f:
             f.write("{}")
-        with open(os.path.join(self.cfg, "project-relocations.json"), "w") as f:
-            f.write('{"relocations": []}')
         self.names = set()
         self.perms(perms)
 

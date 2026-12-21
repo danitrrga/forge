@@ -42,7 +42,6 @@ The council's round (fix_cases, and the skill keep and forge config checks), red
   Their controls: agy without lib.expand, project_error without either refusal, kept() pruning, sets not warned: each red.
 The last round (final_cases), red on 4a1928f, 9 of 56 on Linux and Windows:
   FAIL sync --apply: the two worlds write the same files -- ... differ: ['home/.claude.json']
-  FAIL L1: a `~/...` relocation moved the key -- [... the old-app key still there ...]
   FAIL N3: a project_path not absolute after expansion is refused, ~/ok and <ROOT> are not -- [False, False, False, False, False]
   FAIL N4: <ROOT>-evil is left as written in a hook command -- python3 <world>/forge-evil/x.py
   FAIL L2: the hint is <ROOT> for this checkout's paths, mid-string too, and ~/ under HOME -- ['<world>/forge/scripts/x.py', ...]
@@ -156,12 +155,7 @@ def world(top, portable):
                         g["hooks"] = [{"type": h["type"], "command": os.path.abspath(sys.executable).replace("\\", "/"),
                                        "args": [h["command"].split(" ", 1)[1]], "timeout": h["timeout"]} for h in g["hooks"]]
         write_json(p, doc)
-    # a relocation in the portable form, and the old key it moves in ~/.claude.json (L1)
-    write_json(os.path.join(stk, "config", "project-relocations.json"),
-               {"relocations": [{"from": home_t + "/dev/Projects/old-app", "to": home_t + "/dev/Projects/app"}]})
     os.makedirs(home, exist_ok=True)
-    write_json(os.path.join(home, ".claude.json"),
-               {"projects": {os.path.join(projects, "old-app").replace("\\", "/"): {"mcpServers": {"old": {"command": "old"}}}}})
     reg_p = os.path.join(stk, "config", "mcp-registry.json")
     reg = read_json(reg_p)
     reg["servers"]["toy-local"] = {"type": "stdio", "command": root_t + "/scripts/tools/toy-mcp",
@@ -491,11 +485,7 @@ print(json.dumps(out))
 
 
 def final_cases(engine, env, home):
-    """The last council round: L1 (relocations), L2, N3, N4, N5 and L6."""
-    cj = read_json(os.path.join(home, ".claude.json"))
-    keys = set(cj.get("projects") or {})
-    old, new = (os.path.join(home, PROJECTS_REL, n).replace("\\", "/") for n in ("old-app", "app"))
-    check("L1: a `~/...` relocation moved the key", old not in keys and new in keys, sorted(keys))
+    """The last council round: L2, N3, N4, N5 and L6."""
     code, out = py(engine, env, FINAL_PROBE)
     try:
         got = json.loads(out.strip().splitlines()[-1])

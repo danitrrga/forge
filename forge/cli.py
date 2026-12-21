@@ -1655,8 +1655,7 @@ def plugins_row():
 
 # The config files the `portable config` row reads, relative to ROOT (a glob for the project files); an optional one absent is
 # not read, and the skills' `allowed-tools` frontmatter is read beside them.
-PORTABLE_FILES = ("config/forge.json", "config/mcp-registry.json", "config/projects/*.json", "config/project-relocations.json",
-                  "config/fixture-world.json")
+PORTABLE_FILES = ("config/forge.json", "config/mcp-registry.json", "config/projects/*.json", "config/fixture-world.json")
 
 
 def _portable_form(value):
