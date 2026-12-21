@@ -1351,12 +1351,15 @@ w23.put(project_file(os.path.join(top23, "sub"), name="subproj", writes_tracked_
 w23.run()
 INTEG = [("/.codex/", "codex", "codex"), ("/.agents/", "agy", "agy"), ("/sub/.codex/", "codex", "codex")]
 put(ex23, text(ex23) + "".join(l + "\n" for l, _, _ in INTEG))
-owned.record(ex23, owned.previous(ex23, "codex")[0] + [owned.claim("item", ["line", l], l, o) for l, o, _ in INTEG], True, part="codex")
+# control: a line claim with no line in it (owned._valid accepts it) must not crash the uninstall (IndexError at 6becce50)
+odd = owned.claim("item", ["line", "x"], "x", "codex")
+odd["at"] = ["line"]
+owned.record(ex23, owned.previous(ex23, "codex")[0] + [owned.claim("item", ["line", l], l, o) for l, o, _ in INTEG] + [odd], True, part="codex")
 code, out = uninstall_project(w23, "rootproj", "rootproj")
 lines23 = text(ex23).splitlines()
 check("23: forge uninstall rootproj takes /.codex/ and /.agents/ (integration-owned) and leaves the nested project's /sub/.codex/ -- %s" % sandbox.tail(out, 3),
       code == 0 and "/.codex/" not in lines23 and "/.agents/" not in lines23 and "/sub/.codex/" in lines23
-      and sorted(c["at"][1] for c in owned.previous(ex23, "codex")[0]) == ["/sub/.codex/"], (code, out, lines23))
+      and sorted(c["at"][1] for c in owned.previous(ex23, "codex")[0] if len(c["at"]) == 2) == ["/sub/.codex/"], (code, out, lines23))
 code, out = uninstall_project(w23, "subproj", "subproj")
 check("23: forge uninstall subproj then takes /sub/.codex/ and its claim -- %s" % sandbox.tail(out, 3),
       code == 0 and "/sub/.codex/" not in text(ex23).splitlines() and not owned.previous(ex23, "codex")[0], (code, out, text(ex23)))

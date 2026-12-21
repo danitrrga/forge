@@ -259,7 +259,7 @@ class Scope:
                 repo = os.path.realpath(os.path.dirname(os.path.dirname(os.path.dirname(file))))  # like self.real: git prints a Windows path with `/`
                 return c["owner"] in self.owners and (self.under(file) or (
                     os.path.basename(file) == "exclude" and any(_inside(p, repo) for p in self.real)))
-            if os.path.basename(file) == "exclude" and c["kind"] == "item" and c["at"][:1] == ["line"]:
+            if os.path.basename(file) == "exclude" and owned.is_line(c):
                 # An ignore line in a repository's .git/info/exclude: the owner's, like a block (the file is shared with the repository's
                 # other projects, whose own lines stay, a nested one's included).
                 repo = os.path.realpath(os.path.dirname(os.path.dirname(os.path.dirname(file))))
