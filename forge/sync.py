@@ -320,7 +320,8 @@ def _run(argv, rule, world):
             continue
         want = prof.get("servers", [])
         missing = [s for s in want if s not in registry]
-        if missing:
+        # A project whose folder is not on this machine is skipped whole below: a server only it names is not this machine's problem.
+        if missing and not (prof.get("project_path") and not os.path.isdir(prof["project_path"])):
             print("  ! %s references servers not in registry: %s" % (os.path.basename(pf), missing))
         sel = [s for s in want if s in registry]
         errors = []
