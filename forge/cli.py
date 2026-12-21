@@ -2445,7 +2445,7 @@ def cmd_test(a):
 
 
 def transcript_key(project_path):
-    """The folder under ~/.claude/projects where Claude Code keeps a project's transcripts: every
+    """The folder under ~/.claude/projects where Claude Code keeps a project's transcripts: of its real path (mcp.project_key), every
     character that is not an ASCII letter or digit becomes `-`, which is Claude Code's own
     `replace(/[^a-zA-Z0-9]/g, "-")` (read from its 2.1.294 binary), one dash per UTF-16
     unit. The real folders agree: `.cache` is `-cache` after the slash's dash, "2 - Sources" is
@@ -2453,7 +2453,8 @@ def transcript_key(project_path):
     harness-baseline.mjs changed only `/`, and read a folder that does not exist for any path with a
     dot or a space. A path over 200 characters gets a hash suffix there, which this does not
     reproduce: its folder is not found, which cmd_metrics says by name."""
-    return "".join(c if c.isascii() and c.isalnum() else "-" * (2 if ord(c) > 0xFFFF else 1) for c in project_path)
+    from forge import mcp
+    return "".join(c if c.isascii() and c.isalnum() else "-" * (2 if ord(c) > 0xFFFF else 1) for c in mcp.project_key(project_path))
 
 
 METRICS = {"metrics": "harness-metrics.mjs", "baseline": "harness-baseline.mjs"}

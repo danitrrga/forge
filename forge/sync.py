@@ -27,7 +27,7 @@ Default = DRY RUN (prints what would change). Pass --apply to write.
 Writes are atomic (temp -> replace) with a one-time .bak backup. Idempotent.
 
 Invariants (from a split-brain bug):
-  * Claude project key is ALWAYS the forward-slash path; never create a backslash dup.
+  * Claude project key is ALWAYS the forward-slash real path (mcp.project_key); never create a backslash dup.
   * Never emit a server whose secret resolves empty -> abort that server, warn loudly.
   * The agents of a project never write in forge: every project but forge's own gets `permissions.deny` rules
     (Edit) on the stack, the machine folder and the engine checkout (forge_deny).

@@ -34,11 +34,23 @@ def resolve_secrets(env, secrets, errors, server, block="env"):
     return out
 
 
-def project_key(path):
-    """A project's ~/.claude.json key: the forward-slash, normalised path, case kept -- the form
-    Claude Code itself writes. A project's `/x/proj/` used to become the key as written, which
-    turned Claude Code's own `/x/proj` into the "duplicate" and deleted it every session."""
+def written_key(path):
+    """`path` in the form of a ~/.claude.json key: forward slashes, normalised, case kept. A project's `/x/proj/` used to become the
+    key as written, which turned Claude Code's own `/x/proj` into the "duplicate" and deleted it every session."""
     return os.path.normpath(path).replace("\\", "/")
+
+
+def project_key(path):
+    """The ~/.claude.json key Claude Code reads a project's servers from: its real path, also when the session starts in a link
+    (measured with 2.1.354). A path no link changes keeps its own spelling: on Windows realpath also corrects the case."""
+    real = os.path.realpath(path)
+    return written_key(path if os.path.normcase(real) == os.path.normcase(os.path.abspath(path)) else real)
+
+
+def project_keys(path):
+    """Every key forge may have written for the project at `path`: project_key, the path as written (a link's, by an earlier forge),
+    and on Windows the drive-letter twin of each."""
+    return list(dict.fromkeys(k for key in (project_key(path), written_key(path)) for k in (key, drive_twin(key)) if k))
 
 
 def drive_twin(fk):
@@ -992,10 +1004,11 @@ class ClaudeJson:
         # Claude Code's own drive-letter twin is not a duplicate: it writes a Windows folder as both `C:/x` and `c:/x`
         # and reads the trust from `c:/x`, so folding it in asked the trust question every session.
         twins = [k for k in projects if k == drive_twin(fk)]
-        dups = [k for k in projects if k != fk and k not in twins and os.path.normcase(project_key(k)) == os.path.normcase(fk)]
+        dups = [k for k in projects if k != fk and k not in twins and os.path.normcase(written_key(k)) == os.path.normcase(fk)]
         for dk in dups:
             print("   ! removing duplicate project key:", dk)
             merge_project_entry(projects.setdefault(fk, {}), projects.pop(dk))
+        self.drop_link_keys([k for k in project_keys(prof["project_path"]) if k in projects and k != fk and k not in twins])
         proj = projects.setdefault(fk, {})
         old = list((proj.get("mcpServers") or {}).keys())
         new_ms = {s: resolved_server(s, registry[s], secrets, errors) for s in sel}
@@ -1011,6 +1024,22 @@ class ClaudeJson:
             # project's settings.local.json (forge/skills.py), and removes them from this entry on
             # its own, so putting them back made every run a write. Neither added nor removed.
             # preserve disabledMcpServers as-is
+
+    def drop_link_keys(self, keys):
+        """Take out of `keys`, a linked project's path as written, the servers an earlier forge left there: Claude Code never reads
+        them and they hold resolved secrets. Only a server the ownership record claims and nobody changed since goes, and an entry
+        left with nothing in it; the claims go too. What stays is named on a line."""
+        projects = self.doc["projects"]
+        for k in keys:
+            for c in owned.previous(self.path, "mcp:" + k)[0]:
+                if owned.unchanged(self.path, c, self.doc):
+                    del projects[k]["mcpServers"][c["at"][-1]]
+            self.claims[k] = []
+            left = sorted(projects[k].get("mcpServers") or {})
+            if left:
+                print("   servers left under the link's key %s, which Claude Code does not read: %s (edited, or not on record as forge's)" % (k, ", ".join(left)))
+            elif projects[k] == {"mcpServers": {}}:
+                del projects[k]
 
     def commit(self, ctx):
         """The status line for ~/.claude.json, written when its text changed and nobody else wrote

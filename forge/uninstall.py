@@ -238,8 +238,7 @@ class Scope:
         # Another project's tree inside this project's is its own: a path belongs to the longest project_path.
         others = {os.path.realpath(p["project_path"]) for n, p in profs.items() if n != a.project and p.get("project_path")}
         self.nested = [o for o in others if any(o != d and _inside(o, d) for d in self.real)] if a.project else []
-        # A project's servers sit under its key and, on Windows, under Claude Code's drive-letter twin of it (mcp.drive_twin).
-        self.keys = {"mcp:" + k for p in self.ppaths for k in (mcp.project_key(p), mcp.drive_twin(mcp.project_key(p))) if k}
+        self.keys = {"mcp:" + k for p in self.ppaths for k in mcp.project_keys(p)}
 
     def has(self, *what):
         """Whether a by-construction item belonging to any of `what` (whole, codex, project) is in scope."""
