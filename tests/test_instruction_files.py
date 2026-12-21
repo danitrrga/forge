@@ -307,7 +307,7 @@ def main():
     def sync5(name, value, *args):
         return run_cmd([sys.executable, os.path.join(root5, SCRIPT), "--project", name, "--apply"] + list(args), root5, symlinks(value))
 
-    def tracked_link(name, committed, on_disk, staged=None):
+    def tracked_link(name, committed, on_disk, staged=None, ignored=False):
         path = os.path.join(dev5, name)
         agents = os.path.join(path, "AGENTS.md")
         add_project(root5, name, path)
@@ -323,6 +323,8 @@ def main():
         if on_disk is not None:
             write(agents, on_disk)
         write(os.path.join(path, "CLAUDE.md"), "# claude\n")
+        if ignored:
+            write(os.path.join(path, ".gitignore"), "AGENTS.md\n")
         return path
 
     # The git commands are read from the message. Red on dda5a19a, whose repair for the last three was `git rm AGENTS.md` and a migration:
@@ -330,8 +332,8 @@ def main():
     doc = "# rules\n"
     for name, committed, on_disk, staged in (("document", doc, doc, None), ("document-staged", doc, doc, "# rules, staged\n"),
                                              ("stand-in", "CLAUDE.md", "CLAUDE.md\n", None), ("missing", doc, None, None),
-                                             ("missing-staged", "CLAUDE.md", None, doc)):
-        path = tracked_link(name, committed, on_disk, staged)
+                                             ("missing-staged", "CLAUDE.md", None, doc), ("ignored", doc, doc, None)):
+        path = tracked_link(name, committed, on_disk, staged, ignored=name == "ignored")
         agents = os.path.join(path, "AGENTS.md")
         for args, want_rc in (((), 0), (("--migrate",), 1)):
             rc, out = sync5(name, "false", *args)
