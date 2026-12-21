@@ -721,6 +721,33 @@ def instruction_cases(tmp):
          "inner:CLAUDE.md:4 BEGIN:turborepo-agent-rules: " + tfix)
     want("read counts once across nested projects", inst(nested)[-1][1].startswith("read 2 instruction file(s) in 2 project(s)"), True)
     want("only: the outer project alone", inst(nested, "outer"), [("PASS", "read 1 instruction file(s) in 1 project(s), no tool-managed block")])
+    # PR 489 review, point 1: an outer project with no instruction file of its own that holds a nested project with one is a SKIP (it
+    # has none), not "1 exist but none could be read"; an unreadable file is counted once, for the project that owns it. Red on the
+    # PR head 48e8d62c: "a) outer, no file of its own: [('FAIL', 'read 0 instruction files in 1 project(s), and a check that saw
+    # nothing is not a pass (1 exist but none could be read)')], want a SKIP".
+    # Unreadable is simulated by a module-level `open` that refuses CLAUDE.md (no chmod: it holds on Windows and as root).
+    empty = inst_world(tmp, "inst-nested-empty", {"outer": {}})
+    vault = os.path.join(empty, "projects", "outer", "vault")
+    os.makedirs(vault)
+    with open(os.path.join(vault, "CLAUDE.md"), "w") as fh:
+        fh.write(OWN)
+    put_project(empty, "inner", {"project": "inner", "project_path": vault})
+    want("a) outer, no file of its own, a nested project has one: a SKIP", inst(empty, "outer")[0][0], "SKIP")
+    want("a) the nested project's own file is read", inst(empty, "inner"),
+         [("PASS", "read 1 instruction file(s) in 1 project(s), no tool-managed block")])
+
+    def refuse(path, *a, **kw):
+        if os.path.basename(path) == "CLAUDE.md":
+            raise PermissionError("toy: unreadable")
+        return open(path, *a, **kw)
+    cli.open = refuse
+    try:
+        res_in, res_out = inst(empty, "inner"), inst(empty, "outer")
+    finally:
+        del cli.open
+    want("b) an unreadable file is a FAIL for its project, counting one", (res_in[0][0], "1 exist but none could be read" in res_in[0][1]),
+         ("FAIL", True))
+    want("b) and not the outer project's", res_out[0][0], "SKIP")
     # "dev" is a name instruction_files_skip lists (this machine's forge.json does; the fixture's list is empty).
     with toy_settings(settings_world(tmp, "inst-dev-skip", dict(integrations=OFF, instruction_files_skip=["dev"]))):
         want("only: dev is not a project", inst(nested, "dev")[0][0], "SKIP")
@@ -1178,6 +1205,19 @@ def ponytail_world(tmp, name, stub="ok", events=("SubagentStart", "UserPromptSub
 
 
 def ponytail_cases(tmp):
+    # PR 489 review, point 2: a wired project here beside a wired one with no folder here: both are named, the absent one as a SKIP, and
+    # the hook of the absent one is never probed (stub "crash" would FAIL if it were). Red on 48e8d62c: levels ['PASS'], no SKIP row.
+    root = ponytail_world(tmp, "here", stub="crash")
+    cmd = "python3 " + os.path.join(root, "hooks", "ponytail_subagent.py")
+    put_project(root, "away", {"project": "away", "project_path": os.path.join(root, "away"),
+                               "hooks": {e: [{"hooks": [{"type": "command", "command": cmd, "timeout": 10}]}]
+                                         for e in ("SubagentStart", "UserPromptSubmit")}})
+    rows = smoke(root, "ponytail_row")
+    want("a wired project here beside one with no folder: a row each, the absent one a SKIP",
+         sorted((l, n) for l, n, _ in rows), [("FAIL", "ponytail here"), ("SKIP", "ponytail away")])
+    want("the absent one's SKIP says not on this machine", any("not on this machine" in d for _, n, d in rows if n == "ponytail away"), True)
+    want("doctor NAME of the absent one: its SKIP alone", [(l, n) for l, n, _ in smoke(root, "ponytail_row", "away")], [("SKIP", "ponytail away")])
+
     # #480: a wired project whose folder is not on this machine is a SKIP naming it, never a FAIL. Red before: ['FAIL'] (the probe
     # ran on a hook this machine never wrote) / 'ponytail gone'.
     root = ponytail_world(tmp, "gone")

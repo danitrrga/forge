@@ -398,7 +398,6 @@ KIT_MANIFESTS = (("pyproject.toml", "python"), ("package.json", "node"))
 KIT_CI = os.path.join(".github", "workflows", "ci.yml")
 FWX_README = ("# .fwx\n\nThe agent documents of this project: plans, status and checkpoints. They are committed with the project, "
               "so every session and every member reads the same ones.\n")
-EXPECTED_DOCTOR_FAIL = "instruction files"  # a fresh project has no CLAUDE.md or AGENTS.md, and forge never writes one
 HANDOFF = "new-handoff.md"
 NO_GUARD_WHY = "left out with --no-guard"
 
@@ -615,7 +614,7 @@ def kit_runtime(target, template_name, make):
 
 
 def doctor_fails(text):
-    return [l for l in text.splitlines() if l.startswith("FAIL") and l[6:28].strip() != EXPECTED_DOCTOR_FAIL]
+    return [l for l in text.splitlines() if l.startswith("FAIL")]
 
 
 def no(code, text):
@@ -834,8 +833,8 @@ def add(a, gh=None):  # noqa: C901
     if (r.returncode and not any(l.startswith("FAIL") for l in r.stdout.splitlines())):
         fails = ["forge doctor exited %d and printed no FAIL row" % r.returncode]
     if fails:
-        print("! forge project add: %s is registered, but forge doctor %s fails beyond `%s`: %s" % (
-            name, name, EXPECTED_DOCTOR_FAIL, " | ".join(l.strip() for l in fails)), flush=True)
+        print("! forge project add: %s is registered, but forge doctor %s fails: %s" % (
+            name, name, " | ".join(l.strip() for l in fails)), flush=True)
         code = 1
     if handoff:
         print("\n== handover: paste this into claude, started in %s ==\n" % target)

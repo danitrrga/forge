@@ -293,7 +293,7 @@ def a_plan(w):
 def a_make(w):
     code, out = w.forge("project", "add", "myapp", "--template", "python", "--apply")
     d = w.project()
-    check("make exit", code == (1 if "forge doctor myapp fails beyond" in out else 0), "exit %d: %s" % (code, tail(out)))
+    check("make exit", code == (1 if "forge doctor myapp fails:" in out else 0), "exit %d: %s" % (code, tail(out)))
     for f in (".gitignore", "README.md", ".git"):
         check("made %s" % f, os.path.lexists(os.path.join(d, f)), "no %s in %s: %s" % (f, d, tail(out)))
     doc = w.project_file()

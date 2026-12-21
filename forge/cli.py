@@ -315,12 +315,14 @@ def instruction_file_blocks(only=None):
                    key=lambda r: (-len(r[0]), r[1]))
     owner, found = {}, []  # real path -> project; (project:file:line, marker, fix)
     present = 0  # instruction files that exist, readable or not
+    seen = set()  # a real path is looked at once, for the deepest project that holds it
     for root, name in roots:
         for real in instruction_paths(root):
+            if real in seen:
+                continue
+            seen.add(real)
             if only in (None, name):
                 present += 1
-            if real in owner:
-                continue
             try:
                 with open(real, encoding="utf-8", errors="replace") as fh:
                     lines = fh.read().splitlines()
@@ -828,7 +830,7 @@ def ponytail_row(only=None):
     wired = [(n, p, e) for n, p in sorted(lib.projects().items()) for e in [ponytail_entries(p)] if e]
     away = [n for n, p, _ in wired if lib.not_here(p)]  # no folder here: the hook is not written here, so there is nothing to probe
     wired = [w for w in wired if w[0] not in away]
-    rows = []
+    rows = [lib.not_here_result("ponytail " + n, n) for n in away if only in (None, n)]  # each absent project, named
     for name, prof, entries in wired:
         if only in (None, name):
             why = ponytail_problem(prof, entries)
@@ -837,9 +839,6 @@ def ponytail_row(only=None):
                                         "nothing (%d wired)" % len(wired)))
     if rows:
         return rows
-    if away and only in (None, *away):
-        return lib.Result("SKIP", "ponytail", NOT_ARMED + "%s not on this machine (no folder at its project_path), so no hook was probed"
-                          % ", ".join(n for n in away if only in (None, n)))
     if only:
         return lib.Result("PASS", "ponytail", "%s does not wire hooks/%s" % (only, PONYTAIL_SCRIPT))
     return lib.Result("SKIP", "ponytail", NOT_ARMED + "no project wires hooks/" + PONYTAIL_SCRIPT)
