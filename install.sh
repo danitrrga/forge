@@ -58,12 +58,13 @@ changed=0
 say() { printf 'install.sh: %s\n' "$*"; }
 
 # mise, at the pinned version: the archive is checked before anything is unpacked, and nothing is run from the download.
-if command -v mise >/dev/null 2>&1 || [ -x "$bin/mise" ]; then
-    have=$(mise --version 2>/dev/null || "$bin/mise" --version 2>/dev/null | head -n 1)
-    say "mise is already installed ($(command -v mise || echo "$bin/mise")), kept"
-    case "$have" in
-        *"${MISE_VERSION#v}"*) ;;
-        *) say "note: its version (${have:-unknown}) is not the pin $MISE_VERSION: the pinned version and SHA-256 were not used" ;;
+if mise_bin=$(command -v mise) || { mise_bin="$bin/mise"; [ -x "$mise_bin" ]; }; then
+    # the first line only (an update banner may follow), and the binary that is kept is the one asked
+    have=$("$mise_bin" --version 2>/dev/null | head -n 1)
+    say "mise is already installed ($mise_bin), kept"
+    case " $have " in
+        *" ${MISE_VERSION#v} "*) ;;
+        *) say "note: the version of $mise_bin (${have:-unknown}) is not the pin $MISE_VERSION: the pinned version and SHA-256 were not used" ;;
     esac
 else
     work=$(mktemp -d) || stop "could not make a temporary folder"

@@ -175,6 +175,7 @@ macOS: the installer does not support it yet.
 Invoke-WebRequest https://raw.githubusercontent.com/danitrrga/forge/master/install.ps1 -OutFile install.ps1
 powershell -ExecutionPolicy Bypass -File install.ps1
 forge plugin add danitrrga/fwx     # with agy or codex on, it also puts `fwx` in ~/.local/bin
+forge project add <dir>            # register a project; `forge new @NAME` then makes a profile for `forge start @NAME`
 forge doctor
 ```
 
