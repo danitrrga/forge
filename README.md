@@ -209,7 +209,9 @@ in [`docs/agent-guide.md`](docs/agent-guide.md).
 
 ### Your first skill and server
 
-A skill is a folder in your stack's `skills/` (`~/stack/skills/`) with a `SKILL.md`; forge links it where Claude Code finds it:
+A skill is a folder in your stack's `skills/` (`~/stack/skills/`) with a `SKILL.md`; forge links it where Claude Code finds it. Run this in
+your own terminal: the command guard refuses a shell command that writes into `~/stack` or `~/.forge` in every managed project, so an agent
+writes the file with its Write tool instead (from a session of the forge project) and runs only `forge skills --apply`:
 
 ```sh
 mkdir -p ~/stack/skills/hello && printf -- '---\nname: hello\ndescription: Say hello.\n---\nSay hello.\n' > ~/stack/skills/hello/SKILL.md
