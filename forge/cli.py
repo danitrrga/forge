@@ -1643,8 +1643,9 @@ def plugins_row():
         spec, why = plugins.load(n)
         if spec is None:
             pin = plugins.pins().get(n)
-            fix = (plugins.pin_problem(n, pin) if pin else "no plugin of that name here: `forge plugin add OWNER/REPO` installs it, "
-                   "`forge plugin add %s --edit PATH` links a folder of your own" % n)
+            fix = (plugins.pin_problem(n, pin) if pin else "no plugin of that name here. If it exists only as a local folder on the machine it was made on, forge cannot fetch it "
+                   "by itself: push it to a GitHub repo, then run `forge plugin add OWNER/REPO` here; or copy the folder over and run "
+                   "`forge plugin add %s --edit PATH`" % n)
             bad.append("%s: %s" % (n, fix if why.startswith("no folder") else why))
     bad += overlaps
     if bad:
