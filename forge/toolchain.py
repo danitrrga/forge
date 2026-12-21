@@ -284,6 +284,11 @@ def check():
             active = [v for v, on in have[name] if on and v != pin]
             results.append(lib.Result("WARN", name, "pin %s is installed, but mise resolves %s (another config requests it); left as it is"
                                       % (pin, ", ".join(active))) if active else lib.Result("PASS", name, pin))
+        elif [v for v, on in have.get(name, []) if on]:
+            # The pin is not installed, but mise resolves another installed version: another config (a `latest` in
+            # config.toml) requests it and wins, so a download of the pin would be a runtime that nothing uses.
+            results.append(lib.Result("WARN", name, "pin %s is not installed, but mise resolves %s (another config requests it); "
+                                      "not installed, left as it is" % (pin, ", ".join(v for v, on in have[name] if on))))
         else:
             other = [v for v, _ in have.get(name, [])]
             results.append(lib.Result("FAIL", name, "pinned %s, installed only %s" % (pin, ", ".join(other)) if other

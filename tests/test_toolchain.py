@@ -500,6 +500,19 @@ def check_cases(tmp):
     code, lines = w.run("toolchain")
     want("pin installed and active = (exit, level)", (code, levels(lines)["npm:pnpm"]), (0, "PASS"))
 
+    # #486: the pin is NOT installed, and mise resolves another installed version (another config requests it): --fix
+    # downloaded the pin (hundreds of MB) that nothing would use. Now a WARN, exit 0, and nothing is installed for it.
+    # Seen failing first: "--fix = (exit, level, installs) = (0, 'WARN', ['mise install npm:pnpm@10.32.1']), want (0, 'WARN', [])" (the pin was downloaded).
+    w = world(DOC, dict(ALL_TOOLS, **{"npm:pnpm": ["*11.0.0"]}), ALL_PIP)
+    code, lines = w.run("toolchain", "--fix")
+    want("pin missing, another version active: --fix = (exit, level, installs)", (code, levels(lines)["npm:pnpm"], w.installs()), (0, "WARN", []))
+    want("pin missing, another version active: the detail", line_of(lines, "npm:pnpm").endswith(
+        "pin 10.32.1 is not installed, but mise resolves 11.0.0 (another config requests it); not installed, left as it is"), True)
+    # Negative control: the other version installed but NOT the one mise resolves is still a FAIL that --fix installs.
+    w = world(DOC, dict(ALL_TOOLS, **{"npm:pnpm": ["11.0.0"]}), ALL_PIP)
+    code, lines = w.run("toolchain")
+    want("pin missing, other version installed but not active = (exit, level)", (code, levels(lines)["npm:pnpm"]), (1, "FAIL"))
+
     # A pip package at another version is a WARN, exit 0, and --fix never touches it (no upgrade, no downgrade).
     w = world(DOC, ALL_TOOLS, {"PyYAML": "7.0", "google-api-python-client": "2.200.0"})
     code, lines = w.run("toolchain")
