@@ -1340,6 +1340,27 @@ code22b, _ = w22.run()
 check("22: a repo-owned project's sync exits 0 twice and leaves git status clean -- %s" % status(p22),
       code22 == 0 and code22b == 0 and os.path.exists(os.path.join(p22, ".claude", "settings.local.json")) and status(p22) == [], (code22, out22, status(p22)))
 
+# 23 (round 2 of the review) the lines an integration owns in the exclude (/.codex/, /.agents/: owner codex or agy) go with the project
+# whose folder they name, not with a nested one's, and not by the owner rule of 21. Seen failing on the head before the fix: after
+# `forge uninstall rootproj` the exclude still held ['/.codex/', '/.agents/'] (master removed them by path).
+top23 = mono("node_modules/\n", "sub")
+ex23 = os.path.join(top23, ".git", "info", "exclude")
+w23 = World()
+w23.put(project_file(top23, name="rootproj", writes_tracked_files=False, plugins=[]))
+w23.put(project_file(os.path.join(top23, "sub"), name="subproj", writes_tracked_files=False, plugins=[]))
+w23.run()
+INTEG = [("/.codex/", "codex", "codex"), ("/.agents/", "agy", "agy"), ("/sub/.codex/", "codex", "codex")]
+put(ex23, text(ex23) + "".join(l + "\n" for l, _, _ in INTEG))
+owned.record(ex23, owned.previous(ex23, "codex")[0] + [owned.claim("item", ["line", l], l, o) for l, o, _ in INTEG], True, part="codex")
+code, out = uninstall_project(w23, "rootproj", "rootproj")
+lines23 = text(ex23).splitlines()
+check("23: forge uninstall rootproj takes /.codex/ and /.agents/ (integration-owned) and leaves the nested project's /sub/.codex/ -- %s" % sandbox.tail(out, 3),
+      code == 0 and "/.codex/" not in lines23 and "/.agents/" not in lines23 and "/sub/.codex/" in lines23
+      and sorted(c["at"][1] for c in owned.previous(ex23, "codex")[0]) == ["/sub/.codex/"], (code, out, lines23))
+code, out = uninstall_project(w23, "subproj", "subproj")
+check("23: forge uninstall subproj then takes /sub/.codex/ and its claim -- %s" % sandbox.tail(out, 3),
+      code == 0 and "/sub/.codex/" not in text(ex23).splitlines() and not owned.previous(ex23, "codex")[0], (code, out, text(ex23)))
+
 def finish():
     print("%d check(s), %d failure(s)" % (n_checks[0], len(failures)))
     for f in failures:
