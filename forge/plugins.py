@@ -324,6 +324,19 @@ def _table(plugin):
     return own if isinstance(own, dict) else legacy if isinstance(legacy, dict) else {}
 
 
+def overlay_error(own, base=None, at="plugin_settings"):
+    """None when a project's `plugin_settings` holds a table wherever the stack's tables hold one, else why not: document() drops a plain
+    value there, and every role would go to the plugin's defaults without a word. A `_` key is a note."""
+    base = {plugin: _table(plugin) for plugin in own} if base is None else base
+    for key, value in own.items():
+        if isinstance(base.get(key), dict) and not key.startswith("_"):
+            here = "%s.%s" % (at, key)
+            why = overlay_error(value, base[key], here) if isinstance(value, dict) else here + " is not a JSON object"
+            if why:
+                return why
+    return None
+
+
 def _over(base, own):
     """`own` laid over `base` key by key, at every depth where both hold a table, as a new dict."""
     return {**base, **{k: _over(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v for k, v in own.items()}}

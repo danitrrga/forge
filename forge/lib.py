@@ -640,9 +640,11 @@ def project_error(prof):
         why = plugins.list_error(prof["plugins"])
         if why:
             return why
-    for plugin, table in prof.get("plugin_settings", {}).items():
-        if not plugin.startswith("_") and not isinstance(table, dict):
-            return "plugin_settings.%s is not a JSON object" % plugin
+    if "plugin_settings" in prof:
+        from forge import plugins
+        why = plugins.overlay_error(prof["plugin_settings"])
+        if why:
+            return why
     if "production" in prof:
         why = _production_error()(prof["production"])
         if why:
