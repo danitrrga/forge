@@ -259,6 +259,10 @@ if row is not None:
     row = plugins_row(a={"plugins": ["absent"]})
     check("plugins row: FAIL naming a missing folder and `forge plugin add`", row.level == "FAIL" and "absent" in row.detail
           and "forge plugin add" in row.detail, row)
+    # #492: a plugin that is only a local folder on the first machine: the message says so and gives both next steps.
+    # Seen failing before the fix: the row said only "no plugin of that name here" with no word on a local-only folder or on pushing it.
+    check("plugins row: FAIL tells the local-only story and both next steps", all(t in row.detail for t in (
+          "only as a local folder", "cannot fetch", "push it to a GitHub repo", "forge plugin add OWNER/REPO", "forge plugin add absent --edit PATH")), row)
     plugin_file("evil", "{not json")
     row = plugins_row(a={"plugins": ["toy", "evil"]})
     check("plugins row: FAIL naming the reason a plugin file is refused", row.level == "FAIL" and "evil" in row.detail and "not valid JSON" in row.detail, row)
