@@ -104,7 +104,7 @@ def neighbour_skills(ppath):
     descendant's, which a session meets once it reads a file under it. skillOverrides matches by
     name, project skills included, so these must be switched off too, or the outer project's skills reach
     the nested project and its skills reach the outer one. A project in no repository (~/dev) or in another
-    repository is no neighbour, whatever its path says. In the data history: docs/archive/designs/skill-placement-design.md, B2."""
+    repository is no neighbour, whatever its path says."""
     here = os.path.realpath(ppath)
     root = _repo_root(here)
     if root is None:
@@ -134,7 +134,7 @@ GUARD_TIMEOUT = 10  # the guard entry's own timeout in settings.local.json, and 
 # forge's guards, each one PreToolUse entry it owns: (script in hooks/, the group's matcher or None,
 # whether the project turns it on, its name in the summary line's "<name> on", its name in "<name>
 # not merged" and "<name> entries removed N"). The command guard's second name, "guard", predates
-# the table and the line is an API (cli.WOULD). The command guard is docs/command-guard-design.md (in the data history);
+# the table and the line is an API (cli.WOULD). The command guard is .fwx/durable/command-guard-design.md;
 # the worktree guard is research/21-para-forge/04-guarda-de-worktrees.md, and its matcher is every
 # tool that writes.
 GUARDS = (
@@ -197,7 +197,7 @@ def _has_forge_guard(sl):
 
 
 def _own_guard(sl, prof, row):
-    """forge owns every hook entry that runs one of its guards (in the data history: docs/command-guard-design.md), one
+    """forge owns every hook entry that runs one of its guards (.fwx/durable/command-guard-design.md), one
     GUARDS row per call. With the row's project line on, the file ends with exactly one: the
     canonical PreToolUse group, the row's matcher (none for the command guard), timeout 10; any
     other that runs the guard goes, whichever event, matcher or argument. Without it every one
@@ -607,7 +607,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
         # claude-mem store for days after it stopped declaring it (found in use).
         env_summary = ", env removed"
 
-    # hooks pass-through (T4, in the data history: docs/archive/designs/hooks-phase-design.md): one project's guard, audit and skill-tracking
+    # hooks pass-through (T4): one project's guard, audit and skill-tracking
     # hooks were written by hand into this git-ignored file, so a fresh machine never got them, and
     # at user scope they would have run in every project. Appending only, like permissions: removing
     # an entry is a hand edit of project and file. The file's own hooks (that project's two cache
@@ -640,7 +640,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
             hooks_summary = ", hooks %d" % merged + "".join(
                 ", %s not merged (the file's is not a list of hook groups)" % e for e in skipped)
 
-    # The command guard (T2 of docs/command-guard-design.md (in the data history)) and the worktree guard: forge owns
+    # The command guard (T2 of .fwx/durable/command-guard-design.md) and the worktree guard: forge owns
     # every entry that runs one of its guards, which the append-only merge above could never remove.
     for row in GUARDS:
         hooks_summary += _own_guard(sl, prof, row)
@@ -1116,7 +1116,7 @@ def _mirror(ctx, prof, refused, missing):
 
 # ---- the layers every project's lists start from (config/forge.json skill_keep) -------------------------------------
 # One pure resolver: scripts/sync/sync_skill_keep.py writes what it returns, profiles.resolve reads it. The tables are
-# data (skill_keep, see docs/portable-design.md (in the data history) section 4). Order is output: the unions append in list order, so nothing
+# data (skill_keep, see .fwx/durable/portable-design.md section 4). Order is output: the unions append in list order, so nothing
 # here sorts. `~` in a common_env value is written as it is (read as this HOME's), and `@NAME` in an extras row is the group folder NAME of skills/ (its leaves), in place.
 
 def union(existing, additions):

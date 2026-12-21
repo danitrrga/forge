@@ -2,7 +2,7 @@
 the two commands that read them, `forge list @` and `forge list @NAME`, and the record of a session started with one
 (session_record, which forge/launch.py writes). Nothing else here writes a file.
 
-Two layers (in the data history: docs/modes-design.md, "Where modes live"). A definition, shared by every project, is
+Two layers (.fwx/durable/modes-design.md, "Where modes live"). A definition, shared by every project, is
 config/profile-defs/<name>.json (examples/profile-def.json has its shape): description, color, skills (names or `@group` of
 the group folders of skills/), plugins, the kinds of MCP server it needs, permissions, env and the instructions its sessions
 get appended to their system prompt. A project file chooses

@@ -59,7 +59,7 @@ SYNC = [
     ("agent config", "scripts/sync/sync_agent_config.py", "--apply", []),
     ("system doc", "scripts/sync/sync_system_doc.py", "--apply", []),
 ]
-# forge skills: the user-scope steps, run on their own (in the data history: docs/toolchain-design.md section 5). The skill links come
+# forge skills: the user-scope steps, run on their own (.fwx/durable/toolchain-design.md section 5). The skill links come
 # last: they link what the two steps before them wrote, and the first apply of a newly shipped skill linked none of
 # it while the links ran first.
 SKILLS = [
@@ -86,8 +86,7 @@ def skill_name_clashes(only=None):
     """A WARN when a project skill (<project_path>/.claude/skills/<name>) is named like a global
     skill, else a PASS saying how many project skills in how many projects it read. The global names
     are forge's skills/ plus ~/.claude/skills, because some global skills live only there (omarchy and
-    diagnose-crash link into /usr/share/omarchy). Frozen projects are skipped (in the data history: docs/archive/orchestration-history.md,
-    because a frozen project's own copies of a global skill kept warning); the frozen drift row reports a
+    diagnose-crash link into /usr/share/omarchy). Frozen projects are skipped; the frozen drift row reports a
     frozen project's divergence. By name a frozen project is a SKIP. The name is project:skill, in
     sorted order. A project with no project_path, or whose directory is gone, is not read: a WARN naming it, and a FAIL when no project at all was read
     (non-negotiable 7). A project with no .claude/skills is read, and clean. With `only`, that
@@ -538,7 +537,7 @@ def agents_md_row(only=None):
     return lib.Result("PASS", "agents md", summary)
 
 
-# The smoke check of docs/command-guard-design.md (in the data history) ("Tests"): for every project with
+# The smoke check of .fwx/durable/command-guard-design.md ("Tests"): for every project with
 # `"command_guard": true`, the guard is wired, its config parses, and the wired command refuses a
 # canary and allows a harmless command.
 GUARD_KEYS = {"_doc", "secret_paths", "harness_paths"}
@@ -744,7 +743,7 @@ def worktree_guard_smoke(only=None):
     if only:
         return lib.Result("PASS", "worktree guard", "%s does not turn it on, or is frozen" % only)
     # A project that asks for the guard and is frozen is configured and checked by nothing: a FAIL. No
-    # project asking for it is a stranger's legitimate zero, a SKIP (in the data history: docs/portable-design.md section 6).
+    # project asking for it is a stranger's legitimate zero, a SKIP (.fwx/durable/portable-design.md section 6).
     frozen = [n for n, p in sorted(lib.projects().items()) if lib.worktree_guard_on(p) and p.get("frozen")]
     if frozen:
         return lib.Result("FAIL", "worktree guard", "checked 0 projects: %s turn(s) it on but frozen, so forge wires "
@@ -2101,7 +2100,7 @@ def cmd_skills(a):
 # What it wrote is not guessed from its text any more: session start reads each step's write log
 # (lib.record). One alternative per line, beside where it is printed and a sample of the text
 # (grep the text: line numbers move). What the generators print is an API the refactor keeps byte
-# for byte (in the data history: docs/archive/designs/unify-split-design.md §2).
+# for byte.
 CHANGED = re.compile(r"""
       ^\s*!                       # a warning or failure: lib.read_json and forge/{sync,mcp,memory,
                                   # skills,hooks}.py; sync_system_doc.py, whose
@@ -2137,7 +2136,7 @@ def written(lines):
 
 
 def check_and_tell():
-    """What a session start says about the machine, and fixes nothing (in the data history: docs/toolchain-design.md section 5): one
+    """What a session start says about the machine, and fixes nothing (.fwx/durable/toolchain-design.md section 5): one
     note for a failing `toolchain` row. Every session says it, whatever its project: a python that lost its
     libraries breaks them all."""
     notes = []
@@ -2586,7 +2585,7 @@ def cmd_metrics(a):
     return r.returncode
 
 
-# --- forge init and forge new (in the data history: docs/portable-design.md section 6): what a new checkout and a new project
+# --- forge init and forge new (.fwx/durable/portable-design.md section 6): what a new checkout and a new project
 # need before the generators have anything to read. Both only create: a file that is already there is kept.
 EXAMPLES = os.path.join(lib.ROOT, "examples")
 # What init asks about, and what it asks. The others are switched on by hand with --with.
