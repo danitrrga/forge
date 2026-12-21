@@ -591,7 +591,7 @@ def plan(repo, gh, eng, pr=True):
 
 def run(projects, plugins_root, gh, eng, name, apply, out):
     """forge guard: a dry-run unless `apply`. Returns the exit code: 0, or 1 for an unknown NAME, a checkout that may not write, a
-    repository that could not be guarded or a gh that is missing."""
+    repository that could not be guarded or whose Actions policy blocks the gate, or a gh that is missing."""
     known = set(projects) | set(n for n in (os.listdir(plugins_root) if os.path.isdir(plugins_root) else []))
     if name and name not in known:
         out("! forge guard: unknown project or plugin: %s" % name)
@@ -632,7 +632,9 @@ def run(projects, plugins_root, gh, eng, name, apply, out):
             out("  ! %s" % e)
             failed = True
             continue
-        if not steps:
+        blocked = any(n.startswith(POLICY_BLOCKED) for n in notes)
+        failed = failed or blocked
+        if not steps and not blocked:
             out("  nothing to change")
         for n in notes:
             out("  " + n)

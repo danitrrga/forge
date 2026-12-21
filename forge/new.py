@@ -904,8 +904,13 @@ def guard_section(out, a, name, target, fields, gh):
         what = "review gate" if "guard PR" in s.text else "actions policy" if "Actions policy" in s.text else "ruleset"
         seen.add(what)
         out.step("%s: %s" % (what, s.text), s.fn, what)
+    blocked = [n for n in notes if n.startswith(guard.POLICY_BLOCKED)]
+    for n in blocked:
+        seen.add("actions policy")
+        out.lack("actions policy", n, True)
     for what in ("ruleset", "review gate", "actions policy"):
         if what not in seen:
             out.say("%-12s nothing to change at %s" % (what, repo.slug))
     for n in notes:
-        out.say(n)
+        if n not in blocked:
+            out.say(n)
