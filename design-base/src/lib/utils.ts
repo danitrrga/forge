@@ -5,7 +5,8 @@ export const cn = createCn({
   extend: {
     theme: {
       text: ["3xs", "2xs", "row"],
-      radius: ["3xs", "2xs"],
+      radius: ["3xs", "2xs", "pill", "circle"],
+      tracking: ["title", "body", "figure"],
       shadow: ["raised", "floating", "overlay", "edge"],
       "inset-shadow": ["shine", "dent"],
       blur: ["scrim"],

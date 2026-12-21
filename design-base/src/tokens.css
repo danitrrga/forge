@@ -17,13 +17,52 @@
 
   --typeface-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --typeface-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-strong: 600;
+  /* Letter spacing of a title, of everything else, and of a big figure. */
+  --track-title: -0.025em;
+  --track-body: normal;
+  --track-figure: normal;
+  /* Text sizes, and their line heights as a multiple of the size. 3xl is the one big figure of a card. */
+  --size-3xs: 0.625rem;
+  --line-3xs: calc(1 / 0.625);
+  --size-2xs: 0.6875rem;
+  --line-2xs: calc(1 / 0.6875);
+  --size-xs: 0.75rem;
+  --line-xs: calc(1 / 0.75);
+  --size-row: 0.8125rem;
+  --line-row: calc(1.25 / 0.8125);
+  --size-sm: 0.875rem;
+  --line-sm: calc(1.25 / 0.875);
+  --size-base: 1rem;
+  --line-base: calc(1.5 / 1);
+  --size-lg: 1.125rem;
+  --line-lg: calc(1.75 / 1.125);
+  --size-xl: 1.25rem;
+  --line-xl: calc(1.75 / 1.25);
+  --size-3xl: 1.875rem;
+  --line-3xl: calc(2.25 / 1.875);
 
   /* Every padding, gap and size is a multiple of this. */
   --space: 0.25rem;
   /* Every corner is a multiple of this, full circles and pills aside. */
   --radius: 0.625rem;
+  --corner-3xs: calc(var(--radius) * 0.2);
+  --corner-2xs: calc(var(--radius) * 0.3);
+  --corner-xs: calc(var(--radius) * 0.4);
+  --corner-sm: calc(var(--radius) * 0.6);
+  --corner-md: calc(var(--radius) * 0.8);
+  --corner-lg: var(--radius);
+  --corner-xl: calc(var(--radius) * 1.4);
+  --corner-2xl: calc(var(--radius) * 1.8);
+  /* A badge or a switch, and a dot or an avatar: apart, so that a look can square one and keep the other round. */
+  --corner-pill: calc(infinity * 1px);
+  --corner-circle: calc(infinity * 1px);
   --border-width: 1px;
   --focus-width: 2px;
+  /* The width of an icon's line, in the 24 units of its grid. */
+  --icon-stroke: 2;
 
   --duration-fast: 150ms;
   --duration-base: 200ms;
@@ -56,6 +95,16 @@
   --faint-foreground: color-mix(in srgb, var(--color-neutral-500) 95%, var(--color-black));
   --accent: --alpha(var(--color-black) / 4%);
   --accent-foreground: var(--color-neutral-800);
+  /* A neutral surface under the pointer, chosen, and held down. */
+  --fill-hover: var(--accent);
+  --fill-selected: var(--accent);
+  --fill-pressed: var(--accent);
+  /* How strong a control's own colour is behind it: a control with no fill under the pointer, one with a fill, and one held down. */
+  --tint-rest: 8%;
+  --tint-hover: 12%;
+  --tint-pressed: 16%;
+  --opacity-disabled: 0.64;
+  --press-scale: 0.98;
   --destructive: var(--color-red-500);
   --destructive-foreground: var(--color-red-700);
   /* Cyan, not blue: info marks work in progress, and the accent means "needs you". */
@@ -82,6 +131,15 @@
   --edge-shade: --alpha(var(--color-black) / 4%);
   --shine: --alpha(var(--color-white) / 16%);
   --dent: --alpha(var(--color-black) / 8%);
+  /* The shapes those colours are drawn in. */
+  --lift-raised: 0 1px 2px 0 var(--shade);
+  --lift-floating: 0 4px 6px -1px var(--shade), 0 2px 4px -2px var(--shade);
+  --lift-overlay: 0 10px 15px -3px var(--shade), 0 4px 6px -4px var(--shade);
+  --lift-edge: 0 var(--edge-y) var(--edge-shade);
+  --inset-shine: inset 0 1px var(--shine);
+  --inset-dent: inset 0 1px var(--dent);
+  /* How far the page behind an overlay is blurred. */
+  --veil-blur: 8px;
 }
 
 .dark {
@@ -138,47 +196,54 @@
   --spacing: var(--space);
   --font-sans: var(--typeface-sans);
   --font-mono: var(--typeface-mono);
+  --font-weight-normal: var(--weight-regular);
+  --font-weight-medium: var(--weight-medium);
+  --font-weight-semibold: var(--weight-strong);
+  --tracking-title: var(--track-title);
+  --tracking-body: var(--track-body);
+  --tracking-figure: var(--track-figure);
 
-  --text-3xs: 0.625rem;
-  --text-3xs--line-height: calc(1 / 0.625);
-  --text-2xs: 0.6875rem;
-  --text-2xs--line-height: calc(1 / 0.6875);
-  --text-xs: 0.75rem;
-  --text-xs--line-height: calc(1 / 0.75);
-  --text-row: 0.8125rem;
-  --text-row--line-height: calc(1.25 / 0.8125);
-  --text-sm: 0.875rem;
-  --text-sm--line-height: calc(1.25 / 0.875);
-  --text-base: 1rem;
-  --text-base--line-height: calc(1.5 / 1);
-  --text-lg: 1.125rem;
-  --text-lg--line-height: calc(1.75 / 1.125);
-  --text-xl: 1.25rem;
-  --text-xl--line-height: calc(1.75 / 1.25);
-  /* The one big figure of a card. */
-  --text-3xl: 1.875rem;
-  --text-3xl--line-height: calc(2.25 / 1.875);
+  --text-3xs: var(--size-3xs);
+  --text-3xs--line-height: var(--line-3xs);
+  --text-2xs: var(--size-2xs);
+  --text-2xs--line-height: var(--line-2xs);
+  --text-xs: var(--size-xs);
+  --text-xs--line-height: var(--line-xs);
+  --text-row: var(--size-row);
+  --text-row--line-height: var(--line-row);
+  --text-sm: var(--size-sm);
+  --text-sm--line-height: var(--line-sm);
+  --text-base: var(--size-base);
+  --text-base--line-height: var(--line-base);
+  --text-lg: var(--size-lg);
+  --text-lg--line-height: var(--line-lg);
+  --text-xl: var(--size-xl);
+  --text-xl--line-height: var(--line-xl);
+  --text-3xl: var(--size-3xl);
+  --text-3xl--line-height: var(--line-3xl);
 
-  --radius-3xs: calc(var(--radius) * 0.2);
-  --radius-2xs: calc(var(--radius) * 0.3);
-  --radius-xs: calc(var(--radius) * 0.4);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xs: var(--corner-3xs);
+  --radius-2xs: var(--corner-2xs);
+  --radius-xs: var(--corner-xs);
+  --radius-sm: var(--corner-sm);
+  --radius-md: var(--corner-md);
+  --radius-lg: var(--corner-lg);
+  --radius-xl: var(--corner-xl);
+  --radius-2xl: var(--corner-2xl);
+  --radius-pill: var(--corner-pill);
+  --radius-circle: var(--corner-circle);
 
   --default-border-width: var(--border-width);
   --default-ring-width: var(--focus-width);
   --ring-width-hairline: var(--border-width);
 
-  --shadow-raised: 0 1px 2px 0 var(--shade);
-  --shadow-floating: 0 4px 6px -1px var(--shade), 0 2px 4px -2px var(--shade);
-  --shadow-overlay: 0 10px 15px -3px var(--shade), 0 4px 6px -4px var(--shade);
-  --shadow-edge: 0 var(--edge-y) var(--edge-shade);
-  --inset-shadow-shine: inset 0 1px var(--shine);
-  --inset-shadow-dent: inset 0 1px var(--dent);
-  --blur-scrim: 8px;
+  --shadow-raised: var(--lift-raised);
+  --shadow-floating: var(--lift-floating);
+  --shadow-overlay: var(--lift-overlay);
+  --shadow-edge: var(--lift-edge);
+  --inset-shadow-shine: var(--inset-shine);
+  --inset-shadow-dent: var(--inset-dent);
+  --blur-scrim: var(--veil-blur);
 
   --default-transition-duration: var(--duration-fast);
   --default-transition-timing-function: var(--curve-out);
@@ -224,6 +289,9 @@
   --color-faint-foreground: var(--faint-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-fill-hover: var(--fill-hover);
+  --color-fill-selected: var(--fill-selected);
+  --color-fill-pressed: var(--fill-pressed);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-info: var(--info);
@@ -249,10 +317,13 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background font-sans text-foreground text-sm antialiased;
+    @apply bg-background font-normal font-sans text-foreground text-sm tracking-body antialiased;
   }
   code, kbd, samp, pre {
     font-family: var(--typeface-mono);
+  }
+  .lucide {
+    stroke-width: var(--icon-stroke);
   }
   button:not(:disabled), [role="button"]:not(:disabled) {
     cursor: pointer;
