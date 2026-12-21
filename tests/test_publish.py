@@ -627,16 +627,11 @@ def range_cases():
 
 
 # --- 4a. the text of an issue, read before it is published
-# The mode is called from Python: the option of the command line comes with a later change.
-LINT_ISSUE = ("import argparse, sys; sys.path.insert(0, sys.argv[1]); from forge import publish; "
-              "sys.exit(publish.cmd_lint(argparse.Namespace(root=None, docs=False, staged=False, all=False, message=None, "
-              "range=None, issue=sys.argv[2])))")
-
-
 def issue_cases():
     """A text that could not really be checked is exit 2, never a pass. Red with the mode built on `--message` as it is: "issue, a home
     path in a heading = exit = 0, want 1", "issue, a clean text with a date = exit = 1, want 0", and "= exit = 0, want 2" for no private
-    list, an empty, a blank and a UTF-16 file."""
+    list, an empty, a blank and a UTF-16 file. Red before the command line had the option: "issue, a clean text with a date = exit = 2,
+    want 0", argparse's "one of the arguments --staged --all --range --message is required"."""
     day = j("2026-03", "-09")
     listed = toy("issue")
     write(listed, "config/publish-deny.txt", "20\\d\\d-\\d\\d-\\d\\d\nsecret-word\n")
@@ -655,12 +650,12 @@ def issue_cases():
             ("a UTF-16 file without a byte order mark", listed, clean.encode("utf-16-le"), 2, "not UTF-8")):
         with open(text, "wb") as f:
             f.write(data if isinstance(data, bytes) else data.encode())
-        code, out = run([sys.executable, "-c", LINT_ISSUE, root, text], root)
+        code, out = forge(root, "lint", "--issue", text)
         want("issue, %s = exit" % label, code, rc)
         has("issue, %s" % label, out, needle)
         if rc == 2:
             want("issue, %s, lines printed" % label, len(out.splitlines()), 1)
-    code, out = run([sys.executable, "-c", LINT_ISSUE, listed, os.path.join(TMP, "no-issue.md")], listed)
+    code, out = forge(listed, "lint", "--issue", os.path.join(TMP, "no-issue.md"))
     want("issue, a missing file = exit", code, 2)
 
 

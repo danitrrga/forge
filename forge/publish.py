@@ -383,8 +383,7 @@ def cmd_lint(a):
         if root and not os.path.isdir(root):
             raise CheckError("--root %s is not a directory" % a.root)
         deny = load_deny(lib.ROOT)
-        issue = getattr(a, "issue", None)
-        if issue is not None and deny is None:
+        if a.issue is not None and deny is None:
             raise CheckError(lib.NOT_ARMED + "no private list (%s), so the issue text was not checked" % DENY)
         if a.staged:
             items, ncommits = source_staged(root)
@@ -392,8 +391,8 @@ def cmd_lint(a):
             items, ncommits = source_all(root)
         elif a.message:
             items, ncommits = source_message(a.message)
-        elif issue is not None:
-            items, ncommits = source_issue(issue)
+        elif a.issue is not None:
+            items, ncommits = source_issue(a.issue)
         else:
             items, ncommits = source_range(a.range, root)
         cache, hits, bad_files = {}, [], set()
@@ -401,7 +400,7 @@ def cmd_lint(a):
             key = (src[1], path) if src[0] == "blob" else None  # a range names one blob in many commits
             found = cache.get(key) if key else None
             if found is None:
-                found = scan(path, read(src, root), deny, docs=a.docs or issue is not None)
+                found = scan(path, read(src, root), deny, docs=a.docs or a.issue is not None)
                 if key:
                     cache[key] = found
             label = (tag + ":" if tag else "") + path
