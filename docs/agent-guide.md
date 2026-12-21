@@ -268,10 +268,6 @@ A FAIL is an empty `skills_keep` or a project file that cannot be read. Fix: cor
 The skills of `skills/` with their group folders. A FAIL names two folders that hold a skill of one name, since only one can be linked. A SKIP means there is no skill yet (the stack's own data). Fix:
 rename or delete one of the two folders: a skill's name is its folder's, wherever the group puts it.
 
-### doctor: skill keep
-`scripts/sync/sync_skill_keep.py --check`: the dry-run of the skill trim says how many projects it would change; a FAIL means some project's settings are out of date with the skill tables of
-`config/forge.json`. Fix: `python3 scripts/sync/sync_skill_keep.py --apply`, then `forge sync --apply --all`.
-
 ### doctor: skill names
 A project skill (`<project>/.claude/skills/NAME`) named like a global one is a WARN `project:skill`: the project's copy hides the global one. A FAIL means no project could be read at all. Fix: rename the project
 skill, or delete it if it was meant to be the global one. Frozen projects are skipped.

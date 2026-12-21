@@ -1869,7 +1869,6 @@ def orca_leftovers_row():
 CHECKS = [
     ("skill refs", skill_refs_row, "fix the project's skills_keep, or install the skill on this machine if it is meant to be here"),
     ("skills", skills_row, "rename or delete one of the two folders: a skill's name is its folder's, wherever the group puts it"),
-    ("skill keep", ["scripts/sync/sync_skill_keep.py", "--check"], "python3 scripts/sync/sync_skill_keep.py --apply"),
     ("skill names", skill_name_clashes, "rename the project skill, or delete it if it was meant to be the global one"),
     ("project roots", nested_project_roots, "git init in the nested project's directory and ignore it from the outer repository: an outer project's skill overrides switch the inner project's skills off, and an inner 'on' does not win (skills/new-project makes every project its own repository)"),
     ("frozen drift", frozen_drift, "forge writes nothing there, and Claude Code rewrites the file itself (approvals, permissions); lift `frozen` in the project file to bring it back to the generator's output"),

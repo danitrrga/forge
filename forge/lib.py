@@ -118,7 +118,7 @@ def on(name):
 
 def common_skills_for(fn, skill_keep):
     """The common skills the project file `fn` (NAME.claude.json) keeps, read from a skill_keep table: skill_keep.common_skills
-    less its common_opt_out row, none for a project in common_exclude. What sync_skill_keep.py unions into a trimmed project,
+    less its common_opt_out row, none for a project in common_exclude. What skills.resolve_lists unions into a trimmed project,
     and what a project gets as its `skills_keep` when `plugins_keep` is written into a file that has none (an empty allowlist
     with trimming on would switch every global skill off, see skills.write_settings_local)."""
     if fn in (skill_keep.get("common_exclude") or []):

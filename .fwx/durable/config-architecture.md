@@ -311,7 +311,8 @@ which authors the skills, still keeps every global one through the wildcard (see
 FULL-REPLACES `skillOverrides` every SessionStart (incl. `/clear`/resume/compact) = "all globals
 off EXCEPT project-local + `skills_keep`". So any skill absent from `skills_keep` is disabled on
 the next `/clear`, and in-session on-toggles are wiped. Cure: declare what a project keeps in its
-project's `skills_keep`. The projects list the common baseline + per-project extras (`EXTRAS` in `sync_skill_keep.py`).
+project's `skills_keep`. The projects list the common baseline + per-project extras (`skill_keep.extras` in `config/forge.json`), computed when the
+project is read.
 Never rely on in-session toggles to keep a skill.
 
 **One git repository per project (`project roots` row of `forge doctor`, `nested_project_roots` in
@@ -330,14 +331,14 @@ project's own skills from `<project>/.claude/skills`, then merge-writes the two 
 project's `settings.local.json` (preserving other keys). Runs at SessionStart, so a global skill
 linked by `forge skills` is hidden in trimmed projects at the next launch.
 
-**`COMMON_PLUGINS` — a plugin every project keeps (2026-08-17).** `sync_skill_keep.py` carries a
+**`COMMON_PLUGINS` — a plugin every project keeps (2026-08-17).** `config/forge.json` (`skill_keep`) carries a
 4th layer, `COMMON_PLUGINS`, union-merged into every project's `plugins_keep`, minus that
 project's `COMMON_OPT_OUT` entries. Its members and the opt-outs are the constants.
 Unlike `COMMON_SKILLS`/`COMMON_PERMISSIONS`/`COMMON_ENV` it **ignores `COMMON_EXCLUDE`**: the client
 sites are excluded from the research/skill surface, not from fleet-wide output behaviour.
 Its one member is **`ponytail@ponytail`**, which starts every session off (`PONYTAIL_DEFAULT_MODE=off` in
 `user_settings.env`; decision of 2026-10-21 in `docs/archive/unify-plan.md`, in the data history). To add another fleet-wide plugin:
-install it user-scope, append it to `COMMON_PLUGINS`, then `sync_skill_keep.py --apply` +
+install it user-scope, append it to `skill_keep.common_plugins`, then
 `sync_agent_config.py --apply`. **caveman** (compressed replies, a member from 2026-08-17) was switched off on
 2026-10-14 and removed with its forge integration and its house-rules overlay hook on 2026-10-21: measured
 over 2,158 turns it did not shorten replies (0.99x) and cost 4-6% of output tokens in context. The house
@@ -356,7 +357,7 @@ the generator computes `skillOverrides = globals − project_own − skills_keep
 **A project that stands on its own (project-p, 2026-09-28).** These switches let a repo that owns
 its engineering system take only the machine-local layer from forge:
 
-- `COMMON_OPT_OUT` in `sync_skill_keep.py` — per-project names the COMMON layer must not add back
+- `skill_keep.common_opt_out` in `config/forge.json` — per-project names the COMMON layer must not add back
   (and strips from the project). Narrower than `COMMON_EXCLUDE`, which drops the whole layer.
 - `writes_tracked_files: false` in the project — forge writes nothing git tracks in that repo:
   no CLAUDE.md pointer, no AGENTS.md symlink, no `.gitignore` line. A
@@ -384,7 +385,7 @@ stale one left in `settings.local.json`. forge is the case it exists for. forge 
 (only to hold the memory-capture plugin off — `openviking-memory` then, `hindsight-memory` now) and that alone switched trimming on, so its missing
 `skills_keep` hid all 68 globals in the repo that authors them — "untrimmed" in its project doc,
 fully trimmed in fact. Naming the 68 instead would go stale the next time a skill is authored here.
-`sync_skill_keep.py` skips the `COMMON_SKILLS` union for a `["*"]` project (already implied) and
+`skills.resolve_lists` skips the `COMMON_SKILLS` union for a `["*"]` project (already implied) and
 `verify_skill_refs.py` treats `*` as a wildcard, not a dangling name. Note that other names listed
 beside `*` are not checked — the wildcard makes them redundant anyway.
 
@@ -560,8 +561,8 @@ refuses symlinks by design. It is therefore set fleet-wide via `COMMON_ENV`.
 
 **Propagation.** `agent-reach` and `research` reach every project outside `COMMON_EXCLUDE` through `COMMON_SKILLS`, and
 the research CLIs and `MCPORTER_CONFIG` through `COMMON_PERMISSIONS` and `COMMON_ENV`. The
-members and the excluded projects are the constants themselves, in
-`scripts/sync/sync_skill_keep.py`; AGENT-SYSTEM.md § The COMMON layer explains the layer.
+members and the excluded projects are the tables themselves, in
+`config/forge.json` (`skill_keep`); AGENT-SYSTEM.md § The COMMON layer explains the layer.
 
 **No MCP registry entry was added.** Exa is reached through the `mcporter` CLI, not as a
 Claude MCP server, so `config/mcp-registry.json` is untouched. If Exa is ever wanted as a

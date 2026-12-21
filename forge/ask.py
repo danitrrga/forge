@@ -99,7 +99,7 @@ class Draft(configure.Plan):
 
     def __init__(self, name, forge, proj):
         self.name, self.profile, self.fn = name, None, name + ".claude.json"
-        self.before = self.expected = None
+        self.before = None
         self.paths, self.texts = {}, {}
         self.docs = {"forge": forge, "project": proj}
         self.start = copy.deepcopy(self.docs)

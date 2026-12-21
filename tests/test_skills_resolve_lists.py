@@ -4,8 +4,7 @@
 A refactor has no behaviour to see red, so the cases below were written for the moved code and each was checked against a
 mutant of it (the commit message lists them, with the failure line each gave). That the layering did not change is
 shown by a differential run of the old script's functions against resolve_lists over 154 inputs and the real config
-(the review of the PR), by scripts/sync/test_sync_skill_keep.py (the script end to end, in a toy world) and by
-tests/test_profiles.py (profiles.resolve). tests/test_sync_fixture.py does not prove it: it never calls the resolver."""
+(the review of the PR) and by tests/test_profiles.py (profiles.resolve). tests/test_sync_fixture.py does not prove it: it never calls the resolver."""
 import copy
 import os
 import sys

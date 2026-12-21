@@ -1127,7 +1127,7 @@ def _mirror(ctx, prof, refused, missing):
 
 
 # ---- the layers every project's lists start from (config/forge.json skill_keep) -------------------------------------
-# One pure resolver: scripts/sync/sync_skill_keep.py writes what it returns, profiles.resolve reads it. The tables are
+# One pure resolver, which layered (every project, when it is read) and profiles.resolve call. The tables are
 # data (skill_keep, see .fwx/durable/portable-design.md section 4). Order is output: the unions append in list order, so nothing
 # here sorts. `~` in a common_env value is written as it is (read as this HOME's), and `@NAME` in an extras row is the group folder NAME of skills/ (its leaves), in place.
 

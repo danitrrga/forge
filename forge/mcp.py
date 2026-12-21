@@ -404,8 +404,8 @@ def toml_str(v):
 
 
 def _mcporter_config():
-    """The MCPORTER_CONFIG value forge puts in a project's Codex env, `~` expanded as sync_skill_keep.py
-    expands it, or None when config/forge.json's skill_keep.common_env has none."""
+    """The MCPORTER_CONFIG value forge puts in a project's Codex env, `~` expanded, or None when
+    config/forge.json's skill_keep.common_env has none."""
     keep = lib.settings().get("skill_keep")
     common_env = keep.get("common_env") if isinstance(keep, dict) else None
     mcporter = common_env.get("MCPORTER_CONFIG") if isinstance(common_env, dict) else None
@@ -505,11 +505,8 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
     refs = {k: v for k, v in env_set.items() if isinstance(v, str) and VARRE.match(v)}
     got = resolve_secrets(refs, secrets, [], "")
     env_set = {k: got.get(k, v) for k, v in env_set.items() if k not in refs or k in got}
-    # The same value as sync_skill_keep.py's common_env, which every project it manages already
-    # carries; this reaches the ones it does not. Read from config/forge.json's
-    # skill_keep.common_env, not imported from that script (it decides APPLY from sys.argv at
-    # import time, which would print its refusal into this run's output); a file without the key
-    # writes nothing. `~` expands as sync_skill_keep.py expands it.
+    # The value of skill_keep.common_env, which every project outside common_exclude already carries;
+    # this reaches the excluded ones. A config/forge.json without the key writes nothing.
     mcporter = _mcporter_config()
     if mcporter is not None:
         env_set.setdefault("MCPORTER_CONFIG", mcporter)

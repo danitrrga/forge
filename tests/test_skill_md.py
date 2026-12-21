@@ -14,8 +14,6 @@ without one, and the dot folder `.hidden`; configure.installed_skills there walk
   FAIL a project's skill folders: ['own', 'not-a-skill']
   FAIL a project's skillOverrides switched off a folder that is no skill: ['empty', 'real', 'real-link', 'synced']
   5 failure(s) over 6 checks (exit 1)
-scripts/sync/test_sync_skill_keep.py holds the same rule for sync_skill_keep.py (a bare folder and a dot folder named in
-common_skills are refused), so `forge config` and the script agree.
 Negative controls: the folders with a SKILL.md (a real folder, and a link to one, which is what relink_skills
 makes) are still counted, so a fix that counted nothing fails the same checks; a project's own
 .claude/skills/<name>/SKILL.md stays on, and a project folder without a SKILL.md is no project skill.
