@@ -84,6 +84,10 @@ POINTER = (
 )
 
 
+# How a verdict paragraph opens, here and in a plugin's `instructions`: a project with its own keeps only that one.
+UI_LEAD = "**A UI change that needs a choice from the owner**"
+
+
 def ui_paragraph(proj_dir, profs):
     """The paragraph a project with a user interface (`"ui": true` in its file) and its own `verdict_command` gets: a visual choice
     goes on a verdict page, never into a chat question, and the command is the project's. A project without the command gets none
@@ -95,16 +99,17 @@ def ui_paragraph(proj_dir, profs):
                 if isinstance(p.get("verdict_command"), str) and p["verdict_command"].strip()), None)
     if not own:
         return ""
-    return ("\n**A UI change that needs a choice from the owner** (variants to compare, review findings to triage, changed "
+    return ("\n" + UI_LEAD + " (variants to compare, review findings to triage, changed "
             "screenshots to accept) goes on a verdict page, never into a chat question. In this project the command is `"
             + own.strip() + "`: use it; this file describes how it is used. End your "
             "message with the `xdg-open` line it prints.\n")
 
 
-def plugins_paragraph(proj_dir, profs):
+def plugins_paragraph(proj_dir, profs, own_ui=False):
     """The `instructions` of each forge plugin a live project of this folder lists (forge/plugins.py), one paragraph each, `<PLUGIN>`
     written as this checkout's home form plus `/plugins/<name>`. A plugin that has no folder, that plugins.load refuses or that has
-    no instructions adds nothing; a project that lists none keeps its block byte for byte."""
+    no instructions adds nothing; a project that lists none keeps its block byte for byte. With `own_ui` (the project has its own
+    verdict paragraph) a plugin's paragraph that opens with UI_LEAD is left out, since the two name different commands."""
     from forge import plugins  # here, not at the top: forge/plugins.py imports lib, as sync_system_doc does
     names = list(dict.fromkeys(n for p in profs.values()
                                if not p.get("frozen") and p.get("project_path") and os.path.normpath(p["project_path"]) == proj_dir
@@ -112,8 +117,11 @@ def plugins_paragraph(proj_dir, profs):
     out = ""
     for name in names:
         spec, _ = plugins.load(name)
-        if spec and spec["instructions"].strip():
-            out += "\n" + plugins.cross(spec["instructions"].strip().replace(plugins.TOKEN, home_form(plugins.folder(name))), lambda n: home_form(plugins.folder(n))) + "\n"
+        text = spec["instructions"].strip() if spec else ""
+        if own_ui:
+            text = "\n\n".join(p for p in text.split("\n\n") if not p.startswith(UI_LEAD))
+        if text:
+            out += "\n" + plugins.cross(text.replace(plugins.TOKEN, home_form(plugins.folder(name))), lambda n: home_form(plugins.folder(n))) + "\n"
     return out
 
 
@@ -145,7 +153,8 @@ def pointer(proj_dir, profs):
     section 1.3 point 3; plan step 4)."""
     frozen = sorted(n for n, p in profs.items() if p.get("frozen") and p.get("project_path")
                     and os.path.normpath(p["project_path"]).startswith(proj_dir + os.sep))
-    extra = ui_paragraph(proj_dir, profs) + plugins_paragraph(proj_dir, profs) + profiles_paragraph(proj_dir, profs)
+    ui = ui_paragraph(proj_dir, profs)
+    extra = ui + plugins_paragraph(proj_dir, profs, bool(ui)) + profiles_paragraph(proj_dir, profs)
     base = POINTER[:-len(END)] + extra + END if extra else POINTER
     if not frozen:
         return base
@@ -229,6 +238,22 @@ def ensure_gitignore(proj_dir, changes, entry=DOC_ENTRY):
     return ignored
 
 
+def tracked_link(proj_dir):
+    """Why AGENTS.md is not written where git tracks it as a symlink and core.symlinks is false, with the repair, or None. The file
+    here is then plain text (or missing), but `git add` keeps the link's mode, so the commit would hold a link whose target is the
+    whole document. With core.symlinks true git records the real file, such as the one --migrate has just put in a link's place."""
+    agents = os.path.join(proj_dir, "AGENTS.md")
+    if os.path.islink(agents) or not lib.in_git_repo(proj_dir) \
+            or not (lib._git_out(proj_dir, "ls-files", "-s", "--", "AGENTS.md") or "").startswith("120000 ") \
+            or lib._git_out(proj_dir, "config", "--get", "--type=bool", "core.symlinks") != "false":
+        return None
+    # The text first, while git still has it staged. --cached keeps the file. Without -f git refuses to remove a file with another
+    # version staged, and to add one an ignore rule matches.
+    return ("git tracks it as a symlink and core.symlinks is false, so a commit would make its text the link's target; to repair it, in its "
+            "folder: make sure AGENTS.md holds the document's text (it may be missing, or hold only the old link's target), then run "
+            "`git rm --cached -f AGENTS.md` and `git add -f AGENTS.md`")
+
+
 def agents_md_refused(proj_dir):
     """Why AGENTS.md is not written, or None. lib.write_text writes a symlink's target, so a
     symlinked AGENTS.md (such as an unmigrated AGENTS.md -> CLAUDE.md or a foreign link) or a hard
@@ -239,7 +264,8 @@ def agents_md_refused(proj_dir):
     if os.path.isfile(agents) and os.path.isfile(claude_md) and not os.path.islink(claude_md) \
             and os.path.samefile(agents, claude_md):
         return "SKIP-agents-md(the same file as CLAUDE.md)"
-    return None
+    why = tracked_link(proj_dir)
+    return "SKIP-agents-md(%s)" % why if why else None
 
 
 class MarkerError(ValueError):
@@ -318,6 +344,9 @@ def migrate_files(proj_dir, changes):
     claude_local = os.path.join(proj_dir, "CLAUDE.local.md")
     agents_local = os.path.join(proj_dir, "AGENTS.local.md")
 
+    why = tracked_link(proj_dir)
+    if why:
+        raise MigrateError("AGENTS.md: " + why)
     old_agents_link = False
     if os.path.islink(agents_md):
         target = os.readlink(agents_md)
