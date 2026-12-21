@@ -298,14 +298,6 @@ def setup_commands(name, project):
     return [c.replace("<PROJECT>", project).replace(TOKEN, lib.portable(folder(name))) for c in spec["setup"]] if spec else []
 
 
-def _remote_name(ppath):
-    """The last segment of origin's URL without `.git`; the folder's name without a remote."""
-    url = lib._git_out(ppath, "remote", "get-url", "origin")
-    seg = re.split(r"[/:]", url.rstrip("/"))[-1] if url else ""
-    seg = seg[:-4] if seg.endswith(".git") else seg
-    return seg or os.path.basename(os.path.realpath(ppath))
-
-
 def _default_branch(ppath):
     """origin/HEAD's branch; else the checkout's own; None where git cannot say (no repository, detached HEAD)."""
     ref = lib._git_out(ppath, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
@@ -326,10 +318,9 @@ def _table(plugin):
 
 def document(prof, plugin, name):
     """The text of .claude/<plugin>.json as a dict, the same fixed context for every plugin that asks for a settings file (schema 1:
-    project, factory, models, limits, rounds, linear.labels, integrations, paths): the project's fields (a field it lacks is the default),
+    project, factory, models, limits, rounds, integrations, paths): the project's fields (a field it lacks is the default),
     the plugin's table (a key it lacks is left out, so the plugin's own defaults apply) and the integrations' switches. `name` is the
-    project's file name, the project's name when the project has none; `project.linear_project` is the project's `linear_project`, else
-    the remote's name."""
+    project's file name, the project's name when the project has none."""
     ppath = prof["project_path"]
     section = _table(plugin)
 
@@ -338,8 +329,6 @@ def document(prof, plugin, name):
         return copy.deepcopy(v) if isinstance(v, dict) else {}
 
     factory = {"ui_bugs": prof.get("factory_ui_bugs") is True}  # the one key fwx reads of the table
-    linear = table("linear")
-    linear["labels"] = linear["labels"] if isinstance(linear.get("labels"), dict) else {}
 
     doc = {
         "schema": 1,
@@ -347,7 +336,6 @@ def document(prof, plugin, name):
         "project": {
             "name": prof.get("project") or name,
             "main_checkout": os.path.realpath(ppath),
-            "linear_project": prof.get("linear_project") or _remote_name(ppath),
             "default_branch": _default_branch(ppath),
             "factory_branch": "factory",
             "checks": list(prof.get("checks") or []),
@@ -382,7 +370,6 @@ def document(prof, plugin, name):
     for key in ("rounds", "critique_rounds_unattended"):
         if key in section:
             doc[key] = section[key]
-    doc["linear"] = linear
     doc["integrations"] = {n: (lib.on(n) if n in lib.INTEGRATIONS else False) for n in INTEGRATIONS}
     doc["paths"] = {k: lib.expand(v) for k, v in table("paths").items()}  # `~` and `<ROOT>` as this machine's paths
     return doc
