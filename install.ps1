@@ -238,9 +238,10 @@ exit 1
     }
     Write-Host @'
 install.ps1: next steps for the agent, each a run of forge (none writes into ~/stack or ~/.forge by the shell):
-  forge plugin add <owner>/fwx
+  forge plugin add danitrrga/fwx
+  forge project add <dir>
   forge doctor
-  forge start @<profile>
+A session profile comes from `forge new @NAME`; `forge start @NAME` needs one, so it is not a step here.
 Any other change in ~/stack or ~/.forge is made with your file tools from a session of the forge project (~/.forge/engine): the guard refuses shell writes there.
 '@
 }

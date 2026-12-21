@@ -250,7 +250,7 @@ def one_line_stop(label, world, out, rc, *needles, forbid=("sudo",)):
 def next_steps(out):
     """The commands the closing lines give the agent: every line that starts with two spaces, with its placeholders filled."""
     steps = [m.group(1) for m in re.finditer(r"^  (\S.*?)\s*$", out[out.rfind("next steps"):], re.M)]
-    return [s.replace("<owner>", "acme").replace("<profile>", "work") for s in steps]
+    return [s.replace("<owner>", "acme").replace("<profile>", "work").replace("<dir>", "/tmp/app") for s in steps]
 
 
 def guard_rc(world, cmd):
@@ -271,7 +271,7 @@ def check_option_b(label, world, out):
     with open(os.path.join(sandbox_stack, "config", "guard", "forge.json"), "w", encoding="utf-8") as fh:
         json.dump({"_doc": "toy", "secret_paths": [], "harness_paths": []}, fh)
     steps = next_steps(out)
-    want(label + ": the next steps", [" ".join(s.split(" ")[:2]) for s in steps], ["forge plugin", "forge doctor", "forge start"])
+    want(label + ": the next steps", [" ".join(s.split(" ")[:2]) for s in steps], ["forge plugin", "forge project", "forge doctor"])
     for s in steps:
         rc, err = guard_rc(world, s)
         check(label + ": next step `%s` passes K4 as the forge project" % s, rc == 0, "rc %s: %s" % (rc, err.strip()[:200]))

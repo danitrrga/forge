@@ -59,7 +59,12 @@ say() { printf 'install.sh: %s\n' "$*"; }
 
 # mise, at the pinned version: the archive is checked before anything is unpacked, and nothing is run from the download.
 if command -v mise >/dev/null 2>&1 || [ -x "$bin/mise" ]; then
+    have=$(mise --version 2>/dev/null || "$bin/mise" --version 2>/dev/null | head -n 1)
     say "mise is already installed ($(command -v mise || echo "$bin/mise")), kept"
+    case "$have" in
+        *"${MISE_VERSION#v}"*) ;;
+        *) say "note: its version (${have:-unknown}) is not the pin $MISE_VERSION: the pinned version and SHA-256 were not used" ;;
+    esac
 else
     work=$(mktemp -d) || stop "could not make a temporary folder"
     trap 'rm -rf "$work"' EXIT
@@ -141,8 +146,9 @@ fi
 [ "$session_had" -eq 1 ] || say "this session started before $bin was on PATH, so its shells do not find forge yet: a new terminal does, and so does the agent once restarted. Until then run it by its path: ~/.local/bin/forge"
 cat <<'EOF'
 install.sh: next steps for the agent, each a run of forge (none writes into ~/stack or ~/.forge by the shell):
-  forge plugin add <owner>/fwx
+  forge plugin add danitrrga/fwx
+  forge project add <dir>
   forge doctor
-  forge start @<profile>
+A session profile comes from `forge new @NAME`; `forge start @NAME` needs one, so it is not a step here.
 Any other change in ~/stack or ~/.forge is made with your file tools from a session of the forge project (~/.forge/engine): the guard refuses shell writes there.
 EOF

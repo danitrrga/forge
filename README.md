@@ -154,7 +154,8 @@ second run changes nothing and says so. `--from REPO` (Windows: `-From REPO`) cl
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/danitrrga/forge/master/install.sh
 sh install.sh                      # ends by saying what it set up and what is missing
-forge plugin add <owner>/fwx       # fwx, the agentic workflow, is a repository of its own
+forge plugin add danitrrga/fwx     # fwx, the agentic workflow, is a repository of its own
+forge project add <dir>            # register a project; `forge new @NAME` then makes a profile for `forge start @NAME`
 forge doctor                       # what is broken, and how to fix it
 ```
 
@@ -173,7 +174,7 @@ macOS: the installer does not support it yet.
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/danitrrga/forge/master/install.ps1 -OutFile install.ps1
 powershell -ExecutionPolicy Bypass -File install.ps1
-forge plugin add <owner>/fwx       # with agy or codex on, it also puts `fwx` in ~/.local/bin
+forge plugin add danitrrga/fwx     # with agy or codex on, it also puts `fwx` in ~/.local/bin
 forge doctor
 ```
 
@@ -236,7 +237,8 @@ repository, moves the pins of your plugins and of `config/toolchain.json`, and t
 
 Your setup is in two homes, outside the engine's checkout, so a pull never touches it: the stack `~/stack` holds your `config/`
 (`forge.json`, the project files, the registry) and `skills/`; the machine folder `~/.forge` holds `credentials/`, `data/`, `logs/`,
-`state/` and the forge plugins you installed (`plugins/`). Both are yours; the engine's own git never sees either.
+`state/` and the forge plugins you installed (`plugins/`). Both are yours; the engine's own git never sees either. To keep the stack
+elsewhere (say with your other clones), make `~/stack` a symbolic link to that folder: forge and its guard follow the link.
 
 `forge init` checks python, git, `claude`, `pnpm` and `codex`, one line each. It asks at most one question,
 and only for a tool it found: manage Codex's config too. `--yes` takes every detected default,

@@ -11,7 +11,7 @@ The installed copy is `~/.forge/engine/docs/agent-guide.md`. `README.md` is the 
 | Folder | Holds | Written by |
 |---|---|---|
 | `~/.forge/engine` | the engine: this repository's checkout (`bin/forge`, `forge/`, `hooks/`, `scripts/`, `examples/`) | `git pull` (`forge update forge --apply`) |
-| `~/stack` | the person's setup: `config/` (`forge.json`, `projects/NAME.claude.json`, `mcp-registry.json`, `AGENT-SYSTEM.md`, `toolchain.json`) and `skills/` | the person and their agent, with file tools; a git repository of their own when they keep one |
+| `~/stack` | the person's setup: `config/` (`forge.json`, `projects/NAME.claude.json`, `mcp-registry.json`, `AGENT-SYSTEM.md`, `toolchain.json`) and `skills/` | the person and their agent, with file tools; a git repository of their own when they keep one (the path is fixed: to keep it elsewhere, make `~/stack` a symbolic link to that folder) |
 | `~/.forge` | the machine: `credentials/secrets.json`, `data/`, `logs/`, `state/`, `plugins/` | forge's commands |
 
 A plugin (fwx, a design plugin) is a repository of its own that `forge plugin add OWNER/REPO` pins in `config/toolchain.json`; forge downloads
@@ -232,7 +232,7 @@ a project's `.agents/skills` links, the guard hook entries, the copies of `AGENT
 
 **A fresh machine.** The person's agent runs `install.sh` (Linux) or `install.ps1` (Windows) from the engine's repository: it checks git and Python, fetches mise at a pinned version and
 checks its SHA-256, clones the engine into `~/.forge/engine`, makes `forge` resolve from `~/.local/bin` in Git Bash and PowerShell, runs `forge init` (`--from REPO` for the person's own stack) and ends by
-saying where it left things. Then `forge plugin add OWNER/fwx`, `forge doctor` and `forge start @PROFILE`. The scripts and these commands do the writes into `~/stack` and `~/.forge`; anything else there is
+saying where it left things. Then `forge plugin add danitrrga/fwx`, `forge project add DIR`, `forge doctor`; `forge new @NAME` makes a profile before `forge start @NAME` has one to start. The scripts and these commands do the writes into `~/stack` and `~/.forge`; anything else there is
 a file-tool edit from a session of the forge project (section 6). Windows needs Developer Mode on (`developer mode` row).
 
 **Adopt a project.** `forge project add ~/code/app` (dry-run), read the plan, then `--apply`; `forge doctor app` says what is left. A clone that holds `.claude/forge-project.json` is a team's: forge registers it
