@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The once-ever .claude/settings.local.json.bak that forge writes beside a project's settings file is never an untracked, un-ignored
 file in the project (fwx verify refuses a dirty tree). Where the project's own git rules do not ignore it, forge adds the line to
-.git/info/exclude (writes_tracked_files: false) or to the project's .gitignore, as for .codex/; where it cannot, no .bak is written
+.git/info/exclude, for every project (a tracked .gitignore is never edited for a backup); where it cannot, no .bak is written
 (the refusal path is shared with .codex/ and is covered there).
 In-process, in a toy HOME and toy git repositories; nothing real is read or written.
 
@@ -76,8 +76,8 @@ for label, extra in (("repo-owned (writes_tracked_files: false)", {"writes_track
     write(prof, "two")  # the second write is the one that makes the .bak
     check("%s: the .bak was made (control: it exists)" % label, os.path.exists(bak))
     check("%s: nothing untracked after the second write" % label, not untracked(prof), untracked(prof))
-    if "writes_tracked_files" in extra:
-        check("%s: forge wrote no tracked file" % label, not os.path.exists(os.path.join(prof["project_path"], ".gitignore")))
+    # the line goes to the clone's .git/info/exclude for every project: a tracked .gitignore is never edited for a backup
+    check("%s: forge wrote no tracked file" % label, not os.path.exists(os.path.join(prof["project_path"], ".gitignore")))
 
 print("looked at %d checks, %d failed" % (looked[0], len(failures)))
 sandbox.cleanup(bool(failures))

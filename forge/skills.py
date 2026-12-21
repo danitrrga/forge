@@ -741,7 +741,7 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, plans=()):
         # tree). It is made only where git ignores it: a line in .git/info/exclude or the project's .gitignore, as for .codex/.
         keep_bak = True
         if os.path.exists(slp) and not os.path.exists(slp + ".bak"):
-            repo_owned = lib.repo_owns_tracked_files(prof)
+            repo_owned = True  # the clone's own .git/info/exclude, for every project: a tracked .gitignore is never edited for a backup
             entry = ".claude/" + os.path.basename(slp) + ".bak"
             keep_bak, gi = lib.ensure_ignored(True, prof["project_path"], entry, repo_owned)
             owned.claim_ignore_line(True, prof["project_path"], entry, gi, repo_owned, "settings-local", prof.get("project") or "")

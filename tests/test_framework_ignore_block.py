@@ -654,7 +654,10 @@ check("D1: forge uninstall projb (a directory of the repository) removes projb's
 w_off = World()
 w_off.put(project_file(pa, name="proja", plugins=[], writes_tracked_files=False))
 w_off.run()
-check("D1: the last one off leaves the exclude as git made it", text(ex) == ex0, text(ex))
+# The once-ever settings.local.json.bak line that forge claims in the exclude (a second write of the project's settings, #461) is
+# not the framework's: only the block goes with the framework, so that line is set aside here.
+bak_free = "".join(l for l in (text(ex) or "").splitlines(True) if not l.strip().endswith("settings.local.json.bak"))
+check("D1: the last one off leaves the exclude as git made it", bak_free == ex0, text(ex))
 
 # the same two-projects-in-one-repository case with the repo's .gitignore written by forge: each its own file
 top = mono("*.md\n", "b")
