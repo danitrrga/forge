@@ -1,7 +1,5 @@
 import { createCn } from "cn/config";
 
-const DURATIONS = ["fast", "base", "slow", "arrival"];
-
 /** Joins class names, the last of two that conflict winning. It must know the names of src/tokens.css: an unknown step conflicts with nothing. */
 export const cn = createCn({
   extend: {
@@ -14,8 +12,8 @@ export const cn = createCn({
       animate: ["skeleton"],
     },
     classGroups: {
-      duration: [{ duration: DURATIONS }],
-      delay: [{ delay: DURATIONS }],
+      duration: [{ duration: ["fast", "base", "slow"] }],
+      delay: [{ delay: ["slow"] }],
       "ring-w": [{ ring: ["hairline"] }],
     },
   },

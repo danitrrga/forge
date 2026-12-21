@@ -92,7 +92,7 @@ coss ui (cosscom/ui)
   https://github.com/cosscom/ui, commit 30e2d2bc4fdfa71087dd9d14cb309323023e7fd2, MIT licence.
   Copyright (c) 2025 coss.com and Origin UI
 
-  - design-base/src/ui/: the primitives (button, badge, spinner, kbd, input, textarea, scroll area, skeleton and those added
+  - design-base/src/ui/: the primitives (button, badge, spinner, kbd, input, textarea, scroll area, skeleton, collapsible and those added
     later) are copies of apps/ui/registry/default/ui/ with local edits; the segmented control is reimplemented from the same
     folder. Each file's first line names its source and the changes.
 

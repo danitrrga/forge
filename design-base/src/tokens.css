@@ -32,7 +32,7 @@
   --duration-arrival: 2.4s;
   --curve-out: cubic-bezier(0.23, 1, 0.32, 1);
   --curve-in-out: cubic-bezier(0.4, 0, 0.2, 1);
-  /* Read by src/lib/motion.ts. "move" carries a thing to a new place, "settle" opens and fills over --duration-slow. */
+  /* Read by src/lib/motion.ts. "move" carries a thing to a new place, "settle" fills a bar over --duration-slow. */
   --spring-move-stiffness: 500;
   --spring-move-damping: 40;
   --spring-settle-bounce: 0;
@@ -185,7 +185,6 @@
   --transition-duration-fast: var(--duration-fast);
   --transition-duration-base: var(--duration-base);
   --transition-duration-slow: var(--duration-slow);
-  --transition-duration-arrival: var(--duration-arrival);
   --transition-delay-slow: var(--duration-slow);
   --ease-out: var(--curve-out);
   --ease-in-out: var(--curve-in-out);

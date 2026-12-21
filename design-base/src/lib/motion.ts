@@ -15,7 +15,7 @@ export function ease(curve: "out" | "in-out"): [number, number, number, number] 
   return [x1, y1, x2, y2];
 }
 
-/** `move` carries a thing to a new place, `settle` opens, folds and fills. */
+/** `move` carries a thing to a new place, `settle` fills a bar or redraws a line. */
 export function spring(kind: "move" | "settle"): Transition {
   return kind === "move"
     ? { type: "spring", stiffness: Number(read("--spring-move-stiffness")), damping: Number(read("--spring-move-damping")) }

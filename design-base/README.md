@@ -28,6 +28,9 @@ Two components never do the same job. One that loses what makes it good once it 
   `href`, `onOpen`, `className`.
 - **Content is ready to print.** Ages, durations and money arrive as text. A piece formats nothing and knows no page's own types.
 - **Collections** take `loading` (skeleton rows) and `placeholder` (what shows when it is empty or failed).
+- **What each motion token drives:** `fast` hover, focus, press and a thing leaving; `base` opening, closing and a thing arriving;
+  `slow` a bar filling and the wait before a scrollbar hides; `loop` the spinner, the pulse and the skeleton; `arrival` the fading
+  highlight of a thing that just moved. The spring `move` carries a thing to its new place, `settle` fills a bar over `slow`.
 - **Tones and motion have one owner each:** `src/lib/tones.ts` for a tone's classes, `src/lib/motion.ts` for animations in JS.
 
 ## Add a piece

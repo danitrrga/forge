@@ -51,7 +51,7 @@ export function Gallery({ view }: { view: View }) {
           <SegmentedControl label="Theme" onValueChange={(theme) => go({ ...view, theme })} options={options(THEMES)} size="sm" value={view.theme} />
           <SegmentedControl label="Width" onValueChange={(width) => go({ ...view, width })} options={options(WIDTHS)} size="sm" value={view.width} />
         </header>
-        <div className={cn("flex min-h-0 flex-1 overflow-x-auto", view.width === "full" ? "flex-col lg:flex-row" : "justify-center gap-6 bg-muted p-4")}>
+        <div className={cn("flex min-h-0 flex-1 overflow-x-auto", view.width === "full" ? "flex-col lg:flex-row" : "justify-center-safe gap-6 bg-muted p-4")}>
           {themes.map((theme) => (
             <iframe
               className={cn("min-h-0 shrink-0 bg-background", view.width === "full" ? "flex-1" : "rounded-lg border")}
