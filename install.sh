@@ -129,6 +129,10 @@ say "forge --help runs in sh"
 # The stack: forge init makes ~/stack (or clones your own).
 if [ -f "$HOME/stack/config/forge.json" ]; then
     say "the stack is already at $HOME/stack, kept"
+    # A stack from a run whose forge init failed partway is not a finished setup: the answer is forge doctor's, not the folder's.
+    forge doctor
+    code=$?
+    [ "$code" -eq 0 ] || stop "forge doctor fails (exit $code): the setup is not finished, its FAIL lines are above; fix them, then run install.sh again"
 else
     if [ -n "$from" ]; then forge init --yes --from "$from"; else forge init --yes; fi
     code=$?

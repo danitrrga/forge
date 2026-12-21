@@ -209,7 +209,9 @@ in [`docs/agent-guide.md`](docs/agent-guide.md).
 
 ### Your first skill and server
 
-A skill is a folder in your stack's `skills/` (`~/stack/skills/`) with a `SKILL.md`; forge links it where Claude Code finds it:
+A skill is a folder in your stack's `skills/` (`~/stack/skills/`) with a `SKILL.md`; forge links it where Claude Code finds it. Run this in
+your own terminal: the command guard refuses a shell command that writes into `~/stack` or `~/.forge` in every managed project, so an agent
+writes the file with its Write tool instead (from a session of the forge project) and runs only `forge skills --apply`:
 
 ```sh
 mkdir -p ~/stack/skills/hello && printf -- '---\nname: hello\ndescription: Say hello.\n---\nSay hello.\n' > ~/stack/skills/hello/SKILL.md
@@ -321,8 +323,9 @@ your own row: put it in `user_hooks` in `config/forge.json`, with its script und
 
 Next to Orca: forge takes out only the hook rows and servers it wrote, matched by exact command, so Orca's own hook
 rows and the servers it launches stay, and `forge doctor` does not flag them. The user-scope `mcpServers` of
-`~/.claude.json` is cleared on every run by design (a server there reaches every project), and each project's servers
-are rewritten from its project file: do not use Orca's "Move to Orca" on a server forge manages, since the next sync
+`~/.claude.json` is cleared on every run by design (a server there reaches every project): the first sync names the
+servers and keeps a copy of them in `~/.forge/credentials/user-scope-mcp-servers.json` (mode 600, never removed by an uninstall), so add the
+ones you want to `config/mcp-registry.json` and list them in a project. Each project's servers are rewritten from its project file: do not use Orca's "Move to Orca" on a server forge manages, since the next sync
 puts it back.
 
 ## Integrations
@@ -380,7 +383,7 @@ licences in `SOURCES.md`.
   `.gitignore` in a project are never written by `forge project add` (a project it makes gets its own, new, `.gitignore`).
 - **Dry-run by default.** `forge sync` without `--apply` lists every file it would write and writes none.
 - **Secrets stay in one place.** The registry refers to a secret as `${VAR}`, resolved from the git-ignored
-  `credentials/secrets.json`. A server whose secret is missing is not written.
+  `credentials/secrets.json`. A server whose secret is missing is not written: `forge sync` prints a `NOT RUN, NOT ARMED` line naming the secret to add and still writes the project's other servers.
 - **No personal data in the public history.** `forge lint --all` scans every engine file for home
   paths, email addresses, private IPv4 ranges, tailnet host names, private-key headers, files over 1 MiB and
   font or image files, except an image pinned by path and sha256 in `PUBLIC_ASSETS` (`forge/publish.py`) after
@@ -500,7 +503,7 @@ itself. A value you edited stays and is named on a `!` line; a setting forge rem
 default, nothing earlier is restored. Your own hooks, permission rules and `.gitignore` lines stay.
 
 It leaves, and says so: any `.bak`
-older than the record, and the checkout, whose deletion command it prints and never runs.
+older than the record, the `~/.claude.json.bak` that holds your user-scope servers from before forge, and the checkout, whose deletion command it prints and never runs.
 `--integration N` takes out one integration's share once it is off in `config/forge.json`; a project NAME (`forge uninstall NAME`) one
 project's, once it is frozen or its file deleted.
 

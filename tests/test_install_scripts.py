@@ -341,12 +341,25 @@ def test_sh():
         check("%s does not install Claude Code" % os.path.basename(script_path), not any("claude" in l.lower() for l in code))
     check_option_b("install.sh", w, out)
     # a second run changes nothing and says so
-    before = sandbox.manifest(w.home, skip=(w.path(".forge", "state"),), mask=True)
+    # forge doctor, which the second run ends with, appends to ~/.forge/logs: that is its journal, not a change of the setup
+    skip = (w.path(".forge", "state"), w.path(".forge", "logs"), w.path(".forge", "logs", "alerts.jsonl"))
+    before = sandbox.manifest(w.home, skip=skip, mask=True)
     rc2, out2 = w.run(script=script, archive=archive)
     want("install.sh second run: exit code (%s)" % out2[-300:], rc2, 0)
     check("install.sh second run says nothing changed", "nothing changed" in out2, "got %r" % out2[-300:])
-    after = sandbox.manifest(w.home, skip=(w.path(".forge", "state"),), mask=True)
+    after = sandbox.manifest(w.home, skip=skip, mask=True)
     check("install.sh second run: no file of the home differs", before == after, "differs: %s" % sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))[:5])
+    # a stack whose setup is broken is not "already installed": the run ends with forge doctor's verdict (#462). Red before:
+    # "FAIL install.sh third run, a FAIL in forge doctor: exit 0 ... nothing changed: forge is already installed".
+    secrets = w.path(".forge", "credentials", "secrets.json")
+    if os.path.exists(secrets):
+        os.remove(secrets)
+        rc3, out3 = w.run(script=script, archive=archive)
+        check("install.sh third run, a FAIL in forge doctor: exit non-zero (%s)" % out3[-300:], rc3 != 0 and "forge doctor fails" in out3, "got %s" % rc3)
+        check("install.sh third run, a FAIL in forge doctor: no claim that all is well", "forge is already installed" not in out3 and "next steps" not in out3,
+              " | ".join(l for l in out3.splitlines() if "forge is already installed" in l or "next steps" in l))
+    else:
+        check("install.sh: the toy world has credentials/secrets.json (control for the third run)", False, "no file at %s" % secrets)
     # forge skills --apply writes plugin shims into ~/.local/bin and leaves forge alone
     r = subprocess.run([SH, "-c", "forge skills --apply"], env=dict(w.env, PATH=os.pathsep.join([os.path.dirname(link), w.env["PATH"]])), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     check("install.sh: `forge skills --apply` runs through the link (rc %s)" % r.returncode, r.returncode == 0, (r.stdout + r.stderr)[-300:])

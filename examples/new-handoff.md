@@ -32,8 +32,8 @@ replacement in the same block.
 
 ## Also
 
-This folder has no `CLAUDE.md` or `AGENTS.md`, so the `instruction files` row of `forge doctor {{NAME}}` fails until the project has
-one. Offer to write it; that is the project's own work and belongs in this repository.
+This folder has no `CLAUDE.md` or `AGENTS.md`, so the `instruction files` row of `forge doctor {{NAME}}` is a SKIP (NOT RUN, NOT ARMED) until the
+project has one. Offer to write it; that is the project's own work and belongs in this repository.
 
 ## Hand back
 

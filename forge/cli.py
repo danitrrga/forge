@@ -191,6 +191,7 @@ def settings_forge_would_write(name, prof, registry, secrets=None):
     from forge import sync  # not at import: it reads config/forge.json through hooks
     from forge import mcp
     sel = mcp.runnable([s for s in prof.get("servers", []) if s in registry], registry)[0]  # what the generator writes here
+    sel = mcp.armed(sel, registry, secrets or {})[0] if mcp.secrets_loaded() else sel
     pf = os.path.join(lib.PROJECTS, name + ".claude.json")
     inputs = sync.settings_inputs(lib.Ctx(False, {name}, False), name, dict(prof), pf, sel, registry, secrets or {})
     if isinstance(inputs, str):
@@ -314,10 +315,15 @@ def instruction_file_blocks(only=None):
                     if p.get("project_path") and not p.get("frozen") and n not in skip),
                    key=lambda r: (-len(r[0]), r[1]))
     owner, found = {}, []  # real path -> project; (project:file:line, marker, fix)
+    present = 0  # instruction files that exist, readable or not
+    seen = set()  # a real path is looked at once, for the deepest project that holds it
     for root, name in roots:
         for real in instruction_paths(root):
-            if real in owner:
+            if real in seen:
                 continue
+            seen.add(real)
+            if only in (None, name):
+                present += 1
             try:
                 with open(real, encoding="utf-8", errors="replace") as fh:
                     lines = fh.read().splitlines()
@@ -334,9 +340,14 @@ def instruction_file_blocks(only=None):
     found = [f for f in found if only in (None, f[0].split(":")[0])]
     count = "read %d instruction file(s) in %d project(s)" % (len(owner), len(set(owner.values())))
     if not owner:
+        names = len({n for _, n in roots if only in (None, n)})
+        here = [n for r, n in roots if only in (None, n) and os.path.isdir(r)]
+        if not present and here:  # forge never writes the file, so a folder without one is a project to add it to, not a failure
+            return lib.Result("SKIP", "instruction files", NOT_ARMED + "none of the %d project(s) here holds an AGENTS.md or CLAUDE.md, so "
+                              "no instruction file was read (add one to the project's folder)" % len(here))
         return lib.Result("FAIL", "instruction files", "read 0 instruction files in %d project(s), and a check that saw "
-                          "nothing is not a pass (does project_path hold an AGENTS.md or CLAUDE.md?)"
-                          % len({n for _, n in roots if only in (None, n)}))
+                          "nothing is not a pass (%s)" % (names, "%d exist but none could be read" % present if present
+                                                         else "does project_path hold an AGENTS.md or CLAUDE.md?"))
     if found:
         return [lib.Result("WARN", "instruction files", "%s %s: %s" % row) for row in sorted(found)] + [
             lib.Result("WARN", "instruction files", "%s, %d tool-managed block(s)" % (count, len(found)))]
@@ -818,7 +829,9 @@ def ponytail_row(only=None):
     saying how many are wired; a SKIP when none does. With `only`, that project alone, and a PASS when it
     does not wire it."""
     wired = [(n, p, e) for n, p in sorted(lib.projects().items()) for e in [ponytail_entries(p)] if e]
-    rows = []
+    away = [n for n, p, _ in wired if lib.not_here(p)]  # no folder here: the hook is not written here, so there is nothing to probe
+    wired = [w for w in wired if w[0] not in away]
+    rows = [lib.not_here_result("ponytail " + n, n) for n in away if only in (None, n)]  # each absent project, named
     for name, prof, entries in wired:
         if only in (None, name):
             why = ponytail_problem(prof, entries)
@@ -1461,6 +1474,11 @@ def long_paths_row():
     return lib.Result("PASS", "long paths", "%d repositories stay under %d characters or have core.longpaths on" % (looked, MAX_PATH))
 
 
+# a command that starts with one of these is a shell script (an `if [ -z "${HOME-}" ]; then ...` line), not a program to start
+SHELL_WORDS = frozenset(("if", "case", "for", "while", "until", "[", "[[", "{", "(", "!", "exec", ".", "source", "eval", "set", "test",
+                         "export", "cd", ":", "trap", "command"))
+
+
 def hook_programs_row():
     """The `hook programs` row: every hook of ~/.claude/settings.json must start. FAIL naming each hook whose program is not an
     existing file (an exec form's absolute program, such as the interpreter of a deleted virtualenv or of an older Python, or a
@@ -1475,7 +1493,7 @@ def hook_programs_row():
     found = lib.hook_entries(doc)[0] if doc is not None else []
     if not found:
         return lib.Result("SKIP", "hook programs", NOT_ARMED + "%s holds no hook, so no program was looked at" % lib.short(hooks.USER_SETTINGS))
-    missing = []
+    missing, snippets = [], 0
     for event, _, _, hook in found:
         parts = lib.hook_parts(lib.hook_line(hook))
         if parts is None:
@@ -1483,13 +1501,22 @@ def hook_programs_row():
                 parts = shlex.split(hook.get("command") or "")
             except ValueError:
                 parts = []
+            if parts and parts[0] in SHELL_WORDS:
+                snippets += 1  # a shell script of another tool's (Orca's rows): no program to look for, and forge sync does not own it
+                continue
         if parts and not sysutil.find_program(parts[0]):
             missing.append("%s: %s" % (event, parts[0]))
+    looked = len(found) - snippets
+    note = ", %d shell snippet(s) not looked at" % snippets if snippets else ""
     if missing:
         return lib.Result("FAIL", "hook programs", "%d of %d hooks name a program that is not there, so they cannot start and every call "
-                          "goes through unguarded (%s) -- run forge sync --apply --all with the Python you keep (not a virtualenv's), "
-                          "or install the program" % (len(missing), len(found), "; ".join(missing[:5])))
-    return lib.Result("PASS", "hook programs", "%d hooks of %s, each program is a file" % (len(found), lib.short(hooks.USER_SETTINGS)))
+                          "goes through unguarded (%s) -- if a row is forge's, run forge sync --apply --all with the Python you keep "
+                          "(not a virtualenv's); a row of another tool's is repaired by that tool; or install the program"
+                          % (len(missing), looked, "; ".join(missing[:5])))
+    if not looked:
+        return lib.Result("SKIP", "hook programs", NOT_ARMED + "all %d hooks of %s are shell snippets, so no program was looked at"
+                          % (snippets, lib.short(hooks.USER_SETTINGS)))
+    return lib.Result("PASS", "hook programs", "%d hooks of %s, each program is a file%s" % (looked, lib.short(hooks.USER_SETTINGS), note))
 
 
 def server_programs_row():

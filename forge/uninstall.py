@@ -277,6 +277,8 @@ class Scope:
                 if c.get("part") != "bak":
                     continue
                 base = f[:-len(".bak")]
+                if _holds_user_servers(f):  # the user's own servers from before forge: never deleted, named in the report
+                    continue
                 whole_file = base in claims and taken.get(base) == sum(1 for x in claims[base] if x.get("part") != "bak")
                 if self.whole or (self.under(f) if self.project else whole_file and taken.get(base)):
                     out.append((f, c))
@@ -456,6 +458,15 @@ def _project_files(run, pp):
     return n
 
 
+def _holds_user_servers(bak):
+    """Whether `bak` is the once-ever .bak of ~/.claude.json and holds top-level (user-scope) mcpServers: the user's own, from before
+    forge, which a sync clears. An uninstall never deletes it."""
+    if os.path.realpath(bak) != os.path.realpath(CLAUDE_JSON) + ".bak":
+        return False
+    doc = lib.read_json(bak, quiet=True)
+    return isinstance(doc, dict) and bool(doc.get("mcpServers"))
+
+
 def _old_baks(scope, claims):
     """The .bak files beside what forge writes with a once-ever backup that the record does not claim."""
     bases = []
@@ -589,6 +600,12 @@ def _uninstall(run, scope, claims, had_state):
     if baks:
         run.say(".bak files older than the record, left in place:")
         for b in baks:
+            run.say("   " + lib.short(b))
+    held = [f for f, cs in (claims or {}).items() if any(c.get("part") == "bak" for c in cs) and _holds_user_servers(f)]
+    if held and scope.has("whole"):
+        have = os.path.exists(mcp.user_scope_copy())
+        run.say("kept, it holds your user-scope MCP servers from before forge%s:" % (" (a copy of them is in %s)" % lib.short(mcp.user_scope_copy()) if have else ""))
+        for b in held:
             run.say("   " + lib.short(b))
     run.say("looked at %d claim(s) and %d item(s) forge made by construction" % (len(chosen), items))
     if claims is None and not items:

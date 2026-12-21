@@ -33,7 +33,7 @@ LITE_PLUGIN = "claude-mem-lite@sdsrss"  # forge/memory.py's LITE_PLUGIN: a proje
 PROJECT = {"servers": [], "plugins_keep": [LITE_PLUGIN], "skills_keep": ["*"], "env": {"TOK": "${TOY_SECRET}"}}
 
 
-def world(tmp):
+def world(tmp, project=PROJECT, registry=None):
     """(forge copy, its env, the project's settings.local.json path), nothing synced yet."""
     root, home = os.path.join(tmp, "forge"), os.path.join(tmp, "home")
     stack, machine = sandbox.stack_of(home), os.path.join(home, ".forge")  # the toy <stack> and ~/.forge
@@ -48,7 +48,10 @@ def world(tmp):
     os.makedirs(os.path.join(path, ".claude"))
     sandbox.git(path, "init", "-q")
     with open(os.path.join(projects, "fz.claude.json"), "w") as fh:
-        json.dump(dict(PROJECT, project="fz", project_path=path), fh)
+        json.dump(dict(project, project="fz", project_path=path), fh)
+    if registry is not None:
+        with open(os.path.join(stack, "config", "mcp-registry.json"), "w") as fh:
+            json.dump(registry, fh)
     os.makedirs(os.path.join(machine, "credentials"))
     with open(os.path.join(machine, "credentials", "secrets.json"), "w") as fh:
         json.dump({"TOY_SECRET": "toy-value"}, fh)
@@ -103,6 +106,26 @@ want("a hand edit after the freeze is drift", drift_row(lines)[0], "WARN")
 # the counts are the file's own: every key sync wrote (the memory store's, the secrets', the project's) is on disk and expected from forge
 n_env = len(doc["env"])
 want("...named as env", drift_row(lines)[1].startswith("fz: env (%d on disk, %d from forge)" % (n_env, n_env)), True)
+
+# A server whose secret is missing is left out by `forge sync` (mcp.armed), and with it its deny_tools rules: the row must build the same
+# document, else a frozen project is a false WARN. Seen failing before mcp.armed was applied in cli.settings_forge_would_write:
+# "a frozen project whose server lacks its secret: no drift = ('WARN', 'fz: permissions (2 on disk ...')", want PASS.
+tmp2 = sandbox.mkdtemp("frozen-drift-unarmed")
+REG = {"servers": {"needs-secret": {"command": sys.executable, "args": ["y"], "env": {"TOKEN": "${ABSENT_SECRET}"},
+                                    "deny_tools": ["mcp__needs-secret__danger"]}}}
+root2, env2, slp2 = world(tmp2, dict(PROJECT, servers=["needs-secret"]), REG)
+code, out = forge(root2, env2, "sync", "--apply", "fz")
+want("unarmed: sync --apply exit code", code, 0)
+with open(slp2, encoding="utf-8") as fh:
+    deny = json.load(fh).get("permissions", {}).get("deny", [])
+want("unarmed: the left-out server's deny rule is not written", "mcp__needs-secret__danger" in deny, False)
+pf2 = os.path.join(sandbox.stack_of(os.path.join(tmp2, "home")), "config", "projects", "fz.claude.json")
+with open(pf2, "w") as fh:
+    json.dump(dict(PROJECT, servers=["needs-secret"], project="fz", project_path=os.path.dirname(os.path.dirname(slp2)), frozen=True), fh)
+code, lines = forge(root2, env2, "doctor", "fz")
+row = drift_row(lines)
+want("a frozen project whose server lacks its secret: no drift", (row[0], row[1].startswith("compared 1 frozen project(s), each")), ("PASS", True))
+sandbox.cleanup(False)
 
 sandbox.cleanup(bool(failures))
 for f in failures:
