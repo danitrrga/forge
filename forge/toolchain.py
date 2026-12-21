@@ -267,7 +267,10 @@ def check():
         name, pin = e["name"], e["version"]
         if e.get("plugin"):
             from forge import plugins
-            if os.path.isdir(plugins.pin_dir(e)):
+            got = plugins.pin_installed(e)
+            if got and got != plugins.pin_dir(e):
+                results.append(lib.Result("PASS", name, "%s (the install mise made; forge's own download replaces it at the next pin move)" % pin))
+            elif got:
                 results.append(lib.Result("PASS", name, pin))
             else:
                 results.append(lib.Result("FAIL", name, "missing, pinned %s" % pin))

@@ -26,6 +26,7 @@ no output, no `os.environ` of forge's."""
 import collections
 import contextlib
 import copy
+import http.client
 import io
 import json
 import os
@@ -36,6 +37,7 @@ import sys
 import tarfile
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from forge import lib, sysutil
@@ -51,6 +53,7 @@ DEFAULT_KEY = "GITHUB_TOKEN"
 KEY_CLASSES = "the `gh` login token (`gh auth token`) or a classic personal access token with the `repo` scope (never a fine-grained one)"
 CALL_TIMEOUT, INSTALL_TIMEOUT = 60, 900
 MAX_ARCHIVE = 512 * 2**20  # a plugin archive larger than this is refused, never unpacked
+MAX_UNPACKED = 2 * 2**30  # nor one whose files add up to more than this
 SHA = re.compile(r"^[0-9a-f]{40}$")
 NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 ENVVAR = re.compile(r"^[A-Z_][A-Z0-9_]*$")
@@ -765,9 +768,9 @@ def tags_row(only=None):
 
 
 def pin_entry(name, repo, sha, var=DEFAULT_KEY):
-    """The toolchain.json entry that pins plugin `name` at `sha` of `repo` ("owner/repo"): mise's `http:` backend fetching the archive of
-    that commit. The header names the key `var` with a default, so a mise command renders it with the variable unset (a bare
-    `{{ env.VAR }}` made every mise command fail there) and an unset key reaches GitHub empty and gets its 404."""
+    """The toolchain.json entry that pins plugin `name` at `sha` of `repo` ("owner/repo"): the url of that commit's archive, which forge
+    downloads itself (_install), and `key_var`, the secret sent as its bearer token. The `headers` entry keeps the form mise read when it
+    installed pins (`{{ env.VAR | default(value='') }}`, so an older forge.toml still renders with the variable unset); nothing reads it now."""
     return {"name": "http:" + name, "version": sha, "why": "forge plugin %s, pinned by `forge plugin add`" % name, "plugin": name, "repo": repo,
             "key_var": var, "options": {"url": "https://github.com/%s/archive/{{ version }}.tar.gz" % repo, "format": "tar.gz",
                                         "headers": {"Authorization": "Bearer {{ env.%s | default(value='') }}" % var}}}
@@ -802,15 +805,51 @@ def pin_dir(entry):
     return os.path.join(lib.MACHINE, "data", "plugins", entry["plugin"], entry["version"])
 
 
+class FetchError(Exception):
+    """Why a plugin archive was not downloaded, in words that never hold the key (urllib's own messages can quote a header)."""
+
+
+def _github(url):
+    """Whether `url` is https on github.com or one of its hosts (codeload.github.com, where an archive redirects): the only places the key goes."""
+    p = urllib.parse.urlsplit(url)
+    host = (p.hostname or "").lower()
+    return p.scheme == "https" and (host == "github.com" or host.endswith(".github.com"))
+
+
+class _KeepKeyOnGitHub(urllib.request.HTTPRedirectHandler):
+    """urllib copies every header to a redirect's target; this one drops the key when the target is not GitHub over https."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and not _github(newurl):
+            new.remove_header("Authorization")
+        return new
+
+
 def _get(url, token):
-    """The bytes at `url`, with `token` as the bearer token when there is one: the one download of a plugin's archive."""
+    """The bytes at `url`, with `token` as the bearer token when there is one: the one download of a plugin's archive. The key goes only to
+    GitHub over https, a key holding a character a header cannot carry is refused before anything is sent, and every failure is a FetchError
+    whose words hold no key (an HTTPError passes through, for its status)."""
+    if not url.startswith("https://"):
+        raise FetchError("%s is not an https address" % url)
     headers = {"User-Agent": "forge-plugin"}
     if token:
-        headers["Authorization"] = "Bearer " + token
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=INSTALL_TIMEOUT) as r:
-        data = r.read(MAX_ARCHIVE + 1)
+        token = token.strip()
+        if not token.isascii() or not token.isprintable() or " " in token:
+            raise FetchError("the key holds a character a request header cannot carry (a line break, a space?): fix it in credentials/secrets.json")
+        if _github(url):
+            headers["Authorization"] = "Bearer " + token
+    try:
+        with urllib.request.build_opener(_KeepKeyOnGitHub).open(urllib.request.Request(url, headers=headers), timeout=INSTALL_TIMEOUT) as r:
+            data = r.read(MAX_ARCHIVE + 1)
+    except urllib.error.HTTPError:
+        raise
+    except urllib.error.URLError as e:
+        raise FetchError("could not reach %s (%s)" % (urllib.parse.urlsplit(url).hostname, e.reason if isinstance(e.reason, str) else type(e.reason).__name__)) from None
+    except (OSError, ValueError, http.client.HTTPException) as e:  # IncompleteRead (a dropped download) is an HTTPException, not an OSError
+        raise FetchError("could not download %s (%s)" % (url, type(e).__name__)) from None
     if len(data) > MAX_ARCHIVE:
-        raise ValueError("the archive is larger than %d MB" % (MAX_ARCHIVE // 2**20))
+        raise FetchError("the archive is larger than %d MB" % (MAX_ARCHIVE // 2**20))
     return data
 
 
@@ -819,13 +858,16 @@ def _unpack(data, dest):
     folder, no device, no absolute link), its one top folder (GitHub's `<repo>-<commit>/`) taken as the root, then renamed into place, so
     `dest` exists only whole."""
     if not hasattr(tarfile, "data_filter"):
-        return "Python %d.%d.%d cannot unpack an archive safely (tarfile's data filter is 3.11.4 and newer): upgrade Python" % sys.version_info[:3]
+        return "Python %d.%d.%d cannot unpack an archive safely (it lacks tarfile's data filter): upgrade Python" % sys.version_info[:3]
     parent = os.path.dirname(dest)
     lib.makedirs(parent)
     tmp = tempfile.mkdtemp(prefix=".unpack-", dir=parent)
     try:
         try:
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+                size = sum(m.size for m in tar.getmembers())
+                if size > MAX_UNPACKED:
+                    return "the archive unpacks to %d MB, more than the %d MB forge allows" % (size // 2**20, MAX_UNPACKED // 2**20)
                 tar.extractall(tmp, filter="data")
         except (tarfile.TarError, OSError, EOFError, ValueError) as e:
             return "the archive cannot be unpacked (%s: %s)" % (type(e).__name__, e)
@@ -854,19 +896,36 @@ def _install(entry):
         data = _get(url, _secret(entry.get("key_var") or DEFAULT_KEY))
     except urllib.error.HTTPError as e:
         return None, not_found(entry) if e.code == 404 else "GitHub answered %s for %s" % (e.code, url)
-    except (OSError, ValueError) as e:
-        return None, "could not download %s (%s)" % (url, getattr(e, "reason", None) or e)
+    except FetchError as e:
+        return None, str(e)
     why = _unpack(data, dest)
     return (None, why) if why else (dest, None)
 
 
-def _pin_link(link):
-    """Whether the link `link` names a pin's install (a folder named after a commit: forge's own, or mise's from before forge unpacked
-    them), not a folder of the person's own that `forge plugin add --edit` linked."""
+def _pin_link(link, name):
+    """Whether the link `link` names an install of plugin `name`'s pin: a folder named after a commit inside data/plugins/<name>/ (forge's
+    own) or inside a folder called http-<name> (mise's, from before forge unpacked pins itself). Anything else, a folder of the person's own
+    that `forge plugin add --edit` linked included, is not."""
     try:
-        return os.path.islink(link) and bool(SHA.match(os.path.basename(os.path.normpath(os.readlink(link)))))
+        if not os.path.islink(link):
+            return False
+        target = os.path.normpath(os.readlink(link))
     except OSError:
         return False
+    parent = os.path.dirname(target)
+    return bool(SHA.match(os.path.basename(target))) and (
+        os.path.basename(parent) == "http-" + name or sysutil.canonical(parent) == sysutil.canonical(os.path.join(lib.MACHINE, "data", "plugins", name)))
+
+
+def pin_installed(entry):
+    """The folder the pin `entry` is installed in, or None: forge's own (pin_dir), else the install mise made before forge unpacked pins
+    itself, when plugins/<name> still links to it at this very commit (so an upgraded machine is not told a working plugin is missing)."""
+    if os.path.isdir(pin_dir(entry)):
+        return pin_dir(entry)
+    link = folder(entry["plugin"])
+    if _pin_link(link, entry["plugin"]) and os.path.basename(os.path.normpath(os.readlink(link))) == entry["version"] and os.path.isdir(link):
+        return os.path.realpath(link)
+    return None
 
 
 def ensure(entry):
@@ -876,7 +935,7 @@ def ensure(entry):
     if why:
         return why
     link = folder(entry["plugin"])
-    if not os.path.lexists(link) or _pin_link(link):
+    if not os.path.lexists(link) or _pin_link(link, entry["plugin"]):
         return _link(entry["plugin"], path)
     return None
 
@@ -1017,7 +1076,8 @@ def _ours(path):
     if found:
         return found[0]
     try:
-        if os.path.isfile(path) and not os.path.islink(path):
+        # a .cmd shim anywhere; on Windows also the extensionless sh shim (elsewhere forge writes symlinks, so a plain file there is the person's)
+        if os.path.isfile(path) and not os.path.islink(path) and (path.lower().endswith(".cmd") or _windows()):
             with open(path, encoding="utf-8", errors="replace") as fh:
                 m = _SHIM_OWNER.search(fh.read(2048))
             return m.group(1) if m else None
@@ -1220,7 +1280,7 @@ def _projects_listing(name):
 
 def move_pin(name, apply):
     """One plugin's lines of `forge update NAME` and `forge plugin update NAME`; the exit code. A pin moves to its repository's newest
-    commit: the pin is written, mise installs it with the key filled as at `plugin add`, the link follows the install; an install that
+    commit: the pin is written, forge downloads it with the key as at `plugin add`, the link follows the install; an install that
     fails puts the old pin back, so nothing is half moved. A link to a folder of the person's own (`--edit`) is left alone, pinned or not."""
     from forge import toolchain
     entry, link = pins().get(name), folder(name)
@@ -1230,7 +1290,7 @@ def move_pin(name, apply):
         else:
             print("plugin %s: plugins/%s is a folder of its own, left alone" % (name, name))
         return 0
-    if os.path.isdir(link) and os.path.islink(link) and not _pin_link(link):  # a pin kept after `add --edit`: its link is the person's clone
+    if os.path.isdir(link) and os.path.islink(link) and not _pin_link(link, name):  # a pin kept after `add --edit`: its link is the person's clone
         print("plugin %s: linked to %s (forge plugin add --edit), left alone" % (name, lib.short(os.path.realpath(link))))
         return 0
     code, out, err = _run(["git", "ls-remote", "https://github.com/%s.git" % entry["repo"], "HEAD"], CALL_TIMEOUT, env=lib.git_env(GIT_TERMINAL_PROMPT="0"))
@@ -1262,7 +1322,7 @@ def move_pin(name, apply):
         print("! plugin %s: %s" % (name, why))
         return 1
     print("%s; plugins/%s -> %s" % (move, name, lib.short(path)))
-    return 0
+    return _commands()  # a shim holds a copy of the plugin's .cmd text, so a moved pin rewrites it
 
 
 def cmd(a):

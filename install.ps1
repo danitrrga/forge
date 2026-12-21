@@ -62,7 +62,8 @@ function Test-Python311 {
     foreach ($c in @(@('python'), @('py', '-3'))) {
         if (-not (Get-Command $c[0] -ErrorAction SilentlyContinue)) { continue }
         $rest = @($c | Select-Object -Skip 1)
-        & $c[0] @rest -c 'import sys; sys.exit(sys.version_info < (3, 11))' *> $null
+        # tarfile.data_filter (3.11.4 and newer): forge unpacks a plugin's archive with it; a Python without it raises AttributeError here
+        & $c[0] @rest -c 'import sys, tarfile; tarfile.data_filter; sys.exit(sys.version_info < (3, 11))' *> $null
         if ($LASTEXITCODE -eq 0) { return $true }
     }
     return $false
@@ -119,8 +120,8 @@ function Install-Forge {
         Stop-Install 'git is missing: install Git for Windows from https://git-scm.com/download/win, then open a new PowerShell and run install.ps1 again'
     }
     if (-not (Test-Python311)) {
-        if ($winget) { Stop-Install 'Python 3.11 or newer is missing: run `winget install --id Python.Python.3.12 -e`, then open a new PowerShell and run install.ps1 again' }
-        Stop-Install 'Python 3.11 or newer is missing: install it from https://www.python.org/downloads/, then open a new PowerShell and run install.ps1 again'
+        if ($winget) { Stop-Install 'Python 3.11.4 or newer is missing: run `winget install --id Python.Python.3.12 -e`, then open a new PowerShell and run install.ps1 again' }
+        Stop-Install 'Python 3.11.4 or newer is missing: install it from https://www.python.org/downloads/, then open a new PowerShell and run install.ps1 again'
     }
     if (-not (Test-DeveloperMode)) {
         Stop-Install 'Windows refused to make a symbolic link: forge needs Developer Mode. Turn it on in Settings > System > For developers > Developer Mode, then run install.ps1 again.'

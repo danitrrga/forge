@@ -166,7 +166,7 @@ macOS: the installer does not support it yet.
    which Windows refuses without it; `install.ps1` stops before it clones anything and says so until it is on. Nothing else needs an admin,
    and nothing else needs changing: leave Smart App Control as it is. It blocks mise, which is not signed, so with it on `install.ps1` leaves
    mise out; forge and its plugins do not need it (`forge plugin add` downloads a plugin itself), only a tool you pin in `config/toolchain.json` does.
-2. Have Python 3.11 or newer, Git for Windows (its Bash is what Claude Code runs commands in), Orca and its command line (`orca` on `PATH`;
+2. Have Python 3.11.4 or newer, Git for Windows (its Bash is what Claude Code runs commands in), Orca and its command line (`orca` on `PATH`;
    `fwx wave run` needs it) and Claude Code. When git or Python is missing, the script prints the `winget install` line.
 3. In PowerShell:
 
@@ -484,7 +484,7 @@ schtasks /create /tn "forge prune" /sc hourly /tr "python <checkout>\bin\forge p
 ## Requirements
 
 - Linux, or Windows 11 with Developer Mode on (the installer does not support macOS yet).
-- Python 3.11 or newer, git, and Claude Code (`claude`).
+- Python 3.11.4 or newer (forge unpacks a plugin with tarfile's data filter), git, and Claude Code (`claude`).
 - Optional: `codex` for the Codex integration, `node` for the read-injection scanner hook.
 
 `forge init` checks each one and says which are missing.

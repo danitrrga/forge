@@ -144,7 +144,7 @@ runs in the plugin's own repository, so a group argument is refused.
 
 ### forge plugin
 `forge plugin add OWNER/REPO[@COMMIT]`, `add NAME --edit PATH`, `list`, `remove NAME` and `update NAME [--apply]` manage forge plugins (section 4). `add` pins the repository in `config/toolchain.json` and
-installs it with mise; `update` moves the pin (a dry-run without `--apply`). Windows needs Developer Mode, since a plugin's skills are linked.
+downloads and unpacks it itself (no mise), then makes its `bin/` commands reachable as `forge skills --apply` does; `update` moves the pin (a dry-run without `--apply`). Windows needs Developer Mode, since a plugin's skills are linked.
 
 ### forge toolchain
 `forge toolchain [--fix]` checks the third-party tools that `config/toolchain.json` pins (mise installs the tools, forge itself the plugin pins, pip the libraries; mise's `forge.toml` and the pip file are needed only when

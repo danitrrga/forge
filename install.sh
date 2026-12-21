@@ -44,8 +44,9 @@ install_line() { # $1 the tool, $2 its package on apt, dnf, zypper and apk, $3 i
 [ "$(uname -s)" = "Linux" ] || stop "this script is for Linux; on Windows run install.ps1 (macOS is not supported yet)"
 [ "$(uname -m)" = "x86_64" ] || stop "forge installs on x64 only; this machine is $(uname -m)"
 command -v git >/dev/null 2>&1 || stop "git is missing: $(install_line git git git), then run install.sh again"
-if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
-    stop "Python 3.11 or newer is missing: $(install_line python3 python3 python), then run install.sh again"
+if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys, tarfile; tarfile.data_filter; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
+    # tarfile.data_filter (3.11.4 and newer): forge unpacks a plugin's archive with it
+    stop "Python 3.11.4 or newer is missing: $(install_line python3 python3 python), then run install.sh again"
 fi
 command -v curl >/dev/null 2>&1 || stop "curl is missing: $(install_line curl curl curl), then run install.sh again"
 command -v tar >/dev/null 2>&1 || stop "tar is missing: $(install_line tar tar tar), then run install.sh again"
