@@ -313,7 +313,7 @@ def create_profile(a):
     if doc.get("frozen"):
         return refuse(2, "project %s is frozen: forge writes nothing for it, so a profile here would do nothing" % project)
     if lib.dumps(doc) + "\n" != text:
-        return refuse(1, "%s is not in the form forge writes it (two-space JSON, one final newline): a change would reformat all of it" % lib.short(project_file))
+        return refuse(1, "%s is not in the form forge writes it (two-space JSON, one final newline): a change would reformat all of it; `python3 -m json.tool --indent 2 --no-ensure-ascii %s` prints that form: write it with the file tools" % (lib.short(project_file), project_file))
     given = doc.get("profiles") if isinstance(doc.get("profiles"), dict) else {"default": ask.DEFAULT_LABEL, "offered": {}}
     if name == given["default"]:
         return refuse(2, "%s is the label of project %s's own lists (profiles.default), so it cannot also be a profile" % (name, project))
@@ -555,14 +555,14 @@ def adopt_or_make(a):
     isdir = os.path.isdir(os.path.expanduser(arg))
     if isdir:
         if a.template is not None or a.parent_dir is not None:
-            return refuse(2, "%s is a folder that exists, so it is adopted as it is: --template and --path belong to making a project from a name" % arg)
+            return refuse(2, "%s is a folder that exists, so it is adopted as it is: --template and --path belong to making a project from a name" % arg, "forge project add")
         target = os.path.realpath(os.path.expanduser(arg))
         name = a.name or os.path.basename(target)
         return target, name, False, None
     if path_like(arg):
-        return refuse(1, "%s is not a directory (a path is only ever adopted; to make a project give its name alone, with --template and --path DIR)" % arg)
+        return refuse(1, "%s is not a directory (a path is only ever adopted; to make a project give its name alone, with --template and --path DIR)" % arg, "forge project add")
     if a.name or a.writes_tracked_files:
-        return refuse(2, "--name and --writes-tracked-files belong to adopting a folder, and %s is not one" % arg)
+        return refuse(2, "--name and --writes-tracked-files belong to adopting a folder, and %s is not one" % arg, "forge project add")
     problems = []
     names = template_names()
     if not names:
@@ -573,7 +573,7 @@ def adopt_or_make(a):
         problems.append("--template: %s" % suggest.message("template", a.template, names))
     if a.parent_dir is not None:
         if not a.parent_dir.strip():
-            return refuse(2, "--path is empty: give the folder to make the project in")
+            return refuse(2, "--path is empty: give the folder to make the project in", "forge project add")
         parent = os.path.abspath(os.path.expanduser(a.parent_dir))
         source = "--path %s" % a.parent_dir
     else:
@@ -586,9 +586,10 @@ def adopt_or_make(a):
         else:
             parent = os.path.expanduser(configured)
     if parent is not None and not os.path.isdir(parent):
-        problems.append("%s is not a directory (it is not made for you)" % source)
+        problems.append("%s is not a directory (it is not made for you): `mkdir %s`, or give --path DIR, or change projects_dir in config/forge.json"
+                        % (source if a.parent_dir is not None else "projects_dir (%s)" % parent, parent))
     if problems:
-        return refuse(2, "nothing written, %s (no directory %s here: to adopt a directory, give its path)" % ("; ".join(problems), arg))
+        return refuse(2, "nothing written, %s (no directory %s here: to adopt a directory, give its path)" % ("; ".join(problems), arg), "forge project add")
     return os.path.join(os.path.realpath(parent), arg), arg, True, parent
 
 
@@ -757,7 +758,8 @@ def add(a, gh=None):  # noqa: C901
     names = [n for n in ("CLAUDE.md", "AGENTS.md") if os.path.isfile(os.path.join(target, n))]
     out.say("folder has %s" % (", ".join(names) or "no CLAUDE.md or AGENTS.md (forge never writes one)"))
     out.say("sync writes the shared instruction document and the pointer to it%s" % (
-        " in the folder's own files" if project.get("writes_tracked_files") else " beside them, never in a tracked file"))
+        " in the folder's own files" if project.get("writes_tracked_files")
+        else " beside them, never in a tracked file (the document copy only where the folder's .gitignore already ignores .claude/AGENT-SYSTEM.md)"))
 
     synced = True
     if a.apply:
@@ -812,7 +814,22 @@ def add(a, gh=None):  # noqa: C901
         out.say("not run: the sync failed")
     else:
         for n, c in commands:
-            out.step("%s: %s" % (n, c), lambda c=c, n=n: run_command(shlex.split(c), cwd=target, extra_env=setup_env(n, {**project, **fields})), "%s setup" % n)
+            text = "%s: %s" % (n, c)
+            if a.apply:
+                try:
+                    run_command(shlex.split(c), cwd=target, extra_env=setup_env(n, {**project, **fields}))
+                except (OSError, ValueError, subprocess.SubprocessError) as e:
+                    if "LINEAR_API_KEY is not set" in str(e):
+                        # Optional: Linear is one more thing to set up, not a failure of this project.
+                        out.say("skipped (optional, no LINEAR_API_KEY): %s" % text)
+                        out.lack("linear", "optional: put LINEAR_API_KEY in ~/.forge/credentials/secrets.json, then run `forge sync --apply --all` and %s" % c, False)
+                    else:
+                        out.say("failed: %s" % text)
+                        out.lack("%s setup" % n, str(e).strip() or type(e).__name__, True)
+                else:
+                    out.say("done:  %s" % text)
+            else:
+                out.say("would: %s" % text)
 
     out.section("missing")
     for what, why, _ in out.missing:

@@ -101,7 +101,8 @@ def main(argv=None, world=None):
     names = list(own)
     extra, clashes = plugin_skills()
     clashes = ["relink_skills: skill %s is in %s and in %s, only the first is linked" % (n, a, b) for n, a, b in dups] + clashes
-    if not names and not extra:
+    # A mirror that exists is still pruned with no skill left: its links to skills/ that were removed would dangle.
+    if not names and not extra and not any(os.path.lexists(t) and not os.path.islink(t) for t in adapters.skill_dirs().values()):
         # A checkout with no skills/ (a stranger's, before it has any) or none in it: no mirror is
         # made and no link is touched. Said, so a run that did nothing is not mistaken for one that
         # linked everything.
@@ -214,6 +215,9 @@ def main(argv=None, world=None):
                 except OSError as e:
                     fail(p, e)
 
+    if not names and not extra and not (pruned or blocked or skipped_targets or failed):
+        print("relink_skills: SKIP -- %s, so there is nothing to link" %
+              ("skills/ holds no skill" if os.path.isdir(SRC) else "no skills/ directory"))
     if created or pruned or blocked or skipped_targets or failed:
         # A leading '!' exactly when the run exits 1: forge/sync.py agent_config's exit rule, which
         # forge/cli.py's CHANGED shows at session start.

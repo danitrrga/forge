@@ -664,7 +664,7 @@ def commit(p, undo):
     for k in keys:  # the form forge writes: a file in another form would be rewritten whole, not just where it changed
         if lib.dumps(p.start[k]) + "\n" != p.texts[k]:
             raise Failure("%s is not in the form forge writes it (two-space JSON, one final newline), so a change would reformat all of "
-                          "it: put it in that form first" % lib.short(p.paths[k]))
+                          "it: put it in that form first (`python3 -m json.tool --indent 2 --no-ensure-ascii %s` prints that form: write it with the file tools)" % (lib.short(p.paths[k]), p.paths[k]))
     result = {"written": [], "sync": {}}
     forge_changed = "forge" in keys
     try:

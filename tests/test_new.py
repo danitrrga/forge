@@ -525,9 +525,44 @@ CONTROLS = [
 ]
 
 
+def a_setup_failures(w):
+    """#475: a plugin's setup that cannot run for want of LINEAR_API_KEY is skipped as optional (one `missing` row that is not a failure,
+    no `failed:` line, exit 0); any other failure of a setup command is still a failure (`failed:`, exit 1), and so is a command shlex cannot
+    split (a ValueError is a setup failure, not a traceback). Red on origin/master for the first: "failed: ... LINEAR_API_KEY is not set",
+    exit 1; red on the PR head's `except OSError` for the third: a ValueError traceback."""
+    def plug(name, command, body):
+        folder = os.path.join(w.machine, "plugins", name)
+        write(os.path.join(folder, "forge-plugin.json"), json.dumps({"setup": [command]}) + "\n")
+        write(os.path.join(folder, "setup.py"), body)
+    plug("optplug", "python3 <PLUGIN>/setup.py", "import sys\nsys.stderr.write('LINEAR_API_KEY is not set\\n')\nsys.exit(1)\n")
+    d = w.existing()
+    code, out = w.forge("project", "add", d, "--plugin", "optplug", "--no-guard", "--no-guard-reason", "toy", "--apply")
+    check("a setup without LINEAR_API_KEY is skipped as optional, exit 0",
+          code == 0 and "skipped (optional, no LINEAR_API_KEY)" in out and "failed:" not in out, "exit %d: %s" % (code, tail(out, 14)))
+    w2 = World("w2")
+    try:
+        folder = os.path.join(w2.machine, "plugins", "failplug")
+        write(os.path.join(folder, "forge-plugin.json"), json.dumps({"setup": ["python3 <PLUGIN>/setup.py"]}) + "\n")
+        write(os.path.join(folder, "setup.py"), "import sys\nsys.stderr.write('disk on fire\\n')\nsys.exit(1)\n")
+        code, out = w2.forge("project", "add", w2.existing(), "--plugin", "failplug", "--no-guard", "--no-guard-reason", "toy", "--apply")
+        check("control: another setup failure is still a failure", code == 1 and "failed:" in out and "disk on fire" in out,
+              "exit %d: %s" % (code, tail(out, 14)))
+    finally:
+        w2.close()
+    w3 = World("w3")
+    try:
+        folder = os.path.join(w3.machine, "plugins", "quoteplug")
+        write(os.path.join(folder, "forge-plugin.json"), json.dumps({"setup": ["python3 'unclosed"]}) + "\n")
+        code, out = w3.forge("project", "add", w3.existing(), "--plugin", "quoteplug", "--no-guard", "--no-guard-reason", "toy", "--apply")
+        check("a setup command shlex cannot split is a failure line, not a traceback",
+              code == 1 and "failed:" in out and "Traceback" not in out, "exit %d: %s" % (code, tail(out, 14)))
+    finally:
+        w3.close()
+
+
 def main():
     for label, fn in (("the old command", a_old_command), ("plan", a_plan), ("make", a_make), ("adopt", a_adopt), ("team", a_team),
-                      ("setup env", a_setup_env), ("no guard", a_no_guard), ("command guard", a_command_guard),
+                      ("setup env", a_setup_env), ("setup failures", a_setup_failures), ("no guard", a_no_guard), ("command guard", a_command_guard),
                       ("command guard, team", a_command_guard_team), ("command guard, shared", a_command_guard_shared),
                       ("no command guard", a_no_command_guard), ("no guard keeps the guard", a_no_guard_keeps_command_guard), ("a refused guard", a_refused),
                       ("a folder that is not empty", a_not_empty), ("a link", a_link), ("GIT_DIR", a_git_dir), ("a failed step", a_rollback),

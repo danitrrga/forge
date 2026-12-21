@@ -6,7 +6,7 @@ Checks:
   2. Shadow check: walks the project directory AND every ancestor up to the filesystem/drive root,
      WARNing on any `CLAUDE.md`, `CLAUDE.local.md`, or `.claude/CLAUDE.md` (naming the exact file
      and how to fix) and PASSing once removed (control).
-  3. User-scope `~/.claude/CLAUDE.md`: reports a WARN noting it is unproven live whether it shadows
+  3. User-scope `~/.claude/CLAUDE.md`: a note in the PASS summary (not a WARN) saying it is unproven live whether it shadows
      project AGENTS.md; PASSes once removed.
   4. Stub check: FAILs when `AGENTS.md` is a symlink pointing to `CLAUDE.md` or contains a stub
      include (`@CLAUDE.md`, `@./CLAUDE.md`, `@[...](CLAUDE.md)`); PASSes when replaced with real
@@ -285,8 +285,9 @@ def main():
         user_claude = os.path.join(HOME, ".claude", "CLAUDE.md")
         write(user_claude, "# user global claude\n")
         lv, txt = levels_and_text(row_fn("app"))
-        check("~/.claude/CLAUDE.md produces WARN noting unproven live",
-              "WARN" in lv and "FAIL" not in lv and "CLAUDE.md" in txt and "unproven" in txt.lower(),
+        # Issue 474 row: it WARNed twice on Omarchy's default symlink, the second line a clean result labelled WARN (seen failing: ['WARN', 'WARN']).
+        check("~/.claude/CLAUDE.md is a note in one PASS row, noting unproven live (no WARN for a claim nobody proved)",
+              lv == ["PASS"] and "CLAUDE.md" in txt and "unproven" in txt.lower(),
               (lv, txt))
         remove_if(user_claude)
         lv2, txt2 = levels_and_text(row_fn("app"))
@@ -460,7 +461,7 @@ def main():
         write(user_claude, "# user global claude\n")
         lv, txt = levels_and_text(row_fn())
         check("summary row is WARN when a directory is missing next to a user CLAUDE.md",
-              lv == ["WARN", "WARN"] and "missing directory: ghost" in txt, (lv, txt))
+              lv == ["WARN"] and "missing directory: ghost" in txt, (lv, txt))
         remove_if(user_claude)
         os.remove(os.path.join(pdir, "ghost.claude.json"))
 
