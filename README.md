@@ -178,8 +178,7 @@ forge doctor
 ```
 
 `install.ps1` puts `~/.local/bin` on your user PATH, so every new terminal finds `forge`. A shell or agent session that was already open keeps
-the PATH it started with: the script says so, and until that session restarts it runs `~/.local/bin/forge` (Git Bash) or
-`~\.local\bin\forge.cmd` (PowerShell) by its path.
+the PATH it started with: the script says so, and until that session restarts it runs forge by the full path the script prints.
 
 The scripts and forge's own commands do every write the install needs in the two homes, `~/stack` and `~/.forge`. Any other change there is made with the
 agent's file tools, from a session of the forge project (`~/.forge/engine`): the guard refuses a shell write into them.
