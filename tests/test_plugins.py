@@ -433,16 +433,23 @@ check("setup commands carry the project's name", plugins.setup_commands("rich", 
 def rich_files(**extra):
     """{project: the bytes of its .claude/rich.json} after one `forge sync --apply` of the projects `extra` ({name: its fields beside the common ones})."""
     projects_of(**{n: dict({"skills_keep": ["mine"], "plugins": ["rich"], "plugins_keep": [], "servers": []}, **f) for n, f in extra.items()})
+    files = {n: os.path.join(TOY, "proj-" + n, ".claude", "rich.json") for n in extra}
+    for f in files.values():  # a file of an earlier run is never read as this one's
+        if os.path.exists(f):
+            os.remove(f)
     lib.context = lambda argv: lib.Ctx(True, set(extra), False)
     try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            sync.agent_config(["--apply"])
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            code = sync.agent_config(["--apply"])
     finally:
         lib.context = real_context
-    files = {n: os.path.join(TOY, "proj-" + n, ".claude", "rich.json") for n in extra}
+    check("forge sync of %s exits 0 and writes each settings file" % ", ".join(extra), code == 0 and all(map(os.path.exists, files.values())),
+          (code, buf.getvalue()[-400:]))
     return {n: open(f, "rb").read() if os.path.exists(f) else b"{}" for n, f in files.items()}
 
 
+write(os.path.join(lib.MACHINE, "plugins", "rich", ".claude-plugin", "marketplace.json"),
+      json.dumps({"name": "rich", "owner": {"name": "toy"}, "plugins": [{"name": "rich", "source": "./"}]}))
 write(lib.SETTINGS, json.dumps({"integrations": {}, "plugin_settings": {"rich": {
     "rounds": 7, "models": {"planner": {"small": "opus", "big": "opus"}, "runner": {"small": "sonnet"}},
     "limits": {"on": False, "default_cap": {"supervised": 5, "unattended": 4}}}}}))
