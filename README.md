@@ -323,8 +323,9 @@ your own row: put it in `user_hooks` in `config/forge.json`, with its script und
 
 Next to Orca: forge takes out only the hook rows and servers it wrote, matched by exact command, so Orca's own hook
 rows and the servers it launches stay, and `forge doctor` does not flag them. The user-scope `mcpServers` of
-`~/.claude.json` is cleared on every run by design (a server there reaches every project), and each project's servers
-are rewritten from its project file: do not use Orca's "Move to Orca" on a server forge manages, since the next sync
+`~/.claude.json` is cleared on every run by design (a server there reaches every project): the first sync names the
+servers and keeps a copy of them in `~/.forge/credentials/user-scope-mcp-servers.json` (mode 600, never removed by an uninstall), so add the
+ones you want to `config/mcp-registry.json` and list them in a project. Each project's servers are rewritten from its project file: do not use Orca's "Move to Orca" on a server forge manages, since the next sync
 puts it back.
 
 ## Integrations
@@ -502,7 +503,7 @@ itself. A value you edited stays and is named on a `!` line; a setting forge rem
 default, nothing earlier is restored. Your own hooks, permission rules and `.gitignore` lines stay.
 
 It leaves, and says so: any `.bak`
-older than the record, and the checkout, whose deletion command it prints and never runs.
+older than the record, the `~/.claude.json.bak` that holds your user-scope servers from before forge, and the checkout, whose deletion command it prints and never runs.
 `--integration N` takes out one integration's share once it is off in `config/forge.json`; a project NAME (`forge uninstall NAME`) one
 project's, once it is frozen or its file deleted.
 
