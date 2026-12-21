@@ -324,14 +324,19 @@ def _table(plugin):
     return own if isinstance(own, dict) else legacy if isinstance(legacy, dict) else {}
 
 
+def _over(base, own):
+    """`own` laid over `base` key by key, at every depth where both hold a table, as a new dict."""
+    return {**base, **{k: _over(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v for k, v in own.items()}}
+
+
 def document(prof, plugin, name):
     """The text of .claude/<plugin>.json as a dict, the same fixed context for every plugin that asks for a settings file (schema 1:
     project, factory, models, limits, rounds, linear.labels, integrations, paths): the project's fields (a field it lacks is the default),
-    the plugin's table (a key it lacks is left out, so the plugin's own defaults apply) and the integrations' switches. `name` is the
-    project's file name, the project's name when the project has none; `project.linear_project` is the project's `linear_project`, else
-    the remote's name."""
+    the plugin's table with the project's `plugin_settings.<plugin>` over it (a key both lack is left out, so the plugin's own defaults
+    apply) and the integrations' switches. `name` is the project's file name, the project's name when the project has none;
+    `project.linear_project` is the project's `linear_project`, else the remote's name."""
     ppath = prof["project_path"]
-    section = _table(plugin)
+    section = _over(_table(plugin), prof.get("plugin_settings", {}).get(plugin, {}))
 
     def table(key):
         v = section.get(key)

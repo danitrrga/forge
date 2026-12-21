@@ -449,7 +449,9 @@ write(lib.SETTINGS, json.dumps({"integrations": {}, "plugin_settings": {"rich": 
 lib.settings.cache_clear()
 OVER = {"rich": {"models": {"planner": {"small": "haiku"}}, "limits": {"default_cap": {"supervised": 2}}}}
 alone = rich_files(plain={})["plain"]
-both = rich_files(own={"plugin_settings": OVER}, plain={})  # `own` is written first, so a merge into the cached table would reach `plain`
+# `own` is written first, so an override that stayed in the stack's table would reach `plain`. Control: a merge in place, with lib.settings()
+# handing out its cached dict and not a copy: "FAIL a project without plugin_settings gets the same bytes beside one that has it".
+both = rich_files(own={"plugin_settings": OVER}, plain={})
 doc = json.loads(both["own"])
 check("a project's plugin_settings changes the one value it names, at every depth", doc.get("models") == {
     "planner": {"small": "haiku", "big": "opus"}, "runner": {"small": "sonnet"}} and doc.get("rounds") == 7
@@ -461,7 +463,8 @@ check("a value that is not a table replaces the one below it, and a new key is a
 for label, value, want in (("a list", [], "plugin_settings is not a JSON object"), ("a plugin's value that is a string", {"ok": {}, "rich": "opus"}, "plugin_settings.rich is not a JSON object")):
     out, skipped = projects_of(wrong={"plugins": ["rich"], "plugin_settings": value})
     check("plugin_settings of the wrong shape (%s): the project is skipped with the reason" % label, "wrong" not in out and [w for _, w in skipped] == [want], skipped)
-# which models run is each member's own choice: the team's file may not set it
+# which models run is each member's own choice: the team's file may not set it. Control: the field in SHARED_FIELDS:
+# "FAIL a shared file that sets plugin_settings is refused by name".
 write(os.path.join(TOY, "proj-team", "team.json"), json.dumps({"plugin_settings": OVER}))
 out, skipped = projects_of(team={"shared": "team.json", "plugins": ["rich"]})
 check("a shared file that sets plugin_settings is refused by name", "team" not in out and len(skipped) == 1 and "sets plugin_settings, which it may not" in skipped[0][1], (out.get("team"), skipped))

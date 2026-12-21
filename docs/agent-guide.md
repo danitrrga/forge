@@ -56,7 +56,9 @@ entry holds a literal secret is refused.
 
 `forge plugin add OWNER/REPO[@COMMIT]` pins a repository (forge downloads and unpacks it, a private one reads the secret named by `--key-var`, default
 `GITHUB_TOKEN`); `forge plugin add NAME --edit PATH` links a folder of one's own. A project lists a plugin in its `plugins` field and
-`forge sync --apply NAME` brings its skills, instructions, settings file and hooks to that project. `forge skills --apply` links each plugin's
+`forge sync --apply NAME` brings its skills, instructions, settings file and hooks to that project. The settings file is filled from
+`plugin_settings.<plugin>` of `config/forge.json`; the same field in the project's file changes only the keys it names, for that project alone.
+`forge skills --apply` links each plugin's
 `bin/` entries into `~/.local/bin` (a link; on Windows a `.cmd` shim for cmd.exe and PowerShell and an extensionless sh shim for Git Bash,
 which runs no `.cmd` by its bare name), so a bare plugin command resolves in any shell; `forge plugin add` and `forge plugin remove` run that
 step themselves.
