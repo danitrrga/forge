@@ -1,0 +1,278 @@
+/* copied-from: ski043/marshal-factory-v2 apps/web/src/app/globals.css @641b310ada40535c1968960d925a7ab44d2f217a,
+   with: one --brand behind every accent shade; scales for text, radius, shadow, border and motion; the sidebar, stage, tool,
+   code, syntax, scenery and toast groups removed. */
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ---- The look: change a value here and every piece follows. ---- */
+
+:root {
+  color-scheme: light;
+
+  /* The one accent. Every other accent shade below is a mix of it. */
+  --brand: #0057ff;
+
+  --typeface-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --typeface-mono: "Geist Mono Variable", ui-monospace, monospace;
+
+  /* Every padding, gap and size is a multiple of this. */
+  --space: 0.25rem;
+  /* Every corner is a multiple of this, full circles and pills aside. */
+  --radius: 0.625rem;
+  --border-width: 1px;
+  --focus-width: 2px;
+
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+  --duration-slow: 300ms;
+  --duration-loop: 1.4s;
+  --duration-arrival: 2.4s;
+  --curve-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --curve-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  /* Read by src/lib/motion.ts. "move" carries a thing to a new place, "settle" opens and fills over --duration-slow. */
+  --spring-move-stiffness: 500;
+  --spring-move-damping: 40;
+  --spring-settle-bounce: 0;
+
+  --background: var(--color-white);
+  --foreground: var(--color-neutral-800);
+  --card: var(--color-white);
+  --card-foreground: var(--color-neutral-800);
+  --popover: var(--color-white);
+  --popover-foreground: var(--color-neutral-800);
+  --primary: var(--brand);
+  --primary-foreground: var(--color-white);
+  /* A shade under the fill, so accent text also holds 4.5:1 on its own low-alpha tint. */
+  --primary-text: color-mix(in srgb, var(--brand) 90%, var(--color-black));
+  --ring: var(--brand);
+  --secondary: --alpha(var(--color-black) / 4%);
+  --secondary-foreground: var(--color-neutral-800);
+  --muted: --alpha(var(--color-black) / 4%);
+  /* Text tiers hold 4.5:1 on the darkest surface text sits on, a muted or accent fill (#f0f0f0 here). Faint is the lightest gray that does. */
+  --muted-foreground: color-mix(in srgb, var(--color-neutral-500) 90%, var(--color-black));
+  --faint-foreground: color-mix(in srgb, var(--color-neutral-500) 95%, var(--color-black));
+  --accent: --alpha(var(--color-black) / 4%);
+  --accent-foreground: var(--color-neutral-800);
+  --destructive: var(--color-red-500);
+  --destructive-foreground: var(--color-red-700);
+  /* Cyan, not blue: info marks work in progress, and the accent means "needs you". */
+  --info: var(--color-cyan-500);
+  --info-foreground: var(--color-cyan-700);
+  --success: var(--color-emerald-500);
+  --success-foreground: var(--color-emerald-700);
+  --warning: var(--color-amber-500);
+  --warning-foreground: var(--color-amber-700);
+  --border: --alpha(var(--color-black) / 8%);
+  --input: --alpha(var(--color-black) / 10%);
+  /* Hues that tell kinds apart and carry no meaning: chart series, category icons. */
+  --chart-1: var(--color-violet-600);
+  --chart-2: var(--color-teal-600);
+  --chart-3: var(--color-orange-500);
+  --chart-4: var(--color-pink-600);
+  --chart-5: var(--color-lime-600);
+
+  --scrim: --alpha(var(--color-black) / 32%);
+  --shimmer: --alpha(var(--color-white) / 64%);
+  --shade: --alpha(var(--color-black) / 5%);
+  /* The hairline inside a control's border: under the top edge in light, a glint along it in dark. */
+  --edge-y: 1px;
+  --edge-shade: --alpha(var(--color-black) / 4%);
+  --shine: --alpha(var(--color-white) / 16%);
+  --dent: --alpha(var(--color-black) / 8%);
+}
+
+.dark {
+  color-scheme: dark;
+
+  --background: color-mix(in srgb, var(--color-neutral-950) 95%, var(--color-white));
+  --foreground: var(--color-neutral-100);
+  --card: color-mix(in srgb, var(--background) 98%, var(--color-white));
+  --card-foreground: var(--color-neutral-100);
+  --popover: color-mix(in srgb, var(--background) 98%, var(--color-white));
+  --popover-foreground: var(--color-neutral-100);
+  /* The fill must hold white text at 4.5:1; accent text and the ring need no text on them, so they go lighter. */
+  --primary: color-mix(in srgb, var(--brand) 88%, var(--color-white));
+  --primary-text: color-mix(in srgb, var(--brand) 60%, var(--color-white));
+  --ring: color-mix(in srgb, var(--brand) 76%, var(--color-white));
+  --secondary: --alpha(var(--color-white) / 4%);
+  --secondary-foreground: var(--color-neutral-100);
+  --muted: --alpha(var(--color-white) / 4%);
+  /* The darkest gray that holds 4.5:1 on a muted fill over a card (#242424). Faint has no room below it, so the two match. */
+  --muted-foreground: color-mix(in srgb, var(--color-neutral-500) 82%, var(--color-white));
+  --faint-foreground: var(--muted-foreground);
+  --accent: --alpha(var(--color-white) / 4%);
+  --accent-foreground: var(--color-neutral-100);
+  --destructive: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
+  --destructive-foreground: var(--color-red-400);
+  --info-foreground: var(--color-cyan-400);
+  --success-foreground: var(--color-emerald-400);
+  --warning-foreground: var(--color-amber-400);
+  --border: --alpha(var(--color-white) / 6%);
+  --input: --alpha(var(--color-white) / 8%);
+  --chart-1: var(--color-violet-400);
+  --chart-2: var(--color-teal-400);
+  --chart-3: var(--color-orange-400);
+  --chart-4: var(--color-pink-400);
+  --chart-5: var(--color-lime-400);
+
+  --shimmer: --alpha(var(--color-white) / 4%);
+  --edge-y: -1px;
+  --edge-shade: --alpha(var(--color-white) / 6%);
+}
+
+/* ---- The names pieces use. Tailwind's own steps are cleared, so a step that is not listed here does not exist. ---- */
+
+@theme inline {
+  --text-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --ease-*: initial;
+  --animate-*: initial;
+  --blur-*: initial;
+
+  --spacing: var(--space);
+  --font-sans: var(--typeface-sans);
+  --font-mono: var(--typeface-mono);
+
+  --text-3xs: 0.625rem;
+  --text-3xs--line-height: calc(1 / 0.625);
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: calc(1 / 0.6875);
+  --text-xs: 0.75rem;
+  --text-xs--line-height: calc(1 / 0.75);
+  --text-row: 0.8125rem;
+  --text-row--line-height: calc(1.25 / 0.8125);
+  --text-sm: 0.875rem;
+  --text-sm--line-height: calc(1.25 / 0.875);
+  --text-base: 1rem;
+  --text-base--line-height: calc(1.5 / 1);
+  --text-lg: 1.125rem;
+  --text-lg--line-height: calc(1.75 / 1.125);
+  --text-xl: 1.25rem;
+  --text-xl--line-height: calc(1.75 / 1.25);
+  /* The one big figure of a card. */
+  --text-3xl: 1.875rem;
+  --text-3xl--line-height: calc(2.25 / 1.875);
+
+  --radius-3xs: calc(var(--radius) * 0.2);
+  --radius-2xs: calc(var(--radius) * 0.3);
+  --radius-xs: calc(var(--radius) * 0.4);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+
+  --default-border-width: var(--border-width);
+  --default-ring-width: var(--focus-width);
+  --ring-width-hairline: var(--border-width);
+
+  --shadow-raised: 0 1px 2px 0 var(--shade);
+  --shadow-floating: 0 4px 6px -1px var(--shade), 0 2px 4px -2px var(--shade);
+  --shadow-overlay: 0 10px 15px -3px var(--shade), 0 4px 6px -4px var(--shade);
+  --shadow-edge: 0 var(--edge-y) var(--edge-shade);
+  --inset-shadow-shine: inset 0 1px var(--shine);
+  --inset-shadow-dent: inset 0 1px var(--dent);
+  --blur-scrim: 8px;
+
+  --default-transition-duration: var(--duration-fast);
+  --default-transition-timing-function: var(--curve-out);
+  --transition-duration-fast: var(--duration-fast);
+  --transition-duration-base: var(--duration-base);
+  --transition-duration-slow: var(--duration-slow);
+  --transition-duration-arrival: var(--duration-arrival);
+  --transition-delay-slow: var(--duration-slow);
+  --ease-out: var(--curve-out);
+  --ease-in-out: var(--curve-in-out);
+  --animate-spin: spin var(--duration-loop) linear infinite;
+  --animate-pulse: pulse var(--duration-loop) var(--curve-in-out) infinite;
+  --animate-skeleton: skeleton var(--duration-loop) linear infinite;
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @keyframes pulse {
+    50% {
+      opacity: 0.5;
+    }
+  }
+  @keyframes skeleton {
+    to {
+      background-position: -200% 0;
+    }
+  }
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-text: var(--primary-text);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-faint-foreground: var(--faint-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-scrim: var(--scrim);
+  --color-shimmer: var(--shimmer);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background font-sans text-foreground text-sm antialiased;
+  }
+  code, kbd, samp, pre {
+    font-family: var(--typeface-mono);
+  }
+  button:not(:disabled), [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* The one focus ring, for keyboard focus only. The inset form suits rows that touch a clipping edge. */
+@utility focus-ring {
+  @apply outline-none focus-visible:ring focus-visible:ring-ring focus-visible:ring-offset-(length:--border-width) focus-visible:ring-offset-background;
+}
+@utility focus-ring-inset {
+  @apply outline-none focus-visible:ring focus-visible:ring-ring focus-visible:ring-inset;
+}
+
+/* Loops stop here, not at each call site; a piece that moves something also says motion-reduce: itself. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin,
+  .animate-pulse,
+  .animate-skeleton {
+    animation: none;
+  }
+}
