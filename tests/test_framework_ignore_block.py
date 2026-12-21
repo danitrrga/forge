@@ -1439,4 +1439,37 @@ for keep_line in (False, True):
         check("21: a block without the ui-walk line is reported -- %s" % rows,
               bool(rows) and any("ui-walk" in r.path for r in rows), rows)
 
+# 23 (#502) a generated file that the repository TRACKS is never overwritten in a project with `writes_tracked_files: false`, whether or
+# not `framework_ignore_block` is false. Seen failing on the base (d398674d): "23: the tracked file is left as the repo committed it --
+# ... 'created'/'updated' ..." (framework_ignore_block false said "ignored" and wrote .claude/toyfw.json over the committed one).
+FOREIGN = '{"main_checkout": "C:\\\\other\\\\machine", "production": ["x"]}\n'
+
+
+def tracked_fwjson(**over):
+    p, w = fresh(None, **over)
+    put(os.path.join(p, ".claude", NAME + ".json"), FOREIGN)
+    sandbox.git(p, "add", "-A")
+    sandbox.git(p, "commit", "-q", "-m", "fwx.json from another machine")
+    return p, w
+
+
+for ib in (False, None):
+    over = {"writes_tracked_files": False}
+    if ib is False:
+        over["framework_ignore_block"] = False
+    p, w = tracked_fwjson(**over)
+    code, out = w.run()
+    check("23: ignore_block=%s: the tracked file is left as the repo committed it -- %s" % (ib, bang(out)),
+          raw(os.path.join(p, ".claude", NAME + ".json")) == FOREIGN.encode() and ".claude/%s.json" % NAME not in " ".join(status(p)), (code, out, status(p)))
+    check("23: ignore_block=%s: sync says it is tracked by the repo, and how to leave it -- %s" % (ib, bang(out)),
+          any("tracked by the repo: untrack it or set writes_tracked_files" in l for l in bang(out)), out)
+    r = row()
+    check("23: ignore_block=%s: forge doctor FAILs naming the file and the fix -- %s %s" % (ib, r.level, r.detail),
+          r.level == "FAIL" and NAME + ".json" in r.detail and "untrack it or set writes_tracked_files" in r.detail, r)
+# control: a project that owns tracked files (the field absent) still gets its file written: the guard is not blanket
+p, w = tracked_fwjson()
+code, out = w.run()
+check("23: control: writes_tracked_files not false, the file is written -- %s" % bang(out),
+      raw(os.path.join(p, ".claude", NAME + ".json")) != FOREIGN.encode(), out)
+
 finish()

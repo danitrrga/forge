@@ -41,7 +41,7 @@ git worktrees and reviews it. It is the part of forge this README leads with:
 fwx lives in its own repository: a Claude Code plugin with a command line, `fwx`. It is how forge runs
 work, not only how it sets it up. forge installs and configures it per project: `"plugins": ["fwx"]` in its project file, then
 `forge sync --apply NAME` writes the one file it reads, `.claude/fwx.json` (models per role,
-round cap, limits, Linear labels, checks). Take `fwx` out of the list and forge takes it all out again (`"framework": true` is
+round cap, limits, Linear labels, checks; it holds machine paths, so never commit it). Take `fwx` out of the list and forge takes it all out again (`"framework": true` is
 refused). fwx
 replaces the GSD integration, and its changes are reviewed in the same pull requests as the engine's.
 

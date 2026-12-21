@@ -377,6 +377,9 @@ move it) or not an object; fix: create it as `{}` with mode 600 (`forge init` do
 For every project that lists a plugin with an `ignore` block, git answers as the plugin needs for sample paths (its working documents not ignored, its per-project file and worktree folders ignored), asked of a scratch repository
 with the project's layout. A FAIL names the path and the rule `file:line` that is wrong (the machine's global ignore file included). Fix: `forge sync --apply NAME` rewrites the block; `framework_ignore_block: false` in the project
 file switches it off. A SKIP when no project lists such a plugin.
+`.claude/fwx.json` (the generated file) holds this machine's paths (`main_checkout`, the `production` list): never commit it. In a project with `writes_tracked_files: false` forge never overwrites a copy the repository tracks (committed from another machine,
+say): the sync prints `NOT written: tracked by the repo: untrack it or set writes_tracked_files ...`, and this row FAILs, with or without `framework_ignore_block: false`. Fix: `git rm --cached .claude/fwx.json` and commit (the block or the
+exclude then keeps it out), or take `writes_tracked_files` out of the project file so forge owns the tracked files.
 
 ### doctor: framework fields
 For every project that lists a plugin with a settings file, which of the plugin's fields (`protected_paths`, `checks_quick`) the project file leaves unset. A SKIP, `NOT RUN, NOT ARMED`, names them: they need someone who knows the project.
