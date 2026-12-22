@@ -332,10 +332,10 @@
 
 /* The one focus ring, for keyboard focus only. The inset form suits rows that touch a clipping edge. */
 @utility focus-ring {
-  @apply outline-hidden focus-visible:ring focus-visible:ring-ring focus-visible:ring-offset-(length:--border-width) focus-visible:ring-offset-background;
+  @apply focus-visible:outline-hidden focus-visible:ring focus-visible:ring-ring focus-visible:ring-offset-(length:--border-width) focus-visible:ring-offset-background;
 }
 @utility focus-ring-inset {
-  @apply outline-hidden focus-visible:ring focus-visible:ring-ring focus-visible:ring-inset;
+  @apply focus-visible:outline-hidden focus-visible:ring focus-visible:ring-ring focus-visible:ring-inset;
 }
 
 /* Loops stop here, not at each call site; a piece that moves something also says motion-reduce: itself. */
