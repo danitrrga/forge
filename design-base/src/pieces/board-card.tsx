@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { type ItemProps, openOnPlainClick, StatusBadge } from "./_item";
 
 export interface BoardCardProps extends ItemProps {
-  /** A mark beside the status, as in `3/4`; the label says it in words. */
+  /** A mark beside the status, as in `3/4`; the label says it in words, in the card's tooltip and to a screen reader. */
   checks?: { count: string; label: string; tone?: Tone };
   /** Its own link on the card, as in `#862`. */
   pullRequest?: { label: string; href: string };
@@ -23,6 +23,8 @@ export interface BoardCardProps extends ItemProps {
 export function BoardCard({ code, title, status, agent, age, checks, pullRequest, meta, href, onOpen, selected = false, arrived = false, className, ...item }: BoardCardProps) {
   const titleId = useId();
   const detailed = Boolean(status || checks || pullRequest || meta || age);
+  // The link covers the card, so nothing under it can have a tooltip of its own.
+  const words = [status?.label, checks?.label].filter(Boolean).join(" · ");
   return (
     <motion.li
       {...item}
@@ -57,6 +59,7 @@ export function BoardCard({ code, title, status, agent, age, checks, pullRequest
         data-slot="board-card-link"
         href={href}
         onClick={openOnPlainClick(onOpen)}
+        title={words || undefined}
       />
       <span className="flex min-w-0 items-center gap-2 text-muted-foreground text-xs" data-slot="board-card-header">
         <span className="shrink-0 font-mono" data-slot="board-card-code">
@@ -72,13 +75,12 @@ export function BoardCard({ code, title, status, agent, age, checks, pullRequest
       {/* One line at every width: the meta text gives way first, then the status, so the age never wraps or leaves the card. */}
       {detailed ? (
         <span className="flex min-w-0 items-center gap-2 text-muted-foreground text-xs" data-slot="board-card-footer">
-          {status ? <StatusBadge className="max-w-[65%] shrink" status={status} /> : null}
+          {status ? <StatusBadge className="pointer-events-none max-w-[65%] shrink" status={status} /> : null}
           {checks ? (
             <span
               className={cn("inline-flex shrink-0 items-center gap-0.5 tabular-nums", TONE[checks.tone ?? "neutral"].text)}
               data-slot="board-card-checks"
               data-tone={checks.tone ?? "neutral"}
-              title={checks.label}
             >
               <ListChecksIcon aria-hidden className="size-3" />
               <span aria-hidden>{checks.count}</span>
