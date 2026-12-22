@@ -47,7 +47,7 @@ jobs:
           cat "$RUNNER_TEMP/select.txt"
           { echo '### Suite selected'; echo '```'; cat "$RUNNER_TEMP/select.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-  # Always runs, whatever the pull request changes: lint reads every file (the documentation too), and the fresh install after it.
+  # Always runs, whatever the pull request changes: lint reads every file (the documentation too), then the fresh install and the test of `forge test`.
   engine:
     name: Tests
     runs-on: ubuntu-latest
@@ -69,6 +69,10 @@ jobs:
       - name: fresh install
         if: ${{ !cancelled() }}
         run: python3 tests/test_fresh_install.py
+      # The test of the command also runs on its own, not only as one of the files `forge test` starts.
+      - name: the test command
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_testgroup_exit.py
 
   # The engine's own suite, `python3 bin/forge test`: every tracked test_*.py but the on-demand guard mutants, 4 files at once (the runner has 4 CPUs: the CPUs are the limit, more files at once cannot help).
   # It runs as 4 shards on 4 runners (`--shard I/N`): the slow files (SLOW_FIRST in forge/testgroup.py) are dealt first, one to each shard.
