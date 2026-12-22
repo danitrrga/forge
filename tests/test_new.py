@@ -23,6 +23,8 @@ Cases, each seen failing first on the tree before `forge project add` existed (e
     a folder that is not empty, a link as the folder, GIT_DIR in the caller's environment, a failed step rolled back, STATE/new.lock held
     by another run, a name that is no project name, a --path inside the checkout. (The catalogue copy, .github/tags.json, is the guard's
     now: tests/test_pr_guard.py.)
+  - an Actions policy of the owner's that blocks the gate is listed under missing and the exit is 1. Red (seen, when it was only a note):
+    "blocked policy: exit" -- exit 0; "blocked policy: missing" -- missing: nothing.
 Mutant of the 403 case (Report.step not catching GitHub's errors, so a guard error stops the run): FAIL refused: the words -- missing: ;
 FAIL refused: the run goes on -- setup.log [], sections ['project file', ..., 'repository (repo kit, ruleset and review gate)'] (no Linear).
 The driver replaces guard.gh_api in the world's own forge: a fake `gh` on PATH is a .cmd on Windows, where cmd.exe reads the `&` of a
@@ -64,8 +66,12 @@ def hub(method, path, body=None):
         return {"allow_auto_merge": False, "default_branch": "main", "permissions": {"admin": True}, "private": False}
     if method != "GET":
         return {}
-    if rest[0] == "actions":  # the repository's Actions policies: none
-        return {"total_count": 0, "policies": []}
+    if rest[0] == "actions":  # the repository's Actions policies: none, or in the mode `policy` one that lacks workflow_call
+        policy = {"id": 7, "name": "owner's own", "enforcement": "active", "rules": [
+            {"type": "restrict_action_events", "parameters": {"allowed_events": ["pull_request_target", "issue_comment"]}}]}
+        if rest[-1] == "7":
+            return policy
+        return {"policies": [{"id": 7, "name": policy["name"]}] if mode == "policy" else []}
     if rest[0] == "branches":
         return {"commit": {"sha": "abc123"}}
     if rest[0] in ("contents", "git"):
@@ -287,6 +293,8 @@ def a_plan(w):
     check("plan writes nothing", w.fingerprint() == before, "the dry-run changed the world")
     writes = [c for c in w.gh_calls() if not c.startswith("GET ")]
     check("plan reads GitHub only", w.gh_calls() and not writes, "calls %s" % w.gh_calls())
+    check("plan names the Actions policy step", "would: actions policy: create the Actions policy" in out,
+          section(out, "repository (repo kit, ruleset and review gate)"))
     check("plan names the steps", "would:" in section(out, "Linear") and "toyplug" in section(out, "Linear"), tail(section(out, "Linear")))
 
 
@@ -442,6 +450,17 @@ def a_refused(w):
     check("refused: registered", w.project_file() is not None, "no project file")
 
 
+def a_blocked_policy(w):
+    d = w.existing()
+    write(w.gh_mode, "policy\n")
+    code, out = w.forge("project", "add", d, "--apply")
+    missing = section(out, "missing")
+    check("blocked policy: missing", "actions policy" in missing and "policy 7" in missing and "workflow_call" in missing, "missing: %s" % tail(missing))
+    check("blocked policy: exit", code == 1, "exit %d" % code)
+    repo = section(out, "repository (repo kit, ruleset and review gate)")
+    check("blocked policy: not nothing to change", not any("actions policy" in l and "nothing to change" in l for l in repo.splitlines()), repo)
+
+
 def a_not_empty(w):
     """A folder that is there and holds something is never written into: refused with exit 1, its files and the world as they were."""
     target = w.project()
@@ -565,6 +584,7 @@ def main():
                       ("setup env", a_setup_env), ("setup failures", a_setup_failures), ("no guard", a_no_guard), ("command guard", a_command_guard),
                       ("command guard, team", a_command_guard_team), ("command guard, shared", a_command_guard_shared),
                       ("no command guard", a_no_command_guard), ("no guard keeps the guard", a_no_guard_keeps_command_guard), ("a refused guard", a_refused),
+                      ("a policy that blocks the gate", a_blocked_policy),
                       ("a folder that is not empty", a_not_empty), ("a link", a_link), ("GIT_DIR", a_git_dir), ("a failed step", a_rollback),
                       ("the lock", a_lock), ("names and paths", a_names)):
         w = World("w")

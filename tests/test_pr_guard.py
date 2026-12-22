@@ -994,6 +994,8 @@ def case_policy():
       `*` made to cross `/`:                FAIL an insufficient policy (a `*` that would have to cross a directory) ... (and "a `*` in the wrong segment")
       `!= "active"` made `== "evaluate"`:   FAIL an insufficient policy (disabled) was taken for enough
       a superset of the events a blocker:   FAIL a policy allowing the three events (workflow_path () {'events': ('push', ...)}) was not left alone
+    Red on the run() that only printed the note, for each of the three blockers:
+      FAIL a blocking policy alone, everything else in place: exit 0, want 1 with the policy and no `nothing to change`: ... nothing to change
         """
     top, e, _ = toy()
     want = ["issue_comment", "pull_request_target", "workflow_call"]  # written here, not read from the guard
@@ -1069,6 +1071,10 @@ def case_policy():
         check(res.level == "FAIL" and "policy %d" % bw["id"] in res.detail and "owner's own" in res.detail and all(e in res.detail for e in missing) and "or remove it" in res.detail,
               "the row for a blocking policy %s: want FAIL naming policy %d, got %s %s" % (what, bw["id"], res.level, res.detail))
         check("forge guard a --apply" not in res.detail, "the row sends a blocking owner's policy to forge guard, which does not edit it: %s" % res.detail)
+        # the command on that finished repository: a gate that cannot run is a failure, though no step is left
+        code, out = run(topw, hubw, projectsw, apply=True)
+        check(code == 1 and "policy %d" % bw["id"] in out and "nothing to change" not in out,
+              "a blocking policy %s, everything else in place: exit %s, want 1 with the policy and no `nothing to change`: %s" % (what, code, out))
         del rw["policies"][bw["id"]]
         res = row(topw, hubw, projectsw)
         check(res.level == ("PASS" if allowing else "FAIL"), "control: the blocker removed (%s), the row is %s %s" % (what, res.level, res.detail))
