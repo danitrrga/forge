@@ -1,6 +1,6 @@
 # Plasma
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png"><img src="docs/assets/banner.png" alt="plasma: the word plasma drawn as block letters on a grid of characters taken from the real project files, beside the tagline One source of truth for the Claude Code and Codex setup of every project on your machine, and what each project gets: ~/code/api gets the playwright MCP server with review on and release off; ~/code/site gets docs with both skills; ~/stack has no MCP server and both skills. Below, plasma sync --apply --all reports 2 change(s) applied and plasma doctor reports 9 passed, 0 warnings, 0 failures." width="100%"></picture>
+<img src="docs/assets/banner.png" alt="Plasma: the logo, a ring of fine white dust bent into three lobes, beside the name on a dark ground" width="100%">
 
 **An agentic development platform for Claude Code: it sets up every project from one checkout (skills, MCP servers, hooks, project files) and takes each change from discuss to plan, parallel worktree execution and review.**
 
@@ -304,7 +304,14 @@ To undo either, delete the file: `claude` is the binary again.
 
 ## How it works
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/fig-sync-dark.png"><img src="docs/assets/fig-sync.png" alt="What plasma writes: the projects, the MCP registry and the git-ignored secrets file feed plasma sync, which a SessionStart hook runs for the project you open and which writes each project's .claude/settings.local.json, its MCP servers in ~/.claude.json and, with Codex on, its .codex/config.toml; skills/ feeds plasma skills, which links each skill into ~/.claude/skills; plasma doctor checks both sides." width="100%"></picture>
+You edit the sources. Every run rewrites the outputs, so a hand edit there is lost.
+
+| You write | Command | Plasma writes |
+|---|---|---|
+| `config/projects/<name>.claude.json`, `config/mcp-registry.json` (a secret as `${VAR}`), `credentials/secrets.json` (git-ignored) | `plasma sync`, also run by a SessionStart hook for the project you open | the project's `.claude/settings.local.json`, its MCP servers in `~/.claude.json` and, with Codex on, its `.codex/config.toml` |
+| `skills/<name>/SKILL.md` | `plasma skills` | a link per skill in `~/.claude/skills` |
+
+`plasma doctor` checks both sides.
 
 A project file, `config/projects/<name>.claude.json`, holds the project's path, the MCP servers it gets from
 `config/mcp-registry.json`, the skills and plugins it keeps, permissions, env and hooks. The accepted fields
@@ -345,13 +352,12 @@ installed another way.
 
 Plasma ships **no skills**. Put yours in `~/stack/skills/<name>/SKILL.md` and run
 `plasma skills --apply`. Plasma links each one into `~/.claude/skills`, and each project's `skills_keep` decides
-which of them a project loads (`["*"]` for all). They live in `~/stack`, outside the engine's checkout, so `git pull` never
+which of them a project loads (`["*"]` for all; a project without the key loads every skill, and one that lists only `review` gets
+`"release": "off"` in its `.claude/settings.local.json`). They live in `~/stack`, outside the engine's checkout, so `git pull` never
 touches them, and you can put `~/stack` under a git history of your own.
 
 Third-party skills come from their own repositories, for example Anthropic's `skill-creator`,
 `kepano/obsidian-skills` and `Panniantong/Agent-Reach`.
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/fig-trim-dark.png"><img src="docs/assets/fig-trim.png" alt="Which skills each project loads: the api project keeps only review, so plasma writes release off into ~/code/api/.claude/settings.local.json; site and the plasma checkout have no skills_keep and load both review and release." width="100%"></picture>
 
 ## Measure a skill: skill-bench
 
