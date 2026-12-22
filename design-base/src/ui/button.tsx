@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { Spinner } from "./spinner";
 
 const buttonVariants = cva(
-  "focus-ring relative inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-transparent font-medium text-base transition-[color,background-color,border-color,box-shadow] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-var(--border-width))] aria-disabled:pointer-events-none aria-disabled:opacity-(--opacity-disabled) pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 sm:text-sm [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:-mx-0.5 [&_svg]:shrink-0",
+  "focus-ring relative inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-transparent font-medium text-base transition-[color,background-color,border-color,box-shadow] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-var(--border-width))] aria-busy:cursor-default aria-disabled:not-aria-busy:pointer-events-none aria-disabled:opacity-(--opacity-disabled) pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 sm:text-sm [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:-mx-0.5 [&_svg]:shrink-0",
   {
     variants: {
       size: {
@@ -49,7 +49,7 @@ export interface ButtonProps extends useRender.ComponentProps<"button"> {
   /** Without one, the `default` variant is primary and the others neutral. */
   tone?: Tone;
   size?: "sm" | "default" | "lg" | "icon" | "icon-xs" | "icon-sm" | "icon-lg";
-  /** The button keeps the focus while it waits, and does nothing. */
+  /** The button keeps the focus while it waits, and does nothing. It still takes the pointer, or a second click would focus what lies under it. */
   loading?: boolean;
 }
 
