@@ -1,5 +1,5 @@
 // copied-from: ski043/marshal-factory-v2 apps/web/src/components/kit/use-list-keys.ts @641b310ada40535c1968960d925a7ab44d2f217a, with: its keys read
-// from KEYS, and only the options, the results and the helpers that the suite uses
+// from KEYS, only the options, the results and the helpers that the suite uses, and no aria-current, which the pieces set on the open item
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -102,7 +102,6 @@ export interface ListItemProps {
   ref: (element: HTMLElement | null) => void;
   tabIndex: -1;
   "data-active": true | undefined;
-  "aria-current": true | undefined;
 }
 
 /**
@@ -185,7 +184,7 @@ export function useListKeys<Id extends string>({ ids, onOpen, onEscape, enabled 
         if (element) elements.current.set(id, element);
         else elements.current.delete(id);
       };
-      return { ref, tabIndex: -1, "data-active": active || undefined, "aria-current": active || undefined };
+      return { ref, tabIndex: -1, "data-active": active || undefined };
     },
     [activeId],
   );
