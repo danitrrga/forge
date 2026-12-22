@@ -333,7 +333,7 @@ linked by `forge skills` is hidden in trimmed projects at the next launch.
 
 **`COMMON_PLUGINS` — a plugin every project keeps (2026-08-17).** `config/forge.json` (`skill_keep`) carries a
 4th layer, `COMMON_PLUGINS`, union-merged into every project's `plugins_keep`, minus that
-project's `COMMON_OPT_OUT` entries. Its members and the opt-outs are the constants.
+project's `COMMON_OPT_OUT` entries. Its members are `skill_keep.common_plugins`, the opt-outs `skill_keep.common_opt_out`.
 Unlike `COMMON_SKILLS`/`COMMON_PERMISSIONS`/`COMMON_ENV` it **ignores `COMMON_EXCLUDE`**: the client
 sites are excluded from the research/skill surface, not from fleet-wide output behaviour.
 Its one member is **`ponytail@ponytail`**, which starts every session off (`PONYTAIL_DEFAULT_MODE=off` in
