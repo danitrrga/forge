@@ -262,7 +262,8 @@ project out. See `PROJECT_FIELDS` in `forge/lib.py`.
 
 ### doctor: skill refs
 Every name in a project's `skills_keep` is installed on this machine (`scripts/sync/verify_skill_refs.py`). A WARN names a skill kept but not installed, which may live on another machine of the person's.
-A FAIL is an empty `skills_keep` or a project file that cannot be read. Fix: correct the project's `skills_keep`, or install the skill (`forge skills --apply`).
+A FAIL is an empty `skills_keep`, a project file that cannot be read, or a `skill_keep.extras` row of `config/forge.json` whose `@group` is no group folder of `skills/`. Fix: correct the project's
+`skills_keep` or that row, or install the skill (`forge skills --apply`).
 
 ### doctor: skills
 The skills of `skills/` with their group folders. A FAIL names two folders that hold a skill of one name, since only one can be linked. A SKIP means there is no skill yet (the stack's own data). Fix:

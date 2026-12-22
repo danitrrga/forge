@@ -168,7 +168,7 @@ def projects(skipped=None, raw=False):
                 merged = prof
                 if why is None:
                     from forge import skills  # here, not at the top: forge/skills.py imports this module
-                    merged, why = with_shared(prof if raw else skills.layered(prof, n))
+                    merged, why = with_shared(prof) if raw else skills.merged(prof, n)
                     why = why or project_error(merged)
             except Unreadable as e:
                 why = e.reason

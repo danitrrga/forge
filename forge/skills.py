@@ -1282,6 +1282,15 @@ def layered(prof, fn):
     return {k: v for k, v in d.items() if k not in shared}
 
 
+def merged(prof, fn):
+    """(`prof` with the layers of layered() and the fields of its shared file, None), or (`prof`, why not): its extras row names a
+    group no folder answers to (expand_extras), or the shared file is refused (lib.with_shared)."""
+    try:
+        return lib.with_shared(layered(prof, fn))
+    except ValueError as e:
+        return prof, str(e)
+
+
 def expand_keep(prof):
     """`prof` with each `@group` of its skills_keep replaced by the skills of that folder of skills/. Not changed when it names none."""
     keep = prof.get("skills_keep") if isinstance(prof, dict) else None  # a project file that is no JSON object reaches here unread: project_error names it
