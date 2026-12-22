@@ -66,7 +66,7 @@ def low_argv(argv):
     `preexec_fn`: `forge test --jobs N` starts these children from threads, and Python's docs say a preexec_fn can
     deadlock the child when threads exist. (`nice -n 19` adds 19 to the parent's value, which the kernel caps at 19.)
     Both programs exec the command, so the process that was started is the command: its pid, its process group and its exit code.
-    Here and not in forge.lib, which imports fcntl, so the runner imports on Windows; there neither program is looked for (Git for
+    Here and not in forge.lib, so the runner imports without it. On Windows neither program is looked for (Git for
     Windows' `nice` starts the command as a second process instead of becoming it)."""
     if WINDOWS:
         return list(argv)
@@ -352,7 +352,7 @@ def cmd_test(a):
         print("forge test: fwx's suite lives in fwx's own repository, run it there (this engine has no group)" if group == "fwx"
               else "forge test: unknown group %s (this engine has none: a plugin's suite lives in the plugin's own repository)" % group, file=sys.stderr)
         return 2
-    from . import lib  # here and not at the top: the runner above imports without forge.lib (low_argv says why)
+    from . import lib  # here and not at the top: the runner above imports without forge.lib
     declared, given_jobs, error = check(expect, jobs)
     if error:
         print(error, file=sys.stderr)
