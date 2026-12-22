@@ -32,8 +32,9 @@ Two components never do the same job. One that loses what makes it good once it 
   `slow` a bar filling and the wait before a scrollbar hides; `loop` the spinner, the pulse and the skeleton; `arrival` the fading
   highlight of a thing that just moved. The spring `move` carries a thing to its new place, `settle` fills a bar over `slow`.
 - **Every part a look can reach has a `data-slot`:** `<piece>` on the root (`<piece>-control` on the box around a field) and
-  `<piece>-<part>` on a part, which takes the name of the prop it shows (`label`, `title`, `icon`, `action`...) or `header`,
-  `content`, `footer`, `link`, `thumb`. A Badge, Button, Kbd or Skeleton inside a piece keeps its own slot.
+  `<piece>-<part>` on a part. The same kind of part has the same last word everywhere, whatever its prop is called: a time is
+  `age`, a figure is `value`, a second line is `meta` or `body`, a box is `header`, `content` or `footer`. A Badge, Button, Kbd or
+  Skeleton inside a piece keeps its own slot.
 - **`tone`, `size` and `variant` are attributes too:** the root carries `data-tone`, `data-size` and `data-variant` with the resolved
   value, defaults included. An icon in a tone carries `data-tone` as well, and so does any part whose tone is its own.
 - **A strength written on a token, as the 40 of `bg-info/40`, is not a variable:** a look changes the token,
