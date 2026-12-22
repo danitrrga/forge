@@ -309,7 +309,7 @@ class World:
         e = dict(self.env, **env)
         saved = {k: os.environ.get(k) for k in e}
         keep = (lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen,
-                lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS, plugins._get)
+                lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS, plugins._get, sysutil.which)
         pages = web() if web_pages is None else web_pages
         seen = {"fetched": [], "skills": [], "downloads": []}
 
@@ -319,6 +319,14 @@ class World:
             if os.environ.get("FAKE_DOWNLOAD_FAIL"):
                 raise urllib.error.HTTPError(url, 500, "Server Error", {}, None)
             return archive(url.rsplit("/", 1)[1].split(".")[0], ("forge-plugin.json",))
+
+        def host_which(*a, **k):
+            """sysutil.which as this host has it: PATH and the stand-ins are the host's under win32 too (as in tests/test_launch.py)."""
+            sysutil.WINDOWS = False
+            try:
+                return keep[-1](*a, **k)
+            finally:
+                sysutil.WINDOWS = win32
 
         def fake_fetch(url):
             seen["fetched"].append(url)
@@ -342,7 +350,7 @@ class World:
         lib.settings.cache_clear()
         lib.may_write = lambda: may_write
         update.fetch, cli.cmd_skills, urllib.request.urlopen = fake_fetch, fake_skills, no_network
-        plugins._get = fake_download
+        plugins._get, sysutil.which = fake_download, host_which
         os.environ.update(e)
         out = io.StringIO()
         try:
@@ -364,7 +372,7 @@ class World:
                 else:
                     os.environ[k] = v
             (lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen,
-             lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS, plugins._get) = keep
+             lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS, plugins._get, sysutil.which) = keep
             lib.settings.cache_clear()
         return code, out.getvalue(), seen
 
