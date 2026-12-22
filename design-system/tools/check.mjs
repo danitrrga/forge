@@ -17,7 +17,7 @@ for (const [w, still] of [[1440, false], [820, true], [390, true]]) {
       .map(e => { const s = getComputedStyle(e), g = ground(e); return {t: e.textContent.trim().slice(0, 40), g, c: over(rgba(s.color), g), big: parseFloat(s.fontSize) >= 24} });
     const named = [...document.querySelectorAll('button,a,input,[role=img]')].filter(e => !(e.getAttribute('aria-label') || e.getAttribute('aria-labelledby') || e.textContent.trim() || e.closest('label'))).map(e => e.outerHTML.slice(0, 80));
     const ids = [...document.querySelectorAll('[id]')].map(e => e.id), twice = ids.filter((d, k) => ids.indexOf(d) !== k);
-    const tall = [...document.querySelectorAll('.row,.wrow,.step,.phead')].filter(e => e.offsetHeight > 58).map(e => e.textContent.trim().slice(0, 40));
+    const tall = [...document.querySelectorAll('.row,.wrow,.step,.phead,.job .top,.job .bot,.mod header')].filter(e => e.offsetHeight > 58).map(e => e.textContent.trim().slice(0, 40));
     return {text, named, twice, tall, wide: document.documentElement.scrollWidth - innerWidth, controls: document.querySelectorAll('button,a,input').length};
   });
   looked += r.text.length; if (r.wide > 0) bad.push(`${w}: the page is ${r.wide}px too wide`);
