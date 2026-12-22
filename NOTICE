@@ -103,7 +103,7 @@ marshal-factory-v2
   - design-base/src/tokens.css is a copy of apps/web/src/app/globals.css with local edits.
   - design-base/src/pieces/ and the keyboard code in design-base/src/lib/ (use-list-keys, shortcuts) come from
     apps/web/src/components/, cut down to plain props: the empty state, board card and column, list, stats, rolling number, key
-    hints, activity list, plan rail, inbox card, charts and command palette. Each file's first line names its source and the changes.
+    hints, activity list, plan rail and inbox card. Each file's first line names its source and the changes.
 
 devl.dev
   https://github.com/sean-brydon/devl.dev, commit 4484fc08d1a461c08772b74612e1a2b5f725dcfd, MIT licence for its own code.
