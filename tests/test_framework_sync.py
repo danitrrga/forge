@@ -111,15 +111,13 @@ def make_project(path, remote="https://example.org/toy-org/toy-repo.git"):
 
 
 def make_world(base, forge_path, projects):
-    """<base>/config with the registry, relocations, the toy projects and the secret; returns the config folder."""
+    """<base>/config with the registry, the toy projects and the secret; returns the config folder."""
     shutil.rmtree(base, ignore_errors=True)
     cfg = os.path.join(base, "config")
     os.makedirs(os.path.join(cfg, "projects"))
     os.makedirs(os.path.join(base, "credentials"))
     with open(os.path.join(cfg, "mcp-registry.json"), "w") as fh:
         fh.write('{"servers": {}}')
-    with open(os.path.join(cfg, "project-relocations.json"), "w") as fh:
-        fh.write('{"relocations": []}')
     with open(os.path.join(base, "credentials", "secrets.json"), "w") as fh:  # where base's code reads it (the one-folder layout)
         json.dump({"LINEAR_API_KEY": SECRET}, fh)
     os.makedirs(os.path.join(lib.MACHINE, "credentials"), exist_ok=True)  # where the head reads it: the toy HOME's ~/.forge

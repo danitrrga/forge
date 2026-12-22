@@ -95,7 +95,7 @@ def data(t):
     skills = ["review", "release"]
     servers = ["playwright", "docs"]
     rows = []
-    for name, key in (("~/code/api", "~/code/api"), ("~/code/site", "~/code/site"), ("~/forge", "~/forge")):
+    for name, key in (("~/code/api", "~/code/api"), ("~/code/site", "~/code/site"), ("~/.forge/engine", "~/.forge/engine")):
         have = set(claude[key]["mcpServers"])
         off = overrides if name == "~/code/api" else {}
         rows.append([name, [int(s in have) for s in servers] + [int(off.get(k) != "off") for k in skills]])

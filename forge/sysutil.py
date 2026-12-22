@@ -117,22 +117,27 @@ def pid_alive(pid):
         return False
     if WINDOWS:
         return _win_pid_alive(pid)
+    return _exists(pid) and not _zombie(pid)
+
+
+def _exists(pid):
     try:
         os.kill(pid, 0)  # POSIX signal 0 checks existence only; never reached on Windows, where it terminates
     except ProcessLookupError:
         return False
     except PermissionError:
         pass
-    return not _zombie(pid)
+    return True
 
 
 def _zombie(pid):
+    """Whether the process os.kill has just found has ended: a zombie, or one reaped since."""
     try:
         with open("/proc/%d/stat" % pid, "rb") as f:
             return f.read().rsplit(b")", 1)[1].split()[0] == b"Z"
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         if os.path.isdir("/proc/self"):
-            return False  # gone between the two looks: not alive either way, and os.kill said it existed
+            return not _exists(pid)  # a /proc mounted with hidepid lacks another user's live process too
     except OSError:
         pass
     # macOS has no /proc. Without an answer the process is not called a zombie: pid_alive stays True, so nothing ends or forgets it
@@ -469,6 +474,19 @@ def find_program(name, path=None):
     for d in _path_dirs(path):
         for ext in (".exe", ".com") if WINDOWS else ("",):
             p = os.path.join(d, name + ext)
+            if os.path.isfile(p) and (WINDOWS or os.access(p, os.X_OK)):
+                return p
+    return None
+
+
+def which(name, path=None, sh=False):
+    """The first file `name` names in the absolute folders of `path` (PATH when None), or None: PATHEXT on Windows, the execute bit elsewhere;
+    with `sh` on Windows, as Git Bash looks a bare name up (the name itself, or with .exe: never a .cmd). Only those folders: shutil.which
+    also searches the current folder on Windows, where a planted or merely nearby file would be found."""
+    exts = (["", ".exe"] if sh else [e for e in (os.environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(";") if e]) if WINDOWS else [""]
+    for d in _path_dirs(path):
+        for e in exts:
+            p = os.path.join(d, name + e)
             if os.path.isfile(p) and (WINDOWS or os.access(p, os.X_OK)):
                 return p
     return None

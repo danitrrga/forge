@@ -2,7 +2,7 @@
 """One config folder for every machine (heal 04, lane B): what the doctor and the hook rows decide from this machine.
 
   portable config  the `portable config` doctor row FAILs on an absolute home path in a config value (forge.json, the
-                   registry, a project file, the relocations, the fixture world, a skill's allowed-tools), naming file:key,
+                   registry, a project file, the fixture world, a skill's allowed-tools), naming file:key,
                    the value and its portable form; a `_` note is not read; it says how many files it read, and zero is a FAIL
   server programs  the `server programs` row WARNs naming a server a project here lists and this machine cannot start
                    (mcp.runnable), PASSes saying how many it looked at, SKIPs when no project here lists one
@@ -156,6 +156,35 @@ def server_programs():
     put(os.path.join(root, "config", "projects", "here.claude.json"), {"project_path": here, "servers": []})
     want("no project here lists a server: SKIP", with_root(root, row).level, "SKIP")
 
+    # A server the generator leaves out for a missing secret is a SKIP line of its own, naming the server, its projects and the secret,
+    # beside the row's verdict on the programs. Red before: "a missing secret: ... = ['PASS'], want ['PASS', 'SKIP']".
+    put(os.path.join(root, "config", "mcp-registry.json"),
+        {"servers": {"ok": {"command": sys.executable}, "sec": {"command": sys.executable, "env": {"T": "${TOY_TOKEN}"}}}})
+    put(os.path.join(root, "config", "projects", "here.claude.json"), {"project_path": here, "servers": ["ok", "sec"]})
+    store = os.path.join(lib.MACHINE, "credentials", "secrets.json")
+
+    def rows():
+        got = with_root(root, row)
+        return got if isinstance(got, list) else [got]
+    put(store, {"OTHER": "x"})
+    got = rows()
+    want("a missing secret: the verdict and a SKIP", [r.level for r in got], ["PASS", "SKIP"])
+    want("a missing secret: the SKIP names the server, the project and the secret",
+         [w in got[-1].detail for w in (cli.NOT_ARMED, "sec (here)", "TOY_TOKEN")], [True] * 3)
+    put(store, {"TOY_TOKEN": "x"})
+    want("the secret is there (control): no SKIP", [r.level for r in rows()], ["PASS"])
+    os.remove(store)  # no store says nothing about one secret: the `secret store` row FAILs, and sync leaves no server out on it
+    want("no secret store: no SKIP", [r.level for r in rows()], ["PASS"])
+
+
+def projects_here():
+    """The SKIP says what to do when the folder is elsewhere on this machine, with this system's command. Red before: "... = False"."""
+    root = os.path.join(TOY, "absent")
+    put(os.path.join(root, "config", "projects", "away.claude.json"), {"project_path": os.path.join(TOY, "projects", "not-here")})
+    r = with_root(root, cli.absent_projects_row)
+    want("projects here: a SKIP naming the project", (r.level, "away" in r.detail), ("SKIP", True))
+    want("projects here: the link command of this system", ("mklink /J" if sysutil.WINDOWS else "ln -s") in r.detail, True)
+
 
 def doctor_extra():
     root = os.path.join(TOY, "extra")
@@ -198,6 +227,7 @@ def user_hooks():
 def main():
     portable_config()
     server_programs()
+    projects_here()
     doctor_extra()
     user_hooks()
 

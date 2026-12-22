@@ -240,6 +240,7 @@ class World:
             with open(p, "w") as fh:
                 fh.write(body % {"py": sys.executable})
             os.chmod(p, 0o755)
+        sandbox.fake_tool(os.path.join(base, "bin"), "claude")  # without one `forge toolchain` adds a line (test_adapter_claude.py)
         self.log = os.path.join(base, "calls.log")
         open(self.log, "w").close()
         self.mise_state = os.path.join(base, "mise-state.json")

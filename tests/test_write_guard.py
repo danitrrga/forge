@@ -27,12 +27,10 @@ reach for the host's systemd and network.
 Seen failing on 3c8f6a2: sync_system_doc.py --apply from the copy "wrote
 ['projects/forge', 'projects/forge/.claude', 'projects/forge/.claude/AGENT-SYSTEM.md', ...]",
 the old registering script's dry-run "plans its project at ['/home/user/dev/Projects/forge/<its config folder>/
-projects/guard-probe.claude.json']" (so no write case ran), and sync_skill_keep.py --apply "wrote
-['forge/config/projects/app.claude.json', ...]: 18 project(s) updated". With ROOT derived but
+projects/guard-probe.claude.json']" (so no write case ran). With ROOT derived but
 its guard removed, that script's --apply-fs "exit 0 (want 1), no refusal message, wrote
-['forge/config/projects/guard-probe.claude.json', 'forge/scripts/sync/sync_skill_keep.py',
-'projects/guard-probe', ...]". The two tripwires, seen firing the same day: with the copy counted as a
-real checkout, "/tmp/forge-guard-.../forge gained the probe project 'guard-probe'"; with lib's
+['forge/config/projects/guard-probe.claude.json', 'projects/guard-probe', ...]". The two tripwires, seen
+firing the same day: with the copy counted as a real checkout, "/tmp/forge-guard-.../forge gained the probe project 'guard-probe'"; with lib's
 copy check removed, that script's --apply ran the copy's sync_agent_config.py and "systemctl
 was called: ['--user daemon-reload', ...]" -- the stub,
 in the empty namespace. refused() asserts the whole refusal, "; apply from <installed>" included:
@@ -188,8 +186,6 @@ def main():
         with open(p, encoding="utf-8") as f:
             prof = json.load(f)
         prof["project_path"] = os.path.join(projects, name)
-        if name == "app":  # stale: sync_skill_keep.py --apply puts the gsd-* baseline back
-            prof["skills_keep"] = [k for k in prof["skills_keep"] if not k.startswith("gsd-")]
         with open(p, "w", encoding="utf-8") as f:
             json.dump(prof, f, indent=2)
     for name in ("forge", "app"):  # the other projects' dirs are missing: skipped, never created
@@ -388,22 +384,13 @@ def main():
                     failures.append("control: forge project add --apply with the copy installed wrote project %s, real checkout %s: "
                                     "exit %d, %s" % (os.path.exists(want), (real_moved or [])[:4], rc, tail(out)))
 
-    # sync_skill_keep.py had no guard at all; app's project was seeded without its gsd-* skills.
-    install(other)
-    refused("sync_skill_keep.py --apply from a copy", "scripts/sync/sync_skill_keep.py", "--apply")
-    install(copy)
-    rc, out = run("scripts/sync/sync_skill_keep.py", "--apply")
-    if rc or "0 project(s) updated" in out:
-        failures.append("control: sync_skill_keep.py --apply with the copy installed updated nothing: %s"
-                        % tail(out))
-
     real_stack = sandbox.stack_of(os.path.expanduser("~"))  # the account's own stack: where a hardcoded home would write
     for root in real_checkouts() + [real_stack]:
         gained = os.path.exists(os.path.join(root, "config", "projects", NAME + ".claude.json"))
-        for rel in (("scripts", "sync", "sync_skill_keep.py"), ("config", "forge.json")):
-            if os.path.exists(os.path.join(root, *rel)):  # a stranger's checkout has no config/forge.json
-                with open(os.path.join(root, *rel), encoding="utf-8") as f:
-                    gained = gained or NAME in f.read()
+        settings = os.path.join(root, "config", "forge.json")
+        if os.path.exists(settings):  # a stranger's checkout has none
+            with open(settings, encoding="utf-8") as f:
+                gained = gained or NAME in f.read()
         if gained:
             failures.append("%s gained the probe project %r" % (root, NAME))
     if os.path.exists(log):
@@ -414,7 +401,7 @@ def main():
         print("FAIL", msg)
     for why in not_run:
         print("NOT RUN, NOT ARMED on this system:", why)
-    print("%d failure(s) over %s cases" % (len(failures), "the 6 plain-process" if not_run else "13"))
+    print("%d failure(s) over %s cases" % (len(failures), "the 4 plain-process" if not_run else "11"))
     sandbox.cleanup(failures)
     sys.exit(1 if failures else 0)
 

@@ -16,7 +16,6 @@ A session start syncs only its own project (the `forge session-start` user hook)
 ```bash
 python3 scripts/sync/relink_skills.py        # dry-run; --apply prunes/creates ~/.claude/skills links
 python3 scripts/sync/verify_skill_refs.py    # exit 0 = every skills_keep name resolves, none empty
-python3 scripts/sync/sync_skill_keep.py      # cross-project baseline; --apply to write
 python3 scripts/sync/sync_agent_config.py    # servers + overrides; --apply to write
 python3 scripts/sync/sync_system_doc.py      # propagate AGENT-SYSTEM.md; --apply to write
 python3 scripts/sync/hindsight_doctor.py     # project-L memory path and the coding Hindsight backup; --probe for the full set
@@ -25,9 +24,8 @@ python3 scripts/sync/memory_doctor.py        # every project's store, both agent
 
 ## What a clean run is
 
-- `sync_skill_keep.py` prints `0 project(s) would change`.
 - `sync_agent_config.py --apply` leaves every `settings.local.json` byte-identical.
 - `memory_doctor.py` names only the stores already known to be empty (`config/memory-known-empty.json`).
 - `hindsight_doctor.py` exits 0. project-L' memory depends on a package whose own installer undoes half the setup, and the doctor also fails when the newest coding Hindsight backup is older than its `BACKUP_MAX_H`.
 
-A skill is not deleted until the first two say so.
+A skill is not deleted while its name is in the stack's `config/forge.json` or `config/projects/`, nor until the first one says so.

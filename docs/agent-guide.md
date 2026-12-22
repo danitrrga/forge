@@ -56,7 +56,9 @@ entry holds a literal secret is refused.
 
 `forge plugin add OWNER/REPO[@COMMIT]` pins a repository (forge downloads and unpacks it, a private one reads the secret named by `--key-var`, default
 `GITHUB_TOKEN`); `forge plugin add NAME --edit PATH` links a folder of one's own. A project lists a plugin in its `plugins` field and
-`forge sync --apply NAME` brings its skills, instructions, settings file and hooks to that project. `forge skills --apply` links each plugin's
+`forge sync --apply NAME` brings its skills, instructions, settings file and hooks to that project. The settings file is filled from
+`plugin_settings.<plugin>` of `config/forge.json`; the same field in the project's file changes only the keys it names, for that project alone.
+`forge skills --apply` links each plugin's
 `bin/` entries into `~/.local/bin` (a link; on Windows a `.cmd` shim for cmd.exe and PowerShell and an extensionless sh shim for Git Bash,
 which runs no `.cmd` by its bare name), so a bare plugin command resolves in any shell; `forge plugin add` and `forge plugin remove` run that
 step themselves.
@@ -126,7 +128,7 @@ nothing uses it, it is not locked and GitHub says a pull request from its exact 
 ### forge guard
 `forge guard [NAME | --all] [--apply]` sets up the pull-request guard in each repository whose project file says `default_branch_protected`: auto-merge on, a ruleset with a
 pull-request rule, the review gate's caller workflow (a PR) and, on a public repository, the Actions policy that allows `pull_request_target`. A dry-run without `--apply`;
-`--apply` writes to GitHub and needs a NAME or `--all`. The `pr guard` doctor row says when it is owed.
+`--apply` writes to GitHub and needs a NAME or `--all`. It exits 1 and names the policy when one of the owner's Actions policies blocks the gate. The `pr guard` doctor row says when it is owed.
 
 ### forge doctor
 `forge doctor [NAME]` prints one `PASS`, `WARN`, `FAIL` or `SKIP` line per check and a `SUMMARY:` line, and exits 1 on a FAIL. `NAME` scopes each check to a project and adds the
@@ -148,11 +150,13 @@ downloads and unpacks it itself (no mise), then makes its `bin/` commands reacha
 
 ### forge toolchain
 `forge toolchain [--fix]` checks the third-party tools that `config/toolchain.json` pins (mise installs the tools, forge itself the plugin pins, pip the libraries; mise's `forge.toml` and the pip file are needed only when
-the list holds something for them). `--fix` installs what is missing at its pinned version and never upgrades what is present. The `toolchain` row runs the same check.
+the list holds something for them). `--fix` installs what is missing at its pinned version and never upgrades what is present; neither uninstalls anything. A machine without a `claude` that runs gets a WARN with the
+official install command. The `toolchain` row runs the same check, less that WARN, which is in the `integrations` row.
 
 ### forge start
 `forge start NAME [ARGS...]` starts `claude` with the environment of the launcher NAME of `config/forge.json`; `forge start @NAME [--dry-run]` starts it with a profile of this
-project, by flags alone. `--dry-run` prints the arguments, the environment and the files and starts nothing. An unknown name exits 2, no `claude` on PATH exits 127.
+project, by flags alone. `--dry-run` prints the arguments, the environment and the files and starts nothing. An unknown name exits 2, no `claude` on PATH exits 127. A `claude` that is there and does not run (the shim mise leaves)
+keeps its own exit code, and forge adds the official install command; a launcher on Linux and macOS, which becomes `claude`, asks a mise shim (`claude --version`) before and says it then; it asks no other `claude`.
 
 ### forge list
 `forge list [NAME | @ | @NAME] [--json] [--names] [--session ID]` shows every project with a short card, one project's full card (where each skill comes from), the profiles this
@@ -229,7 +233,7 @@ Profiles, projects, hooks, `forge.json` and credentials are never taken, and the
 ### forge uninstall
 `forge uninstall [NAME | --integration N] [--apply]` lists, then takes out, what forge wrote: each value of the ownership record that is still unchanged, then what is forge's by construction (skill links,
 a project's `.agents/skills` links, the guard hook entries, the copies of `AGENT-SYSTEM.md`), then forge's SessionStart row and last the record. A value that was edited stays and is named on a `!` line.
-`--integration N` takes out one integration's share once it is off; `NAME` one frozen project's. The checkout stays: the command prints how to delete it and never runs it.
+`--integration N` takes out one integration's share once it is off; `NAME` one frozen project's, its servers under a folder it was in before included. The checkout stays: the command prints how to delete it and never runs it.
 
 ## 8. Setup recipes
 
@@ -237,6 +241,11 @@ a project's `.agents/skills` links, the guard hook entries, the copies of `AGENT
 checks its SHA-256, clones the engine into `~/.forge/engine`, makes `forge` resolve from `~/.local/bin` in Git Bash and PowerShell, runs `forge init` (`--from REPO` for the person's own stack) and ends by
 saying where it left things. Then `forge plugin add danitrrga/fwx`, `forge project add DIR`, `forge doctor`; `forge new @NAME` makes a profile before `forge start @NAME` has one to start. The scripts and these commands do the writes into `~/stack` and `~/.forge`; anything else there is
 a file-tool edit from a session of the forge project (section 6). Windows needs Developer Mode on (`developer mode` row).
+
+**A second machine with the same stack.** A project whose folder is elsewhere there needs a link at its `project_path` (the `projects here` row prints the command); forge writes its MCP servers under
+the folder's real path, where Claude Code reads them. To leave a tool out on one system, give its entry in the stack's `config/toolchain.json` an `os` list (`"os": ["linux"]`; also `windows`, `macos`): two machines with the
+same system get the same tools. A server is left out by not having what it needs: leave its secret out of that machine's `credentials/secrets.json`, or do not install its program (off Windows this is seen only
+for a `command` that is a path). `forge sync` and the `server programs` row name what was left out.
 
 **Adopt a project.** `forge project add ~/code/app` (dry-run), read the plan, then `--apply`; `forge doctor app` says what is left. A clone that holds `.claude/forge-project.json` is a team's: forge registers it
 with `shared` pointing at that file and the team's fields come from the repository.
@@ -264,15 +273,12 @@ project out. See `PROJECT_FIELDS` in `forge/lib.py`.
 
 ### doctor: skill refs
 Every name in a project's `skills_keep` is installed on this machine (`scripts/sync/verify_skill_refs.py`). A WARN names a skill kept but not installed, which may live on another machine of the person's.
-A FAIL is an empty `skills_keep` or a project file that cannot be read. Fix: correct the project's `skills_keep`, or install the skill (`forge skills --apply`).
+A FAIL is an empty `skills_keep`, a project file that cannot be read, or a `skill_keep.extras` row of `config/forge.json` whose `@group` is no group folder of `skills/`. Fix: correct the project's
+`skills_keep` or that row, or install the skill (`forge skills --apply`).
 
 ### doctor: skills
 The skills of `skills/` with their group folders. A FAIL names two folders that hold a skill of one name, since only one can be linked. A SKIP means there is no skill yet (the stack's own data). Fix:
 rename or delete one of the two folders: a skill's name is its folder's, wherever the group puts it.
-
-### doctor: skill keep
-`scripts/sync/sync_skill_keep.py --check`: the dry-run of the skill trim says how many projects it would change; a FAIL means some project's settings are out of date with the skill tables of
-`config/forge.json`. Fix: `python3 scripts/sync/sync_skill_keep.py --apply`, then `forge sync --apply --all`.
 
 ### doctor: skill names
 A project skill (`<project>/.claude/skills/NAME`) named like a global one is a WARN `project:skill`: the project's copy hides the global one. A FAIL means no project could be read at all. Fix: rename the project
@@ -328,7 +334,9 @@ means the record cannot be read. A SKIP: nothing was recorded yet. Fix: `forge s
 
 ### doctor: integrations
 One line per integration of `config/forge.json` (`codex`, `agy`, `consent`): a FAIL when it is on and what it needs is missing (the tool is not on PATH), a SKIP when it is off; one per `user_hooks` row that names a script, a
-FAIL when the file is not there (a prompt or tool-call hook that cannot start exits 2 and refuses everything); and a closing count. Fix: install the missing tool, restore the script, or switch the integration off.
+FAIL when the file is not there (a prompt or tool-call hook that cannot start exits 2 and refuses everything); and a closing count. A WARN when `claude` is not on PATH
+or does not run (the shim mise leaves once nothing requests claude), with the official install command of the system: Claude Code updates itself, so forge neither pins nor installs it. Fix: install the missing tool, restore the script,
+or switch the integration off.
 
 ### doctor: consent
 Linux only. While `integrations.consent` is off it is a SKIP. On, the first problem is a FAIL with its fix: `hooks/consent_guard.py` cannot be loaded, `config/gateway.json` is missing or invalid, the adapter is missing
@@ -397,15 +405,15 @@ Every guarded repository (`default_branch_protected`) has auto-merge on, a rules
 policy that allows `pull_request_target`. A FAIL names what is missing and the command: `forge guard NAME --apply`. A SKIP when no repository asks, or `gh`, its login or the network is missing.
 
 ### doctor: profiles
-For every project that declares `profiles`: each offered profile resolves, is not empty and has session files that can be built, and `claude` is on PATH at a version that takes profile instructions. A FAIL names `project/profile` and the
-cause. A SKIP when no project declares profiles. A project whose folder is not on this machine is left out and named in the detail. It runs on Windows too.
+For every project that declares `profiles`: each offered profile resolves, is not empty and has session files that can be built, and a `claude` that runs is on PATH, at a version that takes profile instructions. A FAIL names `project/profile` and the
+cause, or gives the official install command. A SKIP when no project declares profiles. A project whose folder is not on this machine is left out and named in the detail. It runs on Windows too.
 
 ### doctor: doctor_extra
 The `doctor_extra` rows of `config/forge.json`: `[name, argv, fix]`, each a command that exits 0 when healthy, shown as a row of its own (the last line of its output, and its fix when it fails). A row that is not that shape is a FAIL,
 never skipped; with an optional fourth element `needs` it is a SKIP where that program is missing. Fix: what the row's own fix says.
 
 ### doctor: local plugins
-Every folder of `local_plugins` in `config/forge.json` is registered in the machine's marketplace at its path. A SKIP when the key is empty. Fix: `python3 bin/forge sync --apply` registers it; or link the folder with `forge plugin add NAME --edit PATH`.
+A FAIL while `local_plugins` in `config/forge.json` is not empty: nothing reads it any more. A SKIP when the key is empty. Fix: link the folder with `forge plugin add NAME --edit PATH`, then empty `local_plugins`.
 
 ### doctor: developer mode
 Windows: this process may make a symbolic link. A FAIL when Developer Mode is off and the account is not an administrator: forge links each skill and the projects' AGENTS.md, and nothing stands in for a link. Fix: Settings > System >
@@ -421,10 +429,12 @@ A FAIL names each reference and its `<STACK>` form. Fix: write the `<STACK>` for
 
 ### doctor: server programs
 The registry servers that the projects on this machine list, and whether this machine can start each (a path that is no file, a program that is not an `.exe` on Windows). A WARN names each server left out here and the projects that list it:
-the generator leaves it out of them and the shared config keeps it for the machine that has the program. Fix: install the program, or leave it.
+the generator leaves it out of them and the shared config keeps it for the machine that has the program. Fix: install the program, or leave it. A SKIP line of the same row names each server left out because its secret is missing
+in `credentials/secrets.json`, with the secret's name: add it to that file and run `forge sync --apply --all`, or leave it missing to keep the server off this machine. A profile's server whose secret is
+missing is left out too: `forge start @PROFILE`, `forge run` and `forge switch` name it on stderr and the `profiles` row in its detail. A missing secret of a profile's own `env` still refuses the start.
 
 ### doctor: projects here
-The registered projects whose folder is not on this machine, named on one SKIP line: forge writes nothing for them, and a `project_path` with a typo looks the same, so it stays visible. Fix: correct `project_path` if it is a typo.
+The registered projects whose folder is not on this machine, named on one SKIP line: forge writes nothing for them, and a `project_path` with a typo looks the same, so it stays visible. Fix: correct `project_path` if it is a typo; if the folder is elsewhere on this machine, make a link at that path with the command the row prints, then `forge sync --apply NAME`.
 
 ### doctor: plugins
 Each forge plugin a project lists is a folder of `~/.forge/plugins/` with a `forge-plugin.json` the reader takes. A FAIL names a missing one with where to get it, or why its manifest was refused (and a `guide` it names that is not a file).

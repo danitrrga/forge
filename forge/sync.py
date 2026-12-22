@@ -20,14 +20,14 @@ Targets written:
   ~/.claude/settings.json  (user-scope hooks and defaults)
   ~/.codex/hooks.json  (the same hooks, for Codex, with codex_harness true; false takes forge's out; $CODEX_HOME when set)
   data/memory-lite/<project>  (each project's claude-mem-lite store directory)
-  ~/.claude/plugins/known_marketplaces.json  (one `claude plugin marketplace add` per config/forge.json `local_plugins` folder the
-    registry lacks, run in a temporary folder; nothing with the key empty or missing, and a registration is never removed)
+  ~/.claude/plugins/known_marketplaces.json  (one `claude plugin marketplace add` per listed plugin that Claude Code loads and the
+    registry lacks, run in a temporary folder; a registration is never removed)
 
 Default = DRY RUN (prints what would change). Pass --apply to write.
 Writes are atomic (temp -> replace) with a one-time .bak backup. Idempotent.
 
 Invariants (from a split-brain bug):
-  * Claude project key is ALWAYS the forward-slash path; never create a backslash dup.
+  * Claude project key is ALWAYS the forward-slash real path (mcp.project_key); never create a backslash dup.
   * Never emit a server whose secret resolves empty -> abort that server, warn loudly.
   * The agents of a project never write in forge: every project but forge's own gets `permissions.deny` rules
     (Edit) on the stack, the machine folder and the engine checkout (forge_deny).
@@ -200,66 +200,19 @@ def _unreadable(e, what="not written"):
     return "   ! %s unreadable (%s) -- %s" % (lib.short(e.path), e.reason, what)
 
 
-def _kind(v):
-    """A JSON value's type, the way a '!' line names it."""
-    if v is None:
-        return "null"
-    if isinstance(v, bool):
-        return "a boolean"
-    if isinstance(v, (int, float)):
-        return "a number"
-    return {str: "a string", list: "a list", dict: "an object"}.get(type(v), type(v).__name__)
-
-
-def load_relocations(cfg):
-    """config/project-relocations.json's entries, each an object whose `from` and `to` are paths
-    where given. The file is optional: missing is none, and unreadable is none after lib.read_json's
-    line. A file of another shape is none too, and a bad entry is skipped alone, each after one '!'
-    line. Like the unreadable file's line, each exits 1 under agent_config's rule, while the run
-    goes on: moving no key loses nothing (the old key stays and a fixed file moves it next run).
-    It once failed: a `[]` or `42` file raised at the `.get`, `{"relocations": 5}` in
-    relocations_in_scope's loop, and a bad entry at item.get or at project_key: every project,
-    ~/.claude.json and the user scope went down with the run."""
-    where = "config/project-relocations.json"
-    doc = lib.read_json(os.path.join(cfg, "project-relocations.json"))
-    if not isinstance(doc, dict):
-        print("  ! %s holds %s, not an object -- no relocation applied" % (where, _kind(doc)))
-        return []
-    items = doc.get("relocations", [])
-    if not isinstance(items, list):
-        print("  ! %s: `relocations` is %s, not a list -- no relocation applied" % (where, _kind(items)))
-        return []
-    kept = []
-    for i, item in enumerate(items):
-        if not isinstance(item, dict):
-            print("  ! %s: relocations[%d] is %s, not an object -- skipped" % (where, i, _kind(item)))
-            continue
-        # An empty or absent end is skipped by migrate_project_keys, as before; only a truthy
-        # non-string reached project_key and raised.
-        bad = [k for k in ("from", "to") if item.get(k) and not isinstance(item[k], str)]
-        if bad:
-            print("  ! %s: relocations[%d] has a `%s` that is %s, not a path -- skipped"
-                  % (where, i, bad[0], _kind(item[bad[0]])))
-            continue
-        # `~` and `<ROOT>` as this machine's paths (lib.expand): the file is shared, and a key of ~/.claude.json is absolute.
-        kept.append(dict(item, **{k: lib.expand(item[k]) for k in ("from", "to") if isinstance(item.get(k), str)}))
-    return kept
-
-
 def agent_config(argv, world=None):
     """One generator run: every step in its order, printing what it did or would do. Returns the
     exit code, by one rule: a line whose first non-space character is '!' means the run exits 1,
     and no other line does. A '!' line says something was not done, or was found wrong and
-    repaired -- a write skipped, a project or a relocation skipped, a server missing from the
-    registry, a file unreadable, a foreign write undone (the user-scope mcpServers cleared, a
+    repaired -- a write skipped, a project skipped, a server missing from the registry, a file unreadable, a foreign write undone (the user-scope mcpServers cleared, a
     duplicate project key folded in: exit 1 for the one run that repairs it). The run still goes
     on past it wherever the rest can be done. Since then; before it, nine hand-set flags
-    decided, and a missing server, a skipped relocation or mirror, an unwritten codex config, a
+    decided, and a missing server, a skipped mirror, an unwritten codex config, a
     settings.json warning and both repairs printed '!' and exited 0.
 
     The rule is applied to everything the run prints (lib.Rule wraps its stdout), not per call site:
     lib.read_json prints its own '! could not read' line, and so does every component that reaches
-    it (a relocations file, secrets.json, the settings.json the plugin listing reads, a codex config). A line printed inside lib is as much the run's
+    it (secrets.json, the settings.json the plugin listing reads, a codex config). A line printed inside lib is as much the run's
     line as one printed here, and a new print needs no flag to count.
 
     A line that deliberately carries no '!' and exits 0:
@@ -296,14 +249,9 @@ def _run(argv, rule, world):
     print("MODE:", "APPLY" if ctx.apply else "DRY-RUN (no files written; pass --apply to write)")
     print("registry servers: %d | secrets: %d | projects: %d\n" % (len(registry), len(secrets), len(projects)))
 
-    # Each project is read once, for the harnesses' start (Claude's relocation scope) and for the loop below, keyed and ordered by
-    # path, as the loop always ran: by name, `app` would come before `app-hero`. Read when a harness first asks, so the lines of an
-    # unreadable project file print where they always did (after Claude's relocations file); a refused shared file is named below,
-    # where the project is checked.
-    def load():
-        return world.claude_projects(projects)[0]
     for a in adapters.active():
-        a.start(ctx, load)
+        a.start(ctx)
+    # Keyed and ordered by path: by name, `app` would come before `app-hero`.
     loaded, shared_refused = world.claude_projects(projects)
 
     for pf, prof in loaded.items():

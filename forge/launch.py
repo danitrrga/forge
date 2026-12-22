@@ -41,7 +41,7 @@ import sys
 import time
 import uuid
 
-from forge import lib, mcp, plugins, profiles, skills, sysutil
+from forge import adapters, lib, mcp, plugins, profiles, skills, sysutil
 
 # claude's own flags that mean the session is not a new one, or already has the id the user chose: no `--session-id` of ours.
 NOT_NEW = ("-r", "--resume", "-c", "--continue", "--session-id", "--from-pr")
@@ -57,6 +57,7 @@ CARRY_BOOL = ("--dangerously-skip-permissions",)
 PRINT_FLAGS = ("-p", "--print")
 RESUME_FLAGS = ("-r", "--resume")  # the relaunch has its own --resume: the one the user gave is neither repeated nor named as dropped
 POLL = 0.25  # seconds between two looks at the switch request while claude runs
+AT_ONCE = 10  # seconds within which a claude that failed is asked whether it runs at all
 KILL_AFTER = 15  # seconds a claude asked to end by a switch has before it is killed
 SESSION_ID = "NEW-SESSION-UUID"  # what --dry-run prints where a start puts a fresh uuid4
 
@@ -85,9 +86,24 @@ def _launchers(doc):
 
 def cannot_exec(who, claude, error):
     """The line, and exit 127, for a claude that is on PATH and cannot be started (a missing interpreter, no permission)."""
-    print("! %s: cannot start %s: %s; `forge toolchain --fix` reinstalls it when config/toolchain.json lists it, or fix the program named "
-          "on its first line, then run this again" % (who, claude, error.strerror or error), file=sys.stderr)
+    print("! %s: cannot start %s: %s; fix the program named on its first line, or %s and run this again" % (
+        who, claude, error.strerror or error, adapters.get("claude").install_hint()), file=sys.stderr)
     return 127
+
+
+def say_dead(who, env):
+    """The line for a claude that does not run in this folder, where the start runs it; nothing for one that does."""
+    claude = adapters.get("claude").detect(env.get("PATH", os.defpath), os.curdir)
+    if claude.level != "PASS":
+        print("! %s: %s" % (who, claude.detail), file=sys.stderr)
+
+
+def say_if_dead(who, code, began, env):
+    """`code`, the exit code of a claude started at `began` (time.monotonic()). One that failed within AT_ONCE seconds may be no claude at all
+    (the shim mise leaves behind): only then is it asked whether it runs, so a start that works waits for nothing."""
+    if code and time.monotonic() - began < AT_ONCE:
+        say_dead(who, env)
+    return code
 
 
 def _refuse(why, who="forge start"):
@@ -185,8 +201,9 @@ def _secret(value, secrets, errors, what):
 
 
 def session_files(project, prof, profile, lists):
-    """(the --settings document, the --mcp-config document, the env keys whose value is a secret) of a profile's `lists`
-    (profiles.resolve), or raises profiles.ProfileError saying what could not be resolved. Nothing is written."""
+    """(the --settings document, the --mcp-config document, the env keys whose value is a secret, [(server, its missing secrets)] left
+    out as sync does, mcp.armed) of a profile's `lists` (profiles.resolve), or raises profiles.ProfileError saying what could not be
+    resolved. Nothing is written."""
     ppath = prof["project_path"]
     keep = set(lists["skills_keep"])
     on_machine = skills.global_skills() | skills.neighbour_skills(ppath)
@@ -205,7 +222,9 @@ def session_files(project, prof, profile, lists):
     registry = reg_doc.get("servers") if isinstance(reg_doc, dict) and isinstance(reg_doc.get("servers"), dict) else {}
     secrets = mcp.load_secrets()
     errors, servers, env, from_secrets = [], {}, {}, set()
-    for name in lists["servers"]:
+    # A store that failed to load says nothing about one secret: nothing is left out on it, and each secret is an error below.
+    wanted, left = mcp.armed(lists["servers"], registry, secrets) if mcp.secrets_loaded() else (lists["servers"], [])
+    for name in wanted:
         if name not in registry:
             errors.append("server '%s' is not in config/mcp-registry.json" % name)
             continue
@@ -222,7 +241,7 @@ def session_files(project, prof, profile, lists):
         doc["permissions"] = perms
     if env:
         doc["env"] = env
-    return doc, {"mcpServers": servers}, from_secrets
+    return doc, {"mcpServers": servers}, from_secrets, left
 
 
 def _describe(doc, from_secrets):
@@ -338,7 +357,9 @@ def _flags(project, prof, profile):
     if profile == prof["profiles"]["default"]:
         return [], None, None, None, None, None, None
     lists = profiles.resolve(project, prof, profile)
-    settings, mcp_file, from_secrets = session_files(project, prof, profile, lists)
+    settings, mcp_file, from_secrets, left = session_files(project, prof, profile, lists)
+    for s, names in left:
+        print("forge: server %s left out: %ssecret %s is EMPTY/missing in credentials/secrets.json" % (s, lib.NOT_ARMED, ", ".join(names)), file=sys.stderr)
     base = os.path.join(lib.STATE, "profile-settings", project)
     settings_path, mcp_path = os.path.join(base, profile + ".json"), os.path.join(base, profile + ".mcp.json")
     # The definition's instructions reach this session only, through a file: argv is readable by every local user (`ps`), has a
@@ -465,7 +486,7 @@ def _profile(a):
     own = fresh or forked  # the session's id is one we pick and pass
     sid = str(uuid.uuid4()) if own else None if forks(args) else resumes  # the id of a session we can switch: ours, or the one `--resume` names
     env = session_env(profile, project, sid)
-    claude = shutil.which("claude", path=env.get("PATH", os.defpath))
+    claude = sysutil.which("claude", env.get("PATH", os.defpath))
     if not claude:
         print(profiles.claude_missing("forge start"), file=sys.stderr)
         return 127
@@ -504,10 +525,10 @@ def _profile(a):
         return _refuse(str(e))
     except OSError as e:
         return _refuse("cannot write the session's files under %s: %s%s" % (lib.STATE, e.strerror or e, profiles.state_hint()))
+    began = time.monotonic()
     try:
-        if record:
-            return _session(claude, argv, env, sid, project, profile, flags, carry, dropped)
-        return _run(claude, argv, env)
+        code = _session(claude, argv, env, sid, project, profile, flags, carry, dropped) if record else _run(claude, argv, env)
+        return say_if_dead("forge start", code, began, env)
     except OSError as e:  # claude passed `which` and still cannot start (a missing interpreter): the record says a session that never was
         if record:
             profiles.drop_session(sid)
@@ -654,14 +675,17 @@ def cmd(a):
     # not a session of a profile launcher, so not the switchable one it may run inside: a `forge switch` from here would restart that one
     for var in ("FORGE_SESSION", "FORGE_LAUNCHER_PID"):
         env.pop(var, None)
-    claude = shutil.which("claude", path=env.get("PATH", os.defpath))
+    claude = sysutil.which("claude", env.get("PATH", os.defpath))
     if not claude:
         print(profiles.claude_missing("forge start"), file=sys.stderr)
         return 127
     sys.stdout.flush()
     try:
         if sysutil.WINDOWS:  # os.execvpe there starts a new process and ends this one at once, so the terminal gets its prompt back under a running claude
-            return _run(claude, list(a.args), env)
+            began = time.monotonic()
+            return say_if_dead("forge start", _run(claude, list(a.args), env), began, env)
+        if os.path.basename(os.path.realpath(claude)) == "mise":  # asked before: there is no after an exec, and only a shim, since asking slows the start
+            say_dead("forge start", env)
         os.execvpe(claude, ["claude"] + a.args, env)
     except OSError as e:
         return cannot_exec("forge start", claude, e)

@@ -1,7 +1,6 @@
-"""Claude Code, the harness forge always configures: ~/.claude.json's project keys and MCP servers (with the relocations of
-config/project-relocations.json), each project's .claude/settings.local.json (skills and plugins trimmed, its hooks, env and deny
-rules, the plugins' part and forge's write deny), and ~/.claude/settings.json's hooks, defaults and secret deny rules. What only
-Claude Code has (profiles, plugins, claudeMdExcludes, relocations) stays here, not in the adapter contract."""
+"""Claude Code, the harness forge always configures: ~/.claude.json's project keys and MCP servers, each
+project's .claude/settings.local.json (skills and plugins trimmed, its hooks, env and deny rules, the plugins' part and forge's write deny), and ~/.claude/settings.json's hooks, defaults and secret deny rules. What only
+Claude Code has (profiles, plugins, claudeMdExcludes) stays here, not in the adapter contract."""
 import os
 
 TITLE = "Claude Code"
@@ -14,11 +13,28 @@ CAPABILITIES = {"skills": True, "mcp": True, "hooks": True, "deny": True, "instr
 _run = {}
 
 
-def detect():
-    import shutil
-    from forge import lib
-    found = shutil.which(TOOL)
-    return lib.Result("PASS" if found else "WARN", "claude", found or "not on PATH: install Claude Code to use what forge writes")
+def install_hint():
+    """How a person installs the official Claude Code on this system (https://code.claude.com/docs/en/setup). It updates itself, so forge
+    neither pins nor installs it."""
+    from forge import sysutil
+    how = "`irm https://claude.ai/install.ps1 | iex` in PowerShell" if sysutil.WINDOWS else "`curl -fsSL https://claude.ai/install.sh | bash`"
+    return "install the official Claude Code, which updates itself: %s (it goes in ~/.local/bin, which has to be on PATH before any other claude), then open a new terminal" % how
+
+
+def detect(path=None, cwd=None):
+    """PASS with the path of a `claude` (on `path`, else PATH) that runs. Being on PATH is not enough: mise leaves its shim behind when nothing
+    requests claude any more, and that shim only exits 1. Asked from HOME, so that a project's own mise file does not answer for the machine; a start
+    asks from its own folder (`cwd`), where that file counts. No pipes: on Windows a shim's hung child would hold them past the limit."""
+    import subprocess
+    from forge import lib, sysutil, toolchain
+    found = sysutil.which(TOOL, path)
+    if not found:
+        return lib.Result("WARN", "claude", "claude is not on PATH: " + install_hint())
+    code, _, why = toolchain.tool_run([found, "--version"], 30, cwd=cwd or lib.HOME, pipe=subprocess.DEVNULL)
+    if code != 0:
+        return lib.Result("WARN", "claude", "%s does not run (`claude --version`: %s): %s" % (
+            lib.short(found), why if code is None else "exit %s" % code, install_hint()))
+    return lib.Result("PASS", "claude", found)
 
 
 def skill_dir():
@@ -26,14 +42,10 @@ def skill_dir():
     return os.path.join(lib.HOME, ".claude", "skills")
 
 
-def start(ctx, load):
-    """Open ~/.claude.json (its chmod line prints here), then the relocations, then move the keys of the relocated projects."""
-    from forge import mcp, sync
-    cj = _run["cj"] = mcp.ClaudeJson.open(ctx)
-    # Relocated repositories need an explicit migration because unrelated Claude project keys are intentionally preserved. This
-    # is canonical/configured here rather than hand-editing the generated ~/.claude.json.
-    relocations = sync.load_relocations(sync.CFG)
-    cj.relocate(ctx, load(), relocations)
+def start(ctx):
+    """Open ~/.claude.json (its chmod line prints here)."""
+    from forge import mcp
+    _run["cj"] = mcp.ClaudeJson.open(ctx)
 
 
 def sync_project(p):
@@ -49,7 +61,8 @@ def sync_project(p):
     denied = inputs.denied
     deny_lines = sync._deny_lines(prof, denied)
 
-    _run["cj"].project(prof, p.sel, p.registry, p.secrets, p.errors)
+    # The record names the owner of each server: a file without a `project` field goes by its name, as forge uninstall NAME looks for it.
+    _run["cj"].project(dict(prof, project=prof.get("project") or p.name), p.sel, p.registry, p.secrets, p.errors)
     out += ["   ! " + e for e in p.errors]
 
     env_errors = []

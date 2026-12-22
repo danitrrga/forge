@@ -8,8 +8,7 @@ same place: once with its project files, MCP registry, forge.json and AGENT-SYST
 absolute paths that form names. `forge sync --apply --all` must write the same bytes in both (every file under HOME and what it
 writes into the checkout, whose config/ is left out) and print the same lines: the tokens expand to what was written before.
 Then, in the portable world, the writers of config/ keep the tokens:
-  * sync_skill_keep.py --apply leaves `~` (a common_env value, a project_path) and `<ROOT>` (a rule, forge's project_path) as
-    written, in LF; a declared skill this machine lacks is a WARN line, exit 0, and stays; an undeclared one is still pruned;
+  * `forge config` on a machine that lacks a declared skill writes the change, and the project still keeps that skill;
   * `forge project add PATH` (a folder under HOME) and `forge project add NAME --template T` (projects_dir `~/dev/Projects`) write `~/dev/Projects/<name>`;
   * `forge init` writes `<ROOT>` as the forge project's project_path and no plugin_source (fwx is the folder plugins/fwx, 14.1/T6);
   * the framework table's paths read `<ROOT>` (E4);
@@ -24,38 +23,30 @@ Red on 2bce86c, this file as it is: 14 of 25 checks on Linux, 15 on Windows (the
   FAIL E4: framework.plugin_source <ROOT> -- [None, 'framework.plugin_source.path <ROOT>/plugins/toyfw is not absolute (or ~/...)', ...
   FAIL E4: framework.paths <ROOT> -- {'verdict': '<ROOT>/scripts/design/design.py'}
   FAIL E4: local_plugins <ROOT> -- [[], ['local_plugins[0] <ROOT>/plugins/toyfw is not absolute (or ~/...)']]
-  FAIL skill keep --apply: common_env `~` kept -- {..., 'MCPORTER_CONFIG': '<HOME>/.config/mcporter/mcporter.json'}
-  FAIL skill keep --apply: the file is LF -- True                                          (Windows only)
-  FAIL skill keep: a declared skill this machine lacks is a WARN, exit 0 -- exit 1: ! declared skill(s) not installed in ...
   FAIL forge new PATH writes ~/dev/Projects/newp -- '<HOME>/dev/Projects/newp'
   FAIL forge new NAME writes ~/dev/Projects/demo -- '<HOME>/dev/Projects/demo'
   FAIL forge init: forge's project_path is <ROOT> -- '<world>/init/forge'
   FAIL forge init: plugin_source is <ROOT>/plugins/fwx -- <world>/init/forge/plugins/fwx
-The council's round (fix_cases, and the skill keep and forge config checks), red on 8cd6b94, 14 of 49 on Linux, first lines:
+The council's round (fix_cases, and the forge config check), red on 8cd6b94, 14 of 49 on Linux, first lines:
   FAIL H5: the worktree guard refuses a `~name/...` config path -- accepted
   FAIL H1: <ROOT> in a deny rule is refused, naming the absolute form -- None   (the same for ask, allow_read)
   FAIL H3: a ~ word beside <ROOT> is expanded -- python3 '~/x.py' '<world>/my forge/y'
   FAIL H2: the ponytail probe runs an exec form -- toy got no ruleset (exit 127: /bin/sh: 1: [/usr/bin/python3,: not found)
   FAIL H4: a missing program in a project hook refuses the project on Windows -- None
-  FAIL skill keep --apply: a project's own skill not installed here is never pruned -- ['toy-common']
   FAIL forge config on a machine missing a declared skill: written and as predicted -- exit 1: forge config: written, but ...
   Their controls: agy without lib.expand, project_error without either refusal, kept() pruning, sets not warned: each red.
 The last round (final_cases), red on 4a1928f, 9 of 56 on Linux and Windows:
   FAIL sync --apply: the two worlds write the same files -- ... differ: ['home/.claude.json']
-  FAIL L1: a `~/...` relocation moved the key -- [... the old-app key still there ...]
   FAIL N3: a project_path not absolute after expansion is refused, ~/ok and <ROOT> are not -- [False, False, False, False, False]
   FAIL N4: <ROOT>-evil is left as written in a hook command -- python3 <world>/forge-evil/x.py
   FAIL L2: the hint is <ROOT> for this checkout's paths, mid-string too, and ~/ under HOME -- ['<world>/forge/scripts/x.py', ...]
   FAIL N5: another user's Temp is a home path, this machine's temp folder is not -- [0, 0]
   FAIL L6: a project whose folder is not here is one SKIP line naming it -- None   (and its PASS control)
 Negative controls of the first round on the finished code, each mutation put back (FAILs it produced):
-  sync_skill_keep reads lib.projects() resolved   -- 3: project_path `~` kept, a `<ROOT>` rule kept, forge's `<ROOT>` kept
   sync's loader without lib.resolved              -- 2: the two worlds write the same files / print the same lines
   resolved_server without lib.expand             -- 1: the two worlds write the same files (home/.claude.json)
-  prune_dangling blind to declared names          -- 1: a declared skill this machine lacks stays
   system_doc.doc_text returning the text as is    -- 2: the same files (the AGENT-SYSTEM.md copies), <ROOT> in AGENT-SYSTEM.md
   ROOT_DOC absolute                               -- 1: the pointer names the checkout as ~/<its folder>
-  skills._apply_common expanding common_env again -- 1: common_env `~` kept
   lib.portable returning its argument             -- 5: unit: portable, forge new PATH and NAME, forge init (both)
 """
 import difflib
@@ -156,12 +147,7 @@ def world(top, portable):
                         g["hooks"] = [{"type": h["type"], "command": os.path.abspath(sys.executable).replace("\\", "/"),
                                        "args": [h["command"].split(" ", 1)[1]], "timeout": h["timeout"]} for h in g["hooks"]]
         write_json(p, doc)
-    # a relocation in the portable form, and the old key it moves in ~/.claude.json (L1)
-    write_json(os.path.join(stk, "config", "project-relocations.json"),
-               {"relocations": [{"from": home_t + "/dev/Projects/old-app", "to": home_t + "/dev/Projects/app"}]})
     os.makedirs(home, exist_ok=True)
-    write_json(os.path.join(home, ".claude.json"),
-               {"projects": {os.path.join(projects, "old-app").replace("\\", "/"): {"mcpServers": {"old": {"command": "old"}}}}})
     reg_p = os.path.join(stk, "config", "mcp-registry.json")
     reg = read_json(reg_p)
     reg["servers"]["toy-local"] = {"type": "stdio", "command": root_t + "/scripts/tools/toy-mcp",
@@ -244,52 +230,19 @@ def same_output(top):
     return engine, home, env
 
 
-def skill_keep_cases(engine, home, env):
-    stack = stack_of(engine)
-    script = os.path.join(engine, "scripts", "sync", "sync_skill_keep.py")
-    app_p = os.path.join(stack, "config", "projects", "app.claude.json")
-    cfg_p = os.path.join(stack, "config", "forge.json")
-    sandbox.make_skill(os.path.join(home, ".claude", "skills"), "toy-common")
-    # toy-gone: declared nowhere, installed nowhere here (on another machine only, or deleted: this one cannot tell), in tool, a
-    # project with no extras row (an extras row replaces the list whole, which is no prune)
-    tool_p = os.path.join(stack, "config", "projects", "tool.claude.json")
-    tool = read_json(tool_p)
-    tool["skills_keep"] = ["toy-common", "toy-gone"]
-    write_json(tool_p, tool)
-    code, out = run(engine, env, script, "--apply")
-    check("skill keep --apply: runs", code == 0, "exit %d: %s" % (code, out))
-    check("skill keep: a project's own skill not installed here is a WARN naming it", "WARN" in out and "toy-gone" in out, out)
-    with open(app_p, "rb") as fh:
-        raw = fh.read()
-    app = json.loads(raw)
-    check("skill keep --apply: common_env `~` kept", app.get("env", {}).get("MCPORTER_CONFIG") == "~/.config/mcporter/mcporter.json",
-          app.get("env"))
-    check("skill keep --apply: project_path `~` kept", app.get("project_path") == "~/dev/Projects/app", app.get("project_path"))
-    check("skill keep --apply: a `<ROOT>` rule kept", "Bash(python3 <ROOT>/scripts/design/design.py:*)" in app["permissions"]["allow"],
-          app["permissions"])
-    check("skill keep --apply: the file is LF", b"\r\n" not in raw, b"\r\n" in raw)
-    tool = read_json(tool_p)
-    check("skill keep --apply: a project's own skill not installed here is never pruned", "toy-gone" in tool["skills_keep"],
-          tool["skills_keep"])
-    fj = read_json(os.path.join(stack, "config", "projects", "forge.claude.json"))
-    check("skill keep --apply: forge's project_path `<ROOT>` kept", fj.get("project_path") == "<ROOT>", fj.get("project_path"))
+def missing_skill_case(engine, home, env):
+    """toy-elsewhere is declared in common_skills and installed on another machine only: `forge config` still writes, and it stays."""
+    cfg_p = os.path.join(stack_of(engine), "config", "forge.json")
     cfg = read_json(cfg_p)
-    cfg["skill_keep"]["common_skills"] = ["toy-common", "toy-elsewhere"]  # declared, installed on another machine only
-    # tool takes no common layer, so nothing adds the name back after a prune: what it holds is what the prune left
-    cfg["skill_keep"]["common_exclude"] = ["tool.claude.json"]
+    cfg["skill_keep"]["common_skills"] = ["toy-common", "toy-elsewhere"]
     write_json(cfg_p, cfg)
-    tool["skills_keep"] = ["toy-common", "toy-elsewhere"]
-    write_json(tool_p, tool)
-    code, out = run(engine, env, script, "--apply")
-    check("skill keep: a declared skill this machine lacks is a WARN, exit 0",
-          code == 0 and "WARN" in out and "toy-elsewhere" in out, "exit %d: %s" % (code, out))
-    tool = read_json(tool_p)
-    check("skill keep --apply: a declared skill this machine lacks stays", "toy-elsewhere" in tool["skills_keep"], tool["skills_keep"])
-    # forge config predicts what sync_skill_keep.py leaves (configure.Plan.kept): a declared skill missing here stays in the list.
     sandbox.make_skill(os.path.join(home, ".claude", "skills"), "toy-extra")
     code, out = forge(engine, env, "config", "app", "--on", "skill:toy-extra", "--apply")
-    check("forge config on a machine missing a declared skill: written and as predicted", code == 0 and "written, but" not in out,
+    check("forge config on a machine missing a declared skill: written", code == 0 and "written, but" not in out,
           "exit %d: %s" % (code, out[-700:]))
+    code, out = forge(engine, env, "list", "app", "--json")
+    kept = json.loads(out)["skills"] if code == 0 else out
+    check("forge config on a machine missing a declared skill: the project keeps both", {"toy-extra", "toy-elsewhere"} <= set(kept), kept)
 
 
 def new_cases(engine, home, env):
@@ -491,11 +444,7 @@ print(json.dumps(out))
 
 
 def final_cases(engine, env, home):
-    """The last council round: L1 (relocations), L2, N3, N4, N5 and L6."""
-    cj = read_json(os.path.join(home, ".claude.json"))
-    keys = set(cj.get("projects") or {})
-    old, new = (os.path.join(home, PROJECTS_REL, n).replace("\\", "/") for n in ("old-app", "app"))
-    check("L1: a `~/...` relocation moved the key", old not in keys and new in keys, sorted(keys))
+    """The last council round: L2, N3, N4, N5 and L6."""
     code, out = py(engine, env, FINAL_PROBE)
     try:
         got = json.loads(out.strip().splitlines()[-1])
@@ -754,7 +703,7 @@ def main():
         absent_cases(engine, home, env)
         doc_cases(engine, home, env)
         framework_cases(engine, env)
-        skill_keep_cases(engine, home, env)
+        missing_skill_case(engine, home, env)
         new_cases(engine, home, env)
         init_case(os.path.join(top, "init"))
     finally:

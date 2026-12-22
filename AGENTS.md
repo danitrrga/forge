@@ -92,7 +92,7 @@ section 6 of `docs/agent-guide.md`.
   the engine, scrubbed the same way, its decision dates excepted (`DATED_DATA` in `forge/publish.py`).
 - **The private part.** `@.fwx/AGENTS.local.md`, included below, is the setup of one machine and its owner; `.fwx/.gitignore` keeps it out
   of git, and it is never pushed. The check `agents md` counts it in the file's size only when it is there.
-- **A skill is not deleted** until `scripts/sync/sync_skill_keep.py` says `0 project(s) would change`.
+- **A skill is not deleted** while a search for its name in the stack's `config/forge.json` and `config/projects/` still finds it.
 
 ## Optional integrations
 
@@ -123,7 +123,8 @@ owner's private stack repository instead, in doubt too. An issue gets no labels 
 ## Committing
 
 Commit with plain git, from a worktree: `git add PATH...` for the paths of the change, never `git add -A`, so one commit never sweeps in unrelated
-changes. The `githooks/` run `forge lint` on the staged files, the message and the pushed range, and refuse a commit that carries personal data.
+changes. The `githooks/` run `forge lint` on the staged files, the message and the pushed range, and refuse a commit that carries personal data. When a
+`.py`, or another file that scan reads, is staged, pre-commit also runs the installed checkout's `scripts/dev/posix_calls.py --all` on the tree being committed.
 Use a `docs(...)`, `fix(...)`, `test(...)` or `feat(...)` prefix, and describe what changed and why.
 
 ## Branches and CI

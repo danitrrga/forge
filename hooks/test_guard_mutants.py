@@ -438,7 +438,7 @@ def suite_fails(guard_path):
     fail-fast exit leaves nothing the harness does not remove."""
     tmpdir = os.path.dirname(os.path.dirname(guard_path)) + "-tmp"
     os.makedirs(tmpdir)
-    r = subprocess.run([sys.executable, TEST], capture_output=True, text=True,
+    r = subprocess.run([sys.executable, TEST], capture_output=True, text=True, encoding="utf-8", errors="replace",
                        env=dict(os.environ, GUARD_UNDER_TEST=guard_path, TMPDIR=tmpdir,
                                 GUARD_TEST_FAIL_FAST="1", GUARD_TEST_INPROC="1"))
     return r.returncode != 0

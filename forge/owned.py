@@ -209,8 +209,8 @@ def unchanged(file, c, doc=None):
 def current(file, c, doc=None):
     """(found, value): what is now at claim `c`'s place in `file`, read the way its writer wrote it, for
     removable() to compare. It never prints, and a value never leaves the caller.
-      file: a link is "symlink:<its target>" (sync_system_doc.py's AGENTS.md); a `.json` file its parsed JSON
-        (memory.py's rendered config), any other file its text with newlines untranslated (a `.bak`,
+      file: a link is "symlink:<its target>" (sync_system_doc.py's AGENTS.md); a `.json` file its parsed JSON,
+        any other file its text with newlines untranslated (a `.bak`,
         config.toml). Missing is not found; one that cannot be read or parsed is found with a value that
         is not the claim's.
       item ["line", L]: found when a line of the text file, stripped, is L (an ignore line); the value is L.

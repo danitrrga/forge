@@ -154,7 +154,6 @@ def generate(name, project_file, apply=True, globals_=False, prepare=None):
     os.makedirs(pdir)
     seed(os.path.join(cfg, "mcp-registry.json"), '{"servers": {}}')
     seed(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "{}")  # the machine folder of the toy HOME
-    seed(os.path.join(cfg, "project-relocations.json"), '{"relocations": []}')
     os.makedirs(project, exist_ok=True)
     if prepare:
         prepare(project)

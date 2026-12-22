@@ -33,7 +33,7 @@ import subprocess
 import sys
 import time
 
-from forge import ask, configure, guard, lib, mcp, memory, plugins, profiles, suggest, sysutil
+from forge import ask, configure, guard, lib, mcp, plugins, profiles, suggest, sysutil
 
 INTERRUPTED = "interrupted (Ctrl-C) -- nothing written"  # exit 130, the shell's code for it
 
@@ -243,38 +243,12 @@ def confirmed(asker, a):
     return False
 
 
-def describe(ctx, ans, rows, new_defs):
-    """The lines of the plan that show each answer (none when nothing beyond the old plan was answered)."""
-    out = []
-    for scope, target in ans.targets.items():
-        whole, names = ask.skill_items(ctx, target)
-        what = ["@" + s for s in whole] + names
-        if scope is None and not (what or target["servers"]):
-            continue
-        if scope is not None:
-            row = rows.get(scope, {})
-            out.append("  profile     @%s: %s" % (scope, "definition config/profile-defs/%s.json is made" % scope if scope in new_defs
-                                                    else "definition config/profile-defs/%s.json is used as it is" % scope))
-            out.append("              skills %s; servers %s" % (", ".join(row.get("skills", [])) or "none",
-                                                              ", ".join("%s=%s" % kv for kv in row.get("servers", {}).items()) or "none"))
-        else:
-            out.append("  skills      %s" % (", ".join(what) or "none"))
-            out.append("  servers     %s" % (", ".join(sorted(set(target["servers"]))) or "none"))
-    if ans.profiles:
-        out.append("  default     the project's own lists are the profile %r; the profiles are offered beside it" % ask.DEFAULT_LABEL)
-    if ans.memory == ask.LITE:
-        out.append("  memory      lite: the %s plugin (plugins_keep); its store %s is derived by the generator" % (
-            memory.LITE_PLUGIN, os.path.join(os.path.relpath(memory.LITE_ROOT, lib.MACHINE), memory.lite_store_name(ctx.proj, ctx.name) or ctx.name)))
-    elif ans.memory:
-        out.append("  memory      %s (servers %s)" % (ans.memory, ", ".join(ask.MEMORY[ans.memory])))
-    st = ans.stack or {}
-    if st.get("checks"):
-        out.append("  checks      %s" % ", ".join(st["checks"]))
-    if st.get("plugins"):
-        out.append("  plugins     only %s (besides the common ones)" % ", ".join(st["plugins"]))
-    if st.get("ui") or st.get("command_guard") or st.get("worktree_guard"):
-        out.append("  options     %s" % ", ".join(k for k in ("ui", "command_guard", "worktree_guard") if st.get(k)))
-    return out
+def describe(name, row, new_defs):
+    """The lines of the plan that show the profile's definition and its row."""
+    return ["  profile     @%s: definition config/profile-defs/%s.json is %s" % (name, name, "made" if name in new_defs else "used as it is"),
+            "              skills %s; servers %s" % (", ".join(row.get("skills", [])) or "none",
+                                                     ", ".join("%s=%s" % kv for kv in row.get("servers", {}).items()) or "none"),
+            "  default     the project's own lists are the profile %r; the profiles are offered beside it" % ask.DEFAULT_LABEL]
 
 
 def write_definitions(undo, new_defs):
@@ -321,25 +295,25 @@ def create_profile(a):
         return refuse(2, "project %s already offers @%s: change it with forge config %s @%s" % (project, name, project, name))
     lib.settings.cache_clear()
     forge = copy.deepcopy(lib.settings())
-    ctx = ask.Context(project, forge, doc, None)
+    ctx = ask.Context(project, forge, doc)
     asker = ask.make_asker()
     try:
-        ans, bad = ask.gather(a, ctx, asker, profile=name)
-        rows, new_defs = {}, {}
+        target, bad = ask.gather(a, ctx, asker, name)
+        row, new_defs = {}, {}
         if not bad:
-            rows, new_defs, bad = ask.apply(ctx, ans)
+            row, new_defs, bad = ask.apply(ctx, name, target)
     except KeyboardInterrupt:
         return refuse(130, INTERRUPTED)
     except ask.Cancelled as e:
         return refuse(1, "%s -- nothing written" % e)
     if bad:
         return refuse(2, "nothing written, %s" % "; ".join(bad))
-    doc["profiles"] = {"default": given["default"], "offered": {**given["offered"], name: rows[name]}}
+    doc["profiles"] = {"default": given["default"], "offered": {**given["offered"], name: row}}
     why = lib.project_error(doc)
     if why:
         return refuse(2, "nothing written, the project file would not be valid: %s" % why)
     print("forge new @%s: %s in project %s" % (name, "APPLY" if a.apply else "PLAN, nothing written (--apply makes it)", project))
-    for line in describe(ctx, ans, rows, new_defs):
+    for line in describe(name, row, new_defs):
         print(line)
     print("  project     config/projects/%s.claude.json: profiles.offered.%s%s" % (
         project, name, "" if isinstance(json.loads(text).get("profiles"), dict) else
@@ -899,8 +873,13 @@ def guard_section(out, a, name, target, fields, gh):
         what = "review gate" if "guard PR" in s.text else "actions policy" if "Actions policy" in s.text else "ruleset"
         seen.add(what)
         out.step("%s: %s" % (what, s.text), s.fn, what)
+    blocked = [n for n in notes if n.startswith(guard.POLICY_BLOCKED)]
+    for n in blocked:
+        seen.add("actions policy")
+        out.lack("actions policy", n, True)
     for what in ("ruleset", "review gate", "actions policy"):
         if what not in seen:
             out.say("%-12s nothing to change at %s" % (what, repo.slug))
     for n in notes:
-        out.say(n)
+        if n not in blocked:
+            out.say(n)

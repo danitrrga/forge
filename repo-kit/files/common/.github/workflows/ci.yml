@@ -44,9 +44,10 @@ jobs:
       contents: read
 
   # Every PR, whatever it touches: the local hook scans only what is staged, and a commit
-  # that skipped it (another machine, a hook that did not run, a merge or a rebase, which
-  # run no pre-commit hook) is caught here. It scans the commits the PR adds, or the push
-  # adds to the default branch.
+  # that skipped it (another machine, a hook that did not run, a rebase, which runs no
+  # pre-commit hook) is caught here. It scans the commits the PR adds, or the push adds to
+  # the default branch, but not what was typed while resolving a merge: `git log -p` prints
+  # nothing for a merge commit.
   gitleaks:
     name: Secrets (gitleaks)
     runs-on: ubuntu-latest
@@ -72,7 +73,15 @@ jobs:
       # directory and the repo's .git, never the checkout: a --config or --baseline-path flag
       # alone left the checkout's .gitleaksignore in force (measured with this image).
       # A base without a config gets the default rules, passed explicitly. With no base there is
-      # nothing to trust, and the head's own files are used.
+      # nothing to trust, and the head's own files are used. --ignore-gitleaks-allow: an inline
+      # `gitleaks:allow` sits in the PR's own lines, so it would clear the PR's own secret.
+      # --text: without it git prints a file that holds a NUL byte as binary, and gitleaks reads
+      # nothing of it.
+      # A false positive gets an [[allowlists]] entry in .gitleaks.toml, through a PR of its own,
+      # merged first; not a line in .gitleaksignore, which names a commit (a rebase or a squash
+      # changes it) or a line number (any secret on that line then passes). A new .gitleaks.toml
+      # starts with `[extend]` and `useDefault = true`: without them no default rule runs, and
+      # every secret passes.
       - name: gitleaks, new commits
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -95,7 +104,7 @@ jobs:
           echo "commits in range: $(git rev-list --count "$range") ($range)"
           docker run --rm -v "$PWD/.git:/repo/.git:ro" -v "$trusted:/trusted:ro" -w /repo \
             ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            git --redact --verbose --no-banner "${rules[@]}" --log-opts="$range" .
+            git --redact --verbose --no-banner --ignore-gitleaks-allow "${rules[@]}" --log-opts="--text $range" .
       # The whole history, every fetched ref, only when the range changes the baseline or a
       # gitleaks config: that is the change that can turn an old commit into a new finding.
       # A step and not a job of its own, because a small repo's history scans in seconds
@@ -163,6 +172,7 @@ jobs:
           RESULTS: ${{ toJSON(needs.*.result) }}
           FAILED: ${{ contains(needs.*.result, 'failure') }}
           CANCELLED: ${{ contains(needs.*.result, 'cancelled') }}
+          SKIPPED: ${{ contains(needs.*.result, 'skipped') }}
         run: |
           echo "Job results: $RESULTS"
           if [ "$FAILED" = "true" ]; then
@@ -171,6 +181,10 @@ jobs:
           fi
           if [ "$CANCELLED" = "true" ]; then
             echo "One or more checks were cancelled"
+            exit 1
+          fi
+          if [ "$SKIPPED" = "true" ]; then
+            echo "One or more checks were skipped"
             exit 1
           fi
           echo "All checks passed."

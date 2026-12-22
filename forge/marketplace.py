@@ -1,17 +1,10 @@
-"""Directory marketplaces on the machine: what the plugin step and the `local_plugins` step share.
+"""Directory marketplaces on the machine: how the plugin step (forge/plugins.py) registers one.
 
 Claude Code loads a plugin from a marketplace folder once ~/.claude/plugins/known_marketplaces.json holds that folder
 (measured on 2.1.308: declaring the marketplace in a settings file does not, and `claude plugin install` is not needed).
 The registry belongs to the machine, so one `claude plugin marketplace add <folder> --scope local` is enough for every
 project, and which project turns the plugin on is `enabledPlugins` in its settings.local.json (written whole by
 forge/skills.py from plugins_keep and common_plugins; nothing here touches it).
-
-  * plugin_name, registry_path, registered, register: the primitives. plugins.py (each plugin a project lists) and local_step (any
-    number of plugins) both call them; every registration runs in a temporary folder.
-  * config/forge.json `local_plugins`: a list of forge-owned plugin folders, absolute or ~/..., each a directory marketplace
-    whose `name` is the plugin's name (and which lists a plugin of that name). Empty or missing is off: nothing is printed,
-    nothing is run, and the `local plugins` row of `forge doctor` is a SKIP. local_step is the generator's step (forge/sync.py,
-    in the user-scope part of a run), row is the doctor's.
 
 Why a temporary folder: `--scope local` writes <cwd>/.claude/settings.local.json besides the registry
 (measured, a probe in a toy HOME with an empty folder as cwd), and every folder forge could pick is somebody's: a project's
@@ -24,15 +17,13 @@ loaded without install, so it is no check)."""
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import tempfile
 
-from forge import lib
+from forge import lib, sysutil
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 ADD_TIMEOUT = 120
-FIX = "python3 bin/forge sync --apply --all"
 TEMP = "a temporary folder"
 
 
@@ -78,7 +69,7 @@ def register(apply, label, name, path):
     text = " ".join(shlex.quote(a) for a in cmd)
     if not apply:
         return ["   %s -> would run `%s` in %s: the marketplace is not in the machine's registry" % (label, text, TEMP)]
-    exe = shutil.which("claude")
+    exe = sysutil.which("claude")
     fix = "run `%s` in %s" % (text, TEMP)
     if exe is None:
         return ["   ! %s -> `claude` is not on PATH, so the marketplace is not registered on this machine: %s" % (label, fix)]
@@ -91,66 +82,3 @@ def register(apply, label, name, path):
         last = (r.stderr.strip() or r.stdout.strip()).splitlines()[-1:] or ["no output"]
         return ["   ! %s -> `%s` exited %d (%s): %s" % (label, text, r.returncode, last[0][:200], fix)]
     return ["   %s -> registered the marketplace on this machine: `%s`" % (label, text)]
-
-
-def local_entries():
-    """([(name, folder)], [why not]) for config/forge.json `local_plugins`. A folder that cannot be served is one
-    message and left out; the rest still go. Each message starts with what it is about, as a `!` line needs."""
-    value = lib.settings().get("local_plugins")
-    if value is None or value == []:
-        return [], []
-    if not isinstance(value, list):
-        return [], ["local_plugins in config/forge.json is not a list of plugin folders"]
-    entries, errors, seen = [], [], {}
-    for i, item in enumerate(value):
-        if not isinstance(item, str) or not item:
-            errors.append("local_plugins[%d] in config/forge.json is not a folder (a string)" % i)
-            continue
-        folder = os.path.expanduser(lib.expand(item))  # `~` and `<ROOT>` (this checkout) as this machine's paths
-        if not os.path.isabs(folder):
-            errors.append("local_plugins[%d] %s is not absolute (or ~/... or <ROOT>/...)" % (i, item))
-            continue
-        folder = os.path.normpath(folder)
-        if not os.path.isdir(folder):
-            errors.append("local_plugins[%d] %s is not a directory" % (i, lib.short(folder)))
-            continue
-        name, why = plugin_name(folder)
-        if why:
-            errors.append("local_plugins[%d]: %s" % (i, why))
-        elif name in seen:
-            errors.append("local_plugins: %s and %s are both the marketplace %s" % (lib.short(seen[name]), lib.short(folder), name))
-        else:
-            seen[name] = folder
-            entries.append((name, folder))
-    return entries, errors
-
-
-def local_step(ctx):
-    """The lines of the `local_plugins` step: one registration per folder the registry lacks, a `!` line per folder that
-    cannot be served. Empty when the key is off or everything is registered."""
-    entries, errors = local_entries()
-    lines = ["   ! local plugin -> " + e for e in errors]
-    for name, folder in entries:
-        lines += register(ctx.apply, "local plugin " + name, name, folder)
-    return lines
-
-
-def row():
-    """The `local plugins` row of forge doctor: a SKIP when `local_plugins` is empty or missing, a FAIL naming the fix when
-    a folder cannot be served, is not registered, or the registry holds it at another path, else a PASS that says how many
-    it looked at and where each is registered."""
-    entries, errors = local_entries()
-    if not entries and not errors:
-        return lib.Result("SKIP", "local plugins", lib.NOT_ARMED + "local_plugins in config/forge.json is empty or missing, so no local plugin was looked at")
-    problems = list(errors)
-    for name, folder in entries:
-        at = registry_path(name)
-        if at is None:
-            problems.append("%s (%s) is not in the machine's marketplace registry" % (name, lib.short(folder)))
-        elif at != folder:
-            problems.append("%s is registered at %s, not at %s" % (name, lib.short(at), lib.short(folder)))
-    if problems:
-        fix = ("correct local_plugins in config/forge.json (the folder, its marketplace.json), then " if errors else "") + FIX
-        return lib.Result("FAIL", "local plugins", "%s -- %s" % ("; ".join(problems), fix))
-    return lib.Result("PASS", "local plugins", "looked at %d local plugin(s), each registered at its path: %s" % (
-        len(entries), ", ".join("%s (%s)" % (n, lib.short(f)) for n, f in entries)))

@@ -277,7 +277,6 @@ from forge import sync  # noqa: E402
 os.makedirs(os.path.join(lib.MACHINE, "credentials"), exist_ok=True)
 write(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "{}")
 write(os.path.join(lib.STACK, "config", "mcp-registry.json"), '{"servers": {}}')
-write(os.path.join(lib.STACK, "config", "project-relocations.json"), '{"relocations": []}')
 sync.CFG = os.path.join(lib.STACK, "config")
 sandbox.git(CHECKOUT, "init", "-q")
 lib.may_write = lambda: (True, "")
@@ -425,6 +424,70 @@ written = lib.read_json(os.path.join(TOY, "proj-rp", ".claude", "settings.local.
 check("forge sync writes the permissions file's rule", "Bash(rich-tool run:*)" in written.get("permissions", {}).get("allow", []), written.get("permissions"))
 check("forge sync writes the ignore block naming the settings file", ".claude/rich.json" in (lib.read_text(os.path.join(TOY, "proj-rp", ".gitignore")) or ""), buf.getvalue()[-500:])
 check("setup commands carry the project's name", plugins.setup_commands("rich", "rp")[0] == "rich-tool init rp", plugins.setup_commands("rich", "rp"))
+
+# a project's own `plugin_settings` lies over the stack's table, for that project alone, through forge sync
+# Seen failing before the field was read:
+#   FAIL a project's plugin_settings changes the one value it names, at every depth -- 'models': {'planner': {'small': 'opus', 'big': 'opus'}, ...
+#   FAIL plugin_settings of the wrong shape (a plugin's value that is a string): the project is skipped with the reason -- []
+def rich_files(**extra):
+    """{project: the bytes of its .claude/rich.json} after one `forge sync --apply` of the projects `extra` ({name: its fields beside the common ones})."""
+    projects_of(**{n: dict({"skills_keep": ["mine"], "plugins": ["rich"], "plugins_keep": [], "servers": []}, **f) for n, f in extra.items()})
+    files = {n: os.path.join(TOY, "proj-" + n, ".claude", "rich.json") for n in extra}
+    for f in files.values():  # a file of an earlier run is never read as this one's
+        if os.path.exists(f):
+            os.remove(f)
+    lib.context = lambda argv: lib.Ctx(True, set(extra), False)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            sync.agent_config(["--apply"])
+    finally:
+        lib.context = real_context
+    # Not its exit code, always 1 here: `rich` has no marketplace.json on purpose, so the sync warns and never calls `claude`, installed or not.
+    check("forge sync of %s writes each settings file" % ", ".join(extra), all(map(os.path.exists, files.values())), buf.getvalue()[-400:])
+    return {n: open(f, "rb").read() if os.path.exists(f) else b"{}" for n, f in files.items()}
+
+
+write(lib.SETTINGS, json.dumps({"integrations": {}, "plugin_settings": {"rich": {
+    "rounds": 7, "models": {"planner": {"small": "opus", "big": "opus"}, "runner": {"small": "sonnet"}},
+    "limits": {"on": False, "default_cap": {"supervised": 5, "unattended": 4}}}}}))
+lib.settings.cache_clear()
+OVER = {"rich": {"models": {"planner": {"small": "haiku"}}, "limits": {"default_cap": {"supervised": 2}}}}
+alone = rich_files(plain={})["plain"]
+# `own` is written first, so an override that stayed in the stack's table would reach `plain`. Control: a merge in place, with lib.settings()
+# handing out its cached dict and not a copy: "FAIL a project without plugin_settings gets the same bytes beside one that has it".
+both = rich_files(own={"plugin_settings": OVER}, plain={})
+doc = json.loads(both["own"])
+check("a project's plugin_settings changes the one value it names, at every depth", doc.get("models") == {
+    "planner": {"small": "haiku", "big": "opus"}, "runner": {"small": "sonnet"}} and doc.get("rounds") == 7
+      and doc.get("limits") == {"on": False, "default_cap": {"supervised": 2, "unattended": 4}}, doc)
+check("a project without plugin_settings gets the same bytes beside one that has it", len(alone) > 2 and both["plain"] == alone, both["plain"])
+doc = json.loads(rich_files(own={"plugin_settings": {"rich": {"rounds": 1, "models": {"new": {"small": "opus"}}}}})["own"])
+check("a plain value replaces the plain one below it, and a new key is added", doc.get("rounds") == 1 and doc.get("models") == {
+    "planner": {"small": "opus", "big": "opus"}, "runner": {"small": "sonnet"}, "new": {"small": "opus"}}, (doc.get("rounds"), doc.get("models")))
+# A `_` key is a note, beside a plugin's table and in it. Seen failing when a note was read as a plugin:
+# "FAIL notes in plugin_settings: the project is read -- [('own.claude.json', 'plugin_settings._doc is not a JSON object')]".
+NOTES = {"plugin_settings": {"_doc": "why", "rich": {"_doc": "why"}}}
+out, skipped = projects_of(own=dict(NOTES, plugins=["rich"]))
+check("notes in plugin_settings: the project is read", "own" in out and skipped == [], skipped)
+check("notes in plugin_settings: nothing of them reaches the settings file", rich_files(own=NOTES) == rich_files(own={}), None)
+# At every depth: in a table the stack has (`models`, `planner`) and in one it lacks (`new`). Seen failing when the merge copied them:
+# "FAIL notes in the nested tables of plugin_settings: ... -- {'planner': {'small': 'opus', 'big': 'haiku', '_doc': 'why'}, ...".
+NESTED = {"_doc": "why", "planner": {"_doc": "why", "big": "haiku"}, "new": {"_doc": "why", "small": "opus"}}
+got = json.loads(rich_files(own={"plugin_settings": {"rich": {"models": NESTED}}})["own"]).get("models")
+check("notes in the nested tables of plugin_settings: none reaches the settings file", got == {
+    "planner": {"small": "opus", "big": "haiku"}, "runner": {"small": "sonnet"}, "new": {"small": "opus"}}, got)
+# A plain value over a table of the stack is refused at every depth: document() would drop `"models": "opus"`, and every role would go to the
+# plugin's default without a word. Seen failing: "FAIL plugin_settings of the wrong shape (a string over the stack's table): ... -- []".
+for label, value, want in (("a list", [], "plugin_settings is not a JSON object"), ("a plugin's value that is a string", {"ok": {}, "rich": "opus"}, "plugin_settings.rich is not a JSON object"),
+                           ("a string over the stack's table", {"rich": {"models": "opus"}}, "plugin_settings.rich.models is not a JSON object"),
+                           ("a string over a table in it", {"rich": {"models": {"runner": "opus"}}}, "plugin_settings.rich.models.runner is not a JSON object")):
+    out, skipped = projects_of(wrong={"plugins": ["rich"], "plugin_settings": value})
+    check("plugin_settings of the wrong shape (%s): the project is skipped with the reason" % label, "wrong" not in out and [w for _, w in skipped] == [want], skipped)
+# which models run is each member's own choice: the team's file may not set it. Control: the field in SHARED_FIELDS:
+# "FAIL a shared file that sets plugin_settings is refused by name".
+write(os.path.join(TOY, "proj-team", "team.json"), json.dumps({"plugin_settings": OVER}))
+out, skipped = projects_of(team={"shared": "team.json", "plugins": ["rich"]})
+check("a shared file that sets plugin_settings is refused by name", "team" not in out and len(skipped) == 1 and "sets plugin_settings, which it may not" in skipped[0][1], (out.get("team"), skipped))
 
 # 12b. 14.1/T6: `worktrees`, `env` and `catalogue` of a manifest, the Plans, and an untrimmed project (`plugins_keep` []) staying untrimmed.
 # Seen failing before T6's code (the keys unknown): "FAIL a manifest with worktrees, env and catalogue loads -- plugins/wt/forge-plugin.json:

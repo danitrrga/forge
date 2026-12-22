@@ -886,7 +886,7 @@ def integrations_row():
     """The `integrations` row: one line per integration in config/forge.json (PASS, FAIL when it is on and
     what it needs is missing, SKIP when it is off), one per `user_hooks` row that names a script (FAIL when
     the file is not there: a UserPromptSubmit or PreToolUse command that cannot start exits 2 and refuses
-    every prompt or tool call), and a closing line that counts what was checked. A row that checked
+    every prompt or tool call), a WARN when no `claude` runs here, and a closing line that counts what was checked. A row that checked
     nothing is a FAIL, never a pass (non-negotiable 7), unless nothing at all is configured (every
     integration off, no user_hooks row): a SKIP. The hook rows come through forge.hooks, so the
     command read is the one the generator writes: `<ROOT>` expanded, an `"on": false` row left out."""
@@ -906,6 +906,9 @@ def integrations_row():
         out.append(lib.Result("FAIL", "integrations", problem) if problem
                    else lib.Result("PASS", "integrations", "%s is on, %s" % (name, why)))
     integrations = checked
+    claude = adapters.get("claude").detect()  # no integration, forge always configures it: a line only when it is missing
+    if claude.level != "PASS":
+        out.append(claude._replace(name="integrations"))
     try:
         from forge import hooks  # not at import: it reads config/forge.json
         needs = []
@@ -1407,8 +1410,8 @@ def _guard_pr_problems(guard, r, ask, eng):
 
 
 def local_plugins_row():
-    """The `local plugins` row: every folder of config/forge.json `local_plugins` is registered in the machine's marketplace
-    registry at its path (forge/marketplace.py); a SKIP, NOT RUN, NOT ARMED, with the key empty or missing."""
+    """The `local plugins` row: a FAIL while config/forge.json still has a non-empty `local_plugins`, which nothing reads any more
+    (plugins.local_refusal); a SKIP, NOT RUN, NOT ARMED, with the key empty or missing."""
     from forge import plugins
     if not plugins.local_refusal():
         return lib.Result("SKIP", "local plugins", NOT_ARMED + "local_plugins in config/forge.json is empty or missing, so no local plugin was looked at")
@@ -1517,6 +1520,19 @@ def hook_programs_row():
 
 
 def server_programs_row():
+    """The `server programs` row: _server_programs' verdict, and beside it a SKIP naming each server the generator leaves out of a
+    project here because its secret is missing (mcp.armed): that is how one machine opts out of a server, so never a FAIL. Without a
+    store that loads nothing is left out, and the `secret store` row FAILs."""
+    unarmed = {}
+    row = _server_programs(unarmed)
+    if not unarmed:
+        return row
+    return [row, lib.Result("SKIP", "server programs", NOT_ARMED + "%d server(s) left out on this machine, a secret of theirs is missing in "
+                            "credentials/secrets.json: %s" % (len(unarmed), "; ".join(
+                                "%s (%s): %s" % (s, ", ".join(ps), names) for (s, names), ps in sorted(unarmed.items()))))]
+
+
+def _server_programs(unarmed):
     """The `server programs` row: the registry servers that the projects on this machine list (a project whose folder is
     here and which is not frozen), and whether this machine can start each (mcp.runnable, the generator's own test: a path that
     is no file here, and on Windows a program that is no .exe, .com or npm cmd-shim; a bare name on Linux or macOS is never
@@ -1524,13 +1540,14 @@ def server_programs_row():
     naming each server left out because its program cannot start here, with the projects that list it: the generator
     leaves it out of them with a plain line, and the shared config keeps it for the machine that has the program. PASS
     saying how many it looked at, and how many it leaves out with their integration off here. SKIP when no project here
-    lists a server."""
+    lists a server. `unarmed` gets {(server, its missing secrets): [projects]} of what is left out for a missing secret."""
     from forge import mcp
     doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"), quiet=True)
     registry = doc.get("servers") if isinstance(doc, dict) else None
     if not isinstance(registry, dict):
         return lib.Result("FAIL", "server programs", "config/mcp-registry.json has no servers object, so no server was looked at")
     here, pairs, checked, missing, off = 0, 0, 0, {}, set()
+    secrets = mcp.load_secrets(quiet=True) if mcp.secrets_loaded() else None
     for name, prof in sorted(lib.projects().items()):
         path = prof.get("project_path")
         if prof.get("frozen") or not path or not os.path.isdir(path):
@@ -1539,7 +1556,10 @@ def server_programs_row():
         sel = [s for s in prof.get("servers") or [] if s in registry]
         pairs += len(sel)
         checked += sum(1 for s in sel if not mcp.off_integration(s) and mcp.program_checked(registry.get(s)))
-        for s, why in mcp.runnable(sel, registry)[1]:
+        kept, left = mcp.runnable(sel, registry)
+        for s, names in mcp.armed(kept, registry, secrets)[1] if secrets is not None else ():
+            unarmed.setdefault((s, ", ".join(names)), []).append(name)
+        for s, why in left:
             if mcp.off_integration(s):
                 off.add(s)
             else:
@@ -1572,7 +1592,10 @@ def absent_projects_row():
         return lib.Result("SKIP", "projects here", NOT_ARMED + "no project is registered, so no folder was looked at")
     if absent:
         return lib.Result("SKIP", "projects here", "%d of %d project(s) have no folder on this machine, so nothing is written for them: "
-                          "%s (a typo in project_path looks the same)" % (len(absent), len(profs), ", ".join(absent)))
+                          "%s (a typo in project_path looks the same) -- a folder that is elsewhere on this machine needs a link at its "
+                          "project_path: %s, then forge sync --apply NAME" % (
+                              len(absent), len(profs), ", ".join(absent),
+                              'cmd /c mklink /J "PROJECT_PATH" "FOLDER"' if sysutil.WINDOWS else "ln -s FOLDER PROJECT_PATH"))
     return lib.Result("PASS", "projects here", "the folder of each of %d project(s) is on this machine" % len(profs))
 
 
@@ -1606,7 +1629,7 @@ def plugin_cli_row():
         if r["state"] != "ok":
             bad.append("%s: %s is missing or out of date: run `forge skills --apply`" % (r["name"], lib.short(want)))
             continue
-        found = plugins.which(r["name"], path, r["sh"])
+        found = sysutil.which(r["name"], path, r["sh"])
         if found and sysutil.same(os.path.dirname(found), home) and os.path.basename(found).lower() == os.path.basename(want).lower():
             continue
         if found:
@@ -1655,8 +1678,7 @@ def plugins_row():
 
 # The config files the `portable config` row reads, relative to ROOT (a glob for the project files); an optional one absent is
 # not read, and the skills' `allowed-tools` frontmatter is read beside them.
-PORTABLE_FILES = ("config/forge.json", "config/mcp-registry.json", "config/projects/*.json", "config/project-relocations.json",
-                  "config/fixture-world.json")
+PORTABLE_FILES = ("config/forge.json", "config/mcp-registry.json", "config/projects/*.json", "config/fixture-world.json")
 
 
 def _portable_form(value):
@@ -1869,7 +1891,6 @@ def orca_leftovers_row():
 CHECKS = [
     ("skill refs", skill_refs_row, "fix the project's skills_keep, or install the skill on this machine if it is meant to be here"),
     ("skills", skills_row, "rename or delete one of the two folders: a skill's name is its folder's, wherever the group puts it"),
-    ("skill keep", ["scripts/sync/sync_skill_keep.py", "--check"], "python3 scripts/sync/sync_skill_keep.py --apply"),
     ("skill names", skill_name_clashes, "rename the project skill, or delete it if it was meant to be the global one"),
     ("project roots", nested_project_roots, "git init in the nested project's directory and ignore it from the outer repository: an outer project's skill overrides switch the inner project's skills off, and an inner 'on' does not win (skills/new-project makes every project its own repository)"),
     ("frozen drift", frozen_drift, "forge writes nothing there, and Claude Code rewrites the file itself (approvals, permissions); lift `frozen` in the project file to bring it back to the generator's output"),
@@ -1903,7 +1924,7 @@ CHECKS = [
     ("profiles", profiles.doctor_row, ""),
     # config/forge.json's `doctor_extra` rows, each with the fix it names; the row's own fix is empty.
     ("doctor_extra", doctor_extra_row, ""),
-    # Its failures carry their own fix (python3 bin/forge sync --apply), so the row's is empty.
+    # Its failure carries its own fix (forge plugin add NAME --edit PATH), so the row's is empty.
     ("local plugins", local_plugins_row, ""),
     ("developer mode", devmode_row, ""),
     # Its failures name each file:key and the portable form, so the row's fix is empty.
@@ -2447,7 +2468,7 @@ def cmd_test(a):
 
 
 def transcript_key(project_path):
-    """The folder under ~/.claude/projects where Claude Code keeps a project's transcripts: every
+    """The folder under ~/.claude/projects where Claude Code keeps a project's transcripts: of its real path (mcp.project_key), every
     character that is not an ASCII letter or digit becomes `-`, which is Claude Code's own
     `replace(/[^a-zA-Z0-9]/g, "-")` (read from its 2.1.294 binary), one dash per UTF-16
     unit. The real folders agree: `.cache` is `-cache` after the slash's dash, "2 - Sources" is
@@ -2455,7 +2476,8 @@ def transcript_key(project_path):
     harness-baseline.mjs changed only `/`, and read a folder that does not exist for any path with a
     dot or a space. A path over 200 characters gets a hash suffix there, which this does not
     reproduce: its folder is not found, which cmd_metrics says by name."""
-    return "".join(c if c.isascii() and c.isalnum() else "-" * (2 if ord(c) > 0xFFFF else 1) for c in project_path)
+    from forge import mcp
+    return "".join(c if c.isascii() and c.isalnum() else "-" * (2 if ord(c) > 0xFFFF else 1) for c in mcp.project_key(project_path))
 
 
 METRICS = {"metrics": "harness-metrics.mjs", "baseline": "harness-baseline.mjs"}
@@ -3089,23 +3111,16 @@ def build_parser():
     i.set_defaults(fn=cmd_init)
     i = sub.add_parser("new", help="a session profile of this project (forge new @NAME); a project is forge project add", formatter_class=RAW,
                        description="forge new @NAME, run in a project's folder, makes the session profile NAME for it. In a terminal, what no flag "
-                                   "answers is asked, in this order: profiles, skills (groups, then the final list), servers, memory. "
+                                   "answers is asked, in this order: skills (groups, then the final list), servers. "
                                    "Setting up a project, new or already there, is `forge project add`; forge new NAME and --stack exit 2 naming it.",
                        epilog=examples("forge new @review --apply"))
     i.add_argument("path", metavar="@NAME", help="the profile to make for the project of this folder")
     i.add_argument("--stack", metavar="STACK", help=argparse.SUPPRESS)
     i.add_argument("--yes", action="store_true", help="ask nothing, even in a terminal. With one of the question flags, every other question needs its flag (none is an answer) and the error names all that are missing")
     i.add_argument("--apply", action="store_true", help="write; without it, only print the plan")
-    i.add_argument("--profiles", metavar="A,B", help=argparse.SUPPRESS)
-    i.add_argument("--groups", "--sets", dest="sets", action="append", metavar="[@PROFILE:]GROUP,GROUP", help="question 2: the skill groups (the group folders of skills/; --sets is the old name)")
-    i.add_argument("--skills", action="append", metavar="[@PROFILE:]a,b", help="question 2: the final list of skills, replacing what the groups give")
-    i.add_argument("--server", action="append", metavar="[@PROFILE:]NAME", help="question 3: an MCP server of the registry; repeat for each")
-    i.add_argument("--memory", metavar="NAME|none", help=argparse.SUPPRESS)
-    i.add_argument("--check", action="append", metavar="CMD", help=argparse.SUPPRESS)
-    i.add_argument("--plugin", action="append", metavar="NAME", help=argparse.SUPPRESS)
-    i.add_argument("--ui", action="store_true", help=argparse.SUPPRESS)
-    i.add_argument("--command-guard", dest="command_guard", action="store_true", help=argparse.SUPPRESS)
-    i.add_argument("--worktree-guard", dest="worktree_guard", action="store_true", help=argparse.SUPPRESS)
+    i.add_argument("--groups", "--sets", dest="sets", action="append", metavar="[@PROFILE:]GROUP,GROUP", help="question 1: the skill groups (the group folders of skills/; --sets is the old name)")
+    i.add_argument("--skills", action="append", metavar="[@PROFILE:]a,b", help="question 1: the final list of skills, replacing what the groups give")
+    i.add_argument("--server", action="append", metavar="[@PROFILE:]NAME", help="question 2: an MCP server of the registry; repeat for each")
     i.set_defaults(fn=cmd_new)
     pr = sub.add_parser("project", help="set up a project, new or already there, to the whole system", formatter_class=RAW)
     psub = pr.add_subparsers(dest="verb", required=True)

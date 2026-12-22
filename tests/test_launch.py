@@ -89,6 +89,9 @@ def launch(tmp, launchers, args, with_claude=True, win=False):
 # exist when claude starts).
 FAKE_PROFILE = """import json, os, sys
 argv = sys.argv[1:]
+if argv == ["--version"]:  # forge asks it of a claude that ended at once with an error
+    print("2.1.300 (Claude Code)")
+    sys.exit(0)
 def take(flag):
     return argv[argv.index(flag) + 1] if flag in argv else None
 def read(p):
@@ -115,6 +118,14 @@ log = sys.argv[2]
 if os.environ.get("FORGE_TEST_SETTINGS"):
     lib.SETTINGS = os.environ["FORGE_TEST_SETTINGS"]
 sysutil.WINDOWS = True
+host_which = sysutil.which
+def which(*a, **k):  # the PATH and the files are this host's, not Windows'
+    sysutil.WINDOWS = False
+    try:
+        return host_which(*a, **k)
+    finally:
+        sysutil.WINDOWS = True
+sysutil.which = which
 MINE = ("forge.launch", "forge.run")
 bad = []
 
@@ -172,6 +183,8 @@ def profile_cases():
     tp.DEFS["toy-sec"] = {"description": "has a secret", "color": "green", "skills": ["toy-a"], "server_kinds": ["vault"],
                           "permissions": {"allow": ["Read"]}, "env": {"TOY_SECRET_ENV": "${TOY_TOKEN}"}}
     tp.PROJECTS["multi"]["profiles"]["offered"]["toy-sec"] = {"servers": {"vault": "toy-sec"}}
+    tp.DEFS["toy-srv"] = {"description": "a server with a secret", "skills": ["toy-a"], "server_kinds": ["vault"]}
+    tp.PROJECTS["multi"]["profiles"]["offered"]["toy-srv"] = {"servers": {"vault": "toy-sec"}}
     tp.DEFS["toy-ins"] = {"description": "has instructions", "skills": ["toy-a"], "instructions": ["- Line one.", "Tools are in ~/toy-tools."]}
     tp.PROJECTS["multi"]["profiles"]["offered"]["toy-ins"] = {}
     w = tp.World(["multi", "errs", "none", "frozen-p"], skills=tp.SKILLS + ("toy-other",))
@@ -340,7 +353,22 @@ def profile_cases():
     code, so, se, d, _ = start(["@toy-b", "--model", "haiku", "--resume", "abc"])
     want("1: a resume among other flags is a resume", d and "--session-id" not in d["argv"], True)
     code, so, se, d, _ = start(["@toy-b"], extra=dict(FAKE_EXIT="7"))
-    want("1: claude's exit code is the launcher's", code, 7)
+    want("1: claude's exit code is the launcher's, and forge has nothing to say of a claude that works", (code, se), (7, ""))
+    # A claude that is on PATH and does not run (the shim mise leaves), and one planted in the project's folder with none on PATH.
+    dead_dir = os.path.join(w.root, "deadbin")
+    fakebin.script(dead_dir, "claude", "import sys\nsys.exit('mise ERROR No version is set for shim: claude')\n")
+    dead_env = env()
+    dead_env["PATH"] = fakebin.path_with(dead_dir)
+    r = subprocess.run([sys.executable, os.path.join(w.forge, "bin", "forge"), "start", "@toy-b"], cwd=multi, env=dead_env,
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    want("1: a claude that does not run: its exit code, and the official install command after its own error",
+         (r.returncode, "No version is set" in r.stderr, "https://claude.ai/install." in r.stderr), (1, True, True))
+    before_p = {n for n in os.listdir(multi)}
+    fakebin.script(multi, "claude", FAKE_PROFILE)
+    code, so, se, d, _ = start(["@toy-b"], fake=False)
+    want("1: a claude planted in the current folder is not run: exit 127", (code, d), (127, None))
+    for n in set(os.listdir(multi)) - before_p:
+        os.remove(os.path.join(multi, n))
 
     # The servers and env of a profile with a secret: resolved into 0600 files, never printed, a server's deny_tools denied.
     code, so, se, d, _ = start(["@toy-sec"])
@@ -357,6 +385,11 @@ def profile_cases():
     code, so, se, d, _ = start(["@toy-sec"])
     want("1: a secret the store lacks: exit 2, named, claude not run, nothing written", (code, "TOY_TOKEN" in se and "missing" in se, d, tree_of() == before_missing),
          (2, True, None, True))
+    # A profile's server whose secret is missing is left out and named, as sync does; the start goes on. (toy-sec above is refused for its
+    # env.) Red before: "1: a server without its secret: ... : (2, None, True), want (0, {}, True)" (the whole profile was refused).
+    code, so, se, d, _ = start(["@toy-srv"])
+    want("1: a server without its secret: the start goes on without it, and stderr names both",
+         (code, json.loads(d["mcp"]).get("mcpServers") if d and d["mcp"] else None, "toy-sec" in se and "TOY_TOKEN" in se), (0, {}, True))
     # Non-object JSON in secrets.json or mcp-registry.json never crashes session_files with AttributeError/TypeError.
     # Red on 502ab18:
     #   FAIL 1: non-object secrets.json ([]): clean exit 2 refusal, no traceback, claude not run, nothing written: (1, False, None, True), want (2, True, None, True)

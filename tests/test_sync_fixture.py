@@ -57,15 +57,12 @@ FIXTURES = os.path.join(sandbox.FORGE, "tests", "fixtures", "config")
 WORLD = os.path.join(sandbox.FORGE, "config", "fixture-world.json")
 REAL = os.path.exists(WORLD)
 if REAL:
-    # app, dup, memapp, other and frozen: the projects the cases seed, drive and freeze; OLD_KEY is a `from` key of
-    # config/project-relocations.json and NEW_KEY its `to`, all named by config/fixture-world.json.
+    # app, dup, memapp, other and frozen: the projects the cases seed, drive and freeze, named by config/fixture-world.json.
     with open(WORLD, encoding="utf-8") as _f:
         _world = json.load(_f)
     APP, DUP, MEMAPP, OTHER, FROZEN = (_world[k] for k in ("app", "dup", "memapp", "other", "frozen"))
-    OLD_KEY, NEW_KEY = _world["old_key"], _world["new_key"]
-else:  # the `from` and `to` of tests/fixtures/config/project-relocations.json
+else:
     APP, DUP, MEMAPP, OTHER, FROZEN = "app", "dup", "memapp", "other", "frozen-app"
-    OLD_KEY, NEW_KEY = "/srv/toy/old-app", "/srv/toy/new-app"
 PORTAL_KEY = {"mcpServers": {"stale-portal": {"command": "stale"}}}
 def read(p):
     with open(p, encoding="utf-8") as f:
@@ -123,15 +120,6 @@ class Sandbox:
 
     def pp(self, name):
         return os.path.join(self.projects, name)
-
-    def key(self, k):
-        """A relocation end of config/fixture-world.json as ~/.claude.json holds it here: `~` the toy HOME and `<ROOT>` the copy, as
-        forge's lib.expand reads config/project-relocations.json (heal 04 L1), never two literals compared."""
-        if k == "~" or k.startswith("~/"):
-            return os.path.normpath(self.home + k[1:]).replace(os.sep, "/")
-        if k == "<ROOT>" or k.startswith("<ROOT>/"):
-            return os.path.normpath(self.forge + k[len("<ROOT>"):]).replace(os.sep, "/")
-        return k
 
     def _copy(self):
         if REAL:
@@ -202,7 +190,6 @@ class Sandbox:
             "numStartups": 3,
             "mcpServers": {"leaky": {"command": "leaky"}},  # user scope: cleared every run
             "projects": {
-                self.key(OLD_KEY): {"mcpServers": {"old": {"command": "old"}}},  # relocated to NEW_KEY's old path
                 pp(APP): {"allowedTools": [], "mcpServers": {"stale": {"command": "stale"}}},
                 pp(DUP) + "/": {"mcpServers": {"dup": {"command": "dup"}}},
                 pp(FROZEN): PORTAL_KEY,
@@ -334,7 +321,6 @@ def exercise(sb, check):
     check("--apply leaves no *.tmp* file", not tmp, tmp)
     cj = read_json(cjp)
     seeds = {"mode 600": os.stat(cjp).st_mode & 0o777 == 0o600,
-             "relocated": sb.key(OLD_KEY) not in cj["projects"] and sb.key(NEW_KEY) in cj["projects"],
              "user scope cleared": not cj.get("mcpServers"),
              "duplicate key merged": pp(DUP) + "/" not in cj["projects"],
              "stale server dropped": "stale" not in cj["projects"][pp(APP)]["mcpServers"]}
@@ -400,7 +386,6 @@ def exercise(sb, check):
         os.symlink(os.path.join("..", "forge", d), os.path.join(wt, d))
     # The config is the stack's (<stack>), not the checkout's, so the worktree needs no copy of config/forge.json.
     d = read_json(cjp)
-    d["projects"][sb.key(OLD_KEY)] = {"mcpServers": {"old": {"command": "old"}}}
     write_json(cjp, d, 0o644)
     before, cj0 = sb.manifest(), read_json(cjp)
     code, out = sb.run("worktree", ["--apply"], checkout=wt)
@@ -408,8 +393,7 @@ def exercise(sb, check):
     first = (out.splitlines() or [""])[0]
     check("a worktree --apply says so on its first line",
           first == "forge: @S@/forge-wt is a linked worktree -- nothing written; apply from the main checkout", first)
-    # Seeded to be rewritten: the 644 mode and the key relocation. Until a fix main() chmodded
-    # the file and relocated the key before looking at the scope, so this failed with
+    # Seeded to be rewritten: the 644 mode. Until a fix main() chmodded the file before looking at the scope, so this failed with
     # "it still writes ~/.claude.json -- mode 644 -> 600".
     check("a worktree --apply writes nothing", not moved, "changed %s" % moved)
 

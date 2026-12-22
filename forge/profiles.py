@@ -23,12 +23,11 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import time
 
-from forge import lib, plugins, skills, suggest
+from forge import adapters, lib, plugins, skills, suggest
 
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 FIELDS = ("skills", "plugins", "servers")
@@ -150,8 +149,8 @@ def doctor_hint(project):
 
 
 def claude_missing(who):
-    """The line for a claude that is not on PATH, with how forge installs it (what `forge toolchain` pins and installs)."""
-    return "! %s: claude is not on PATH: `forge toolchain --fix` installs it when config/toolchain.json lists it, then run this again" % who
+    """The line for a claude that is not on PATH, with how to install it."""
+    return "! %s: claude is not on PATH: %s and run this again" % (who, adapters.get("claude").install_hint())
 
 
 def state_hint():
@@ -478,16 +477,17 @@ def unresolved(project, prof, profile):
     return lists, None
 
 
-def _problem(project, prof, profile):
+def _problem(project, prof, profile, left):
     """None when `profile` of `project` resolves, adds something of its own and has session files that can be built
     (launch.session_files: the --settings and --mcp-config documents, which writes nothing, and both serialise); else why not,
-    in one line. A secret the store lacks is named by its NAME: the documents are never printed."""
+    in one line. A secret the store lacks is named by its NAME: the documents are never printed. `left` gets a phrase for each server
+    left out for a missing secret, which is no problem: forge start goes on without it."""
     from forge import launch  # launch imports this module
     try:
         lists, why = unresolved(project, prof, profile)
         if why:
             return why
-        docs = launch.session_files(project, prof, profile, lists)[:2]
+        *docs, _, unarmed = launch.session_files(project, prof, profile, lists)
     except ProfileError as e:
         return _bare(project, profile, e)
     except Exception as e:  # a file the build could not read: a FAIL naming the profile, not a traceback that hides the rest
@@ -497,6 +497,7 @@ def _problem(project, prof, profile):
             json.dumps(doc)
     except (TypeError, ValueError) as e:
         return "its session files are not valid JSON (%s)" % e
+    left += ["%s/%s: %s (%s)" % (project, profile, s, ", ".join(names)) for s, names in unarmed]
     return None
 
 
@@ -508,7 +509,7 @@ INSTRUCTIONS_FLOOR = (2, 1, 283)
 def _claude_below_floor(claude):
     """None when `claude --version` prints INSTRUCTIONS_FLOOR or newer, else one phrase saying what it printed."""
     try:
-        r = subprocess.run([claude, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+        r = subprocess.run([claude, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30, cwd=lib.HOME)
     except (OSError, subprocess.SubprocessError) as e:
         return "claude --version did not run (%s)" % type(e).__name__
     m = re.match(r"\s*(\d+)\.(\d+)\.(\d+)", r.stdout)
@@ -535,23 +536,25 @@ def doctor_row(only=None):
     if not wanted:
         who = "project %s declares no profiles" % only if only else "no project declares profiles"
         return lib.Result("SKIP", "profiles", lib.NOT_ARMED + "%s%s, so no profile was looked at" % (who, note))
-    looked, problems, carries = 0, [], []
+    looked, problems, carries, left = 0, [], [], []
     for name, prof in wanted.items():
         for profile in prof["profiles"]["offered"]:  # the profiles looked at
             looked += 1
-            why = _problem(name, prof, profile)
+            why = _problem(name, prof, profile, left)
             if why:
                 problems.append("%s/%s: %s" % (name, profile, why))
             elif definition(profile)["instructions"]:
                 carries.append("%s/%s" % (name, profile))
     head = "looked at %d project(s) (%s), %d profile(s)" % (len(wanted), ", ".join(wanted), looked)
+    if left:
+        note += "; servers left out, their secret is missing: %s" % ", ".join(left)
     if not looked:
         problems.append("a check that saw no profile is not a pass (does profiles.offered of %s hold one?)" % ", ".join(wanted))
-    claude = shutil.which("claude", path=os.environ.get("PATH", os.defpath))
-    if not claude:
-        problems.append("claude is not on PATH: forge start @NAME runs it; install Claude Code or put its folder on PATH")
-    if claude and looked:
-        old = _claude_below_floor(claude)
+    claude = adapters.get("claude").detect()
+    if claude.level != "PASS":
+        problems.append("forge start @NAME runs claude: " + claude.detail)
+    elif looked:
+        old = _claude_below_floor(claude.detail)
         if old:
             problems.append("every resume, continue and switch of a profile session needs claude %s or newer (--system-prompt-snapshot off)%s: "
                             "%s; upgrade Claude Code" % (".".join(map(str, INSTRUCTIONS_FLOOR)),
@@ -559,7 +562,7 @@ def doctor_row(only=None):
     if problems:
         return lib.Result("FAIL", "profiles", "%s%s: %s" % (head, note, " | ".join(problems)))
     return lib.Result("PASS", "profiles", "%s%s: each resolves, adds something of its own and has session files that build; claude is at %s"
-                      % (head, note, lib.short(claude)))
+                      % (head, note, lib.short(claude.detail)))
 
 
 def session_path(session_id):

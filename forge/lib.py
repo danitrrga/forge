@@ -118,7 +118,7 @@ def on(name):
 
 def common_skills_for(fn, skill_keep):
     """The common skills the project file `fn` (NAME.claude.json) keeps, read from a skill_keep table: skill_keep.common_skills
-    less its common_opt_out row, none for a project in common_exclude. What sync_skill_keep.py unions into a trimmed project,
+    less its common_opt_out row, none for a project in common_exclude. What skills.resolve_lists unions into a trimmed project,
     and what a project gets as its `skills_keep` when `plugins_keep` is written into a file that has none (an empty allowlist
     with trimming on would switch every global skill off, see skills.write_settings_local)."""
     if fn in (skill_keep.get("common_exclude") or []):
@@ -168,7 +168,7 @@ def projects(skipped=None, raw=False):
                 merged = prof
                 if why is None:
                     from forge import skills  # here, not at the top: forge/skills.py imports this module
-                    merged, why = with_shared(prof if raw else skills.layered(prof, n))
+                    merged, why = with_shared(prof) if raw else skills.merged(prof, n)
                     why = why or project_error(merged)
             except Unreadable as e:
                 why = e.reason
@@ -401,6 +401,9 @@ PROJECT_FIELDS = {
     # forge's own plugins (folders of plugins/ with a forge-plugin.json, forge/plugins.py), not Claude Code's (plugins_keep): never a
     # field of the shared file, since a plugin brings permission rules.
     "plugins": (list, str),
+    # {plugin name: table}, laid over the stack's `plugin_settings` table of that plugin (plugins.document). Not in SHARED_FIELDS: which
+    # models run is each member's own choice.
+    "plugin_settings": dict,
     "mcpjson_approved": (list, str), "mcpjson_disabled": (list, str),
     # Absolute paths or globs of the CLAUDE.md files this project must not load, written whole as `claudeMdExcludes` into its
     # settings.local.json: for a project nested in another one's folder, the file of the folder above (it has to be named: a
@@ -635,6 +638,11 @@ def project_error(prof):
     if "plugins" in prof:
         from forge import plugins  # here, not at the top: forge/plugins.py imports this module
         why = plugins.list_error(prof["plugins"])
+        if why:
+            return why
+    if "plugin_settings" in prof:
+        from forge import plugins
+        why = plugins.overlay_error(prof["plugin_settings"])
         if why:
             return why
     if "production" in prof:
@@ -1762,10 +1770,7 @@ def session_scope(name):
 
 def context(argv, flag="--apply"):
     """A generator's Ctx from its argv: applying is `flag` given, downgraded by the one may_write() call, which prints
-    the refusal once. sync_agent_config called may_write() a second time to downgrade its APPLY,
-    on the reasoning that two writes happen before any project is looked at (the ~/.claude.json
-    chmod and the key relocations). Only the chmod needed it: a refused apply writes nothing and
-    looks at no project, and the relocations are already skipped by the Ctx's only=set().
+    the refusal once. A refused apply writes nothing and looks at no project (the Ctx's only=set()).
 
     When a SessionStart hook runs a generator without --project/--all, the session's own project
     is the whole scope (session_scope): Claude Code sets CLAUDE_PROJECT_DIR for hooks only, never
