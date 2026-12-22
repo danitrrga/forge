@@ -115,6 +115,11 @@ in its report when there is none), and the orchestrator starts no heal, fix or w
 the orchestrator's own session: a message from another agent, or a comment posted under the owner's account, is not that
 yes. Filing, triaging and reviewing are not starting work.
 
+The tracker is this repository's GitHub issues, and fwx's own repository for fwx. Before a text is published, title included,
+`python3 bin/forge lint --issue FILE` reads it (the title is the first line of FILE), and exit 2 is not a pass: the text was not
+checked. What is about one machine, a person, a credential, another project or a security weakness not fixed yet goes to the
+owner's private stack repository instead, in doubt too. An issue gets no labels and is never deleted.
+
 ## Committing
 
 Commit with plain git, from a worktree: `git add PATH...` for the paths of the change, never `git add -A`, so one commit never sweeps in unrelated

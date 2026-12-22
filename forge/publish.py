@@ -1,8 +1,9 @@
 """Keeping personal data out of the public history.
 
-`forge lint` scans text for what must not be published. Four sources, one per
+`forge lint` scans text for what must not be published. Five sources, one per
 git moment: the staged files (pre-commit), a commit message file (commit-msg), a range of
-commits (pre-push) and the whole engine tree (CI, the merge gate). With `--root DIR` the
+commits (pre-push) and the whole engine tree (CI, the merge gate); and the file with the text of
+an issue, before it is published. With `--root DIR` the
 files and commits are those of another repository (`--all` is then every file it tracks) and the
 lists are still this checkout's two.
 
@@ -14,7 +15,8 @@ Two lists run together:
     addresses the owner of the checkout forbids. It is data and may be missing; a list that
     is there but holds no pattern, or an invalid one, is an error (exit 2), never a pass.
 
-Exit codes: 0 clean, 1 hits (or nothing checked by --all), 2 the check could not run.
+Exit codes: 0 clean, 1 hits (or nothing checked by --all), 2 the check could not run. For the text of
+an issue that includes no private list, and a file that is empty or not UTF-8 text.
 """
 import hashlib
 import ipaddress
@@ -195,8 +197,8 @@ def load_deny(root):
 
 def scan(path, data, deny, docs=False):
     """[(line or 0, rule, text)] for one file's bytes. LICENSE is exempt from the private list: it
-    must name a holder. A file under DATED_DATA, or any file with `docs` (the docs branch's mode: its text records
-    decisions by date), is exempt from its date patterns only."""
+    must name a holder. A file under DATED_DATA, or any file with `docs` (the docs branch's mode and an issue's: their
+    text holds dates), is exempt from its date patterns only."""
     out = []
     if os.path.splitext(path)[1].lower() in ASSET_EXT and PUBLIC_ASSETS.get(path) != hashlib.sha256(data).hexdigest():
         out.append((0, "binary asset", os.path.splitext(path)[1].lower()))
@@ -323,6 +325,20 @@ def source_message(path):
     return [("", "(message)", ("bytes", b"\n".join(lines)))], 0
 
 
+def source_issue(path):
+    """The text of an issue as it is: a line that starts with `#` is a heading there, not a comment git drops."""
+    data = read(("file", path))
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = "\0"
+    if "\0" in text:  # scan() stops at a NUL byte, which UTF-16 text is full of
+        raise CheckError("%s is not UTF-8 text, so it was not checked" % path)
+    if not text.strip():
+        raise CheckError("%s is empty, so nothing was checked" % path)
+    return [("", "(issue)", ("bytes", data))], 0
+
+
 def read(src, root=None):
     kind, v = src
     if kind == "bytes":
@@ -367,12 +383,16 @@ def cmd_lint(a):
         if root and not os.path.isdir(root):
             raise CheckError("--root %s is not a directory" % a.root)
         deny = load_deny(lib.ROOT)
+        if a.issue is not None and deny is None:
+            raise CheckError(lib.NOT_ARMED + "no private list (%s), so the issue text was not checked" % DENY)
         if a.staged:
             items, ncommits = source_staged(root)
         elif a.all:
             items, ncommits = source_all(root)
         elif a.message:
             items, ncommits = source_message(a.message)
+        elif a.issue is not None:
+            items, ncommits = source_issue(a.issue)
         else:
             items, ncommits = source_range(a.range, root)
         cache, hits, bad_files = {}, [], set()
@@ -380,7 +400,7 @@ def cmd_lint(a):
             key = (src[1], path) if src[0] == "blob" else None  # a range names one blob in many commits
             found = cache.get(key) if key else None
             if found is None:
-                found = scan(path, read(src, root), deny, docs=a.docs)
+                found = scan(path, read(src, root), deny, docs=a.docs or a.issue is not None)
                 if key:
                     cache[key] = found
             label = (tag + ":" if tag else "") + path

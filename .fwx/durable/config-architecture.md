@@ -685,8 +685,7 @@ A folder under `plugins/` that is a directory marketplace (a `.claude-plugin/mar
 `forge/framework.py` is one step of the sequence in `forge/sync.py`, run per project **right after
 `settings.local.json`**, because that file carries part of its output (the order inside `_run`: MCP servers in
 `~/.claude.json`, the memory invariant, `settings.local.json`, then the framework step, then the Codex project
-files). `framework.plan(prof, name)` decides without writing; `framework.with_env` adds `LINEAR_API_KEY` to the
-project's env for `write_settings_local`; `framework.write` then prints and writes the rest. Each of its writes is
+files). `framework.plan(prof, name)` decides without writing; `framework.write` then prints and writes the rest. Each of its writes is
 a claim of part `framework` (`forge/owned.py`), so `forge uninstall` and a project switched to `false` take out only
 what forge wrote and still holds.
 
@@ -698,14 +697,14 @@ what forge wrote and still holds.
   the plugin's own default applies): `plugin_source` (`source: "directory"` and an absolute or `~/` `path`; no other
   source until the plugin is published), `models` (role to `{small, normal, big}` aliases), `limits`
   (`on`, `per_project`, `ram_min_free_gb`), `rounds`, `critique_rounds_unattended`, `factory` (the `ui_bugs` switch),
-  `paths`, `linear.labels`. `examples/forge.json` has the empty template.
+  `paths`. `examples/forge.json` has the empty template.
   The project's `factory` and `factory_ui_bugs` win over keys of the same name in the section's `factory` table.
 - **Output.** `<project>/.claude/<plugin>.json` (schema 1: `project`, `factory`, `models`, `limits`, `rounds`,
-  `linear`, `integrations`, `paths`), where `<plugin>` is the `name` of
+  `integrations`, `paths`), where `<plugin>` is the `name` of
   `<plugin_source.path>/.claude-plugin/marketplace.json`, which must be a plain identifier and list a plugin of that
   name; the file is git-ignored by a line in `.gitignore`, or in `.git/info/exclude` with `writes_tracked_files: false`.
-  In `settings.local.json`: `enabledPlugins["<plugin>@<plugin>"]`, `extraKnownMarketplaces.<plugin>` and
-  `env.LINEAR_API_KEY`. `integrations` in the file is `consent` and `notifications`, each
+  In `settings.local.json`: `enabledPlugins["<plugin>@<plugin>"]` and `extraKnownMarketplaces.<plugin>`.
+  `integrations` in the file is `consent` and `notifications`, each
   from `lib.on` (a name forge has no switch for, `notifications`, is `false`).
 - **Marketplace registration.** On `--apply` one `claude plugin marketplace add <path> --scope local` runs from the
   project's folder, while `~/.claude/plugins/known_marketplaces.json` lacks the marketplace at that path (a dry-run only
@@ -723,7 +722,6 @@ what forge wrote and still holds.
   <roles>)` per new rule; a missing file is one `NOT RUN, NOT ARMED` line and exit 0.
 - **A `true` project that cannot be served** gets one `!` line, exit 1 and nothing written for the framework: no
   `plugins_keep`, no or unusable `plugin_source`, no `marketplace.json`, a marketplace without a plugin of its name.
-  The missing `LINEAR_API_KEY` secret is not an error: it prints `NOT RUN, NOT ARMED` and exits 0.
 - **Integrations.** The framework has no integration switch of its own: `agent_browser` was removed with the UI walk (#358), and
   `lib.INTEGRATIONS` holds `codex`, `hindsight` and `consent`. The operational summary is in AGENT-SYSTEM.md, "The agent framework".
 

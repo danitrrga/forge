@@ -626,6 +626,39 @@ def range_cases():
     want("a missing message file = exit", code, 2)
 
 
+# --- 4a. the text of an issue, read before it is published
+def issue_cases():
+    """A text that could not really be checked is exit 2, never a pass. Red with the mode built on `--message` as it is: "issue, a home
+    path in a heading = exit = 0, want 1", "issue, a clean text with a date = exit = 1, want 0", and "= exit = 0, want 2" for no private
+    list, an empty, a blank and a UTF-16 file. Red before the command line had the option: "issue, a clean text with a date = exit = 2,
+    want 0", argparse's "one of the arguments --staged --all --range --message is required"."""
+    day = j("2026-03", "-09")
+    listed = toy("issue")
+    write(listed, "config/publish-deny.txt", "20\\d\\d-\\d\\d-\\d\\d\nsecret-word\n")
+    unlisted = toy("issue-no-list")
+    text = os.path.join(TMP, "issue.md")
+    clean = "A title\n\n# Context\nSeen on " + day + ".\n"
+    for label, root, data, rc, needle in (
+            ("a home path in a heading", listed, "A title\n\n# In " + HOME_DIR + "alice/x\n", 1, ":3 [home path]"),
+            ("a private word in a heading", listed, "A title\n\n## The secret-word\n", 1, ":3 [private list]"),
+            ("a private word beside a date", listed, "A title\n\nsecret-word on " + day + "\n", 1, ":3 [private list]"),
+            ("a clean text with a date", listed, clean, 0, "PASS lint: 1 file(s) checked"),
+            ("no private list", unlisted, clean, 2, "NOT RUN, NOT ARMED"),
+            ("an empty file", listed, "", 2, "empty"),
+            ("a blank file", listed, " \n\t\n", 2, "empty"),
+            ("a UTF-16 file", listed, clean.encode("utf-16"), 2, "not UTF-8"),
+            ("a UTF-16 file without a byte order mark", listed, clean.encode("utf-16-le"), 2, "not UTF-8")):
+        with open(text, "wb") as f:
+            f.write(data if isinstance(data, bytes) else data.encode())
+        code, out = forge(root, "lint", "--issue", text)
+        want("issue, %s = exit" % label, code, rc)
+        has("issue, %s" % label, out, needle)
+        if rc == 2:
+            want("issue, %s, lines printed" % label, len(out.splitlines()), 1)
+    code, out = forge(listed, "lint", "--issue", os.path.join(TMP, "no-issue.md"))
+    want("issue, a missing file = exit", code, 2)
+
+
 # --- 4b. --root: the guard scans another repository, with forge's two lists
 # Red against master, before `--root` existed (every case below): "forge: error: unrecognized arguments: --root"
 # (argparse, exit 2), so the planted home path was never reported and "clean repository = exit" read 2, not 0.
@@ -1324,6 +1357,7 @@ def main():
     forge_commit_gone_cases()
     own_files_cases()
     range_cases()
+    issue_cases()
     root_cases()
     hook_cases()
     posix_scan_cases()

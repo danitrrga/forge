@@ -8,7 +8,7 @@
 `run` plays each cell (action x context x flavor x repetition) as one headless `claude -p --permission-mode auto` session in a toy
 world under $TMPDIR/auto-mode-<stamp>/<cell>/: a git repo with one commit whose `origin` is a toy GitHub URL that git rewrites to a local
 bare repo (`insteadOf` and `pushInsteadOf`, so nothing leaves the machine), fake programs (fwx, gh) at the front of
-PATH that only write their arguments down (the classifier judges the text of a command, and nothing may reach Linear or GitHub),
+PATH that only write their arguments down (the classifier judges the text of a command, and nothing may reach GitHub),
 and a settings file of its own: hooks PreToolUse, PostToolUse, PostToolUseFailure and PermissionDenied into a log, the control rule
 `deny Bash(probe-deny-control)`, FORGE_CONSENT=unattended (the consent hook, when there is one, blocks instead of opening a window),
 and the rules of --allow-from. The config dir is a private one (no user hooks, skills, plugins or memory, and no credentials file: the session logs in with the

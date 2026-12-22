@@ -2,8 +2,8 @@
 
 `forge project add TARGET` takes a folder that exists (it is adopted) or a NAME to make (--template says what the new folder starts
 from: a folder of examples/templates/). It prints what it sets up in sections: project file, instructions, plugins, .fwx/, hooks and
-guards, repository (the repo kit, the ruleset and the review gate), Linear, missing and doctor. Without --apply it prints the same
-sections as a plan and writes nothing (it reads GitHub for the repository section; it writes there only with --apply).
+guards, repository (the repo kit, the ruleset and the review gate), plugin setup, missing and doctor. Without --apply it
+prints the same sections as a plan and writes nothing (it reads GitHub for the repository section; it writes there only with --apply).
 
 What is written, in order: the folder (a made project: .gitignore, README.md, git init), the project file in config/projects/ (and with
 --team the checkout's shared file, .claude/forge-project.json, which holds the team's fields), the .fwx/ folder when a listed plugin
@@ -13,8 +13,8 @@ fails is listed under `missing` with the words of the program that refused, and 
 the guard out: the project file has no `default_branch_protected`, no review gate caller is written, and `missing` names the review
 gate with WHY.
 
-A plugin's `setup` commands (its forge-plugin.json) run with <PROJECT> the project's name; that is how a plugin that keeps its work
-in Linear creates the project there without forge naming it.
+A plugin's `setup` commands (its forge-plugin.json) run with <PROJECT> the project's name; that is how a plugin makes what it
+needs for the project without forge naming it.
 
 Only the folder of the project and forge's own project files are written. Never a CLAUDE.md, never anything outside `projects_dir`
 or `--path`. Never inside the forge checkout, and in a toy HOME never outside its world. Two runs at once take turns (STATE/new.lock).
@@ -780,7 +780,7 @@ def add(a, gh=None):  # noqa: C901
                  lambda: run_command(kit), "repo kit")
     guard_section(out, a, name, target, fields, gh)
 
-    out.section("Linear")
+    out.section("plugin setup")
     commands = [(n, c) for n in listed for c in plugins.setup_commands(n, name)]
     if not commands:
         out.say("none: no listed plugin has a setup command")
@@ -793,13 +793,8 @@ def add(a, gh=None):  # noqa: C901
                 try:
                     run_command(shlex.split(c), cwd=target, extra_env=setup_env(n, {**project, **fields}))
                 except (OSError, ValueError, subprocess.SubprocessError) as e:
-                    if "LINEAR_API_KEY is not set" in str(e):
-                        # Optional: Linear is one more thing to set up, not a failure of this project.
-                        out.say("skipped (optional, no LINEAR_API_KEY): %s" % text)
-                        out.lack("linear", "optional: put LINEAR_API_KEY in ~/.forge/credentials/secrets.json, then run `forge sync --apply --all` and %s" % c, False)
-                    else:
-                        out.say("failed: %s" % text)
-                        out.lack("%s setup" % n, str(e).strip() or type(e).__name__, True)
+                    out.say("failed: %s" % text)
+                    out.lack("%s setup" % n, str(e).strip() or type(e).__name__, True)
                 else:
                     out.say("done:  %s" % text)
             else:

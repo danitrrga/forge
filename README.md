@@ -41,7 +41,7 @@ git worktrees and reviews it. It is the part of forge this README leads with:
 fwx lives in its own repository: a Claude Code plugin with a command line, `fwx`. It is how forge runs
 work, not only how it sets it up. forge installs and configures it per project: `"plugins": ["fwx"]` in its project file, then
 `forge sync --apply NAME` writes the one file it reads, `.claude/fwx.json` (models per role,
-round cap, limits, Linear labels, checks; it holds machine paths, so never commit it). Take `fwx` out of the list and forge takes it all out again (`"framework": true` is
+round cap, limits, checks; it holds machine paths, so never commit it). Take `fwx` out of the list and forge takes it all out again (`"framework": true` is
 refused). fwx
 replaces the GSD integration, and its changes are reviewed in the same pull requests as the engine's.
 
@@ -55,11 +55,11 @@ behind every "built".
   execution in git worktrees, review, a report and the close. The orchestrator is
   the only agent that talks to you. Every other agent gets, by path in its brief, what its job needs and returns a short answer
   with a path. Built and merged from discuss to close, the premortem and execute commands included.
-- **The factory.** It takes a Linear issue labelled `factory` and runs the same steps with nobody watching, each job in
+- **The factory.** It takes a GitHub issue labelled `factory` and runs the same steps with nobody watching, each job in
   its own container. Only work on a closed list of mechanical changes is offered to it, every change gets three
   attempts, and in the trial mode it never merges. Afterwards it merges into an integration branch, never into your
-  main branch, and you pass that on when you choose. Planned; the pieces around it are built (the stage machine, the
-  Linear client, the skill that offers it work).
+  main branch, and you pass that on when you choose. Planned; the pieces around it are built (the stage machine,
+  the skill that offers it work).
 - **The weekly improvement.** Once a week an agent reads the transcripts of the week and proposes changes to the
   system. It applies Musk's algorithm in series, one agent per step: question the requirement, delete, simplify,
   accelerate, automate, in that order and never faster before the earlier steps are done. Each proposal names the layer
@@ -127,8 +127,8 @@ source in a `referent:` line.
 
 - **Built, on the default branch:** fwx's skills (`discuss`, `premortem`, `execute`, `heal`, `wayfinder`, `gather-context`, `recap`, `catch-up` and `factory-issue`) and the agents of the pre-mortem, plan and post-mortem; `fwx wave run`
   (a part's waves of executors in worktrees, each agent an Orca worker, up to three fix rounds per job, the gate, reviewers, the verifier, the
-  security reviewer; the gate is GitHub CI when it can answer and the project's `checks` here when not, and a check CI cannot run goes in `checks_quick`); the project's state under `.fwx/`; the stage table; the Linear
-  client; the `premortem` and `execute` skills that carry a work item from the close of the discuss to the close of the phase; and forge's
+  security reviewer; the gate is GitHub CI when it can answer and the project's `checks` here when not, and a check CI cannot run goes in `checks_quick`); the project's state under `.fwx/`; the stage table;
+  the `premortem` and `execute` skills that carry a work item from the close of the discuss to the close of the phase; and forge's
   plugin step (`forge plugin add`, the project's `plugins` list) that installs and configures all of it.
 - **Memory:** a project's `memory` backend is claude-mem-lite (a plugin in its `plugins_keep`) or Hindsight (a `memory` field holding its server's URL and bank,
   wired by forge where Hindsight's client is staged); the doctor's `memory` row checks whichever the project has.
@@ -197,11 +197,6 @@ forge doctor myproject                                              # each check
 project with `shared` pointing at it), so a `git pull` brings later changes of the team's setup to you; the file is the team's,
 not yours to edit through forge.
 
-Put your Linear key in `~/.forge/credentials/secrets.json`, as `LINEAR_API_KEY` (never paste it into a chat or a
-project file). A project that reaches a second Linear workspace names its own secret in its project file with `linear_key`
-(`"linear_key": "LINEAR_API_KEY_TEAM"`, a name of letters, digits and `_`) and the value goes under that name in the same file;
-`forge sync` prints `NOT RUN, NOT ARMED` naming the secret while it is missing.
-
 On Windows forge writes Claude Code's hooks in exec form (the Python that runs forge, no shell), renders its deny rules in the form
 Windows' Claude Code honours, denies Claude Code's PowerShell tool in every project it manages (Claude uses Git Bash, whose commands
 the guard reads) and keeps secret files private to your account. Profiles (`forge start @NAME`), the toolchain and the memory check run there too.
@@ -256,7 +251,7 @@ exits with `forge doctor`'s status.
 
 `forge project add DIR|NAME [--template T] [--path DIR] [--name NAME] [--writes-tracked-files] [--team] [--plugin P] [--no-guard
 --no-guard-reason WHY] [--no-git] [--apply]` sets a project up to the whole system, new or already there. Without `--apply` it prints
-the plan (the sections project file, instructions, plugins, `.fwx/`, hooks and guards, repository, Linear, missing and doctor) and
+the plan (the sections project file, instructions, plugins, `.fwx/`, hooks and guards, repository, plugin setup, missing and doctor) and
 writes nothing. A step another program refuses (GitHub, a plugin's setup command) is listed under `missing` with its words and the
 rest goes on.
 
@@ -457,6 +452,7 @@ forge lock [--apply]                                        record the versions 
 forge update --check [--md]                                 the toolchain pins and the lock as they are now, for release notes (asks upstream nothing)
 forge update [NAME... | --all] [--apply]                    what each `track: latest` entry of config/toolchain.json would move to (tools by `mise latest`, online-skill archives by `git ls-remote`, pip libraries by PyPI, only with a wheel for the pinned python); NAME may also be a plugin or `forge` (the engine, `git pull --ff-only` of a clone under `~/.forge`), and `--all` covers the entries, the plugins, the engine and the stack; `--apply` needs a NAME or `--all`, writes the file, then runs `forge toolchain --fix`, `forge skills --apply` (when an archive changed) and `forge lock --apply`, stopping at the first failure; a frozen entry is skipped with its why
 forge lint [--root DIR] --all                               personal data in the files the engine publishes (--root: another repository's)
+forge lint --issue FILE                                     the text of an issue before it is published, its title on the first line; exit 2 means it was not checked
 forge metrics NAME [--baseline]                             a project's harness cost, from its Claude Code transcripts
 forge uninstall [NAME | --integration N] [--apply]          take out what forge wrote (see Uninstall)
 ```

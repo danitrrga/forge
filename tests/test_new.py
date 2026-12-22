@@ -6,18 +6,19 @@ the repository alice/myapp; the programs and people have neutral names (AGENTS.m
 
 Cases, each seen failing first on the tree before `forge project add` existed (every `project add` run died with the usage line,
 `invalid choice: 'project'`; the old-command case passed there for `forge new` of a path only and failed for a name):
-  - the plan prints the sections project file, instructions, plugins, .fwx/, hooks and guards, repository, Linear, missing, doctor
+  - the plan prints the sections project file, instructions, plugins, .fwx/, hooks and guards, repository, plugin setup, missing,
+    doctor
     in that order and leaves the world's fingerprint as it was; the fake GitHub is asked reads only.
   - `forge project add myapp --template python --apply` makes the folder (.gitignore, README.md, git init), registers the project,
     syncs it and renders the repo kit; the repository is not on GitHub yet, and `missing` says so.
   - `forge project add DIR` adopts a folder that exists; the folder's own files are kept; a second add is refused.
   - `--team --plugin toyplug` writes `team: true`, the plugins and the guard flag in the checkout's shared file, none of them in the
-    project file, the .fwx/ folder, and runs the plugin's setup command with the project's name (the Linear step).
+    project file, the .fwx/ folder, and runs the plugin's setup command with the project's name (the plugin setup step).
   - with the guard, GitHub is asked for allow_auto_merge, the ruleset, the Actions policy of a public repository and the review gate's caller.
   - `--no-guard --no-guard-reason WHY`: no `default_branch_protected` anywhere, GitHub is not called, and `missing` names the review
     gate with WHY.
-  - a GitHub that answers 403 to every write: each guard step is listed under missing with GitHub's words, the Linear step still runs,
-    the exit is 1. Control: the team case, the same run against the answering GitHub, lists no 403.
+  - a GitHub that answers 403 to every write: each guard step is listed under missing with GitHub's words, the plugin setup
+    step still runs, the exit is 1. Control: the team case, the same run against the answering GitHub, lists no 403.
   - `forge new NAME`, `forge new PATH` and `forge new ... --stack` exit 2 naming `forge project add` (and `--template`), writing nothing.
   - the safety of the run, each case with a control that breaks one line of the engine copy and must see the case fail ("control NAME"):
     a folder that is not empty, a link as the folder, GIT_DIR in the caller's environment, a failed step rolled back, STATE/new.lock held
@@ -26,7 +27,8 @@ Cases, each seen failing first on the tree before `forge project add` existed (e
   - an Actions policy of the owner's that blocks the gate is listed under missing and the exit is 1. Red (seen, when it was only a note):
     "blocked policy: exit" -- exit 0; "blocked policy: missing" -- missing: nothing.
 Mutant of the 403 case (Report.step not catching GitHub's errors, so a guard error stops the run): FAIL refused: the words -- missing: ;
-FAIL refused: the run goes on -- setup.log [], sections ['project file', ..., 'repository (repo kit, ruleset and review gate)'] (no Linear).
+FAIL refused: the run goes on -- setup.log [], sections ['project file', ..., 'repository (repo kit, ruleset and review gate)'] (no
+plugin setup).
 The driver replaces guard.gh_api in the world's own forge: a fake `gh` on PATH is a .cmd on Windows, where cmd.exe reads the `&` of a
 query. The world's doctor has no gh, so its pr guard row is a SKIP."""
 import json
@@ -42,7 +44,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 from forge import plugins, sysutil  # noqa: E402
 
 SECTIONS = ["project file", "instructions", "plugins", ".fwx/", "hooks and guards", "repository (repo kit, ruleset and review gate)",
-            "Linear", "missing", "doctor"]
+            "plugin setup", "missing", "doctor"]
 failures, n_checks, NOT_RUN = [], [0], []
 
 # The driver every command runs through: the world's own forge with `guard.gh_api` (the `gh api` call) replaced by a fake GitHub that
@@ -165,7 +167,7 @@ class World:
         self.plugin = os.path.join(self.machine, "plugins", "toyplug")
         write(os.path.join(self.plugin, "forge-plugin.json"), json.dumps({"ignore": True, "setup": ["python3 <PLUGIN>/setup.py <PROJECT>"]}) + "\n")
         write(os.path.join(self.plugin, "setup.py"), SETUP)
-        # a plugin whose setup needs a secret of credentials/secrets.json in its environment (fwx's `linear project ensure` needs LINEAR_API_KEY)
+        # a plugin whose setup needs a secret of credentials/secrets.json in its environment
         self.envplug = os.path.join(self.machine, "plugins", "envplug")
         write(os.path.join(self.envplug, "forge-plugin.json"), json.dumps({"env": {"TOY_SETUP_KEY": "toy_key"}, "setup": ["python3 <PLUGIN>/setup.py"]}) + "\n")
         write(os.path.join(self.envplug, "setup.py"), ENVSETUP)
@@ -299,7 +301,7 @@ def a_plan(w):
     check("plan reads GitHub only", w.gh_calls() and not writes, "calls %s" % w.gh_calls())
     check("plan names the Actions policy step", "would: actions policy: create the Actions policy" in out,
           section(out, "repository (repo kit, ruleset and review gate)"))
-    check("plan names the steps", "would:" in section(out, "Linear") and "toyplug" in section(out, "Linear"), tail(section(out, "Linear")))
+    check("plan names the steps", "would:" in section(out, "plugin setup") and "toyplug" in section(out, "plugin setup"), tail(section(out, "plugin setup")))
 
 
 def a_make(w):
@@ -337,7 +339,7 @@ def a_team(w):
     check("team project file", doc is not None and doc.get("shared") == ".claude/forge-project.json"
           and not any(k in doc for k in ("team", "plugins", "default_branch_protected")), "project file %s" % doc)
     check("team .fwx", os.path.isfile(os.path.join(d, ".fwx", "README.md")), "no .fwx/README.md: %s" % tail(section(out, ".fwx/")))
-    check("team runs setup", w.setup_log() == ["myapp"], "setup.log %s: %s" % (w.setup_log(), tail(section(out, "Linear"))))
+    check("team runs setup", w.setup_log() == ["myapp"], "setup.log %s: %s" % (w.setup_log(), tail(section(out, "plugin setup"))))
     calls = w.gh_calls()
     for want in ("PATCH repos/alice/myapp", "POST repos/alice/myapp/rulesets", "PUT repos/alice/myapp/contents/.github/workflows/review-gate.yml",
                  "POST repos/alice/myapp/pulls", "POST repos/alice/myapp/actions/policies"):
@@ -358,7 +360,7 @@ def a_setup_env(w):
     code, out = w.forge("project", "add", d, "--plugin", "envplug", "--no-guard", "--no-guard-reason", "toy", "--apply", env=shell)
     log = os.path.join(w.envplug, "env.log")
     got = open(log, encoding="utf-8").read().split() if os.path.exists(log) else []
-    check("setup gets the secret of the store", got == ["fake-secret-two"], "env.log %s: %s" % (got, tail(section(out, "Linear"))))
+    check("setup gets the secret of the store", got == ["fake-secret-two"], "env.log %s: %s" % (got, tail(section(out, "plugin setup"))))
     check("setup output names no secret value", "fake-secret" not in out, tail(out))
 
 
@@ -450,7 +452,7 @@ def a_refused(w):
     missing = section(out, "missing")
     check("refused: the words", missing.count("HTTP 403") >= 2 and "Resource not accessible by integration" in missing, "missing: %s" % tail(missing))
     check("refused: exit", code == 1, "exit %d" % code)
-    check("refused: the run goes on", w.setup_log() == ["myapp"] and "Linear" in sections_of(out), "setup.log %s, sections %s" % (w.setup_log(), sections_of(out)))
+    check("refused: the run goes on", w.setup_log() == ["myapp"] and "plugin setup" in sections_of(out), "setup.log %s, sections %s" % (w.setup_log(), sections_of(out)))
     check("refused: registered", w.project_file() is not None, "no project file")
 
 
@@ -549,38 +551,26 @@ CONTROLS = [
 
 
 def a_setup_failures(w):
-    """#475: a plugin's setup that cannot run for want of LINEAR_API_KEY is skipped as optional (one `missing` row that is not a failure,
-    no `failed:` line, exit 0); any other failure of a setup command is still a failure (`failed:`, exit 1), and so is a command shlex cannot
-    split (a ValueError is a setup failure, not a traceback). Red on origin/master for the first: "failed: ... LINEAR_API_KEY is not set",
-    exit 1; red on the PR head's `except OSError` for the third: a ValueError traceback."""
-    def plug(name, command, body):
-        folder = os.path.join(w.machine, "plugins", name)
-        write(os.path.join(folder, "forge-plugin.json"), json.dumps({"setup": [command]}) + "\n")
-        write(os.path.join(folder, "setup.py"), body)
-    plug("optplug", "python3 <PLUGIN>/setup.py", "import sys\nsys.stderr.write('LINEAR_API_KEY is not set\\n')\nsys.exit(1)\n")
-    d = w.existing()
-    code, out = w.forge("project", "add", d, "--plugin", "optplug", "--no-guard", "--no-guard-reason", "toy", "--apply")
-    check("a setup without LINEAR_API_KEY is skipped as optional, exit 0",
-          code == 0 and "skipped (optional, no LINEAR_API_KEY)" in out and "failed:" not in out, "exit %d: %s" % (code, tail(out, 14)))
+    """A setup command that fails is a failure (`failed:` in the section `plugin setup`, its words under `missing`, exit 1), and so is a
+    command shlex cannot split (a ValueError is a setup failure, not a traceback). Red while the section was called `Linear`: "a setup
+    command that fails is a failure -- exit 1" with an empty `plugin setup` section; red with `except OSError` alone for the second: a
+    ValueError traceback."""
+    folder = os.path.join(w.machine, "plugins", "failplug")
+    write(os.path.join(folder, "forge-plugin.json"), json.dumps({"setup": ["python3 <PLUGIN>/setup.py"]}) + "\n")
+    write(os.path.join(folder, "setup.py"), "import sys\nsys.stderr.write('disk on fire\\n')\nsys.exit(1)\n")
+    code, out = w.forge("project", "add", w.existing(), "--plugin", "failplug", "--no-guard", "--no-guard-reason", "toy", "--apply")
+    check("a setup command that fails is a failure",
+          code == 1 and "failed:" in section(out, "plugin setup") and "disk on fire" in section(out, "missing"),
+          "exit %d: %s" % (code, tail(out, 14)))
     w2 = World("w2")
     try:
-        folder = os.path.join(w2.machine, "plugins", "failplug")
-        write(os.path.join(folder, "forge-plugin.json"), json.dumps({"setup": ["python3 <PLUGIN>/setup.py"]}) + "\n")
-        write(os.path.join(folder, "setup.py"), "import sys\nsys.stderr.write('disk on fire\\n')\nsys.exit(1)\n")
-        code, out = w2.forge("project", "add", w2.existing(), "--plugin", "failplug", "--no-guard", "--no-guard-reason", "toy", "--apply")
-        check("control: another setup failure is still a failure", code == 1 and "failed:" in out and "disk on fire" in out,
-              "exit %d: %s" % (code, tail(out, 14)))
-    finally:
-        w2.close()
-    w3 = World("w3")
-    try:
-        folder = os.path.join(w3.machine, "plugins", "quoteplug")
+        folder = os.path.join(w2.machine, "plugins", "quoteplug")
         write(os.path.join(folder, "forge-plugin.json"), json.dumps({"setup": ["python3 'unclosed"]}) + "\n")
-        code, out = w3.forge("project", "add", w3.existing(), "--plugin", "quoteplug", "--no-guard", "--no-guard-reason", "toy", "--apply")
+        code, out = w2.forge("project", "add", w2.existing(), "--plugin", "quoteplug", "--no-guard", "--no-guard-reason", "toy", "--apply")
         check("a setup command shlex cannot split is a failure line, not a traceback",
               code == 1 and "failed:" in out and "Traceback" not in out, "exit %d: %s" % (code, tail(out, 14)))
     finally:
-        w3.close()
+        w2.close()
 
 
 def main():

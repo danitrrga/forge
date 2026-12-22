@@ -6,7 +6,7 @@ gave it before 14.1/T6, byte for byte, and `framework: true` is refused with the
     `git archive` into a folder of its own and run in a child process with `framework: true`) and once through this checkout with
     `plugins: ["fwx"]`, gives the same bytes in `.claude/fwx.json`, `.claude/settings.local.json` (the fwx permission rules, the
     main checkout, the marketplace, LINEAR_API_KEY, worktree.baseRef), the ignore block (.git/info/exclude and .gitignore) and the agy
-    registration and agents under the toy HOME. The expected files are generated, never written by hand. Without BASE in this
+    registration and agents under the toy HOME, less the tracker's settings that forge no longer writes (without_linear). The expected files are generated, never written by hand. Without BASE in this
     clone's history (a shallow clone) the case is NOT RUN, NOT ARMED.
   * refused: `framework: true` in a project file, or in a shared file, makes sync exit 1 and name `plugins: ["fwx"]`; nothing is written.
   * delisted: a project that stops listing fwx has the file and the ignore block taken out, an edited file stays and is named.
@@ -82,7 +82,7 @@ FW = {"models": {role: {"small": "sonnet", "normal": "opus", "big": "opus"} for 
 RICH = {"project": "toyapp", "servers": [], "plugins_keep": ["keep@toy"], "skills_keep": ["*"], "factory": "trial", "factory_ui_bugs": True,
         "checks": ["make test", "make lint"], "checks_quick": ["make lint"], "protected_paths": ["db/**"],
         "production": {"branches": ["release"], "commands": ["deploy "]}, "verdict_command": "python3 verdict.py", "ui": True,
-        "default_branch_protected": True, "linear_project": "toy-linear", "team": True, "docs_branch": True,
+        "default_branch_protected": True, "linear_project": "toy-linear", "linear_key": "LINEAR_API_KEY", "team": True, "docs_branch": True,
         "worktree_setup": ["make deps"], "check_timeout_s": 900,
         "app_run": {"up": "make up", "run": "make run", "down": "make down", "url": "http://127.0.0.1:3000"},
         "ui_image": {"dockerfile": "app.Dockerfile", "expect": "ok"}}
@@ -208,6 +208,13 @@ def moved(data):
     return data
 
 
+def without_linear(data):
+    """Base's fwx.json without the tracker's settings, `project.linear_project` and the `linear` table, which forge no longer writes."""
+    doc = json.loads(data)
+    del doc["project"]["linear_project"], doc["linear"]
+    return (lib.dumps(doc) + "\n").encode()
+
+
 def first_diff(a, b):
     """The text around the first byte where `a` (base) and `b` (head) differ."""
     a, b = a or b"", b or b""
@@ -264,6 +271,7 @@ else:
         check("control (%s): base ran and wrote .claude/fwx.json" % label, code == 0 and os.path.exists(os.path.join(project, ".claude", "fwx.json")),
               (code, out[-500:]))
         want = snapshot(project, HOME_BASE)
+        want["fwx.json"] = want["fwx.json"] and without_linear(want["fwx.json"])
         make_project(project)
         shutil.rmtree(os.path.join(HOME, ".gemini"), ignore_errors=True)
         cfg = make_world(os.path.join(TOY, "world-head"), fjson, {"toyapp": dict(RICH, project_path=project, plugins=["fwx"], **extra)})
@@ -308,6 +316,11 @@ code, out = run_head(cfg, ["toyapp"], fjson)
 fwx_json = os.path.join(project, ".claude", "fwx.json")
 excl = os.path.join(project, ".git", "info", "exclude")
 check("delisted: setup wrote the file and the block", code == 0 and os.path.exists(fwx_json) and "FORGE-FWX" in open(excl).read(), (code, out[-400:]))
+# The project file still sets `linear_project` and `linear_key` and forge.json still holds a `linear` table: accepted, and neither is written.
+# Red while forge wrote them: "no Linear setting: want neither -- ('toy-linear', {'labels': {'needs-owner': 'toy-needs-help'}})".
+doc = json.load(open(fwx_json))
+check("no Linear setting: want neither", "linear_project" not in doc["project"] and "linear" not in doc,
+      (doc["project"].get("linear_project"), doc.get("linear")))
 unlisted = {k: v for k, v in listed.items() if k != "plugins"}
 make_world(os.path.join(TOY, "world-delist"), fjson, {"toyapp": unlisted})
 code, out = run_head(cfg, ["toyapp"], fjson)
