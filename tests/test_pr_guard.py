@@ -272,6 +272,10 @@ def checks_of(rs):
     return None
 
 
+def entries_of(rs):
+    return [c for rule in rs["rules"] if rule["type"] == "required_status_checks" for c in rule["parameters"]["required_status_checks"]]
+
+
 def run(top, hub, projects, plugins_root=None, eng=None, apply=False, name=None):
     out = []
     eng = eng or guard.Engine()
@@ -405,8 +409,9 @@ def case_stages():
     got = checks_of(r["rulesets"][rs["id"]])
     check(got == ["All checks", "Review gate"],
           "required checks after apply: %s, want %s" % (got, ["All checks", "Review gate"]))
-    check(not any(c.get("integration_id") for c in [c for c in r["rulesets"][rs["id"]]["rules"][-1]["parameters"]["required_status_checks"] if c["context"] == "Review gate"]),
-          "Review gate was pinned to an integration")
+    # Red while the added entry named no source: `FAIL a new Review gate check is not bound to the GitHub Actions app: [{'context': 'Review gate'}]`
+    entry = [c for c in entries_of(r["rulesets"][rs["id"]]) if c["context"] == "Review gate"]
+    check(entry == [{"context": "Review gate", "integration_id": 15368}], "a new Review gate check is not bound to the GitHub Actions app: %s" % entry)
     check(all(q.get("state") == "all" and 0 < int(q.get("per_page", 99)) <= 20 for q in hub.pulls_queries if "head" not in q),
           "the gate status was looked for with an unbounded or open-only pulls call: %s" % hub.pulls_queries)
     # a second apply: nothing to change, nothing written
@@ -955,6 +960,59 @@ def case_stage2_late():
     check(res.level == "FAIL" and "All checks" in res.detail, "Review gate required, All checks reported: row want FAIL naming All checks, got %s %s" % (res.level, res.detail))
 
 
+def case_pin():
+    """A `Review gate` that is already required gets its source, the GitHub Actions app, once the gate was seen to post as github-actions[bot].
+    Red while the guard only added missing checks:
+    `FAIL an unpinned Review gate was not bound to GitHub Actions in place: [{'context': 'lint'}, {'context': 'Review gate'}, ...]`,
+    `FAIL the dry-run does not say what it binds: o/a (a) ... nothing to change`, `FAIL the row for an unpinned Review gate: want FAIL ..., got PASS`
+    and `FAIL an unpinned Review gate whose gate was not seen: no note: ...`.
+    That GitHub refuses the status from another source is not proven here: the toy hub evaluates no required check."""
+    top, _, _ = toy()
+    hub, r, projects = guarded_world(top)
+    rs = next(iter(r["rulesets"].values()))
+    rule = [x for x in rs["rules"] if x["type"] == "required_status_checks"][0]["parameters"]
+    lint, ci = {"context": "lint"}, {"context": "ci", "integration_id": 99}
+    unpinned, pinned = [lint, {"context": "Review gate"}, ci], [lint, {"context": "Review gate", "integration_id": 15368}, ci]
+    says, unbound = "`Review gate` only from GitHub Actions", "`Review gate` is accepted from any source"
+
+    def world(entries, login):
+        rule["required_status_checks"] = json.loads(json.dumps(entries))
+        r["statuses"]["s1"] = [{"context": "Review gate", "state": "success", "creator": {"login": login}}]
+
+    # not seen: someone else's status proves nothing about the gate, so the entry stays and a note says why
+    world(unpinned, "someone")
+    n = len(hub.writes())
+    code, out = run(top, hub, projects, apply=True)
+    check(len(hub.writes()) == n and entries_of(r["rulesets"][rs["id"]]) == unpinned, "a gate seen only from another login was bound: %s" % hub.writes()[n:])
+    check(out.count(unbound) == 1, "an unpinned Review gate whose gate was not seen: no note: %s" % out)
+    # the row says it too, without the command, which cannot bind it yet. Red while the row dropped the note:
+    # `FAIL the row for an unpinned Review gate whose gate was not seen: want FAIL with the note and no --apply, got PASS looked at 1 repository: o/a (a)`
+    res = row(top, hub, projects)
+    check(res.level == "FAIL" and unbound in res.detail and "open a pull request" in res.detail and "--apply" not in res.detail,
+          "the row for an unpinned Review gate whose gate was not seen: want FAIL with the note and no --apply, got %s %s" % (res.level, res.detail))
+    # bound to another app: the owner's choice, whoever posts
+    other = [{"context": "Review gate", "integration_id": 99}]
+    world(other, "github-actions[bot]")
+    code, out = run(top, hub, projects, apply=True)
+    check(len(hub.writes()) == n and entries_of(r["rulesets"][rs["id"]]) == other and unbound not in out,
+          "a Review gate bound to another app was not left alone: %s %s" % (hub.writes()[n:], out))
+    check(row(top, hub, projects).level == "PASS", "the row for a Review gate bound to another app: want PASS, got %s" % row(top, hub, projects).detail)
+    # seen: bound in place, its neighbours and their order kept
+    world(unpinned, "github-actions[bot]")
+    code, out = run(top, hub, projects)
+    check("would: update ruleset" in out and says in out and len(hub.writes()) == n, "the dry-run does not say what it binds: %s" % out)
+    res = row(top, hub, projects)
+    check(res.level == "FAIL" and says in res.detail and "forge guard a --apply" in res.detail,
+          "the row for an unpinned Review gate: want FAIL naming the source and forge guard a --apply, got %s %s" % (res.level, res.detail))
+    run(top, hub, projects, apply=True)
+    got = entries_of(r["rulesets"][rs["id"]])
+    check(got == pinned, "an unpinned Review gate was not bound to GitHub Actions in place: %s" % got)
+    n = len(hub.writes())
+    code, out = run(top, hub, projects, apply=True)
+    check("nothing to change" in out and len(hub.writes()) == n, "a second apply after binding wrote again: %s %s" % (out, hub.writes()[n:]))
+    check(row(top, hub, projects).level == "PASS", "the row after binding: want PASS, got %s" % row(top, hub, projects).detail)
+
+
 def case_bad_catalogue():
     """r1-F4: one repository whose own .github/tags.json fails fwx's validation is reported and the others go on, for forge guard
     and the row. Red before the fix: `TagsError: the catalogue of o/a: schema: is 999, want 1` escaped forge guard and the row."""
@@ -1185,7 +1243,7 @@ def case_catalogue_path():
     check(ctl.stdout.strip() == "imported", "control: a module beside the package is not importable once its folder is on sys.path: %s" % ctl.stderr[-200:])
 
 
-for case in (case_find, case_stages, case_pr, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_unreadable, case_stage2_late, case_bad_catalogue, case_policy):
+for case in (case_find, case_stages, case_pr, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where
