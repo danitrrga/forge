@@ -1,6 +1,6 @@
 #!/bin/sh
 # Refuses a staged path the .gitignore ignores (private data added with `git add -f`), then runs
-# the personal-data check over the staged files. Enabled per clone: git config core.hooksPath githooks
+# the personal-data check over the staged files and, in the engine, the raw POSIX scan. Enabled per clone: git config core.hooksPath githooks
 # The engine is found from this file's own folder, never from the repository the hook was started in: core.hooksPath is absolute, and a
 # linked worktree (the docs branch's) has no bin/forge. `top` is the repository being committed to or pushed from.
 here=$(cd "$(dirname "$0")" && pwd) || exit 1
@@ -34,3 +34,12 @@ docs=
     echo "pre-commit: refused: personal data in the staged files, listed above" >&2
     exit 1
 }
+# The scan is the one of the tree being committed (often a worktree of the checkout this hook lives in), with that tree's own baseline;
+# a repository that is not the engine has none. A deleted .py counts: its baseline line must go too.
+scan="$top/scripts/dev/posix_calls.py"
+if [ -f "$scan" ] && [ -n "$(git diff --cached --name-only -- '*.py')" ]; then
+    "$py" $pyflag -P "$scan" --all --root "$top" || {
+        echo "pre-commit: refused: move each raw POSIX call listed above to forge/sysutil.py, or lower the baseline line it names" >&2
+        exit 1
+    }
+fi
