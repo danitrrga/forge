@@ -188,10 +188,12 @@ prints the pins and the lock as they are, asking upstream nothing.
 `forge session-start` is the SessionStart hook: it syncs only the project the session opened in, reports only what changed or failed and always exits 0.
 
 ### forge lint
-`forge lint (--staged | --all | --range A..B | --message FILE) [--root DIR] [--docs]` scans for personal data that must not be published: home paths, addresses, private IP ranges, tailnet names,
+`forge lint (--staged | --all | --range A..B | --message FILE | --issue FILE) [--root DIR] [--docs]` scans for personal data that must not be published: home paths, addresses, private IP ranges, tailnet names,
 private-key headers, files over 1 MiB, fonts and unpinned images. `--all` is every engine file, `--range` the commits of a push (messages too), `--root` another repository's. The git hooks
 in `githooks/` run it on every commit, message and push. `--docs` is the docs branch's mode: a bare date is not flagged (the text there records decisions by date) and every other pattern is;
 the hooks pick it for the branch `fwx-docs` (a push to that ref, a commit on that branch), so a date in an engine commit is still refused.
+`--issue FILE` reads the text of an issue before it is published: the title on the first line of FILE, then the body. Lines that start with `#` are read (they are headings there) and a
+bare date is not flagged. Exit 0 is clean, 1 a hit, and 2 a text that was not checked, never a pass: no private list (`NOT RUN, NOT ARMED`), a file that is empty or one that is not UTF-8.
 
 ### forge init
 `forge init [--yes] [--with a,b] [--without a,b] [--from REPO [--path DIR]]` is the first run. It checks python, git, `claude`, `pnpm` and `codex`, then writes the two homes: `~/stack` (`config/forge.json`,
@@ -209,7 +211,7 @@ answers). `forge new NAME` and `forge new PATH` exit 2 naming `forge project add
 
 ### forge project add
 `forge project add DIR|NAME [--template T] [--path DIR] [--name NAME] [--writes-tracked-files] [--team] [--plugin P] [--no-guard [--no-guard-reason WHY]] [--no-command-guard] [--no-git] [--apply]`
-sets a project up to the whole system and prints a plan (project file, instructions, plugins, `.fwx/`, hooks and guards, repository, Linear, missing, doctor) without `--apply`. `DIR` adopts a folder as
+sets a project up to the whole system and prints a plan (project file, instructions, plugins, `.fwx/`, hooks and guards, repository, plugin setup, missing, doctor) without `--apply`. `DIR` adopts a folder as
 it is; `NAME --template T` makes the project in `projects_dir` (or `--path`) from one folder of `examples/templates/`. By default it turns `command_guard` on (`--no-command-guard` leaves it out) and
 writes no file git tracks in the project. A step another program refuses (GitHub, a plugin's setup command) is listed under `missing` and the rest goes on. It refuses a name already registered and one that is not kebab-case.
 
