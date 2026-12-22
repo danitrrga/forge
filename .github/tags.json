@@ -22,7 +22,7 @@
     "area:gate": {"floor": "critical",
                   "paths": [".github/**", ".coderabbit.yaml", "bin/forge", "forge/__init__.py", "forge/testgroup.py", "scripts/dev/dryrun_cmp.py",
                             "scripts/dev/newcomer.py", "scripts/dev/posix_calls.py", "forge/guard.py", "forge/publish.py", ".gitleaks*",
-                            "repo-kit/kit.py", "repo-kit/files/**/.github/**"],
-                  "description": "what decides whether a change may merge: CI, the caller of the gate provider's review gate (pinned at one commit of its repository), the check runners, the package every forge command imports first, and the scripts checks.yml runs from a PR's own checkout as a required check (the dry-run comparison, the newcomer run); the command that sets the merge rules of every guarded repository, the personal-data check, the scan the commit hook runs, the secret scan's own lists, and the CI the repo kit gives other repositories. A module those scripts import (tests/sandbox.py) keeps its own floor (high, in area:core) and is not made critical by being imported"}
+                            "repo-kit/kit.py", "repo-kit/files/**/.github/workflows/**", "repo-kit/files/**/.github/zizmor.yml", "repo-kit/skeleton/**"],
+                  "description": "what decides whether a change may merge: CI, the caller of the gate provider's review gate (pinned at one commit of its repository), the check runners, the package every forge command imports first, and the scripts checks.yml runs from a PR's own checkout as a required check (the dry-run comparison, the newcomer run); the command that sets the merge rules of every guarded repository, the personal-data check, the scan the commit hook runs, the secret scan's lists, and the checks the repo kit gives other repositories. A module those scripts import (tests/sandbox.py) keeps its own floor (high, in area:core) and is not made critical by being imported"}
   }
 }

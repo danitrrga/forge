@@ -8,9 +8,9 @@ repository, with the rules of the gate (the same schema, floors and globs: `**` 
 - the keystones carry the owner's classes: forge/lib.py critical (area:keystone), forge/cli.py high (area:core);
 - area:gate is critical and holds the gate's own files: the check runners (bin/forge, forge/testgroup.py), .coderabbit.yaml and .github/**
   (the caller of the provider's gate among them), and the two scripts checks.yml runs from the PR's own
-  checkout (scripts/dev/dryrun_cmp.py, scripts/dev/newcomer.py: one edited to `return 0` would pass the job on one reviewer; PR 433 review);
+  checkout (scripts/dev/dryrun_cmp.py, scripts/dev/newcomer.py);
 - area:gate also holds the command that sets the merge rules (forge/guard.py), the personal-data check (forge/publish.py), the secret scan's own
-  lists (.gitleaks*) and the CI the repo kit gives other repositories; every file a workflow or a git hook names (test files aside) and every
+  lists (.gitleaks*) and the checks the repo kit gives other repositories; every file a workflow or a git hook names (test files aside) and every
   engine module the guard imports is critical or has a line in OWN_FLOOR, so a new one is noticed;
 - a path no tag names is medium, prose is low, the hooks critical, what steers the agents (CLAUDE.md, AGENTS.md, .claude/)
   at least medium (area:agent-config, as fwx's default has), the modules that load secret values (mcp, launch, memory) critical;
@@ -67,26 +67,30 @@ def unmatched_globs(catalogue, tracked, globs, absent_ok=ABSENT_OK):
 
 # What a check or the guard uses that keeps its own floor, each with why.
 OWN_FLOOR = {"forge/plugins.py": "high: a pin it returns reaches a repository only in a PR that changes .github/workflows/, which is critical",
-             "scripts/dev/posix_baseline.txt": "medium: counts of portability sites, no part of what the scan does"}
+             "scripts/dev/posix_baseline.txt": "medium: a count above or below the tree fails the scan, so a changed count alone cannot pass"}
 
 
 def named_files(text, tracked):
-    """The files of `tracked` that a workflow or a git hook names outside its comments and the messages it prints, test files aside (each
-    checks one behaviour and is reviewed with it). A path after a shell variable (`"$engine/bin/forge"`) counts as the path under the root."""
+    """The files of `tracked` that a workflow or a git hook names outside its comments and the messages it prints (an echo that runs a
+    command is no message), test files aside (each checks one behaviour and is reviewed with it). A path after a shell variable
+    (`"$engine/bin/forge"`) or `./` counts as the path under the root."""
     code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
-    code = re.sub(r"\$\w+/", " ", re.sub(r'\becho "[^"]*"', " ", code))
-    words = set(re.findall(r"[\w.][\w./-]*", code))
+    code = re.sub(r"\$\w+/", " ", re.sub(r'\becho "(?:[^"$`]|\$(?!\())*"', " ", code))
+    words = {w.removeprefix("./") for w in re.findall(r"[\w.][\w./-]*", code)}
     return sorted(p for p in words & set(tracked) if not os.path.basename(p).startswith("test_"))
 
 
 def engine_imports(source):
-    """The files of forge/ that a module's `from forge import x`, `from forge.x import y` and `import forge.x` name, at any depth of its code."""
+    """The files of forge/ that a module's `from forge import x`, `from forge.x import y` and `import forge.x` name, at any depth of its code;
+    the module is one of forge/, so `from . import x` and `from .x import y` are the first two."""
     names = set()
     for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.ImportFrom) and node.module == "forge":
-            names |= {a.name for a in node.names}
-        elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("forge."):
-            names.add(node.module.split(".")[1])
+        if isinstance(node, ast.ImportFrom):
+            module = ".".join(["forge"] * node.level + [node.module] * bool(node.module))
+            if module == "forge":
+                names |= {a.name for a in node.names}
+            elif module.startswith("forge."):
+                names.add(module.split(".")[1])
         elif isinstance(node, ast.Import):
             names |= {a.name.split(".")[1] for a in node.names if a.name.startswith("forge.")}
     return sorted("forge/%s.py" % n for n in names)
