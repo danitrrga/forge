@@ -49,7 +49,7 @@ def project_key(path):
         try:
             os.readlink(step)  # a junction too, which os.path.islink does not see and Python 3.11 has no test for
             return written_key(os.path.realpath(path))
-        except OSError:
+        except (OSError, ValueError):  # ValueError: a reparse point that is no link, as a cloud-files folder is
             step = os.path.dirname(step)
     return written_key(path)
 
@@ -1047,11 +1047,16 @@ class ClaudeJson:
         claims = owned.previous(self.path)[0]
         old = [k for k in sorted(recorded_keys(claims, owner) | {written_key(prof["project_path"])})
                if k in projects and os.path.normcase(k) != os.path.normcase(fk)]
-        for k in not_in_use(old, lib.projects().values()) if old else []:
+        free = not_in_use(old, lib.projects().values()) if old else []
+        for k in old:
             there = [c for c in claims if c.get("part") == "mcp:" + k]
-            for c in there:
-                if c["owner"] == owner and owned.unchanged(self.path, c, self.doc):
-                    del projects[k]["mcpServers"][c["at"][-1]]
+            ours = {c["at"][-1] for c in there if c["owner"] == owner and owned.unchanged(self.path, c, self.doc)}
+            if k not in free:
+                if ours:
+                    print("   servers left under %s, where this project is not: %s (another project is there now)" % (k, ", ".join(sorted(ours))))
+                continue
+            for s in ours:
+                del projects[k]["mcpServers"][s]
             self.claims[k] = [c for c in there if c["owner"] != owner]
             left = sorted(projects[k].get("mcpServers") or {})
             if left:

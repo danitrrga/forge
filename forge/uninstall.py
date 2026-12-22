@@ -238,9 +238,13 @@ class Scope:
         # Another project's tree inside this project's is its own: a path belongs to the longest project_path.
         others = {os.path.realpath(p["project_path"]) for n, p in profs.items() if n != a.project and p.get("project_path")}
         self.nested = [o for o in others if any(o != d and _inside(o, d) for d in self.real)] if a.project else []
-        # Its servers are where the record says, an old folder's key included, less a key another project resolves to now.
-        self.keys = {"mcp:" + k for o in self.owners
-                     for k in mcp.not_in_use(mcp.recorded_keys(on_claude, o), [p for n, p in profs.items() if n != a.project])}
+        # Its servers are where the record says, an old folder's key included, less a key another project resolves to now. An earlier
+        # forge recorded the owner "" for a file without a `project` field: that counts under the keys of this project's own path alone.
+        own = {os.path.normcase(k) for p in self.ppaths for k in (mcp.project_key(p), mcp.written_key(p))}
+        keys = {k for o in self.owners for k in mcp.recorded_keys(on_claude, o)}
+        keys |= {k for k in mcp.recorded_keys(on_claude, "") if os.path.normcase(k) in own}
+        free = mcp.not_in_use(keys, [p for n, p in profs.items() if n != a.project])
+        self.keys, self.kept = {"mcp:" + k for k in free}, sorted(keys.difference(free)) if a.project else []
 
     def has(self, *what):
         """Whether a by-construction item belonging to any of `what` (whole, codex, project) is in scope."""
@@ -580,6 +584,11 @@ def _uninstall(run, scope, claims, had_state):
     deferred = [(f, c) for f, c in chosen
                 if scope.whole and f == USER_SETTINGS and c["kind"] == "hook" and _session_start(c["at"][-1])]
     handled = _claims(run, [x for x in chosen if x not in deferred])
+    doc = lib.read_json(CLAUDE_JSON, quiet=True) or {} if scope.kept else {}
+    for k in scope.kept:
+        left = sorted(c["at"][-1] for c in claims[CLAUDE_JSON] if c.get("part") == "mcp:" + k and owned.unchanged(CLAUDE_JSON, c, doc))
+        if left:
+            run.say("   servers left under %s: %s (another project is there now)" % (k, ", ".join(left)))
     run.say("== made by construction ==")
     items = _by_construction(run, scope)
     run.commit()
