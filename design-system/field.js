@@ -17,20 +17,19 @@ function field(canvas, {tone = drift} = {}) {
   const g = canvas.getContext('2d'), kind = canvas.dataset.field || 'text', strength = +(canvas.dataset.strength || 1);
   const cell = kind === 'text' ? [8, 13] : [9, 9], still = matchMedia('(prefers-reduced-motion: reduce)');
   const grain = (i, j) => { const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return s - Math.floor(s) };   // so that edges scatter instead of stopping
-  let W = 0, H = 0, D = 1, cols = 0, rows = 0, sheet, quiet, near = null, seen = true, last = 0, raf = 0;
+  let W = 0, H = 0, D = 1, cols = 0, rows = 0, sheet, quiet, near = [0, 0], glow = 0, over = false, seen = true, last = 0, raf = 0;
 
-  const colours = () => { const s = getComputedStyle(canvas); return [s.getPropertyValue('--ink').trim(), s.getPropertyValue('--live').trim()] };
-  function marks() {                                   // every mark, drawn once in each strength and colour
+  function marks() {                                   // every mark, drawn once in each strength
     const n = kind === 'text' ? TEXT.length : 1; sheet = document.createElement('canvas');
-    sheet.width = n * cell[0] * D; sheet.height = LEVELS * 2 * cell[1] * D; const c = sheet.getContext('2d'); c.scale(D, D);
+    sheet.width = n * cell[0] * D; sheet.height = LEVELS * cell[1] * D; const c = sheet.getContext('2d'); c.scale(D, D);
     c.font = `400 ${cell[1] - 2}px "Geist Mono", monospace`; c.textBaseline = 'middle'; c.textAlign = 'center';
-    colours().forEach((colour, k) => { c.fillStyle = colour; for (let l = 0; l < LEVELS; l++) for (let i = 0; i < n; i++) {
-      const p = (l + 1) / LEVELS, x = (i + .5) * cell[0], y = (k * LEVELS + l + .5) * cell[1];
+    c.fillStyle = getComputedStyle(canvas).getPropertyValue('--ink').trim(); for (let l = 0; l < LEVELS; l++) for (let i = 0; i < n; i++) {
+      const p = (l + 1) / LEVELS, x = (i + .5) * cell[0], y = (l + .5) * cell[1];
       c.globalAlpha = kind === 'text' ? .07 + .73 * p ** 1.5 : .16 + .7 * p;
       if (kind === 'text') c.fillText(TEXT[i], x, y);
       else if (kind === 'dot') { const r = .5 + 1.5 * p; c.fillRect(x - r, y - r, 2 * r, 2 * r) }
       else { const r = .8 + 3.9 * p; c.beginPath(); c.moveTo(x, y - r); c.lineTo(x + r, y); c.lineTo(x, y + r); c.lineTo(x - r, y); c.fill() }
-    } });
+    }
   }
   function hush() {                                    // 0 on the words, 1 well away from them
     const b = canvas.getBoundingClientRect(); quiet = new Float32Array(cols * rows).fill(1); const sel = canvas.dataset.quiet; if (!sel) return;
@@ -42,13 +41,14 @@ function field(canvas, {tone = drift} = {}) {
   }
   function draw(now) {
     const t = now / 1000 + 40, m = Math.min(W, H) || 1, [w, h] = cell; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height);
+    glow += ((over ? 1 : 0) - glow) * .08;                // the pointer lifts the marks near it a little, and slowly
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
       const q = quiet[j * cols + i]; if (q < .03) continue; const x = (i + .5) * w, y = (j + .5) * h;
-      let v = tone(x / m, y / m, t) * q * strength, live = 0;
-      if (near) { const d = Math.hypot(x - near[0], y - near[1]); if (d < 130) { const p = (1 - d / 130) ** 2 * q; v = Math.min(1, v + p * .8); live = p > .12 } }
-      if (v < .05 + .34 * grain(i, j)) continue; if (v > .8 + .16 * grain(j, i)) live = 1;
+      let v = tone(x / m, y / m, t) * q * strength;
+      if (glow > .02) { const d = Math.hypot(x - near[0], y - near[1]); if (d < 170) v = Math.min(1, v + .13 * glow * (1 - d / 170) ** 2 * q) }
+      if (v < .05 + .34 * grain(i, j)) continue;
       const l = Math.min(LEVELS - 1, v * LEVELS | 0), n = kind === 'text' ? (i + j * 37) % TEXT.length : 0;
-      g.drawImage(sheet, n * w * D, (live * LEVELS + l) * h * D, w * D, h * D, i * w * D, j * h * D, w * D, h * D);
+      g.drawImage(sheet, n * w * D, l * h * D, w * D, h * D, i * w * D, j * h * D, w * D, h * D);
     }
   }
   function size() {
@@ -58,8 +58,8 @@ function field(canvas, {tone = drift} = {}) {
   const loop = now => { raf = 0; if (now - last > 50) { last = now; draw(now) } go() };
   const go = () => { if (!raf && seen && !document.hidden && !still.matches) raf = requestAnimationFrame(loop) };
   const area = canvas.closest('[data-field-area]') || canvas.parentElement;
-  area.addEventListener('pointermove', e => { const r = canvas.getBoundingClientRect(); near = [e.clientX - r.left, e.clientY - r.top] });
-  area.addEventListener('pointerleave', () => { near = null });
+  area.addEventListener('pointermove', e => { const r = canvas.getBoundingClientRect(); near = [e.clientX - r.left, e.clientY - r.top]; over = true });
+  area.addEventListener('pointerleave', () => { over = false });
   new IntersectionObserver(([e]) => { seen = e.isIntersecting; go() }).observe(canvas);
   new ResizeObserver(size).observe(canvas); document.addEventListener('visibilitychange', go); still.addEventListener('change', () => { size(); go() });
   document.fonts.ready.then(() => { size(); go() });

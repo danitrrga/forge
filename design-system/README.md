@@ -23,8 +23,9 @@ After a clone, run `python tools/fonts.py` once: the repository keeps no binary 
 After a change: `python build.py`, then `node tools/check.mjs`.
 
 ## The values
-- **Colour:** near-black, white, two greys. One colour, pink, only for what is happening now and for a main button being pointed at. Green, yellow and red are states: done, needs you, failed. A state always has a sign as well as its colour.
+- **Colour:** near-black, white, two greys. No accent colour: what is happening now is the brightest thing in view. Green, yellow and red are states: done, needs you, failed. A state always has a sign as well as its colour.
 - **Type:** Geist at regular weight with tight spacing: 68, 40, 24, 18, 16, 13. Geist Mono for commands, ids and labels inside drawings. Capitals only inside drawings.
+- **Pointing at something** is felt more than seen: one small step of grey, never a colour.
 - **Lines, not shadows.** 1px, white at 9%, or 20% when it must be seen. One shadow exists: a panel lying over another.
 - **Space:** 4, 8, 12, 16, 24, 32, 48, 64, 96.
 - **Drawings:** thin lines with right angles, small squares where they meet, and one square that moves.
@@ -36,7 +37,7 @@ After a change: `python build.py`, then `node tools/check.mjs`.
   <div class="words">…</div>
 </div>
 ```
-`data-field` is `text`, `dot` or `diamond`. `data-quiet` names what must stay readable: nothing is drawn behind it. It warms where the pointer is, stops when it is off screen, and stands still for a reader who asked for less motion. To draw another picture, pass a function that gives the brightness of a place: `field(canvas, {tone: (x, y, t) => 0 to 1})`.
+`data-field` is `text`, `dot` or `diamond`. `data-quiet` names what must stay readable: nothing is drawn behind it. The marks near the pointer lift very slightly. It stops when it is off screen, and stands still for a reader who asked for less motion. To draw another picture, pass a function that gives the brightness of a place: `field(canvas, {tone: (x, y, t) => 0 to 1})`.
 
 ## Where each part comes from
 Measured on the live pages, then redrawn to one standard. No code or image of theirs is here.

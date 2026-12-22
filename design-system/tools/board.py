@@ -52,7 +52,7 @@ for title, pairs in [
     ("Cards", [("sheet", "Card grid", "One ruled sheet"), ("mods", "Module card", "Number, question, answer, small live picture")]),
     ("Panels", [("window", "App window", "Corners 10 outside, 6 inside"), ("jobs", "Job card", "Who, what, state, time")]),
     ("Drawings", [("g-fan", "One source", "The square moves along the line"), ("g-loop", "The workflow", "A review can send the work back")]),
-    ("Backgrounds", [("fields", "Characters, dots, diamonds", "Quiet around the words, pink only at the peaks"), ("closing", "Closing and footer", "The loudest one, once")]),
+    ("Backgrounds", [("fields", "Characters, dots, diamonds", "Quiet around the words, one tone"), ("closing", "Closing and footer", "The loudest one, once")]),
     ("Page parts", [("steps", "Steps", "Four at most"), ("questions", "Questions", "Open and close")]),
     ("Base", [("type", "Type", "Geist and Geist Mono"), ("buttons", "Buttons and commands", "At rest, pointed at, focused, off")]),
     ("Small parts, and light", [("small", "Small parts", "States, tags, keys, field, switches, figure, meter"), ("light", "In light", "Only the colours change")]),
@@ -61,7 +61,7 @@ for title, pairs in [
     y = max(part(name, k*1610, y, t, s) for k, (name, t, s) in enumerate(pairs)) + 90
 y = head(y, "Colour")
 css = (ROOT/"system.css").read_text(encoding="utf-8")
-for k, (v, t) in enumerate([("ground", "ground"), ("raise-1", "card"), ("raise-2", "panel"), ("raise-3", "selected"), ("ink-3", "quiet"), ("ink-2", "second"), ("ink", "text"), ("live", "running"), ("good", "done"), ("wait", "needs you"), ("bad", "failed")]):
+for k, (v, t) in enumerate([("ground", "ground"), ("raise-1", "card"), ("raise-2", "panel"), ("raise-3", "selected"), ("ink-3", "quiet"), ("ink-2", "second"), ("ink", "text"), ("good", "done"), ("wait", "needs you"), ("bad", "failed")]):
     c = re.search(rf"--{v}:(#[0-9a-f]+)", css).group(1)
     S.add("rectangle", f"ds-c{k}", k*288, y, 270, 110, strokeColor="#94a3b8", backgroundColor=c, fillStyle="solid")
     text(k*288, y+122, f"{t}\n{c}", 20, SOFT)
