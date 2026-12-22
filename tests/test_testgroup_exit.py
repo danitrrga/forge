@@ -66,7 +66,7 @@ def main():
     want("forge test with no group exits 0 (control)", code, 0)
     want("forge test with no group runs the engine's own file (control)", "PASS" in out and "test_engine_own.py" in out, True)
     # `forge test` is what CI's engine job trusts: a failing test file exits 1, and so does a run that finds no test file (the engine's own
-    # files are all it has, so zero is never a pass). Each seen red with its check removed from forge/cli.py's cmd_test:
+    # files are all it has, so zero is never a pass). Each seen red with its check removed from forge/testgroup.py's cmd_test:
     #   `if rc or unknown:` made `if unknown:`            -> FAIL forge test with one failing test file exits 1: got 0, want 1
     #   the `if not files:` refusal deleted               -> FAIL forge test with no test file exits 1: got 0, want 1
     root, env = toy_engine({"tests/test_ok.py": "import sys\nsys.exit(0)\n", "tests/test_bad.py": "import sys\nprint('FAIL x')\nsys.exit(1)\n"})
