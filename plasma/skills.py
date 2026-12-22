@@ -135,7 +135,7 @@ GUARD_TIMEOUT = 10  # the guard entry's own timeout in settings.local.json, and 
 # whether the project turns it on, its name in the summary line's "<name> on", its name in "<name>
 # not merged" and "<name> entries removed N"). The command guard's second name, "guard", predates
 # the table and the line is an API (cli.WOULD). The command guard is .apex/durable/command-guard-design.md;
-# the worktree guard is research/21-para-plasma/04-guarda-de-worktrees.md, and its matcher is every
+# the worktree guard is research/21-para-forge/04-guarda-de-worktrees.md, and its matcher is every
 # tool that writes.
 GUARDS = (
     (GUARD_SCRIPT, None, lambda prof: bool(prof.get("command_guard")), "command guard", "guard"),

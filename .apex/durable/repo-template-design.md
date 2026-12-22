@@ -17,7 +17,7 @@ records its Portal commit of origin.
 > describe the code; `render`, `init`, `ruleset`, `deps`, the add-ons and the skeletons are unchanged.
 
 Sources read for this design:
-- the research `~/project-p-system-research/research/20-que-llevar-a-plasma.md` (section 1 item 3,
+- the research `~/project-p-system-research/research/20-que-llevar-a-forge.md` (section 1 item 3,
   sections 0 and 4) and its evidence files 20a to 20f;
 - project-P's own files at `main` = `afb1e5949c18296de3cb4e64fbd52556f77c5e60`, read with
   `git show` (identical to the checked-out `d923f2ce` for every file named here);
@@ -382,7 +382,7 @@ would still need the project's eslint config and sources to lint.
 make a colour written by value, a stock-palette colour, an arbitrary Tailwind value and a class no
 token generates into findings, judged against the project's own token CSS. Its design, the
 measurements behind it and what it leaves out are in
-`~/project-p-system-research/research/21-para-plasma/09-guarda-de-tokens.md`. The
+`~/project-p-system-research/research/21-para-forge/09-guarda-de-tokens.md`. The
 header of `tools/design-lint/config.mjs`, the project's from its first commit, says what to set and
 which rule is an error or a warning.
 - **Its CI job**, `design-lint` ("Design lint"), runs `node --test tools/design-lint/` and
