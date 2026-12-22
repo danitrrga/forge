@@ -158,21 +158,31 @@ def t_pid_alive(tmp):
 def t_pid_gone(tmp):
     """A process that ends and is reaped between pid_alive's two looks: os.kill found it, /proc no longer has it. Red before the fix:
       FAIL pid_alive: gone before its /proc file is opened is not alive: got True
-      FAIL pid_alive: gone before its /proc file is read is not alive: got True"""
+      FAIL pid_alive: gone before its /proc file is read is not alive: got True
+    A /proc mounted with hidepid lacks another user's live process too, so os.kill is asked again. Red before that:
+      FAIL pid_alive: another user's process that /proc hides is alive: got False"""
     keep = sysutil.WINDOWS, sysutil.find_program, os.kill, os.path.isdir
     try:
-        sysutil.WINDOWS, sysutil.find_program, os.kill = False, lambda name: None, lambda pid, sig: None
-        for label, error, proc, want in (
-                ("gone before its /proc file is opened is not alive", FileNotFoundError(), True, False),
-                ("gone before its /proc file is read is not alive", ProcessLookupError(), True, False),
-                ("a system without /proc, and no ps to ask, stays alive", FileNotFoundError(), False, True)):
+        sysutil.WINDOWS, sysutil.find_program = False, lambda name: None
+        found, gone, refused = None, ProcessLookupError(), PermissionError()
+        for label, error, proc, kills, want in (  # kills: what os.kill answers, look by look
+                ("gone before its /proc file is opened is not alive", FileNotFoundError(), True, (found, gone), False),
+                ("gone before its /proc file is read is not alive", ProcessLookupError(), True, (found, gone), False),
+                ("another user's, gone before its /proc file is opened, is not alive", FileNotFoundError(), True, (refused, gone), False),
+                ("another user's process that /proc hides is alive", FileNotFoundError(), True, (refused, refused), True),
+                ("a system without /proc, and no ps to ask, stays alive", FileNotFoundError(), False, (found, found), True)):
             def fake_open(*a, **k):
                 raise error
-            sysutil.open, os.path.isdir = fake_open, lambda p: proc
+
+            def fake_kill(pid, sig, answers=iter(kills)):
+                answer = next(answers)
+                if answer:
+                    raise answer
+            sysutil.open, os.path.isdir, os.kill = fake_open, lambda p: proc, fake_kill
             got = sysutil.pid_alive(4242)
             check(got is want, "pid_alive: %s: got %r" % (label, got))
         del sysutil.open
-        os.path.isdir = keep[3]
+        os.kill, os.path.isdir = keep[2:]
         if sys.platform.startswith("linux"):  # the same against the real /proc
             check(not sysutil.pid_alive(0x3FFFFFF0), "pid_alive: a pid the real /proc does not have is not alive")
     finally:
