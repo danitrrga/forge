@@ -79,6 +79,19 @@ def main():
     code, out, err = forge_test(root, env)
     want("forge test with no test file exits 1", code, 1)
     want("forge test says it found no tests", "no tests found" in out + err, True)
+    # --expect-not-run, which full-suites.yml relies on. Each seen red with cmd_test changed so:
+    #   `return lib.NOT_RUN if undeclared else 0` made `return 0` -> FAIL a 77 the list does not name exits 77: got 0, want 77
+    #   `if f in declared:` made `if False:`                      -> FAIL a 77 the list names exits 0: got 77, want 0
+    #   `if rc or unknown:` made `if rc:`                         -> FAIL a declared path that is no test file exits 1: got 0, want 1
+    root, env = toy_engine({"tests/test_ok.py": "import sys\nsys.exit(0)\n",
+                            "tests/test_cannot.py": "import sys\nprint('NOT RUN: no tool')\nsys.exit(77)\n"})
+    code, out, err = forge_test(root, env, "--expect-not-run", "tests/test_ok.py")
+    want("a 77 the list does not name exits 77", code, 77)
+    code, out, err = forge_test(root, env, "--expect-not-run", "tests/test_cannot.py")
+    want("a 77 the list names exits 0", code, 0)
+    want("a 77 the list names is said", "EXPECTED NOT RUN: no tool" in out, True)
+    code, out, err = forge_test(root, env, "--expect-not-run", "tests/test_cannot.py,tests/test_nothere.py")
+    want("a declared path that is no test file exits 1", code, 1)
     sandbox.cleanup()
     for f in failures:
         print(f)
