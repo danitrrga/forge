@@ -152,7 +152,7 @@ the list holds something for them). `--fix` installs what is missing at its pinn
 
 ### forge start
 `forge start NAME [ARGS...]` starts `claude` with the environment of the launcher NAME of `config/forge.json`; `forge start @NAME [--dry-run]` starts it with a profile of this
-project, by flags alone. `--dry-run` prints the arguments, the environment and the files and starts nothing. An unknown name exits 2, no `claude` on PATH exits 127. A profile's server whose secret is missing is left out and named on stderr; an `env` value whose secret is missing still refuses the start.
+project, by flags alone. `--dry-run` prints the arguments, the environment and the files and starts nothing. An unknown name exits 2, no `claude` on PATH exits 127.
 
 ### forge list
 `forge list [NAME | @ | @NAME] [--json] [--names] [--session ID]` shows every project with a short card, one project's full card (where each skill comes from), the profiles this
@@ -227,7 +227,7 @@ Profiles, projects, hooks, `forge.json` and credentials are never taken, and the
 ### forge uninstall
 `forge uninstall [NAME | --integration N] [--apply]` lists, then takes out, what forge wrote: each value of the ownership record that is still unchanged, then what is forge's by construction (skill links,
 a project's `.agents/skills` links, the guard hook entries, the copies of `AGENT-SYSTEM.md`), then forge's SessionStart row and last the record. A value that was edited stays and is named on a `!` line.
-`--integration N` takes out one integration's share once it is off; `NAME` one frozen project's. The checkout stays: the command prints how to delete it and never runs it.
+`--integration N` takes out one integration's share once it is off; `NAME` one frozen project's, its servers under a folder it was in before included. The checkout stays: the command prints how to delete it and never runs it.
 
 ## 8. Setup recipes
 
@@ -401,7 +401,7 @@ policy that allows `pull_request_target`. A FAIL names what is missing and the c
 
 ### doctor: profiles
 For every project that declares `profiles`: each offered profile resolves, is not empty and has session files that can be built, and `claude` is on PATH at a version that takes profile instructions. A FAIL names `project/profile` and the
-cause. A SKIP when no project declares profiles. A project whose folder is not on this machine is left out and named in the detail, and so is a profile's server whose secret is missing. It runs on Windows too.
+cause. A SKIP when no project declares profiles. A project whose folder is not on this machine is left out and named in the detail. It runs on Windows too.
 
 ### doctor: doctor_extra
 The `doctor_extra` rows of `config/forge.json`: `[name, argv, fix]`, each a command that exits 0 when healthy, shown as a row of its own (the last line of its output, and its fix when it fails). A row that is not that shape is a FAIL,
@@ -425,7 +425,8 @@ A FAIL names each reference and its `<STACK>` form. Fix: write the `<STACK>` for
 ### doctor: server programs
 The registry servers that the projects on this machine list, and whether this machine can start each (a path that is no file, a program that is not an `.exe` on Windows). A WARN names each server left out here and the projects that list it:
 the generator leaves it out of them and the shared config keeps it for the machine that has the program. Fix: install the program, or leave it. A SKIP line of the same row names each server left out because its secret is missing
-in `credentials/secrets.json`, with the secret's name: add it with `forge sync --apply --all` after, or leave it out on this machine.
+in `credentials/secrets.json`, with the secret's name: add it to that file and run `forge sync --apply --all`, or leave it missing to keep the server off this machine. A profile's server whose secret is
+missing is left out too: `forge start @PROFILE`, `forge run` and `forge switch` name it on stderr and the `profiles` row in its detail. A missing secret of a profile's own `env` still refuses the start.
 
 ### doctor: projects here
 The registered projects whose folder is not on this machine, named on one SKIP line: forge writes nothing for them, and a `project_path` with a typo looks the same, so it stays visible. Fix: correct `project_path` if it is a typo; if the folder is elsewhere on this machine, make a link at that path with the command the row prints, then `forge sync --apply NAME`.
