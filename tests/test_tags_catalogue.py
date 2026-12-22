@@ -117,8 +117,10 @@ def main():
     want("forge/sync.py", "high", "area:core")
     for p in ("bin/forge", "forge/testgroup.py", ".coderabbit.yaml", ".github/workflows/review-gate.yml", ".github/tags.json",
               "scripts/dev/dryrun_cmp.py", "scripts/dev/newcomer.py", "forge/guard.py", "forge/publish.py", ".gitleaksignore", ".gitleaks.toml",
-              "repo-kit/kit.py", "repo-kit/files/common/.github/workflows/ci.yml", "repo-kit/files/common/.github/zizmor.yml"):
+              "repo-kit/kit.py", "repo-kit/files/common/.github/workflows/ci.yml", "repo-kit/files/common/.github/zizmor.yml",
+              "repo-kit/skeleton/node-pnpm/scripts/run-tests.mjs"):
         want(p, "critical", "area:gate")
+    want("repo-kit/files/common/.github/PULL_REQUEST_TEMPLATE.md", "low", "area:docs")  # a template decides no check
     want("hooks/guard_tool_use.py", "critical", "area:hooks")
     want("forge/hooks.py", "critical", "area:hooks")
     want("forge/mcp.py", "critical", "area:secrets")
@@ -150,11 +152,14 @@ def main():
         check(got == "critical" or p in OWN_FLOOR, "%s, used by %s: want critical (or a line in OWN_FLOOR), got %s" % (p, by, got))
     for p in OWN_FLOOR:
         check(p in named or p in imported, "OWN_FLOOR names %s, which no workflow, hook or guard uses" % p)
-    planted = '# run: python3 a/comment.py\nrun: python3 a/new.py && "$top/a/hook.sh" tests/test_x.py || echo "see a/other.py"'
-    check(named_files(planted, ["a/comment.py", "a/new.py", "a/hook.sh", "tests/test_x.py", "a/other.py"]) == ["a/hook.sh", "a/new.py"],
-          "control: the files a planted workflow names were not found")
-    planted = "from forge import new, lib\ndef f():\n    from forge.late import x\n    import forge.last\nimport json\n"
-    check(engine_imports(planted) == ["forge/last.py", "forge/late.py", "forge/lib.py", "forge/new.py"], "control: the imports of a planted module were not found")
+    planted = ('# run: python3 a/comment.py\nrun: python3 a/new.py && "$top/a/hook.sh" tests/test_x.py || echo "see a/other.py"\n'
+               'run: ./a/dot.sh\nrun: echo "n=$(python3 a/sub.py)" >> "$GITHUB_OUTPUT"')
+    got = named_files(planted, ["a/comment.py", "a/new.py", "a/hook.sh", "tests/test_x.py", "a/other.py", "a/dot.sh", "a/sub.py"])
+    check(got == ["a/dot.sh", "a/hook.sh", "a/new.py", "a/sub.py"], "control: the files a planted workflow names: got %s" % got)
+    planted = ("from forge import new, lib\ndef f():\n    from forge.late import x\n    import forge.last\nimport json\n"
+               "from . import near\nfrom .beside import y\n")
+    got = engine_imports(planted)
+    check(got == ["forge/%s.py" % n for n in ("beside", "last", "late", "lib", "near", "new")], "control: the imports of a planted module: got %s" % got)
     planted = {"tags": {"area:x": {"floor": "low", "paths": ["scripts/backup/**"]}}}
     check(unmatched_globs(planted, tracked, globs) == ["scripts/backup/** (area:x): matches no tracked file"],
           "control: a glob naming no tracked file was not reported")
