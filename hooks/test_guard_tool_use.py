@@ -767,7 +767,7 @@ HARNESS_CASES = [
      True, "protected file"),
     ("agy toolCall not an object", {"toolCall": "read_file", "cwd": REPO}, True, "could not read"),
     ("agy run_command git status", agy("run_command", {"CommandLine": "git status", "Cwd": REPO}), False, ""),
-    # Outside forge a relative credentials/ is a project's own folder; the suite itself runs from forge's root.
+    # Outside forge a relative credentials/ is a project's own folder; run_payload starts agy's hook in forge's root.
     ("agy run_command credentials outside forge",
      agy("run_command", {"CommandLine": "type credentials\\x", "Cwd": REPO}), False, ""),
     ("agy read_file notes", agy("read_file", {"AbsolutePath": P("docs/notes.md")}), False, ""),
@@ -1738,9 +1738,12 @@ def run_payload(raw, env_extra=None, guard=GUARD, argv=(), out=None):
     # It starts the hook in the session's folder. Left in this suite's own folder, the engine, a `D:\a\x` whose backslashes bash drops is
     # `D:ax`, which Windows reads from the process's folder on D:. Red with the checkout on another drive than TEMP: "blocked for the wrong
     # reason (BLOCKED - this command writes to a file (D:aforgeforgeconfiggateway.json) ), wanted 'harness'".
+    # agy (no CLAUDE_PROJECT_DIR) starts it elsewhere: in the guard's own forge, so a guard that keeps that folder as the project fails. Control,
+    # set_project() only for a call in forge: "agy run_command credentials outside forge: wanted rc=0 and no decision, got rc=2".
+    start = REPO if env["CLAUDE_PROJECT_DIR"] else os.path.dirname(os.path.dirname(guard))
     try:
         r = subprocess.run([sys.executable, guard] + list(argv), input=as_bytes(raw), capture_output=True,
-                           env=env, cwd=REPO, timeout=20)
+                           env=env, cwd=start, timeout=20)
     except subprocess.TimeoutExpired:
         return 124, "guard_tool_use: timed out after 20 s"
     if out is not None:
