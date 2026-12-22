@@ -34,7 +34,6 @@ import argparse
 import json
 import os
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -605,7 +604,7 @@ def _terminal():
     if not (isinstance(words, list) and words and all(isinstance(w, str) and w and "\0" not in w for w in words)):
         return None, ("profiles.terminal of config/forge.json is not a list of words (the default is %s): "
                       "set it to the command that opens a terminal, for example %s" % (json.dumps(default), json.dumps(default)))
-    program = shutil.which(words[0], path=os.environ.get("PATH", os.defpath))
+    program = sysutil.which(words[0], os.environ.get("PATH", os.defpath))
     if not program:
         return None, "the terminal `%s` (profiles.terminal of config/forge.json) is not on PATH: set it to the command that opens one" % words[0]
     return [program] + words[1:], None

@@ -11,6 +11,9 @@ if __name__ == "__main__":
 import importlib.util  # noqa: E402
 import json  # noqa: E402
 
+if os.name == "nt":  # as bin/forge.cmd: forge, and what it starts, look a program up on PATH only
+    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
+
 _spec = importlib.util.spec_from_file_location("forge", os.path.join(ROOT, "forge", "__init__.py"), submodule_search_locations=[os.path.join(ROOT, "forge")])
 sys.modules["forge"] = importlib.util.module_from_spec(_spec)
 try:

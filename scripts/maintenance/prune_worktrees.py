@@ -65,7 +65,6 @@ import argparse  # noqa: E402
 import fnmatch  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
-import shutil  # noqa: E402
 import subprocess  # noqa: E402
 from forge import lib, sysutil  # noqa: E402
 
@@ -93,12 +92,13 @@ DEFAULT_BRANCH = {}  # repo main worktree -> its default branch, or '?<reason>'
 
 def run(argv, cwd=None):
     """(returncode, stdout, stderr); a command that cannot start or times out is (127, '', reason)."""
-    exe = shutil.which(argv[0])  # Windows starts a program by its extension: orca is an orca.cmd or orca.exe
-    argv = [exe] + list(argv[1:]) if exe else argv
+    exe = sysutil.which(argv[0])  # Windows starts a program by its extension: orca is an orca.cmd or orca.exe
+    if not exe:
+        return 127, "", "%s: not on PATH" % argv[0]
     try:
-        r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT)
+        r = subprocess.run([exe] + list(argv[1:]), cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as e:
-        return 127, "", "%s: %s" % (argv[0], e)
+        return 127, "", "%s: %s" % (exe, e)
     return r.returncode, r.stdout, r.stderr.strip()
 
 
@@ -578,7 +578,7 @@ def main():
     ap.add_argument("--apply", action="store_true", help="remove them; without it only say what would go")
     args = ap.parse_args()
     for tool in ("orca", "gh"):
-        if not shutil.which(tool):
+        if not sysutil.which(tool):
             not_run("`%s` is not on PATH" % tool)
     if args.apply:
         lib.require_write()  # refuses a linked worktree, another copy, a toy world reaching outside itself: exit 1 naming why

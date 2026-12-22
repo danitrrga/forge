@@ -53,13 +53,13 @@ Negative controls, each a mutation made by hand, run once and not kept (the firs
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fakebin  # noqa: E402
 import sandbox  # noqa: E402
 from forge import lib, profiles, suggest, sysutil  # noqa: E402
 
@@ -153,6 +153,8 @@ class World:
             sandbox.git(self.pp(name), "init", "-q")
         for name, d in DEFS.items():
             write_json(os.path.join(cfg, "profile-defs", name + ".json"), d)
+        self.bin = os.path.join(self.root, "bin")  # first on PATH: no row depends on the claude of this machine
+        fakebin.script(self.bin, "claude", "print('%d.%d.%d (Claude Code)')\n" % profiles.INSTRUCTIONS_FLOOR)
         os.makedirs(os.path.join(self.machine, "credentials"))
         write_json(os.path.join(self.machine, "credentials", "secrets.json"), {})
         sandbox.git(self.forge, "init", "-q")
@@ -165,7 +167,7 @@ class World:
     def forge_cmd(self, args, cwd=None):
         """(exit code, stdout, stderr) of bin/forge `args` run from `cwd` (default: the forge copy)."""
         r = subprocess.run([sys.executable, os.path.join(self.forge, "bin", "forge")] + list(args), cwd=cwd or self.forge,
-                           env=sandbox.bare_env(self.home, self.root), capture_output=True, text=True,
+                           env=sandbox.bare_env(self.home, self.root, self.bin), capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=120)
         return r.returncode, self.mask(r.stdout), self.mask(r.stderr)
 
@@ -229,14 +231,12 @@ def case_a():
     # the world with the field and not in the plain one, or it removed nothing and the comparison above looked at nothing.
     check("a: the CLAUDE.md block of a project with `profiles` holds the hand-over paragraph, and a plain one does not",
           paragraph == {"plain": False, "profiles": True, "mutated": True}, paragraph)
-    # The row itself: one line in each doctor; without the field a SKIP saying it did not run, with it a PASS (a FAIL naming claude
-    # where claude is not installed, as on a machine that only runs the suite).
-    want = "PASS" if shutil.which("claude") else "FAIL"
+    # The row itself: one line in each doctor; without the field a SKIP saying it did not run, with it a PASS, by the world's own claude.
     check("a: the profiles row is the SKIP, NOT RUN, NOT ARMED where no project declares profiles",
           len(rows["plain"]) == 1 and rows["plain"][0].startswith("SKIP") and "NOT RUN, NOT ARMED" in rows["plain"][0], rows["plain"])
     # The row runs on every OS (it left cli.LINUX_ONLY): off Linux it looks at the two projects too, never the Linux-only SKIP.
     check("a: the profiles row looks at the two projects' profiles where they declare them",
-          len(rows["profiles"]) == 1 and rows["profiles"][0].startswith(want) and "2 project(s)" in rows["profiles"][0], rows["profiles"])
+          len(rows["profiles"]) == 1 and rows["profiles"][0].startswith("PASS") and "2 project(s)" in rows["profiles"][0], rows["profiles"])
     check("a: the world generated a settings.local.json to compare", "projects/app/.claude/settings.local.json" in out["plain"],
           sorted(out["plain"]))
     # The control: a loader that adds a key when the field is there must turn the comparison red.

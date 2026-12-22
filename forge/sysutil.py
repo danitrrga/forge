@@ -484,7 +484,10 @@ def which(name, path=None, sh=False):
     with `sh` on Windows, as Git Bash looks a bare name up (the name itself, or with .exe: never a .cmd). Only those folders: shutil.which
     also searches the current folder on Windows, where a planted or merely nearby file would be found."""
     exts = (["", ".exe"] if sh else [e for e in (os.environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(";") if e]) if WINDOWS else [""]
-    for d in _path_dirs(path):
+    # a name that carries its extension (`wt.exe`) is looked up as written too, and an absolute path is the file it names
+    if WINDOWS and os.path.splitext(name)[1].upper() in (e.upper() for e in exts if e):
+        exts = [""] + exts
+    for d in [""] if os.path.isabs(name) else _path_dirs(path):
         for e in exts:
             p = os.path.join(d, name + e)
             if os.path.isfile(p) and (WINDOWS or os.access(p, os.X_OK)):
