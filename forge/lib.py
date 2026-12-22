@@ -401,6 +401,9 @@ PROJECT_FIELDS = {
     # forge's own plugins (folders of plugins/ with a forge-plugin.json, forge/plugins.py), not Claude Code's (plugins_keep): never a
     # field of the shared file, since a plugin brings permission rules.
     "plugins": (list, str),
+    # {plugin name: table}, laid over the stack's `plugin_settings` table of that plugin (plugins.document). Not in SHARED_FIELDS: which
+    # models run is each member's own choice.
+    "plugin_settings": dict,
     "mcpjson_approved": (list, str), "mcpjson_disabled": (list, str),
     # Absolute paths or globs of the CLAUDE.md files this project must not load, written whole as `claudeMdExcludes` into its
     # settings.local.json: for a project nested in another one's folder, the file of the folder above (it has to be named: a
@@ -635,6 +638,11 @@ def project_error(prof):
     if "plugins" in prof:
         from forge import plugins  # here, not at the top: forge/plugins.py imports this module
         why = plugins.list_error(prof["plugins"])
+        if why:
+            return why
+    if "plugin_settings" in prof:
+        from forge import plugins
+        why = plugins.overlay_error(prof["plugin_settings"])
         if why:
             return why
     if "production" in prof:
