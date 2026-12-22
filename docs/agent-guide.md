@@ -130,6 +130,9 @@ nothing uses it, it is not locked and GitHub says a pull request from its exact 
 pull-request rule, the review gate's caller workflow (a PR) and, on a public repository, the Actions policy that allows `pull_request_target`. A dry-run without `--apply`;
 `--apply` writes to GitHub and needs a NAME or `--all`. It exits 1 and names the policy when one of the owner's Actions policies blocks the gate. The `pr guard` doctor row says when it is owed.
 
+The ruleset accepts the status `Review gate` only from the GitHub Actions app, once the gate was seen posting there (a workflow of the pull request itself can still post that status); the way back is to set
+the check's source to "any source" in the repository's ruleset settings, and, since the next `--apply` binds it again, to revert the binding in `forge/guard.py` too.
+
 ### forge doctor
 `forge doctor [NAME]` prints one `PASS`, `WARN`, `FAIL` or `SKIP` line per check and a `SUMMARY:` line, and exits 1 on a FAIL. `NAME` scopes each check to a project and adds the
 rows `project` and `generated`. A FAIL line ends with `| doc: docs/agent-guide.md#doctor-<row>`, the section of section 9 that explains it. A check with nothing to look at is
@@ -401,8 +404,9 @@ project, the cause and the file to edit. When fwx refuses a `project.repos.NAME.
 and an entry pointing at a plugin linked outside the workspace (fwx takes only a folder inside it) is fixed by a path inside the workspace or by taking the entry out of `project.repos`. A SKIP when none could be asked (no git, no default branch).
 
 ### doctor: pr guard
-Every guarded repository (`default_branch_protected`) has auto-merge on, a ruleset with a pull-request rule, the review gate's caller on the default branch with one pin, a catalogue holding the protected paths, and, if public, the Actions
-policy that allows `pull_request_target`. A FAIL names what is missing and the command: `forge guard NAME --apply`. A SKIP when no repository asks, or `gh`, its login or the network is missing.
+Every guarded repository (`default_branch_protected`) has auto-merge on, a ruleset with a pull-request rule and `Review gate` accepted only from GitHub Actions (or from another app, if the owner chose one), the review gate's caller on the default branch with one pin, a catalogue holding the protected paths, and, if public, the Actions
+policy that allows `pull_request_target`. A FAIL names what is missing and the command: `forge guard NAME --apply`.
+A FAIL that `Review gate` is accepted from any source comes without the command while the gate was not seen posting: open a pull request on which it posts first. A SKIP when no repository asks, or `gh`, its login or the network is missing.
 
 ### doctor: profiles
 For every project that declares `profiles`: each offered profile resolves, is not empty and has session files that can be built, and a `claude` that runs is on PATH, at a version that takes profile instructions. A FAIL names `project/profile` and the

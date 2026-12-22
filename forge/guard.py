@@ -14,8 +14,9 @@ for the caller's path), or keeps one that already does (GitHub refuses `pull_req
 in `startup_failure` with no job). An owner's active policy covering the caller that lacks one of the events is never edited and no second one
 is made beside it: a note names it. A private repository needs none.
 Stage 2, once a `Review gate` status by github-actions[bot] has been seen on one of the newest PRs, which proves the cross-repository
-call: `Review gate` (and `All checks` where a check run of that name reported on the default branch's head) become required. A second
-run finds nothing to change.
+call: `Review gate` (and `All checks` where a check run of that name reported on the default branch's head) become required, `Review gate`
+only from the GitHub Actions app (one already required with no source is bound in place, one bound to another app is the owner's choice). A
+second run finds nothing to change.
 
 `plan` reads only; its steps write. `gh` is a callable `(method, path, body=None) -> parsed JSON`, raising GhError."""
 import ast
@@ -38,9 +39,11 @@ CATALOGUE = ".github/tags.json"
 GATE = "Review gate"
 ALL_CHECKS = "All checks"
 BOT = "github-actions[bot]"
+ACTIONS_APP = 15368  # the GitHub Actions app on github.com, the same for every repository: the only source the gate's status is accepted from
 ADMIN = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}
 NEWEST = 10  # how many of the newest PRs are looked at for the first gate status
 WAITS = "stage 2 waits for the first gate status"
+UNBOUND = "`%s` is accepted from any source" % GATE  # starts the note of a required gate with no source that was not seen posting
 PROTECTED_TAG = "area:guard-protected"
 POLICY_EVENTS = ("pull_request_target", "issue_comment", "workflow_call")  # what the caller needs: GitHub refuses pull_request_target on a public repository without a policy allowing it
 POLICY_BLOCKED = "the Actions policy "  # starts the note of a policy of the owner's that blocks the gate
@@ -449,11 +452,14 @@ def _ruleset_steps(repo, gh, base, default, steps, notes):
     rulesets = [gh("GET", "%s/rulesets/%s" % (base, x["id"])) for x in gh("GET", base + "/rulesets?includes_parents=false")]
     mine = [r for r in sorted(rulesets, key=lambda r: r["id"]) if r.get("enforcement") == "active" and r.get("target") == "branch"
             and "~DEFAULT_BRANCH" in r["conditions"]["ref_name"]["include"] and _rule(r, "pull_request")]
-    current = [c["context"] for c in ((_rule(mine[0], "required_status_checks") or {}).get("parameters") or {}).get("required_status_checks", [])] if mine else []
+    required = ((_rule(mine[0], "required_status_checks") or {}).get("parameters") or {}).get("required_status_checks", []) if mine else []
+    current = [c["context"] for c in required]
+    unpinned = [c for c in required if c["context"] == GATE and c.get("integration_id") is None]
+    pin = (unpinned or GATE not in current) and gate_seen(gh, base)  # binding a gate that posts another way would block every merge
     added = []
-    if GATE in current or gate_seen(gh, base):
+    if GATE in current or pin:
         if GATE not in current:
-            added.append({"context": GATE})
+            added.append({"context": GATE, "integration_id": ACTIONS_APP})
         if ALL_CHECKS not in current:
             head = gh("GET", "%s/branches/%s" % (base, quote(default, safe="")))["commit"]["sha"]
             for run in gh("GET", "%s/commits/%s/check-runs?per_page=100" % (base, head)).get("check_runs", []):
@@ -462,8 +468,11 @@ def _ruleset_steps(repo, gh, base, default, steps, notes):
                     break
     else:
         notes.append(WAITS)
+    if unpinned and not pin:
+        notes.append("%s: open a pull request on which the gate posts as %s, then forge guard can bind it to GitHub Actions" % (UNBOUND, BOT))
+    source = "; `%s` only from GitHub Actions" % GATE if pin else ""
     if not mine:
-        steps.append(Step("create the ruleset (deletion, non_fast_forward, pull_request, admin bypass%s)" % (", " + ", ".join(c["context"] for c in added) + " required" if added else ""),
+        steps.append(Step("create the ruleset (deletion, non_fast_forward, pull_request, admin bypass%s)" % (", " + ", ".join(c["context"] for c in added) + " required" + source if added else ""),
                           lambda: gh("POST", base + "/rulesets", new_ruleset(added))))
         return
     rs = mine[0]
@@ -473,6 +482,10 @@ def _ruleset_steps(repo, gh, base, default, steps, notes):
             want["rules"].append({"type": kind})
     if ADMIN not in want["bypass_actors"]:
         want["bypass_actors"] = [b for b in want["bypass_actors"] if not (b.get("actor_id") == 5 and b.get("actor_type") == "RepositoryRole")] + [dict(ADMIN)]
+    if unpinned and pin:
+        for c in _rule(want, "required_status_checks")["parameters"]["required_status_checks"]:
+            if c in unpinned:
+                c["integration_id"] = ACTIONS_APP
     if added:
         existing = _rule(want, "required_status_checks")
         if existing:
@@ -480,7 +493,7 @@ def _ruleset_steps(repo, gh, base, default, steps, notes):
         else:
             want["rules"].append(_checks_rule(added))
     if want != {k: rs[k] for k in want}:
-        steps.append(Step("update ruleset %r in place (admin bypass in pull_request mode%s)" % (rs["name"], "; require " + ", ".join(c["context"] for c in added) if added else ""),
+        steps.append(Step("update ruleset %r in place (admin bypass in pull_request mode%s)" % (rs["name"], ("; require " + ", ".join(c["context"] for c in added) if added else "") + source),
                           lambda: gh("PUT", "%s/rulesets/%s" % (base, rs["id"]), want)))
 
 
