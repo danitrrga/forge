@@ -76,8 +76,12 @@ jobs:
       # nothing to trust, and the head's own files are used. --ignore-gitleaks-allow: an inline
       # `gitleaks:allow` sits in the PR's own lines, so it would clear the PR's own secret.
       # --text: without it git prints a file that holds a NUL byte as binary, and gitleaks reads
-      # nothing of it. A false positive goes into .gitleaksignore through a PR of its own, merged
-      # first.
+      # nothing of it.
+      # A false positive gets an [[allowlists]] entry in .gitleaks.toml, through a PR of its own,
+      # merged first; not a line in .gitleaksignore, which names a commit (a rebase or a squash
+      # changes it) or a line number (any secret on that line then passes). A new .gitleaks.toml
+      # starts with `[extend]` and `useDefault = true`: without them no default rule runs, and
+      # every secret passes.
       - name: gitleaks, new commits
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
