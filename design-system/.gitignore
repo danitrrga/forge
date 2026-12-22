@@ -1,0 +1,4 @@
+shots/
+measured/
+__pycache__/
+fonts/*.woff2

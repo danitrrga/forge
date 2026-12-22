@@ -87,3 +87,6 @@ Kaneo
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
+
+Geist and Geist Mono (design-system/fonts/)
+  https://github.com/vercel/geist-font, SIL Open Font License 1.1. Downloaded by design-system/tools/fonts.py, not in this repository. The licence text is design-system/fonts/GEIST-OFL.txt.
