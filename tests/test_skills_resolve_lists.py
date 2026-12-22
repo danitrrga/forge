@@ -10,7 +10,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from forge import skills  # noqa: E402
+from forge import lib, skills  # noqa: E402
 
 failures = []
 
@@ -58,6 +58,12 @@ want("star skills", out["skills_keep"], ["*"])
 out, notes = run("np.claude.json", {"plugins_keep": ["q"]})
 want("no skills_keep", out["skills_keep"], ["c1", "c2"])
 want("no skills_keep note", notes[0], "skills_keep = ['c1', 'c2'] (plugins_keep without skills_keep)")
+# ... less its opt-out, and none for an excluded project (asked directly: the resolver leaves that one before it asks). Seen failing with
+# lib.common_skills_for ignoring the opt-out: "no skills_keep, opt-out = ['c1', 'c2'], want ['c1']"; ignoring the exclude:
+# "common_skills_for, excluded = ['c1', 'c2'], want []".
+out, _ = run("opt.claude.json", {"plugins_keep": ["q"]})
+want("no skills_keep, opt-out", out["skills_keep"], ["c1"])
+want("common_skills_for, excluded", lib.common_skills_for("excl.claude.json", TABLE), [])
 
 # an opt-out is authoritative: removed from the project and not added
 out, notes = run("opt.claude.json", {"skills_keep": ["mine", "c2"], "plugins_keep": ["p1"], "env": {"OFF": "old", "Z": "1"}})
