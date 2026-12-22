@@ -3,7 +3,8 @@ name: Full suites
 # The whole engine suite on Windows and macOS (the ubuntu one is the `suite` job of checks.yml, on every pull request). They are not part of ci.yml's `All checks`: a push to the default branch used to wait 26 minutes for them
 # (Windows 26, macOS 13), and the base check judges that push run, so every run started after a merge waited on them or fell back
 # around them, and a macOS-only failure turned the base red. Windows bills 2x and macOS 10x on a private repository, so they run once a
-# night and on demand; a platform break shows up the next morning. A test file that cannot run on one system is named in that
+# night and on demand; a platform break shows up the next morning, as an issue that the `report` job opens on a red run of the default
+# branch and closes on the next green one. A test file that cannot run on one system is named in that
 # system's `expect` value, the output of a manual run of this workflow, never a hand list: an unlisted one exits 77, red, and a listed
 # one that fails exits 1.
 
@@ -49,3 +50,41 @@ jobs:
         env:
           EXPECT_NOT_RUN: ${{ matrix.expect }}
         run: python bin/forge test --jobs 4 ${EXPECT_NOT_RUN:+--expect-not-run "$EXPECT_NOT_RUN"}
+
+  # Red is any result but success, so a job cancelled by its timeout counts. The issue is known by its title and by its author, since on a
+  # public repository anybody can open one with this title. The author is `github-actions[bot]`: `--app github-actions` finds none of
+  # the bot's issues unless a label or a search goes with it (gh 2.106.0). No checkout: the write token never meets repository code.
+  report:
+    name: Nightly issue
+    needs: full
+    if: ${{ always() && github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: open or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.full.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: Full suites are red on Windows or macOS
+        run: |
+          set -euo pipefail
+          open=$(gh issue list --state open --author 'github-actions[bot]' --limit 100 --json number,title --jq '.[] | select(.title == env.TITLE) | .number')
+          if [ "$RESULT" != success ]; then
+            if [ -n "$open" ]; then
+              echo "red ($RESULT): already open, nothing to do: $open"
+            else
+              url=$(gh issue create --title "$TITLE" --label bug --body "The full suites ended in $RESULT: $RUN_URL. A failed job's log ends with the names of the failing test files; a job stopped by its time limit names none. The next green run on the default branch closes this issue.")
+              echo "red ($RESULT): opened $url"
+            fi
+          elif [ -n "$open" ]; then
+            for number in $open; do
+              gh issue close "$number" --comment "Green again: $RUN_URL"
+              echo "green: closed $number"
+            done
+          else
+            echo "green: no open issue, nothing to do"
+          fi
