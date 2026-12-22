@@ -1566,8 +1566,8 @@ def main():
     for k in [k for k in os.environ if k.startswith("GIT_")]:
         del os.environ[k]
     if os.name == "nt":
-        test_ci_gitleaks()
-        not_run.append("NOT RUN, NOT ARMED: the other cases compare POSIX paths and start POSIX stand-ins, so on Windows only githooks/ci-local was looked at")
+        test_ci_gitleaks() if shutil.which("sh") else not_run.append("NOT RUN, NOT ARMED: sh is not on PATH, so githooks/ci-local was not run")
+        not_run.append("NOT RUN, NOT ARMED: the other cases compare POSIX paths and start POSIX stand-ins, so on Windows only githooks/ci-local is looked at")
         return report()
     test_tracked()
     fixtures = test_render()
