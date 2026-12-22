@@ -985,12 +985,18 @@ def case_pin():
     code, out = run(top, hub, projects, apply=True)
     check(len(hub.writes()) == n and entries_of(r["rulesets"][rs["id"]]) == unpinned, "a gate seen only from another login was bound: %s" % hub.writes()[n:])
     check(out.count(unbound) == 1, "an unpinned Review gate whose gate was not seen: no note: %s" % out)
+    # the row says it too, without the command, which cannot bind it yet. Red while the row dropped the note:
+    # `FAIL the row for an unpinned Review gate whose gate was not seen: want FAIL with the note and no --apply, got PASS looked at 1 repository: o/a (a)`
+    res = row(top, hub, projects)
+    check(res.level == "FAIL" and unbound in res.detail and "open a pull request" in res.detail and "--apply" not in res.detail,
+          "the row for an unpinned Review gate whose gate was not seen: want FAIL with the note and no --apply, got %s %s" % (res.level, res.detail))
     # bound to another app: the owner's choice, whoever posts
     other = [{"context": "Review gate", "integration_id": 99}]
     world(other, "github-actions[bot]")
     code, out = run(top, hub, projects, apply=True)
     check(len(hub.writes()) == n and entries_of(r["rulesets"][rs["id"]]) == other and unbound not in out,
           "a Review gate bound to another app was not left alone: %s %s" % (hub.writes()[n:], out))
+    check(row(top, hub, projects).level == "PASS", "the row for a Review gate bound to another app: want PASS, got %s" % row(top, hub, projects).detail)
     # seen: bound in place, its neighbours and their order kept
     world(unpinned, "github-actions[bot]")
     code, out = run(top, hub, projects)

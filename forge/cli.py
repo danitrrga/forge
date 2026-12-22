@@ -1363,8 +1363,8 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
                                 "broken call?)")
             if r.slug not in eng.own():
                 problems += _guard_pr_problems(guard, r, ask, eng)
-            # an owner's policy that blocks the gate: its note carries its own fix, which forge guard does not do
-            blocked = [n for n in notes if n.startswith(guard.POLICY_BLOCKED)]
+            # an owner's policy that blocks the gate, or a gate not seen posting yet: the note carries its own fix, which forge guard cannot do
+            blocked = [n for n in notes if n.startswith((guard.POLICY_BLOCKED, guard.UNBOUND))]
         except (guard.GhError, guard.GuardError, ValueError) as e:
             problems, blocked = ["cannot be read: %s" % e], []
         (bad if problems or blocked else good).append("%s (%s)%s" % (r.slug, ", ".join(r.names), ": " + "; ".join(problems + blocked) if problems or blocked else ""))

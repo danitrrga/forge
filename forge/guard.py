@@ -43,6 +43,7 @@ ACTIONS_APP = 15368  # the GitHub Actions app on github.com, the same for every 
 ADMIN = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}
 NEWEST = 10  # how many of the newest PRs are looked at for the first gate status
 WAITS = "stage 2 waits for the first gate status"
+UNBOUND = "`%s` is accepted from any source" % GATE  # starts the note of a required gate with no source that was not seen posting
 PROTECTED_TAG = "area:guard-protected"
 POLICY_EVENTS = ("pull_request_target", "issue_comment", "workflow_call")  # what the caller needs: GitHub refuses pull_request_target on a public repository without a policy allowing it
 POLICY_BLOCKED = "the Actions policy "  # starts the note of a policy of the owner's that blocks the gate
@@ -468,7 +469,7 @@ def _ruleset_steps(repo, gh, base, default, steps, notes):
     else:
         notes.append(WAITS)
     if unpinned and not pin:
-        notes.append("`%s` is accepted from any source: it is bound to GitHub Actions once a recent pull request shows the gate posting as %s" % (GATE, BOT))
+        notes.append("%s: open a pull request on which the gate posts as %s, then forge guard can bind it to GitHub Actions" % (UNBOUND, BOT))
     source = "; `%s` only from GitHub Actions" % GATE if pin else ""
     if not mine:
         steps.append(Step("create the ruleset (deletion, non_fast_forward, pull_request, admin bypass%s)" % (", " + ", ".join(c["context"] for c in added) + " required" + source if added else ""),
