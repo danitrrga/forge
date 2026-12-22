@@ -36,7 +36,7 @@ S.forEach(([p,d,t],i)=>put(64,Y+i*H,384,72,"row",`<div class="p">${p}</div><div 
 O.forEach(([p,d,t],i)=>put(832,Y+i*H,384,72,"row",`<div style="padding-left:16px"><div class="p">${p}</div><div class="d">${d}</div></div>${t?`<div class="t" style="right:0">${t}</div>`:""}`));
 const sy=Y+H+22-49, ky=Y+3*H+22-49;   // each block centred on the rows it serves
 put(512,sy,256,0,"cmd",`<div class="p">forge sync</div><div class="d">per project. A SessionStart hook runs it for the project you open.</div>`);
-put(512,ky,256,0,"cmd",`<div class="p">forge skills</div><div class="d">per user: online skills, the GSD runtime, the skill links.</div>`);
+put(512,ky,256,0,"cmd",`<div class="p">forge skills</div><div class="d">per user: online skills, the skill links, the commands of plugins.</div>`);
 const svg=document.getElementById("links"),NS="http://www.w3.org/2000/svg";
 const add=(n,a)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);svg.appendChild(e)};
 // every connector sits on a pixel centre (n + .5), so a 1 px line is one crisp pixel and two lines on one row are one line
