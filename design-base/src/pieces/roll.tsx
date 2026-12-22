@@ -61,7 +61,7 @@ export function Roll({ value, instant = false, className }: RollProps) {
     .map((char) => (char >= "0" && char <= "9" ? { char, digit: Number(char), key: `d${digits++}` } : { char, digit: null, key: `s${others++}${char}` }))
     .reverse();
   return (
-    <span className={cn("inline-flex whitespace-pre tabular-nums leading-[1.15]", className)} data-slot="roll">
+    <span className={cn("inline-flex whitespace-pre tabular-nums leading-(--line-3xl)", className)} data-slot="roll">
       <span className="sr-only">{value}</span>
       <span aria-hidden className="inline-flex">
         {glyphs.map(({ char, digit, key }) => (digit === null ? <span key={key}>{char}</span> : <Wheel digit={digit} instant={instant} key={key} />))}

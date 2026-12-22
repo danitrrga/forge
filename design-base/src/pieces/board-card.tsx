@@ -69,7 +69,7 @@ export function BoardCard({ code, title, status, agent, age, checks, pullRequest
           {agent}
         </span>
       </span>
-      <span className="wrap-break-word line-clamp-2 leading-snug" data-slot="board-card-title" id={titleId}>
+      <span className="wrap-break-word line-clamp-2" data-slot="board-card-title" id={titleId}>
         {title}
       </span>
       {/* One line at every width: the meta text gives way first, then the status, so the age never wraps or leaves the card. */}

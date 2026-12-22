@@ -12,6 +12,7 @@ const tokens = readFileSync(join(src, "tokens.css"), "utf8");
 /** The steps src/tokens.css declares for a scale: `text` gives 3xs, 2xs, xs… */
 const steps = (scale) => new Set([...tokens.matchAll(new RegExp(`^\\s*--${scale}-([a-z0-9]+(?:-[a-z0-9]+)*):`, "gm"))].map((match) => match[1]));
 const TEXT = steps("text");
+const LINE = steps("line");
 const TRACKING = steps("tracking");
 const RADIUS = steps("radius");
 const SHADOW = steps("shadow");
@@ -54,6 +55,11 @@ function classRule(token) {
   if (text && (/^\[(?:length:)?[\d.]/.test(text) || (SIZE_STEP.test(text) && !TEXT.has(text)))) return "text size";
   if (/^\[font-size:/.test(name)) return "text size";
 
+  // A size brings its own line; `leading-(--line-3xl)` gives it another of the declared ones.
+  const line = /^leading-(.+)$/.exec(name)?.[1];
+  if (line && !LINE.has(/^\(--line-(.+)\)$/.exec(line)?.[1])) return "line height";
+  if (TEXT.has(text) && name.includes("/")) return "line height";
+
   const radius = /^rounded(?:-(?:[trblse]|[tb][lr]|[se][se]))?(?:-(.+))?$/.exec(name);
   if (radius && radius[1] !== "none" && !(radius[1]?.startsWith("[") || radius[1]?.startsWith("(") ? !LENGTH.test(radius[1]) : RADIUS.has(radius[1]))) return "radius";
 
@@ -93,6 +99,7 @@ const LINE_RULES = [
   // A run of digits alone is more often an issue number (#862) than a colour.
   ["colour", /["'`\s](?!#\d{3,5}\b)#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?=["'`\s;,])/i],
   ["text size", /\bfontSize\s*[=:]\s*\{?\s*["'`]?[\d.]*[1-9]/],
+  ["line height", /\blineHeight\s*[=:]\s*\{?\s*["'`]?[\d.]*[1-9]/],
   ["radius", /\bborderRadius\s*[=:]\s*\{?\s*["'`]?[\d.]*[1-9]/],
   ["shadow", /\bboxShadow\s*:\s*["'`](?!none|var\()/],
   ["border width", /\bborder(?:Top|Right|Bottom|Left)?Width\s*:\s*["'`]?[\d.]*[1-9]/],
@@ -134,7 +141,7 @@ function judge(file, code) {
         const allowed = IMPORTS.some((pattern) => pattern.test(name)) || (name === "vitest" && /\.test\.tsx?$/.test(file));
         if (!allowed) add("import outside the suite", name);
       }
-      if (/^\s*(?:import|export)\b.*\bfrom\b/.test(line)) return;
+      if (/^\s*(?:import|export)\b[^"'`]*\bfrom\s*["'][^"']+["'];?\s*$/.test(line)) return;
       const classes = new Set();
       // Quotes inside brackets belong to a selector: [&_svg:not([class*='size-'])]:size-4.
       for (const token of line.match(/(?:\[[^\s"`]*\]|[^\s"'`,;{}<>=])+/g) ?? []) {
@@ -218,6 +225,13 @@ const PLANTED = [
   ["radius", 'className="rounded-t-[calc(var(--radius-xl)-1px)]"'],
   ["radius", 'className="rounded-full"'],
   ["radius", 'className="before:rounded-t-full"'],
+  ["colour", 'export const fade = "from-[#000]";'],
+  ["line height", 'className="leading-[1.15]"'],
+  ["line height", 'className="sm:leading-snug"'],
+  ["line height", 'className="leading-4"'],
+  ["line height", 'className="leading-(--line-huge)"'],
+  ["line height", 'className="text-sm/6"'],
+  ["line height", "style={{ lineHeight: 1.2 }}"],
   ["letter spacing", 'className="sm:tracking-tight"'],
   ["letter spacing", 'className="tracking-[-0.01em]"'],
   ["disabled opacity", 'className="disabled:opacity-64"'],
@@ -257,6 +271,8 @@ const GOOD = [
   'transition={{ duration: duration("fast"), ease: ease("out") }}',
   '<Row age="27s" pr="#862" title="Upgrade to 16.4" />',
   'import { cn } from "@/lib/utils";',
+  'export { type Tone, TONE } from "@/lib/tones";',
+  'className="text-xs leading-(--line-3xs) text-primary/40"',
   "// marshal has text-[13px] here",
 ];
 

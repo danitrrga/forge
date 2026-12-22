@@ -180,10 +180,10 @@ type RowProps = Omit<ActivityEntryProps, "children" | "defaultOpen" | "className
 
 function Row({ time, icon: Icon, tone = "neutral", title, body, bar, duration, live = false, unfolds }: RowProps) {
   const failed = tone === "destructive";
-  const text = unfolds ? "truncate" : "text-pretty wrap-anywhere leading-relaxed";
+  const text = unfolds ? "truncate" : "text-pretty wrap-anywhere leading-(--line-3xs)";
   return (
     <>
-      <span className={cn(TIME, "truncate text-right font-mono text-2xs text-muted-foreground tabular-nums leading-4")} data-slot="activity-entry-age">
+      <span className={cn(TIME, "truncate text-right font-mono text-2xs text-muted-foreground tabular-nums")} data-slot="activity-entry-age">
         {time}
       </span>
       <Icon aria-hidden className={cn("size-4 shrink-0", ICON_TONE[tone])} data-slot="activity-entry-icon" data-tone={tone} />

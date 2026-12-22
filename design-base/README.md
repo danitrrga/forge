@@ -36,6 +36,8 @@ Two components never do the same job. One that loses what makes it good once it 
   `content`, `footer`, `link`, `thumb`. A Badge, Button, Kbd or Skeleton inside a piece keeps its own slot.
 - **`tone`, `size` and `variant` are attributes too:** the root carries `data-tone`, `data-size` and `data-variant` with the resolved
   value, defaults included. An icon in a tone carries `data-tone` as well, and so does any part whose tone is its own.
+- **A strength written on a token, as the 40 of `bg-info/40`, is not a variable:** a look changes the token,
+  not how strong a piece uses it.
 - **Tones and motion have one owner each:** `src/lib/tones.ts` for a tone's classes, `src/lib/motion.ts` for animations in JS.
 
 ## Add a piece
