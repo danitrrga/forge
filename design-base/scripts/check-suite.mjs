@@ -1,5 +1,6 @@
 // The rules of README.md a script can judge: values come from src/tokens.css, imports stay inside the suite's list, and
-// each component has a demo, a source header and its slot. It reads classes as text, so a class built from pieces at run time escapes it.
+// each component has a demo, a source header, its slot and its tone, size and variant as attributes. It reads classes as text, so a
+// class built from pieces at run time escapes it.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -176,8 +177,28 @@ function unslotted(code) {
   });
 }
 
+/** The attributes that stand together with the root's slot, in JSX or in the props object of `useRender`. */
+const JSX_DATA = /(?:\s+data-[\w-]+=(?:"[^"]*"|\{[^{}]*\}))+/g;
+const OBJECT_DATA = /(?:\s+"data-[\w-]+":[^,\n]+,?)+/g;
+
+/** A theme cannot tell Stat's tones apart yet: its file waits for a decision on its letter spacing. */
+const NOT_YET = new Set(["Stat"]);
+
+/** Every exported component that takes `tone`, `size` or `variant` and whose root does not show it under the same name. */
+function unmarked(code) {
+  const bare = withoutComments(code);
+  return [...bare.matchAll(/^export (?:default )?function ([A-Z]\w*)(?:<[^(]*>)?\(\{([\s\S]*?)\}:/gm)].flatMap(({ 0: head, 1: name, 2: props, index }) => {
+    if (NOT_YET.has(name)) return [];
+    const body = bare.slice(index + head.length).split(/^\}\s*$/m, 1)[0];
+    const root = [OBJECT_DATA, JSX_DATA].flatMap((pattern) => body.match(pattern) ?? []).find((attributes) => attributes.includes("data-slot")) ?? "";
+    return ["tone", "size", "variant"]
+      .filter((prop) => new RegExp(`(?:^|,)\\s*${prop}\\b`).test(props) && !new RegExp(`data-${prop}(?:=\\{|": )${prop}\\b`).test(root))
+      .map((prop) => [bare.slice(0, index).split("\n").length, "no attribute", `${name} takes ${prop}, so its root needs data-${prop}={${prop}} beside its data-slot`]);
+  });
+}
+
 function judgeComponent(file, code, hasDemo) {
-  const found = basename(file).startsWith("_") ? [] : unslotted(code);
+  const found = [...(basename(file).startsWith("_") ? [] : unslotted(code)), ...unmarked(code)];
   if (!/^(?:\/\/|\/\*).*?(?:copied-from:|referent:)\s*\S/.test(code)) found.push([1, "no source header", "the first line says copied-from: or referent:"]);
   if (!basename(file).startsWith("_") && !hasDemo) found.push([1, "no demo", file.replace(/\.tsx$/, ".demo.tsx")]);
   return found;
@@ -254,6 +275,17 @@ const SLOTTED = [
   'export function Planted() {\n  const defaultProps = { children: <b data-slot="planted-label" />, "data-slot": "planted" };\n  return useRender({ props: defaultProps });\n}',
   'export function Planted() {\n  return <span className={controlBox("flex")} data-slot="planted-control"><input data-slot="planted" /></span>;\n}',
 ];
+const UNMARKED = [
+  'export function Planted({ tone = "neutral" }: Props) {\n  return <div data-slot="planted" />;\n}',
+  'export function Planted({ size }: Props) {\n  return <div data-size="sm" data-slot="planted" />;\n}',
+  'export function Planted({ label, tone }: Props) {\n  return (\n    <div\n      data-slot="planted"\n    >\n      <Icon data-slot="planted-icon" data-tone={tone} />\n    </div>\n  );\n}',
+  'export function Planted({\n  variant = "default",\n  ...props\n}: Props) {\n  const defaultProps = {\n    "data-slot": "planted",\n    "data-state": variant,\n  };\n  return useRender({ props: defaultProps });\n}',
+];
+const MARKED = [
+  'export function Planted<T extends string>({ size = "default", tone = "neutral" }: Props<T>) {\n  return (\n    <div\n      data-size={size}\n      data-slot="planted"\n      data-tone={tone}\n    />\n  );\n}',
+  'export function Planted({\n  variant = "default",\n  tone = variant === "default" ? "primary" : "neutral",\n}: Props) {\n  const defaultProps = {\n    "data-slot": "planted",\n    "data-tone": tone,\n    "data-variant": variant,\n  };\n  return useRender({ props: defaultProps });\n}',
+  'export function Planted({ label }: Props) {\n  return <div data-slot="planted"><Badge size="sm" tone="info" /></div>;\n}',
+];
 
 function selfCheck() {
   const broken = [];
@@ -263,6 +295,8 @@ function selfCheck() {
   if (judgeComponent("ui/_planted.tsx", "// referent: x", false).length !== 0) broken.push("refused an internal file with a header");
   for (const body of UNSLOTTED) if (judgeComponent("ui/planted.tsx", `// referent: x\n${body}`, true).length !== 1) broken.push(`let through a root with no slot: ${body}`);
   for (const body of SLOTTED) if (judgeComponent("ui/planted.tsx", `// referent: x\n${body}`, true).length !== 0) broken.push(`refused a root with its slot: ${body}`);
+  for (const body of UNMARKED) if (!judgeComponent("ui/planted.tsx", `// referent: x\n${body}`, true).some(([, rule]) => rule === "no attribute")) broken.push(`let through a root with no tone, size or variant: ${body}`);
+  for (const body of MARKED) if (judgeComponent("ui/planted.tsx", `// referent: x\n${body}`, true).length !== 0) broken.push(`refused a root with its attributes: ${body}`);
   return broken;
 }
 
