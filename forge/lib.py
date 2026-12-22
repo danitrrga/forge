@@ -429,7 +429,7 @@ PROJECT_FIELDS = {
     # ignore block there (forge/ignoreblock.py) and takes out one it wrote earlier. Default true.
     "framework_ignore_block": bool,
     "checks": (list, str), "protected_paths": (list, str),
-    # The Linear project the framework files issues in, when it is not the repository's name (the default).
+    # No effect: the value is checked and written nowhere; a shared file that still sets it is accepted.
     "linear_project": str,
     # The name of the secret in credentials/secrets.json that fills env.LINEAR_API_KEY in this project's sessions, when it is not
     # LINEAR_API_KEY (a project whose issues live in another Linear workspace than the owner's).
@@ -657,7 +657,7 @@ def project_error(prof):
     # The command is written into the project's CLAUDE.md as an instruction: an empty one names nothing.
     if "verdict_command" in prof and not prof["verdict_command"].strip():
         return "verdict_command is empty"
-    # An empty name would be written to the framework's file as the project, and Linear would match none.
+    # An empty name is a mistake in the file that sets it, though forge writes the field nowhere.
     if "linear_project" in prof and not prof["linear_project"].strip():
         return "linear_project is empty"
     if "linear_key" in prof and not SECRET_NAME.match(prof["linear_key"]):
