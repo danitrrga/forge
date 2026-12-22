@@ -237,11 +237,111 @@ def cmd_cases(tmp):
         want("bin/forge.cmd, pre-3.11 python + py: falls through to py -3 (stderr: %s)" % err, (got, code), (["doctor"], 3))
 
 
+# Each lookup that is followed by a start, asked for a program by name: {place: whether it had one to start}.
+LOOKUPS = """
+import importlib.util, json, os, sys
+sys.path.insert(0, sys.argv[1])
+from forge import guard, launch, lib, plugins
+spec = importlib.util.spec_from_file_location("prune_worktrees", os.path.join(sys.argv[1], "scripts", "maintenance", "prune_worktrees.py"))
+prune = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(prune)
+def gh():
+    try:
+        guard.gh_api("GET", "x")
+    except guard.GhError as e:
+        return "not installed" not in str(e)
+    return True
+def terminal(word):
+    lib.settings = lambda: {"profiles": {"terminal": [word]}}
+    return launch._terminal()[0] is not None
+print(json.dumps({"plugins": plugins._run(["forge-tool", "rev-parse"], 30)[0] is not None, "guard": gh(),
+                  "prune": prune.run(["forge-tool", "rev-parse"])[0] != 127, "terminal": terminal("forge-tool"),
+                  "terminal, with its extension": terminal("forge-tool.exe"), "terminal, its whole path": terminal(sys.argv[2])}))
+"""
+
+
+def path_cases(tmp):
+    """forge and its hooks start a program only from the folders of PATH. The program is a venv's python.exe under another name, which
+    runs the file `rev-parse` it is told to."""
+    if not WINDOWS:
+        notrun.append("programs from PATH only: these rows are Windows' own")
+        return
+    work, held = os.path.join(tmp, "path work"), os.path.join(tmp, "path held")
+    for d in (work, held):
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", d], check=True, capture_output=True)
+    exe = os.path.join(work, "Scripts", "python.exe")
+    for name in ("forge-tool", "git", "node", "gh"):
+        shutil.copy2(exe, os.path.join(work, name + ".exe"))
+    whole = os.path.join(held, "forge-tool.exe")
+    shutil.copy2(exe, whole)
+    # hooks/ponytail_subagent.py answers a session whose git dir holds the role reviewer: `rev-parse` names such a folder.
+    gitdir, cfg = os.path.join(tmp, "path gitdir"), os.path.join(tmp, "path claude")
+    os.makedirs(gitdir)
+    os.makedirs(os.path.join(cfg, "plugins"))
+    with open(os.path.join(gitdir, "fwx-worker.json"), "w") as fh:
+        json.dump({"role": "reviewer"}, fh)
+    with open(os.path.join(work, "rev-parse"), "w") as fh:
+        fh.write("print(%r)\n" % gitdir)
+    with open(os.path.join(cfg, "plugins", "installed_plugins.json"), "w") as fh:
+        json.dump({"plugins": {"ponytail@ponytail": [{"scope": "user", "installPath": cfg}]}}, fh)
+    without = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32")
+    holding = held + os.pathsep + without
+    absent, control = "a program that no folder of PATH holds", "control: a program that a folder of PATH holds"
+
+    def child(args, path=without, stdin="", **extra):
+        env = sandbox.bare_env(os.path.join(tmp, "home"), tmp, PATH=path, PATHEXT=".COM;.EXE;.BAT;.CMD", CLAUDE_CONFIG_DIR=cfg, **extra)
+        env.pop("NoDefaultCurrentDirectoryInExePath", None)
+        return subprocess.run([sys.executable, "-P"] + args, cwd=work, env=env, input=stdin, capture_output=True, text=True, timeout=60)
+
+    # The ways into forge, over a toy engine that starts a program.
+    top = os.path.join(tmp, "path checkout")
+    for d in ("bin", "forge", "githooks", os.path.join("scripts", "dev")):
+        os.makedirs(os.path.join(top, d))
+    for f in ("bin/forge", "forge/__main__.py", "githooks/pre-commit"):
+        shutil.copy2(os.path.join(FORGE, f), os.path.join(top, f))
+    open(os.path.join(top, "forge", "__init__.py"), "w").close()
+    tool = ("import subprocess\ndef main():\n    try:\n        subprocess.run(['forge-tool', 'rev-parse'], capture_output=True)\n"
+            "    except FileNotFoundError:\n        print('not there')\n    else:\n        print('started')\n")
+    with open(os.path.join(top, "forge", "cli.py"), "w") as fh:
+        fh.write(tool)
+    for way, args in (("bin/forge", [os.path.join(top, "bin", "forge")]), ("python -m forge", ["-m", "forge"])):
+        for label, path, expected in ((absent, without, "not there"), (control, holding, "started")):
+            r = child(args, path, PYTHONPATH=top)
+            want("%s: %s (stderr: %s)" % (way, label, r.stderr.strip()[-200:]), r.stdout.strip(), expected)
+
+    # githooks/pre-commit runs two programs of the engine, bin/forge and the POSIX scan, in the folder that is committed.
+    dirs = tool_path(tmp, ["git", "sh", "tr", "sed", "cat", "dirname"])
+    if dirs is not None:
+        with open(os.path.join(top, "scripts", "dev", "posix_calls.py"), "w") as fh:
+            fh.write(tool + "main()\n")
+        shutil.copy2(exe, os.path.join(top, "forge-tool.exe"))
+        sandbox.git(top, "init", "-q")
+        sandbox.git(top, "add", "scripts/dev/posix_calls.py")
+        pythons = os.path.join(held, "Scripts")
+        for label, path, expected in ((absent, [pythons] + dirs, "not there"), (control, [held, pythons] + dirs, "started")):
+            env = sandbox.bare_env(os.path.join(tmp, "home"), tmp, PATH=os.pathsep.join(path))
+            r = subprocess.run([shutil.which("sh"), os.path.join("githooks", "pre-commit")], cwd=top, env=env, capture_output=True, text=True, timeout=60)
+            want("githooks/pre-commit: %s (stderr: %s)" % (label, r.stderr.strip()[-200:]), (r.returncode, r.stdout.split("\n")), (0, [expected, expected, ""]))
+
+    # The places that look a program up and then start it.
+    for label, path, there in ((absent, without, []), (control, holding, ["plugins", "prune", "terminal", "terminal, with its extension"])):
+        r = child(["-c", LOOKUPS, FORGE, whole], path)
+        got = sorted(k for k, v in json.loads(r.stdout).items() if v) if r.returncode == 0 else r.stderr.strip()[-300:]
+        want("the lookups: %s" % label, got, sorted(there + ["terminal, its whole path"]))
+
+    ponytail = os.path.join(FORGE, "hooks", "ponytail_subagent.py")
+    r = child([ponytail], stdin=json.dumps({"hook_event_name": "SessionStart", "session_id": "s", "cwd": work}))
+    want("hooks/ponytail_subagent.py, git: %s" % absent, (r.returncode, r.stdout, r.stderr), (0, "", ""))
+    r = child([ponytail], stdin=json.dumps({"hook_event_name": "SubagentStart", "session_id": "s", "agent_type": "fwx:reviewer"}))
+    want("hooks/ponytail_subagent.py, node: %s" % absent, (r.returncode, "FileNotFoundError" in r.stderr), (0, True))
+
+
 def main():
     tmp = sandbox.mkdtemp("launchers-")
     os.makedirs(os.path.join(tmp, "home"))
     githook_cases(tmp)
     cmd_cases(tmp)
+    path_cases(tmp)
     want("checks looked at", looked[0] >= 8, True)
     for n in notrun:
         print("NOT RUN " + n)
