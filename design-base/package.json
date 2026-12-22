@@ -7,7 +7,7 @@
     "start": "npm install --no-audit --no-fund && vite --open",
     "dev": "vite",
     "check": "tsc --noEmit && node scripts/check-suite.mjs",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run",
     "build": "vite build"
   },
   "dependencies": {
