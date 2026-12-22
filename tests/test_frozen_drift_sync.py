@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""The `frozen drift` doctor row (cli.frozen_drift) compares a frozen project's settings.local.json with what `forge sync` would
-write there if the project were not frozen. Both must build that document the same way: a project that `forge sync --apply`
+"""The `frozen drift` doctor row (cli.frozen_drift) compares a frozen project's settings.local.json with what `plasma sync` would
+write there if the project were not frozen. Both must build that document the same way: a project that `plasma sync --apply`
 wrote and that is then frozen, untouched since, is no drift.
 
 The row once rebuilt the document with lib.write_json swapped for a recorder and skills.write_settings_local called without
-what forge/sync.py adds before that call (the memory store's CLAUDE_MEM_DIR, the secrets an `env` value names, the framework's
-env and permissions, the `deny` rules on forge), so a frozen project using any of them was reported as drift. Seen failing on
+what plasma/sync.py adds before that call (the memory store's CLAUDE_MEM_DIR, the secrets an `env` value names, the framework's
+env and permissions, the `deny` rules on plasma), so a frozen project using any of them was reported as drift. Seen failing on
 master 444f9ee, this file as it is:
-  FAIL a synced project, then frozen: no drift = ('WARN', "fz: env (2 on disk, 0 from forge), permissions (1 on disk, absent
-  from forge); compared 1 frozen project(s) -- forge writes nothing there, [...]"), want ('PASS', ...)
+  FAIL a synced project, then frozen: no drift = ('WARN', "fz: env (2 on disk, 0 from plasma), permissions (1 on disk, absent
+  from plasma); compared 1 frozen project(s) -- plasma writes nothing there, [...]"), want ('PASS', ...)
 The control below (a hand edit after the freeze) is a WARN on both versions, so the row can still fail; on master it named env
-with "0 from forge", so its second check was red there too.
+with "0 from plasma", so its second check was red there too.
 
 Runs a copy of the engine in a toy HOME and toy projects (tests/sandbox.py); nothing real is read or written."""
 import json
@@ -29,17 +29,17 @@ def want(label, got, expected):
         failures.append("%s = %r, want %r" % (label, got, expected))
 
 
-LITE_PLUGIN = "claude-mem-lite@sdsrss"  # forge/memory.py's LITE_PLUGIN: a project that keeps it gets CLAUDE_MEM_DIR derived
+LITE_PLUGIN = "claude-mem-lite@sdsrss"  # plasma/memory.py's LITE_PLUGIN: a project that keeps it gets CLAUDE_MEM_DIR derived
 PROJECT = {"servers": [], "plugins_keep": [LITE_PLUGIN], "skills_keep": ["*"], "env": {"TOK": "${TOY_SECRET}"}}
 
 
 def world(tmp, project=PROJECT, registry=None):
-    """(forge copy, its env, the project's settings.local.json path), nothing synced yet."""
-    root, home = os.path.join(tmp, "forge"), os.path.join(tmp, "home")
-    stack, machine = sandbox.stack_of(home), os.path.join(home, ".forge")  # the toy <stack> and ~/.forge
+    """(plasma copy, its env, the project's settings.local.json path), nothing synced yet."""
+    root, home = os.path.join(tmp, "plasma"), os.path.join(tmp, "home")
+    stack, machine = sandbox.stack_of(home), os.path.join(home, ".plasma")  # the toy <stack> and ~/.plasma
     sandbox.copy_engine(root)
     sandbox.seed(root, stack=stack)
-    sandbox.git(root, "init", "-q")  # forge_deny lists what the checkout tracks
+    sandbox.git(root, "init", "-q")  # plasma_deny lists what the checkout tracks
     sandbox.git(root, "add", "-A")
     projects = os.path.join(stack, "config", "projects")
     for f in os.listdir(projects):
@@ -60,8 +60,8 @@ def world(tmp, project=PROJECT, registry=None):
     return root, sandbox.bare_env(home, tmp), os.path.join(path, ".claude", "settings.local.json")
 
 
-def forge(root, env, *args):
-    r = subprocess.run([sys.executable, os.path.join(root, "bin", "forge")] + list(args), cwd=root, env=env,
+def plasma(root, env, *args):
+    r = subprocess.run([sys.executable, os.path.join(root, "bin", "plasma")] + list(args), cwd=root, env=env,
                        capture_output=True, text=True, timeout=300)
     return r.returncode, (r.stdout + r.stderr).splitlines()
 
@@ -73,7 +73,7 @@ def drift_row(lines):
 
 tmp = sandbox.mkdtemp("frozen-drift-sync")
 root, env, slp = world(tmp)
-code, out = forge(root, env, "sync", "--apply", "fz")
+code, out = plasma(root, env, "sync", "--apply", "fz")
 with open(slp, encoding="utf-8") as fh:
     doc = json.load(fh)
 # What the generator wrote, before the row is asked about it: each of the steps the row once left out is there.
@@ -86,35 +86,35 @@ pf = os.path.join(sandbox.stack_of(home), "config", "projects", "fz.claude.json"
 with open(pf, "w") as fh:
     json.dump(dict(PROJECT, project="fz", project_path=os.path.dirname(os.path.dirname(slp)), frozen=True), fh)
 before = sandbox.manifest(os.path.dirname(os.path.dirname(slp)))
-store = os.path.join(home, ".forge", "data", "memory-lite", "fz")
+store = os.path.join(home, ".plasma", "data", "memory-lite", "fz")
 want("the sync made the project's memory store", os.path.isdir(store), True)
 os.rmdir(store)
-code, lines = forge(root, env, "doctor", "fz")
+code, lines = plasma(root, env, "doctor", "fz")
 row = drift_row(lines)
 want("a synced project, then frozen: no drift", (row[0], row[1].startswith("compared 1 frozen project(s), each")), ("PASS", True))
 want("the doctor writes nothing in the project", sandbox.manifest(os.path.dirname(os.path.dirname(slp))) == before, True)
 # The doctor computes the store's env as a dry-run: it makes no directory. Seen failing with lib.Ctx(True, ...) in
-# cli.settings_forge_would_write: "the doctor makes no memory store = True, want False".
+# cli.settings_plasma_would_write: "the doctor makes no memory store = True, want False".
 want("the doctor makes no memory store", os.path.isdir(store), False)
 
 # Control: a hand edit after the freeze is drift, so the row above could have failed.
 doc["env"]["TOK"] = "edited"
 with open(slp, "w", encoding="utf-8") as fh:
     json.dump(doc, fh)
-code, lines = forge(root, env, "doctor", "fz")
+code, lines = plasma(root, env, "doctor", "fz")
 want("a hand edit after the freeze is drift", drift_row(lines)[0], "WARN")
-# the counts are the file's own: every key sync wrote (the memory store's, the secrets', the project's) is on disk and expected from forge
+# the counts are the file's own: every key sync wrote (the memory store's, the secrets', the project's) is on disk and expected from plasma
 n_env = len(doc["env"])
-want("...named as env", drift_row(lines)[1].startswith("fz: env (%d on disk, %d from forge)" % (n_env, n_env)), True)
+want("...named as env", drift_row(lines)[1].startswith("fz: env (%d on disk, %d from plasma)" % (n_env, n_env)), True)
 
-# A server whose secret is missing is left out by `forge sync` (mcp.armed), and with it its deny_tools rules: the row must build the same
-# document, else a frozen project is a false WARN. Seen failing before mcp.armed was applied in cli.settings_forge_would_write:
+# A server whose secret is missing is left out by `plasma sync` (mcp.armed), and with it its deny_tools rules: the row must build the same
+# document, else a frozen project is a false WARN. Seen failing before mcp.armed was applied in cli.settings_plasma_would_write:
 # "a frozen project whose server lacks its secret: no drift = ('WARN', 'fz: permissions (2 on disk ...')", want PASS.
 tmp2 = sandbox.mkdtemp("frozen-drift-unarmed")
 REG = {"servers": {"needs-secret": {"command": sys.executable, "args": ["y"], "env": {"TOKEN": "${ABSENT_SECRET}"},
                                     "deny_tools": ["mcp__needs-secret__danger"]}}}
 root2, env2, slp2 = world(tmp2, dict(PROJECT, servers=["needs-secret"]), REG)
-code, out = forge(root2, env2, "sync", "--apply", "fz")
+code, out = plasma(root2, env2, "sync", "--apply", "fz")
 want("unarmed: sync --apply exit code", code, 0)
 with open(slp2, encoding="utf-8") as fh:
     deny = json.load(fh).get("permissions", {}).get("deny", [])
@@ -122,7 +122,7 @@ want("unarmed: the left-out server's deny rule is not written", "mcp__needs-secr
 pf2 = os.path.join(sandbox.stack_of(os.path.join(tmp2, "home")), "config", "projects", "fz.claude.json")
 with open(pf2, "w") as fh:
     json.dump(dict(PROJECT, servers=["needs-secret"], project="fz", project_path=os.path.dirname(os.path.dirname(slp2)), frozen=True), fh)
-code, lines = forge(root2, env2, "doctor", "fz")
+code, lines = plasma(root2, env2, "doctor", "fz")
 row = drift_row(lines)
 want("a frozen project whose server lacks its secret: no drift", (row[0], row[1].startswith("compared 1 frozen project(s), each")), ("PASS", True))
 sandbox.cleanup(False)

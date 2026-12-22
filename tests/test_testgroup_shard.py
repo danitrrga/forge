@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""forge/testgroup.py take_shard: the shards together are every file once, and the deal is a snake, so the slice that gets the heaviest
+"""plasma/testgroup.py take_shard: the shards together are every file once, and the deal is a snake, so the slice that gets the heaviest
 file of one round gets the lightest of the next.
 
 Plain script: prints its FAILs and exits 1 on any.
@@ -13,7 +13,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
-from forge import testgroup  # noqa: E402
+from plasma import testgroup  # noqa: E402
 
 failures = []
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Mutation check for test_consent_guard.py: weakens consent_guard.py one rule at a time and requires the suite to
-fail on every mutant. On demand (`forge test --mutants`), as test_guard_mutants.py is.
+fail on every mutant. On demand (`plasma test --mutants`), as test_guard_mutants.py is.
 
 The consent mutants moved here from test_guard_mutants.py with the consent code, each unchanged: the old text of
 every one is found in consent_guard.py's consent section. Each mutant is written as the scratch checkout's
@@ -45,7 +45,7 @@ MUTANTS = {
         ('        _only_keys("production", value, PRODUCTION_KEYS)', "        pass"),
     "consent: production of the project file not checked":
         ('        err = production_error(prof["production"])', "        err = None"),
-    # E7: project_path read as forge's lib.expand reads it. Each is the negative control of its spelling.
+    # E7: project_path read as plasma's lib.expand reads it. Each is the negative control of its spelling.
     "consent: a <ROOT>/... project_path not expanded":
         ('    if p == "<ROOT>" or p.startswith(("<ROOT>/", "<ROOT>\\\\")):', "    if False:"),
     "consent: a ~/... project_path not expanded":
@@ -93,7 +93,7 @@ MUTANTS = {
         ("proc.communicate(timeout=GIT_CAP_S)", "proc.communicate(timeout=None)"),
     # The consent window (1.1 U1c): the four the plan names, then one per behaviour of the request and the cap.
     "consent: desatendido abre ventana":
-        ('    if os.environ.get("FORGE_CONSENT") == "unattended":', "    if False:"),
+        ('    if os.environ.get("PLASMA_CONSENT") == "unattended":', "    if False:"),
     "consent: una salida distinta de 0 se toma como sí":
         ('    return {0: "approved", 1: "declined", 4: "timeout"}.get(code, "error"), (', '    return "approved", ('),
     "consent: el tope vencido se toma como sí":
@@ -140,7 +140,7 @@ GUARD_MUTANTS = {
 
 def place(tmp, label, text, guard_text=GUARD_SRC):
     """Writes text as <tmp>/<label>/hooks/consent_guard.py next to a copy of the real guard_tool_use.py, the layout
-    of a forge checkout: `guard_tool_use.py --consent` loads the consent_guard.py beside it, and both find forge
+    of a plasma checkout: `guard_tool_use.py --consent` loads the consent_guard.py beside it, and both find plasma
     from their own location, so a mutant written anywhere else would fail every case and count as killed. Returns
     the guard's path, the entry point the suite calls."""
     d = os.path.join(tmp, label, "hooks")

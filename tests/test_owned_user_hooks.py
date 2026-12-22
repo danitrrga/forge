@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""forge/hooks.py with the ownership record (increment I2 of step 10, task T3): a hook row deleted from
+"""plasma/hooks.py with the ownership record (increment I2 of step 10, task T3): a hook row deleted from
 the code used to leave its entry in ~/.claude/settings.json firing forever, because reconcile() never
-touches an entry no row owns. Now write_user_settings and write_codex_hooks claim (forge/owned.py) every
+touches an entry no row owns. Now write_user_settings and write_codex_hooks claim (plasma/owned.py) every
 entry they leave in place for a row, kind "hook", at [event, matcher, command], owner "core" or the row's
 integration. The next run takes out the entry of a claim no row wants any more when it is still exactly
-what forge wrote; an edited one stays and is named on one "!" line; an entry forge never claimed is never
+what plasma wrote; an edited one stays and is named on one "!" line; an entry plasma never claimed is never
 touched, and with no record nothing is taken out. The record is written only with --apply, after the file.
-`forge doctor` has an `owned` row (cli.owned_row): SKIP while no record exists, PASS with how many files and
+`plasma doctor` has an `owned` row (cli.owned_row): SKIP while no record exists, PASS with how many files and
 claims it looked at, WARN naming each claimed hook that changed (file and `at`, never a value), FAIL when
 the record cannot be read.
 
-Everything runs in-process against a toy HOME and a toy config/forge.json; lib.may_write is stubbed to
+Everything runs in-process against a toy HOME and a toy config/plasma.json; lib.may_write is stubbed to
 allow (this checkout may be a linked worktree, which never writes).
 
-Seen failing on bcab228 (no claims, nothing taken out; this file run against that commit's forge/hooks.py and
-forge/cli.py): 30 of 62 checks red, for each of the Claude and the Codex file:
+Seen failing on bcab228 (no claims, nothing taken out; this file run against that commit's plasma/hooks.py and
+plasma/cli.py): 30 of 62 checks red, for each of the Claude and the Codex file:
   "deleted row's entry still there: True" (the row deleted, the run applied: the entry stays)
   "an apply writes the record: registry exists False", and every check that reads the record after it
   (one claim per row, the owner, the replaced unreadable record)
@@ -40,26 +40,26 @@ TOY = sandbox.mkdtemp("owned-user-hooks-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib, owned  # noqa: E402
-# The cases switch consent on and test what forge does with them; off Linux forge does none of it
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib, owned  # noqa: E402
+# The cases switch consent on and test what plasma does with them; off Linux plasma does none of it
 # (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
 lib.LINUX_ONLY_INTEGRATIONS = ()
-lib.SETTINGS = os.path.join(TOY, "forge-0.json")
+lib.SETTINGS = os.path.join(TOY, "plasma-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import cli, hooks  # noqa: E402
+from plasma import cli, hooks  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 CODEX = os.path.join(HOME, ".codex", "hooks.json")
-REGISTRY = os.path.join(HOME, ".forge", "state", "owned.json")  # lib.STATE, under the machine folder
+REGISTRY = os.path.join(HOME, ".plasma", "state", "owned.json")  # lib.STATE, under the machine folder
 
 failures, n_cases = [], [0]
 
@@ -82,12 +82,12 @@ _n = [0]
 
 
 def world(harness=True, keep=False):
-    """A toy forge.json (codex on, two config rows),
+    """A toy plasma.json (codex on, two config rows),
     hooks reloaded over it (its rows are computed at import), and none of the files a run leaves."""
     _n[0] += 1
     doc = {"integrations": {"codex": True, "gsd": False},
            "user_settings": {}, "user_hooks": [KEEP, GONE], "codex_harness": harness}
-    lib.SETTINGS = os.path.join(TOY, "forge-%d.json" % _n[0])
+    lib.SETTINGS = os.path.join(TOY, "plasma-%d.json" % _n[0])
     with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
         json.dump(doc, fh)
     lib.settings.cache_clear()
@@ -168,7 +168,7 @@ def doctor():
 for which, path in (("claude", SETTINGS), ("codex", CODEX)):
     tag = which
     # CI run 47716783923 (windows-latest) was red on every codex check below ("codex: one hook claim per row, at [event, matcher, command]
-    # -- [{... 'at': [..., 'C:/hostedtoolcache/.../python.exe D:/a/forge/forge/toy/keep_row.py']"): Codex's `command` is the POSIX string, not
+    # -- [{... 'at': [..., 'C:/hostedtoolcache/.../python.exe D:/a/plasma/plasma/toy/keep_row.py']"): Codex's `command` is the POSIX string, not
     # the row's exec-form JSON, so the claim and the entry are named by it (hooks._agent_line); on POSIX the two forms are one.
     GONE_CMD, KEEP_CMD = hooks._agent_line(ROW_GONE, which), hooks._agent_line(ROW_KEEP, which)
     # 1. an apply writes the file and the record: one claim per row of this agent, owner core or the integration.
@@ -223,7 +223,7 @@ for which, path in (("claude", SETTINGS), ("codex", CODEX)):
           cmds(path).count(GONE_CMD) == 1 and not any(
               g.get("matcher") == "Write|Edit" and lib.hook_line(h) == GONE_CMD
               for g in load(path)["hooks"].get("PreToolUse", []) for h in g["hooks"]), load(path)["hooks"].get("PreToolUse"))
-    check("%s: an entry of the row's script under another command stays (forge never claimed it)" % tag,
+    check("%s: an entry of the row's script under another command stays (plasma never claimed it)" % tag,
           "python3 /elsewhere/retired_router.py" in cmds(path), cmds(path))
 
     # 5. an edited claimed entry stays, is named on one "!" line, and is not claimed after the run.
@@ -309,7 +309,7 @@ check("doctor after an apply: PASS saying how many files and claims it looked at
 # The edited value must not be able to occur in the text by chance. It was 99, and "99" not in r.detail failed on
 # any checkout whose path holds those two characters, because GONE_CMD carries the checkout path (seen on a linked
 # worktree under .claude/worktrees/agent-<hex id with 99>: "FAIL doctor after a hand edit: WARN naming the file
-# and `at`, no value -- Result(level='WARN', name='owned', detail='changed since forge wrote them ... python3
+# and `at`, no value -- Result(level='WARN', name='owned', detail='changed since plasma wrote them ... python3
 # <worktree path>/hooks/retired_router.py ..."; rc=1, 0 on a path without it). Now a value no path holds, looked
 # for in the detail with the one place the path appears (the claimed command) taken out first.
 EDITED = 424242
@@ -326,7 +326,7 @@ run(h)
 r = doctor()
 check("doctor after an apply that replaced the record: PASS again -- %r" % (r,), r.level == "PASS", r)
 check("doctor is a row of CHECKS, with the fix that rewrites the record",
-      any(name == "owned" and cmd is cli.owned_row and "forge sync --apply" in fix for name, cmd, fix in cli.CHECKS), "")
+      any(name == "owned" and cmd is cli.owned_row and "plasma sync --apply" in fix for name, cmd, fix in cli.CHECKS), "")
 
 # 11. a claimed file that is gone or does not parse is said. Both files are claimed here; one gone is a PASS that
 # says so (a missing file is not a hand edit), every one gone is a WARN (nothing was compared), one that does not

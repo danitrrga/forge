@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""forge itself on every system: forge.lib, forge.new and forge.cli import where `fcntl` and `pwd` do not exist, and `bin/forge --help`
-exits 0. On Linux the import cases block both modules in the child once forge.sysutil (the one module that may use them) is loaded,
+"""plasma itself on every system: plasma.lib, plasma.new and plasma.cli import where `fcntl` and `pwd` do not exist, and `bin/plasma --help`
+exits 0. On Linux the import cases block both modules in the child once plasma.sysutil (the one module that may use them) is loaded,
 which is what Windows does; on Windows they are simply absent.
 
-forge/launch.py (profiles) keeps its POSIX signal calls: profiles stay Linux-only until phase 11, so it stays in
+plasma/launch.py (profiles) keeps its POSIX signal calls: profiles stay Linux-only until phase 11, so it stays in
 scripts/dev/posix_baseline.txt with that reason, and nothing here imports it at module level.
 
-Red before (forge/lib.py imported fcntl and pwd at its top):
-  FAIL import forge.lib without fcntl and pwd: exit 1, stderr ends: ModuleNotFoundError: import of fcntl halted; None in sys.modules
+Red before (plasma/lib.py imported fcntl and pwd at its top):
+  FAIL import plasma.lib without fcntl and pwd: exit 1, stderr ends: ModuleNotFoundError: import of fcntl halted; None in sys.modules
   (native Windows: ModuleNotFoundError: No module named 'fcntl')
 """
 import os
@@ -17,7 +17,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sandbox  # noqa: E402
 
-FORGE = sandbox.FORGE
+PLASMA = sandbox.PLASMA
 failures = []
 looked = [0]
 
@@ -29,24 +29,24 @@ def want(label, got, expected):
 
 
 def import_case(module):
-    # forge.sysutil is the one module allowed fcntl and pwd on POSIX: loaded first, then both are blocked for everything else
-    child = ("import sys\nsys.path.insert(0, %r)\nimport forge.sysutil\nsys.modules['fcntl'] = None\nsys.modules['pwd'] = None\n"
-             "import %s\nprint('ok')\n" % (FORGE, module))
+    # plasma.sysutil is the one module allowed fcntl and pwd on POSIX: loaded first, then both are blocked for everything else
+    child = ("import sys\nsys.path.insert(0, %r)\nimport plasma.sysutil\nsys.modules['fcntl'] = None\nsys.modules['pwd'] = None\n"
+             "import %s\nprint('ok')\n" % (PLASMA, module))
     r = subprocess.run([sys.executable, "-c", child], capture_output=True, text=True)
     tail = (r.stderr.strip().splitlines() or [""])[-1]
     want("import %s without fcntl and pwd: exit %d, stderr ends: %s" % (module, r.returncode, tail), (r.returncode, r.stdout), (0, "ok\n"))
 
 
 def lock_case():
-    """The two locks forge holds (one sync, one `forge new` at a time) still exclude a second holder, through sysutil."""
-    child = ("import sys\nsys.path.insert(0, %r)\nfrom forge import lib, new\nimport subprocess\n"
-             "other = 'import sys; sys.path.insert(0, %%r)\\nfrom forge import lib, new\\n'"
+    """The two locks plasma holds (one sync, one `plasma new` at a time) still exclude a second holder, through sysutil."""
+    child = ("import sys\nsys.path.insert(0, %r)\nfrom plasma import lib, new\nimport subprocess\n"
+             "other = 'import sys; sys.path.insert(0, %%r)\\nfrom plasma import lib, new\\n'"
              "'try:\\n    with %%s(timeout=0.3):\\n        print(\"took\")\\nexcept TimeoutError:\\n    print(\"waited\")'\n"
              "for name in ('lib.lock', 'new.creation_lock'):\n"
              "    with eval(name)(timeout=5):\n"
              "        r = subprocess.run([sys.executable, '-c', other %% (%r, name)], capture_output=True, text=True)\n"
-             "        print(name, r.stdout.strip() or r.stderr.strip().splitlines()[-1])\n" % (FORGE, FORGE))
-    home = sandbox.mkdtemp("forge-libport-")
+             "        print(name, r.stdout.strip() or r.stderr.strip().splitlines()[-1])\n" % (PLASMA, PLASMA))
+    home = sandbox.mkdtemp("plasma-libport-")
     env = sandbox.bare_env(home, home)
     r = subprocess.run([sys.executable, "-c", child], capture_output=True, text=True, env=env)
     want("a second holder of each lock, exit %d, stderr: %s" % (r.returncode, r.stderr.strip()[-300:]), r.stdout,
@@ -54,13 +54,13 @@ def lock_case():
 
 
 def help_case():
-    r = subprocess.run([sys.executable, os.path.join(FORGE, "bin", "forge"), "--help"], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, os.path.join(PLASMA, "bin", "plasma"), "--help"], capture_output=True, text=True)
     tail = (r.stderr.strip().splitlines() or [""])[-1]
-    want("bin/forge --help exit, stderr ends: %s" % tail, r.returncode, 0)
+    want("bin/plasma --help exit, stderr ends: %s" % tail, r.returncode, 0)
 
 
 def main():
-    for module in ("forge.lib", "forge.new", "forge.cli"):
+    for module in ("plasma.lib", "plasma.new", "plasma.cli"):
         import_case(module)
     lock_case()
     help_case()

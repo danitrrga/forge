@@ -9,10 +9,10 @@ by real path: a worktree only git lists (Orca hides one outside its own folders)
     unrelated merged PRs, and 4 of 9 "merged" hits of one live scan were false for that reason);
   - `git status --porcelain --ignored --untracked-files=all --ignore-submodules=none` shows no change, and no ignored
     file outside a short allowlist (generated names such as node_modules/ and *.pyc at any depth, generic names such as
-    build/ and dist/ at the top level or next to a package manifest, framework names such as .fwx-agent/ and .evidence/ only
+    build/ and dist/ at the top level or next to a package manifest, framework names such as .apex-agent/ and .evidence/ only
     at the top level): `.env`, local databases
     and notes are ignored by git and would go with the folder;
-  - it is not locked, unless the lock reason ends in `(pid P start T)` and P is not alive (forge.sysutil.pid_alive; then it is
+  - it is not locked, unless the lock reason ends in `(pid P start T)` and P is not alive (plasma.sysutil.pid_alive; then it is
     unlocked first, and locked again with the same reason when the removal fails);
   - nothing is using it. On Linux no process has its cwd inside it (a CI runner can sit in a clean, merged worktree for days). On
     Windows and macOS, which have no /proc, `orca terminal list --json` shows no live terminal on it (its PTY connected) and
@@ -27,7 +27,7 @@ A worktree with a .gitmodules file is kept. The status and use checks and HEAD r
 Hidden throwaway rows: a project setup Orca still lists after its folder went (a review clone, a live test's toy repository) is
 deleted with `orca project setup-delete --setup <id> --force --json`, the one --force of this script (Orca keeps a one-workspace
 record after the folder is gone and refuses without it), only when ALL hold: its setup method is legacy-repo and its repo row is
-hidden; its path is a direct child of `forge-review-clones/` or `fwx-live-*/toy-repo` or `agy-live-*/toy-repo`; its project id is
+hidden; its path is a direct child of `plasma-review-clones/` or `apex-live-*/toy-repo` or `agy-live-*/toy-repo`; its project id is
 its own (`repo:<setup id>`, one source repo, no other setup on that project id: a row that shares one, such as the toy row git
 attached to a real project, is kept naming both setups and never deleted); its folder is gone or empty; no Orca terminal or worker
 is on it (asked of Orca on every system). Each row says `remove row <id> (<path>, hidden throwaway)` or `keep row <id> (<path>): <why>`,
@@ -52,21 +52,21 @@ Exit 0 done, 1 a removal or a row deletion failed, --apply was refused, or orca 
 missing, or orca's worktree or repo list failed)."""
 import os, sys
 # Run as `python <this file>` the script's own folder is first on sys.path, so a stdlib-named file beside it would run in place of the stdlib's.
-# `forge` is loaded by path from ROOT: neither ROOT nor a `forge` elsewhere on sys.path is ever imported.
+# `plasma` is loaded by path from ROOT: neither ROOT nor a `plasma` elsewhere on sys.path is ever imported.
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 if __name__ == "__main__":
     sys.path[:] = [p for p in sys.path if not (p and os.path.realpath(p) == os.path.dirname(os.path.realpath(__file__)))]
-if "forge" not in sys.modules:
+if "plasma" not in sys.modules:
     import importlib.util
-    _spec = importlib.util.spec_from_file_location("forge", os.path.join(ROOT, "forge", "__init__.py"), submodule_search_locations=[os.path.join(ROOT, "forge")])
-    sys.modules["forge"] = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(sys.modules["forge"])
+    _spec = importlib.util.spec_from_file_location("plasma", os.path.join(ROOT, "plasma", "__init__.py"), submodule_search_locations=[os.path.join(ROOT, "plasma")])
+    sys.modules["plasma"] = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(sys.modules["plasma"])
 import argparse  # noqa: E402
 import fnmatch  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
 import subprocess  # noqa: E402
-from forge import lib, sysutil  # noqa: E402
+from plasma import lib, sysutil  # noqa: E402
 
 NOT_RUN = 77
 TIMEOUT = 120
@@ -83,10 +83,10 @@ ANY_DEPTH_FILES = ("*.tsbuildinfo", "*.pyc")
 GENERIC_DIRS = {"build", "dist", "target", "coverage", ".cache", "venv"}
 MANIFESTS = ("package.json", "pyproject.toml", "setup.py", "setup.cfg", "Cargo.toml", "go.mod", "pom.xml", "build.gradle",
              "build.gradle.kts", "composer.json", "Gemfile")
-FRAMEWORK_DIRS = {".scratch", ".fwx-agent", ".evidence", ".playwright-mcp"}
+FRAMEWORK_DIRS = {".scratch", ".apex-agent", ".evidence", ".playwright-mcp"}
 TOP_LEVEL_PATHS = (".claude/settings.local.json",)  # generated per worktree by the worktree guard
-# A throwaway project row's path: a direct child of forge-review-clones/, or the toy repository of a live test.
-THROWAWAY = (re.compile(r"(?:^|/)forge-review-clones/[^/]+$"), re.compile(r"(?:^|/)(?:fwx|agy)-live-[^/]+/toy-repo$"))
+# A throwaway project row's path: a direct child of plasma-review-clones/, or the toy repository of a live test.
+THROWAWAY = (re.compile(r"(?:^|/)plasma-review-clones/[^/]+$"), re.compile(r"(?:^|/)(?:apex|agy)-live-[^/]+/toy-repo$"))
 DEFAULT_BRANCH = {}  # repo main worktree -> its default branch, or '?<reason>'
 
 
@@ -238,7 +238,7 @@ ORCA_USE = None  # the last answer of orca: [(path, 'Orca terminal T' or 'Orca w
 
 def orca_users():
     """The places Orca has a live terminal or a live worker, as [(path, who)]; LookupError when it cannot say. A terminal is live as in
-    fwx's `terminal_alive`: `connected` says so when it is there (a background terminal not adopted by a UI pane is
+    apex's `terminal_alive`: `connected` says so when it is there (a background terminal not adopted by a UI pane is
     `orphaned` with its PTY still connected), else it is live unless orphaned."""
     users = []
     res = orca_result(["terminal", "list", "--json"], "orca terminal list --json")

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""`forge uninstall` (forge/uninstall.py) and the doctor's `owned` row over every claim kind.
+"""`plasma uninstall` (plasma/uninstall.py) and the doctor's `owned` row over every claim kind.
 
-Each world is W/forge (an engine copy plus tests/fixtures/config, one toy skill, one project `app`), W/home
+Each world is W/plasma (an engine copy plus tests/fixtures/config, one toy skill, one project `app`), W/home
 and W/projects/app (a repository with a .gitignore line and a CLAUDE.md of its own), side by side, the shape
 lib.may_write allows a toy HOME to write. Codex and codex_harness are on, GSD is off;
-systemctl is a logging stub. `forge sync --all --apply` builds what forge writes, and then, by hand: a user
+systemctl is a logging stub. `plasma sync --all --apply` builds what plasma writes, and then, by hand: a user
 hook in ~/.claude/settings.json, a user allow rule and an edited env in app's settings.local.json; the
 .gitignore line `node_modules/` and ~/.claude/settings.json.bak were there before the sync. Nothing real is
 read or written, and no secret exists in the world.
@@ -16,15 +16,15 @@ Assertions:
   `app` (a live project) is refused, exit 1, writing nothing;
   `--apply`: every claim of the record is gone but the edited env, which is named on a '  ! ' line; the
   by-construction items are gone (skill links in both mirrors, the .agents link, the guard entry, the copy of
-  AGENT-SYSTEM.md, the pointer block, ~/.cache/forge, the state dir), the claimed
-  ~/.claude.json.bak too; the four hand things stay, and so does ~/.gsd/defaults.json (GSD's, not forge's); the keys of
-  ~/.claude.json forge never claimed are byte-identical; the old .bak is listed and kept; a link into another tree
+  AGENT-SYSTEM.md, the pointer block, ~/.cache/plasma, the state dir), the claimed
+  ~/.claude.json.bak too; the four hand things stay, and so does ~/.gsd/defaults.json (GSD's, not plasma's); the keys of
+  ~/.claude.json plasma never claimed are byte-identical; the old .bak is listed and kept; a link into another tree
   stays; the output names no GSD command and ends with the command that deletes the checkout.
 Negative controls, run every time, each in a world of its own:
-  removable() made to ignore the digest (in the world's copy of forge/owned.py): the edited env is deleted,
+  removable() made to ignore the digest (in the world's copy of plasma/owned.py): the edited env is deleted,
   and the env check of the main world would have failed;
   owned.json removed: the claim part says NOT RUN, NOT ARMED and the by-construction count is above 0;
-  a world where nothing ran: a whole uninstall says nothing is left of forge, exit 0; --integration consent there is
+  a world where nothing ran: a whole uninstall says nothing is left of plasma, exit 0; --integration consent there is
   still FAIL, looked at zero, exit 1.
 The round-11 findings each have a world of their own below the main one, every comment
 quoting what was seen on 34c191b: 23 of 89 checks red on that code.
@@ -32,10 +32,10 @@ quoting what was seen on 34c191b: 23 of 89 checks red on that code.
 Seen failing on 2af06d1 (this file as it is), 28 of 44 checks: "doctor right after the sync: PASS over every
 claim kind -- WARN could not read: .../projects/app/.gitignore (.../projects/app/.gitignore unreadable
 (Expecting value: line 1 column 1 (char 0)))" (the row read every claimed file as JSON), and every uninstall
-call: "exit 2: forge: error: argument cmd: invalid choice: 'uninstall' (choose from 'sync', 'doctor', ...)".
-Mutations of forge/uninstall.py, each put back from a copy, and the checks that went red: commit() writing in a
+call: "exit 2: plasma: error: argument cmd: invalid choice: 'uninstall' (choose from 'sync', 'doctor', ...)".
+Mutations of plasma/uninstall.py, each put back from a copy, and the checks that went red: commit() writing in a
 dry-run (2: "dry-run: not a byte changed", "the refusals wrote nothing"); every link in ~/.claude/skills taken
-for forge's (2: "a skill link into another tree stays", and the empty world's FAIL, which then found one);
+for plasma's (2: "a skill link into another tree stays", and the empty world's FAIL, which then found one);
 an edited claim removed like an intact one (3: the env checks)."""
 import json
 import os
@@ -50,8 +50,8 @@ CAN_LINK = sandbox._sysutil().can_symlink()  # the sync that builds each world l
 
 TOP = sandbox.mkdtemp("uninstall-test-")
 sandbox.set_home(os.path.join(TOP, "nohome"))  # before the import: nothing here may see the real HOME
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib, owned, system_doc  # noqa: E402  (owned.current only: it reads the files a claim names)
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib, owned, system_doc  # noqa: E402  (owned.current only: it reads the files a claim names)
 
 failures, n_checks = [], [0]
 USER_HOOK = "node /opt/toy/mine.js"
@@ -67,7 +67,7 @@ def check(label, ok, detail=""):
 
 
 def read(p):
-    with open(p, encoding="utf-8", newline="") as fh:  # the bytes as they are: forge writes LF
+    with open(p, encoding="utf-8", newline="") as fh:  # the bytes as they are: plasma writes LF
         return fh.read()
 
 
@@ -78,7 +78,7 @@ def load(p):
 
 def write_json(p, doc):
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p, "w", encoding="utf-8", newline="\n") as fh:  # LF, as forge writes: Windows text mode would write CRLF
+    with open(p, "w", encoding="utf-8", newline="\n") as fh:  # LF, as plasma writes: Windows text mode would write CRLF
         json.dump(doc, fh, indent=2)
 
 
@@ -98,14 +98,14 @@ def commands(doc):
 
 
 # --- Part 8 council round: the cases that need no symbolic link (Windows without Developer Mode runs these, then says NOT RUN for the
-# worlds below). They run in a child process inside a seeded toy checkout (forge/uninstall.py reads config/ at import, and lib.may_write
+# worlds below). They run in a child process inside a seeded toy checkout (plasma/uninstall.py reads config/ at import, and lib.may_write
 # lets a toy checkout under a toy HOME write). A link at .agents, .agents/skills or .claude is an NTFS junction on Windows (no privilege
 # needed, and os.path.islink() is False for it) and a symlink elsewhere. Each was seen failing on 6f088c5; the lines are quoted.
 CHILD = r'''
 import json, os, sys
 root, work, can_link = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 sys.path.insert(0, root)
-from forge import lib, skills, system_doc, uninstall
+from plasma import lib, skills, system_doc, uninstall
 
 
 def check(label, ok, detail=""):
@@ -138,13 +138,13 @@ def unlink_dir(link):
         os.unlink(link)
 
 
-forge_skills = os.path.join(work, "fs", "skills")
-os.makedirs(forge_skills)
-real = skills.is_forge_agents_link
-skills.is_forge_agents_link = lambda link, name=None, fs=None: True  # every entry would be forge's, where links cannot be made
+plasma_skills = os.path.join(work, "fs", "skills")
+os.makedirs(plasma_skills)
+real = skills.is_plasma_agents_link
+skills.is_plasma_agents_link = lambda link, name=None, fs=None: True  # every entry would be plasma's, where links cannot be made
 # B2 / part 7 B1: <project>/.agents and <project>/.agents/skills as a link out of the project.
 # Red on 6f088c5: the loop listed the victim directory (the part 7 review: removed_count=1 on a symlinked .agents); here
-# "AttributeError: module 'forge.uninstall' has no attribute '_agents_links'" is the red of the extracted function.
+# "AttributeError: module 'plasma.uninstall' has no attribute '_agents_links'" is the red of the extracted function.
 for what in ("agents", "agents-skills"):
     pp, victim = os.path.join(work, "e-" + what, "proj"), os.path.join(work, "e-" + what, "victim")
     write(os.path.join(victim, "skills" if what == "agents" else "", "x"), "mine\n")
@@ -155,14 +155,14 @@ for what in ("agents", "agents-skills"):
         os.makedirs(os.path.join(pp, ".agents"))
         link_dir(victim, os.path.join(pp, ".agents", "skills"))
     run = uninstall.Run(False)
-    n = uninstall._agents_links(run, pp, forge_skills)
+    n = uninstall._agents_links(run, pp, plasma_skills)
     check("%s as a link to another tree: nothing of it is queued" % what, n == 0 and not run.files, (n, sorted(run.files)))
 pp = os.path.join(work, "e-real", "proj")
 write(os.path.join(pp, ".agents", "skills", "x"), "mine\n")
 run = uninstall.Run(False)
-n = uninstall._agents_links(run, pp, forge_skills)
+n = uninstall._agents_links(run, pp, plasma_skills)
 check("a real .agents/skills is listed (control: the guard is not a blanket refusal)", n == 1 and len(run.files) == 1, (n, sorted(run.files)))
-skills.is_forge_agents_link = real
+skills.is_plasma_agents_link = real
 
 # B2: <project>/.claude as a link: its copy of AGENT-SYSTEM.md is not read or removed.
 # Red on 6f088c5, Windows junction: "FAIL .claude as a link to another tree: nothing under it is queued -- (1, ['.../victim/AGENT-SYSTEM.md'])".
@@ -191,7 +191,7 @@ got = run.files.get(os.path.join(pp, "AGENTS.md"), {}).get("doc")
 check("CRLF AGENTS.md: the pointer block goes and CRLF stays throughout", got == "# title\r\n\r\n# tail\r\n", repr(got))
 
 # SF4 (part 7): `{}` left behind for agy.
-# Red on 6f088c5: "FAIL emptied agy json: the four forge wrote whole are gone ... -- {'skills.json': True, 'hooks.json': True, 'plugins.json': True, 'mcp_config.json': True, 'settings.json': True}".
+# Red on 6f088c5: "FAIL emptied agy json: the four plasma wrote whole are gone ... -- {'skills.json': True, 'hooks.json': True, 'plugins.json': True, 'mcp_config.json': True, 'settings.json': True}".
 cfgdir = os.path.join(lib.HOME, ".gemini", "config")
 files = {n: os.path.join(cfgdir, n) for n in ("skills.json", "hooks.json", "plugins.json")}
 files["mcp_config.json"] = os.path.join(work, "projects", "app", ".agents", "mcp_config.json")
@@ -203,7 +203,7 @@ for f in files.values():
     run.json(f).clear()
 run.commit()
 left = {n: os.path.lexists(f) for n, f in files.items()}
-check("emptied agy json: the four forge wrote whole are gone, antigravity-cli/settings.json stays as {}",
+check("emptied agy json: the four plasma wrote whole are gone, antigravity-cli/settings.json stays as {}",
       not any(left[n] for n in ("skills.json", "hooks.json", "plugins.json", "mcp_config.json")) and left["settings.json"]
       and load(files["settings.json"]) == {}, (left, run.failed))
 if can_link:
@@ -220,7 +220,7 @@ if can_link:
 
 def standalone_cases():
     w = os.path.join(TOP, "standalone")
-    root, home = os.path.join(w, "forge"), os.path.join(w, "home")
+    root, home = os.path.join(w, "plasma"), os.path.join(w, "home")
     os.makedirs(home)
     sandbox.copy_engine(root)
     sandbox.seed(root, stack=sandbox.stack_of(home))  # the toy <stack>: config/ is the stack's
@@ -252,13 +252,13 @@ def _world_base():
     global _WORLD_BASE
     if _WORLD_BASE is None:
         base = os.path.join(TOP, "_base")
-        root, app = os.path.join(base, "forge"), os.path.join(base, "app")
-        stack, machine = os.path.join(base, "stack"), os.path.join(base, "machine")  # a World's <stack> and ~/.forge
+        root, app = os.path.join(base, "plasma"), os.path.join(base, "app")
+        stack, machine = os.path.join(base, "stack"), os.path.join(base, "machine")  # a World's <stack> and ~/.plasma
         os.makedirs(app)
         sandbox.copy_engine(root)
         sandbox.seed(root, stack=stack)
         write(os.path.join(stack, "skills", "toy-common", "SKILL.md"), "---\nname: toy-common\ndescription: stub\n---\n")
-        cfg_p = os.path.join(stack, "config", "forge.json")
+        cfg_p = os.path.join(stack, "config", "plasma.json")
         cfg = load(cfg_p)
         cfg["integrations"] = {"codex": True, "gsd": False}
         cfg["codex_harness"] = True
@@ -279,12 +279,12 @@ class World:
     def __init__(self, tag, sync=True):
         base = _world_base()
         self.top = os.path.join(TOP, tag)
-        self.root, self.home, self.app = (os.path.join(self.top, d) for d in ("forge", "home", os.path.join("projects", "app")))
+        self.root, self.home, self.app = (os.path.join(self.top, d) for d in ("plasma", "home", os.path.join("projects", "app")))
         self.tmp = os.path.join(self.top, "tmp")
-        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".forge")  # lib.STACK and lib.MACHINE
+        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".plasma")  # lib.STACK and lib.MACHINE
         for d in (self.home, os.path.dirname(self.app), self.tmp):
             os.makedirs(d)
-        shutil.copytree(os.path.join(base, "forge"), self.root)
+        shutil.copytree(os.path.join(base, "plasma"), self.root)
         shutil.copytree(os.path.join(base, "stack"), self.stack)
         shutil.copytree(os.path.join(base, "machine"), self.machine)
         shutil.copytree(os.path.join(base, "app"), self.app)
@@ -295,7 +295,7 @@ class World:
         sandbox.git(self.root, "init", "-q")
         sandbox.git(self.root, "add", "-A")
         sandbox.git(self.root, "commit", "-q", "-m", "world")
-        # Things forge did not write and that must survive: ~/.claude.json's own keys, a settings.json.bak from
+        # Things plasma did not write and that must survive: ~/.claude.json's own keys, a settings.json.bak from
         # before the record, a skill link into another tree.
         write_json(self.cj, {"numStartups": 3, "projects": {"/srv/toy/elsewhere": {"allowedTools": [], "mcpServers": {"theirs": {"command": "x"}}}}})
         write_json(self.settings, {"theme": "dark"})
@@ -306,28 +306,28 @@ class World:
         bin_dir = sandbox.stub_systemctl(os.path.join(self.top, "bin"), os.path.join(self.top, "systemctl.log"))
         self.env = sandbox.bare_env(self.home, self.tmp, bin_dir)
         if sync:
-            # What an older forge left in the world, put there by hand: a defaults file of GSD's own, which uninstall no
-            # longer knows (it stays), and a staging cache under ~/.cache/forge (it goes with the directory).
+            # What an older plasma left in the world, put there by hand: a defaults file of GSD's own, which uninstall no
+            # longer knows (it stays), and a staging cache under ~/.cache/plasma (it goes with the directory).
             write(os.path.join(self.home, ".gsd", "defaults.json"), "{}\n")
-            write(os.path.join(self.home, ".cache", "forge", "stage", "x"), "staged\n")
-            code, out = self.forge("sync", "--all", "--apply")
+            write(os.path.join(self.home, ".cache", "plasma", "stage", "x"), "staged\n")
+            code, out = self.plasma("sync", "--all", "--apply")
             check("%s: the sync builds the world" % tag, code == 0 and os.path.exists(self.registry), sandbox.tail(out, 6))
 
-    cfg = property(lambda self: os.path.join(self.stack, "config", "forge.json"))
+    cfg = property(lambda self: os.path.join(self.stack, "config", "plasma.json"))
     cj = property(lambda self: os.path.join(self.home, ".claude.json"))
     settings = property(lambda self: os.path.join(self.home, ".claude", "settings.json"))
     codex_hooks = property(lambda self: os.path.join(self.home, ".codex", "hooks.json"))
     slp = property(lambda self: os.path.join(self.app, ".claude", "settings.local.json"))
     registry = property(lambda self: os.path.join(self.machine, "state", "owned.json"))
 
-    def forge(self, *args):
-        r = subprocess.run([sys.executable, os.path.join(self.root, "bin", "forge")] + list(args), cwd=self.root,
+    def plasma(self, *args):
+        r = subprocess.run([sys.executable, os.path.join(self.root, "bin", "plasma")] + list(args), cwd=self.root,
                            env=self.env, capture_output=True, text=True, timeout=600)
         return r.returncode, r.stdout + r.stderr
 
     def doctor_row(self):
         """(level, detail) of cli.owned_row, run in the world's checkout under its HOME."""
-        code = ("import sys; sys.path.insert(0, %r)\nfrom forge import cli\nr = cli.owned_row()\nprint(r.level)\nprint(r.detail)"
+        code = ("import sys; sys.path.insert(0, %r)\nfrom plasma import cli\nr = cli.owned_row()\nprint(r.level)\nprint(r.detail)"
                 % self.root)
         r = subprocess.run([sys.executable, "-c", code], cwd=self.root, env=self.env, capture_output=True, text=True, timeout=120)
         lines = r.stdout.splitlines()
@@ -389,7 +389,7 @@ check("the WARN names no value", '"9"' not in detail and "TOY" not in detail, de
 
 # A dry-run writes nothing at all.
 before = w.manifest()
-code, out = w.forge("uninstall")
+code, out = w.plasma("uninstall")
 check("dry-run: exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 4)), code == 0, out)
 diff = sorted(k for k in set(before) | set(w.manifest()) if before.get(k) != w.manifest().get(k))
 check("dry-run: not a byte changed -- %s" % diff[:8], not diff)
@@ -398,7 +398,7 @@ check("dry-run: says how many claims and by-construction items it looked at -- %
       seen is not None and seen[0] > 0 and seen[1] > 0, out)
 
 # Refusals.
-code, out = w.forge("uninstall", "app", "--apply")
+code, out = w.plasma("uninstall", "app", "--apply")
 check("NAME of a live project: refused, exit 1 -- exit %d: %s" % (code, sandbox.tail(out, 2)), code == 1 and "!" in out, out)
 diff = sorted(k for k in set(before) | set(w.manifest()) if before.get(k) != w.manifest().get(k))
 check("the refusals wrote nothing -- %s" % diff[:8], not diff)
@@ -407,8 +407,8 @@ check("the refusals wrote nothing -- %s" % diff[:8], not diff)
 reg = load(w.registry)["claims"]
 cj_before = load(w.cj)
 check("control: the SessionStart row and the claimed ~/.claude.json.bak are there",
-      any("bin/forge session-start" in lib.hook_text(lib.hook_fields(c)) for c in commands(load(w.settings))) and os.path.exists(w.cj + ".bak"))
-code, out = w.forge("uninstall", "--apply")
+      any("bin/plasma session-start" in lib.hook_text(lib.hook_fields(c)) for c in commands(load(w.settings))) and os.path.exists(w.cj + ".bak"))
+code, out = w.plasma("uninstall", "--apply")
 check("apply: exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 6)), code == 0, out)
 left = claims_left(w, reg)
 check("apply: every claim is gone but the edited env -- %s" % left, left == [(os.path.join("W", "projects", "app", ".claude", "settings.local.json"), '["env"]')], out)
@@ -416,22 +416,22 @@ check("apply: the edited env is named on a '  ! ' line", any(l.startswith("  ! "
                                                            for l in out.splitlines()), out)
 sl = load(w.slp) if os.path.exists(w.slp) else {}
 check("apply: the edited env stays as the user left it -- %r" % sl.get("env"), (sl.get("env") or {}).get("TOY") == "9")  # the layers (common_env) are in the file too: the user's edit is the one value that matters
-check("apply: the user's allow rule stays, forge's goes -- %r" % sl.get("permissions"),
+check("apply: the user's allow rule stays, plasma's goes -- %r" % sl.get("permissions"),
       sl.get("permissions") == {"allow": [USER_RULE]})
 check("apply: the guard entry is out of settings.local.json -- %r" % sl.get("hooks"), "hooks" not in sl)
 s = load(w.settings)
-check("apply: the user's hook stays, every forge row goes, the SessionStart row too -- %r" % commands(s), commands(s) == [USER_HOOK])
-check("apply: settings.json keeps its own keys, forge's go -- %r" % sorted(s), sorted(s) == ["hooks", "theme"])
+check("apply: the user's hook stays, every plasma row goes, the SessionStart row too -- %r" % commands(s), commands(s) == [USER_HOOK])
+check("apply: settings.json keeps its own keys, plasma's go -- %r" % sorted(s), sorted(s) == ["hooks", "theme"])
 check("apply: ~/.codex/hooks.json, left {}, is deleted", not os.path.exists(w.codex_hooks))
 check("apply: the old settings.json.bak stays", read(w.settings + ".bak") == "{}")
 check("apply: the old .bak is listed with its path", os.path.join("~", ".claude", "settings.json.bak") in out, out)
 check("apply: the claimed ~/.claude.json.bak is deleted", not os.path.exists(w.cj + ".bak"))
 cj = load(w.cj)
-check("apply: ~/.claude.json keys forge never claimed are byte-identical",
+check("apply: ~/.claude.json keys plasma never claimed are byte-identical",
       json.dumps(cj.get("numStartups")) == json.dumps(cj_before.get("numStartups"))
       and json.dumps(cj["projects"].get("/srv/toy/elsewhere")) == json.dumps(cj_before["projects"]["/srv/toy/elsewhere"])
       and sorted(cj) == sorted(cj_before), cj)
-check("apply: the .gitignore keeps the line that predates forge, alone", read(os.path.join(w.app, ".gitignore")) == "node_modules/\n",
+check("apply: the .gitignore keeps the line that predates plasma, alone", read(os.path.join(w.app, ".gitignore")) == "node_modules/\n",
       read(os.path.join(w.app, ".gitignore")))
 check("apply: AGENTS.md is what it was before the pointer", read(os.path.join(w.app, "AGENTS.md")) == "# app\n",
       read(os.path.join(w.app, "AGENTS.md")))
@@ -440,13 +440,13 @@ gone = {"~/.claude/skills/toy-common": os.path.join(w.home, ".claude", "skills",
         "app/.agents/skills/x": os.path.join(w.app, ".agents", "skills", "x"),
         "app/.claude/AGENT-SYSTEM.md": os.path.join(w.app, ".claude", "AGENT-SYSTEM.md"),
         "app/.codex/config.toml": os.path.join(w.app, ".codex", "config.toml"),
-        "~/.cache/forge": os.path.join(w.home, ".cache", "forge"),
-        "~/.forge/state": os.path.join(w.machine, "state")}
+        "~/.cache/plasma": os.path.join(w.home, ".cache", "plasma"),
+        "~/.plasma/state": os.path.join(w.machine, "state")}
 check("apply: every by-construction item is gone -- left %s" % [k for k, p in gone.items() if os.path.lexists(p)],
       not any(os.path.lexists(p) for p in gone.values()))
 check("apply: a skill link into another tree stays", os.path.islink(os.path.join(w.home, ".claude", "skills", FOREIGN)))
-check("apply: the target of forge's skill links stays", os.path.isfile(os.path.join(w.stack, "skills", "toy-common", "SKILL.md")))
-# GSD is not forge's to uninstall any more. Red on the code that still knew it: "apply: ~/.gsd/defaults.json stays and the
+check("apply: the target of plasma's skill links stays", os.path.isfile(os.path.join(w.stack, "skills", "toy-common", "SKILL.md")))
+# GSD is not plasma's to uninstall any more. Red on the code that still knew it: "apply: ~/.gsd/defaults.json stays and the
 # output names no GSD command" with the file gone and the output ending "GSD's agents and engine stay installed in
 # ~/.claude; to remove them: npx @opengsd/gsd-core@latest --claude --global --uninstall".
 check("apply: ~/.gsd/defaults.json stays and the output names no GSD command",
@@ -455,8 +455,8 @@ check("apply: the output ends with the command that deletes the checkout, never 
       "rm -rf %s" % w.root in out.strip().splitlines()[-1] and os.path.isdir(w.root), sandbox.tail(out, 2))
 
 # ---------------------------------------------------------------- round-11 findings
-BEGIN_MARK = "<!-- BEGIN FORGE-SYSTEM-POINTER (managed by sync_system_doc.py) -->"
-END_MARK = "<!-- END FORGE-SYSTEM-POINTER -->"
+BEGIN_MARK = "<!-- BEGIN PLASMA-SYSTEM-POINTER (managed by sync_system_doc.py) -->"
+END_MARK = "<!-- END PLASMA-SYSTEM-POINTER -->"
 
 
 def settings_rows(w, event="SessionStart"):
@@ -477,7 +477,7 @@ sandbox.git(sub, "init", "-q")
 write_json(os.path.join(w.stack, "config", "projects", "sub.claude.json"), {
     "project": "sub", "project_path": sub, "servers": ["toy-echo"], "env": {"SUB_FLAG": "1"},
     "permissions": {"allow": ["Bash(sub-only-rule)"]}, "skills_keep": ["toy-common"], "plugins_keep": [], "command_guard": True})
-code, out = w.forge("sync", "--all", "--apply")
+code, out = w.plasma("sync", "--all", "--apply")
 check("nested: the sync builds both projects", code == 0 and os.path.isfile(os.path.join(sub, ".claude", "settings.local.json")), sandbox.tail(out, 6))
 sub_files = sorted(f for f in load(w.registry)["claims"] if f.startswith(sub + os.sep))
 check("control: the record holds claims under the nested project -- %s" % [f.replace(w.top, "W") for f in sub_files], len(sub_files) >= 2)
@@ -485,15 +485,15 @@ sub_manifest = {k: v for k, v in w.manifest().items() if k.startswith("projects/
 prof = load(os.path.join(w.stack, "config", "projects", "app.claude.json"))
 prof["frozen"] = True
 write_json(os.path.join(w.stack, "config", "projects", "app.claude.json"), prof)
-code, out = w.forge("uninstall", "app")
+code, out = w.plasma("uninstall", "app")
 # The dry-run must have run: its exit 0 and its header, or a crash (or a parse error) with no "app/sub" in its text passes.
 # Seen passing with the dry-run of `uninstall NAME` replaced by a printed 'boom' and exit 1 (96 checks, 0 failed); now red:
 # "nested: the dry-run of app exits 0 and prints its plan -- exit 1: boom".
 check("nested: the dry-run of app exits 0 and prints its plan -- exit %d: %s" % (code, sandbox.tail(out, 2)),
-      code == 0 and "forge uninstall: project app (dry-run" in out, out)
+      code == 0 and "plasma uninstall: project app (dry-run" in out, out)
 check("nested: the dry-run of app names nothing under the nested project -- %s"
       % [l for l in out.splitlines() if "app/sub" in l][:3], "app/sub" not in out, out)
-code, out = w.forge("uninstall", "app", "--apply")
+code, out = w.plasma("uninstall", "app", "--apply")
 check("nested: app --apply exits 0 -- exit %d: %s" % (code, sandbox.tail(out, 3)), code == 0, out)
 after = {k: v for k, v in w.manifest().items() if k.startswith("projects/app/sub")}
 check("nested: not a byte under the nested live project changed -- %s" % sorted(k for k in set(sub_manifest) | set(after) if sub_manifest.get(k) != after.get(k))[:6],
@@ -502,7 +502,7 @@ check("nested: the nested project's claims stay in the record", all(f in load(w.
 check("nested: the project's own settings.local.json is gone (control: the run did something)", not os.path.exists(w.slp))
 
 # On Windows Claude Code keeps a folder under two keys, `C:/x` and its drive-letter twin `c:/x`, and the sync writes the
-# project's servers (resolved secrets with them) into both (forge/mcp.py drive_twin). Uninstalling the project takes
+# project's servers (resolved secrets with them) into both (plasma/mcp.py drive_twin). Uninstalling the project takes
 # them out of both. Red before the scope named the twin (both reviewers of PR 425): "twin: uninstall app --apply took
 # the servers out of the drive-letter twin too -- ['toy-py']".
 if os.name == "nt":
@@ -518,19 +518,19 @@ if os.name == "nt":
     prof = load(os.path.join(w.stack, "config", "projects", "app.claude.json"))
     prof["servers"] = ["toy-py"]
     write_json(os.path.join(w.stack, "config", "projects", "app.claude.json"), prof)
-    code, out = w.forge("sync", "--all", "--apply")
+    code, out = w.plasma("sync", "--all", "--apply")
     check("twin: the sync gives the twin the project's servers -- %s" % sandbox.tail(out, 4),
           code == 0 and "toy-py" in (load(w.cj)["projects"].get(twin) or {}).get("mcpServers", {}))
     prof = load(os.path.join(w.stack, "config", "projects", "app.claude.json"))
     prof["frozen"] = True
     write_json(os.path.join(w.stack, "config", "projects", "app.claude.json"), prof)
-    code, out = w.forge("uninstall", "app", "--apply")
+    code, out = w.plasma("uninstall", "app", "--apply")
     left = sorted((load(w.cj)["projects"].get(twin) or {}).get("mcpServers") or {})
     check("twin: uninstall app --apply took the servers out of the drive-letter twin too -- %s" % left,
           code == 0 and left == [] and "toy-py" not in (load(w.cj)["projects"].get(key) or {}).get("mcpServers", {}), sandbox.tail(out, 4))
     check("twin: Claude Code's own trust in the twin stays", (load(w.cj)["projects"].get(twin) or {}).get("hasTrustDialogAccepted") is True)
 
-# A project reached through a link has its servers under the real path (forge/mcp.py project_key), and uninstalling it takes them out
+# A project reached through a link has its servers under the real path (plasma/mcp.py project_key), and uninstalling it takes them out
 # of there. Red with the scope naming the path as written only: "linked: uninstall app --apply took the servers out -- ['toy-py']".
 w = World("linked", sync=False)
 moved = w.app + "-real"
@@ -546,11 +546,11 @@ reg["servers"]["toy-py"] = {"command": sys.executable, "args": ["-c", "pass"]}
 write_json(os.path.join(w.stack, "config", "mcp-registry.json"), reg)
 pf = os.path.join(w.stack, "config", "projects", "app.claude.json")
 write_json(pf, dict(load(pf), servers=["toy-py"]))
-code, out = w.forge("sync", "--all", "--apply")
+code, out = w.plasma("sync", "--all", "--apply")
 check("linked: the sync writes the servers under the real path -- %s" % sandbox.tail(out, 4),
       code == 0 and "toy-py" in (load(w.cj)["projects"].get(key) or {}).get("mcpServers", {}))
 write_json(pf, dict(load(pf), frozen=True))
-code, out = w.forge("uninstall", "app", "--apply")
+code, out = w.plasma("uninstall", "app", "--apply")
 left = sorted((load(w.cj)["projects"].get(key) or {}).get("mcpServers") or {})
 check("linked: uninstall app --apply took the servers out -- %s" % left, code == 0 and left == [], sandbox.tail(out, 4))
 
@@ -558,7 +558,7 @@ check("linked: uninstall app --apply took the servers out -- %s" % left, code ==
 def resynced():
     """app synced again and frozen: its servers are back under the real path."""
     write_json(pf, dict(load(pf), frozen=False))
-    code, out = w.forge("sync", "--all", "--apply")
+    code, out = w.plasma("sync", "--all", "--apply")
     check("control: the servers are back under the real path", code == 0 and "toy-py" in load(w.cj)["projects"][key]["mcpServers"], sandbox.tail(out, 4))
     write_json(pf, dict(load(pf), frozen=True))
 
@@ -567,7 +567,7 @@ def resynced():
 # are now: "unlinked: uninstall app --apply took the servers out -- ['toy-py']".
 resynced()
 os.rmdir(w.app) if os.name == "nt" else os.unlink(w.app)
-code, out = w.forge("uninstall", "app", "--apply")
+code, out = w.plasma("uninstall", "app", "--apply")
 left = sorted((load(w.cj)["projects"].get(key) or {}).get("mcpServers") or {})
 check("unlinked: uninstall app --apply took the servers out -- %s" % left, code == 0 and left == [], sandbox.tail(out, 4))
 _winapi.CreateJunction(moved, w.app) if os.name == "nt" else os.symlink(moved, w.app)
@@ -577,7 +577,7 @@ _winapi.CreateJunction(moved, w.app) if os.name == "nt" else os.symlink(moved, w
 resynced()
 other = os.path.join(w.stack, "config", "projects", "other.claude.json")
 write_json(other, {"project": "other", "project_path": moved, "servers": ["toy-py"], "frozen": True})
-code, out = w.forge("uninstall", "app", "--apply")
+code, out = w.plasma("uninstall", "app", "--apply")
 left = sorted((load(w.cj)["projects"].get(key) or {}).get("mcpServers") or {})
 check("shared: uninstall app --apply left the other project's servers -- %s" % left, code == 0 and left == ["toy-py"], sandbox.tail(out, 4))
 # Red with the shared key skipped without a word: "shared: and a line names them -- []".
@@ -589,11 +589,11 @@ os.remove(other)
 # "unnamed: uninstall app --apply took the servers out -- ['toy-py']".
 write_json(pf, {k: v for k, v in load(pf).items() if k not in ("project", "command_guard", "worktree_guard")})
 resynced()
-code, out = w.forge("uninstall", "app", "--apply")
+code, out = w.plasma("uninstall", "app", "--apply")
 left = sorted((load(w.cj)["projects"].get(key) or {}).get("mcpServers") or {})
 check("unnamed: uninstall app --apply took the servers out -- %s" % left, code == 0 and left == [], sandbox.tail(out, 4))
 
-# An earlier forge recorded such a project's servers with the owner "", and a frozen project is not synced again: those under its own
+# An earlier plasma recorded such a project's servers with the owner "", and a frozen project is not synced again: those under its own
 # key are its own, those under any other key nobody's to take. Red with the owner's name alone asked: "unnamed, older record: uninstall
 # app --apply took its own servers out alone -- [['toy-py'], ['toy-py']]".
 resynced()
@@ -605,82 +605,82 @@ rec["claims"][w.cj] = [c for c in rec["claims"][w.cj] if c.get("part") != "mcp:"
     dict(c, part="mcp:" + elsewhere, at=["projects", elsewhere, "mcpServers", "toy-py"]) for c in mine]
 write_json(w.cj, doc)
 write_json(w.registry, rec)
-code, out = w.forge("uninstall", "app", "--apply")
+code, out = w.plasma("uninstall", "app", "--apply")
 left = [sorted((load(w.cj)["projects"].get(k) or {}).get("mcpServers") or {}) for k in (key, elsewhere)]
 check("unnamed, older record: uninstall app --apply took its own servers out alone -- %s" % left,
       code == 0 and len(mine) == 1 and left == [[], ["toy-py"]], sandbox.tail(out, 4))
 
 # F2: an unreadable record is refused, and the record and the state directory stay for repair.
 # Red on 34c191b: exit 0 for --apply; '! could not read .../owned.json ... nothing will be removed', then
-# '~/.forge/state -> remove', owned.json gone and every claimed value left in place.
+# '~/.plasma/state -> remove', owned.json gone and every claimed value left in place.
 w = World("badrec")
 raw = read(w.registry)
 write(w.registry, raw[:len(raw) // 2])
-code, out = w.forge("uninstall")
+code, out = w.plasma("uninstall")
 check("unreadable record, dry-run: exit 1 -- exit %d: %s" % (code, sandbox.tail(out, 3)), code == 1, out)
-code, out = w.forge("uninstall", "--apply")
+code, out = w.plasma("uninstall", "--apply")
 check("unreadable record, --apply: exit 1 -- exit %d: %s" % (code, sandbox.tail(out, 3)), code == 1 and bang_lines(out, "owned.json"), out)
 check("unreadable record, --apply: the record and the state directory stay",
       os.path.exists(w.registry) and read(w.registry) == raw[:len(raw) // 2])
 check("unreadable record, --apply: the SessionStart row and claimed values stay",
-      any("bin/forge session-start" in lib.hook_text(lib.hook_fields(r)) for r in settings_rows(w)) and os.path.exists(w.slp) and os.path.exists(w.codex_hooks))
+      any("bin/plasma session-start" in lib.hook_text(lib.hook_fields(r)) for r in settings_rows(w)) and os.path.exists(w.slp) and os.path.exists(w.codex_hooks))
 
 # F3: a settings.local.json or hooks.json that is a link and is left empty keeps its link; the emptied document is
-# written through it. Red on 34c191b: both links gone (islink False) and forge's rows left in the targets.
+# written through it. Red on 34c191b: both links gone (islink False) and plasma's rows left in the targets.
 w = World("links")
 dots = os.path.join(w.top, "dotfiles")
 os.makedirs(dots)
 for src, name in ((w.codex_hooks, "hooks.json"), (w.slp, "settings.local.json")):
     shutil.move(src, os.path.join(dots, name))
     sandbox.link(os.path.join(dots, name), src)
-code, out = w.forge("uninstall", "--apply")
+code, out = w.plasma("uninstall", "--apply")
 check("linked json: exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 3)), code == 0, out)
 check("linked json: both links are still links -- %s" % [os.path.islink(p) for p in (w.codex_hooks, w.slp)],
       os.path.islink(w.codex_hooks) and os.path.islink(w.slp))
-check("linked json: the targets hold no forge row, and are {} -- %s" % [read(os.path.join(dots, n)) for n in ("hooks.json", "settings.local.json")],
+check("linked json: the targets hold no plasma row, and are {} -- %s" % [read(os.path.join(dots, n)) for n in ("hooks.json", "settings.local.json")],
       all(load(os.path.join(dots, n)) == {} for n in ("hooks.json", "settings.local.json")))
 
-# F5 and F7: SessionStart. An edited row of forge's is named and never removed, by this run or the next; a user hook
-# whose command only starts like forge's is not forge's. Red on 34c191b: no '!' line, the row deleted by the
+# F5 and F7: SessionStart. An edited row of plasma's is named and never removed, by this run or the next; a user hook
+# whose command only starts like plasma's is not plasma's. Red on 34c191b: no '!' line, the row deleted by the
 # second run; and 'session-start-audit' deleted with no record.
 w = World("edited")
 s = load(w.settings)
-row = next(h for g in s["hooks"]["SessionStart"] for h in g["hooks"] if "bin/forge session-start" in lib.hook_text(h))
+row = next(h for g in s["hooks"]["SessionStart"] for h in g["hooks"] if "bin/plasma session-start" in lib.hook_text(h))
 if "args" in row:
     row["args"] = row["args"] + ["--mine"]
 else:
-    row["command"] += " ; echo mine-after-forge"
+    row["command"] += " ; echo mine-after-plasma"
 mine = lib.hook_line(row)
 write_json(w.settings, s)
-code, out = w.forge("uninstall", "--apply")
+code, out = w.plasma("uninstall", "--apply")
 check("edited SessionStart row: exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 3)), code == 0, out)
 check("edited SessionStart row: named on a '  ! ' line -- %s" % sandbox.tail(out, 8), bang_lines(out, "SessionStart", "edited"), out)
 check("edited SessionStart row: left in place", mine in settings_rows(w), settings_rows(w))
-code, out = w.forge("uninstall", "--apply")
+code, out = w.plasma("uninstall", "--apply")
 check("edited SessionStart row: the next uninstall leaves it too -- %s" % settings_rows(w), mine in settings_rows(w), out)
 
 w = World("prefix")
 os.remove(w.registry)
 s = load(w.settings)
-audit = "python3 %s/bin/forge session-start-audit" % w.root
+audit = "python3 %s/bin/plasma session-start-audit" % w.root
 s["hooks"]["SessionStart"][0]["hooks"].append({"type": "command", "command": audit})
 write_json(w.settings, s)
-code, out = w.forge("uninstall", "--apply")
+code, out = w.plasma("uninstall", "--apply")
 rows = settings_rows(w)
-check("user hook that only starts like forge's row, no record: stays -- %s" % rows, audit in rows, out)
-check("control: forge's own row goes with no record -- %s" % rows,
-      not any(r != audit and "bin/forge session-start" in lib.hook_text(lib.hook_fields(r)) for r in rows), rows)
+check("user hook that only starts like plasma's row, no record: stays -- %s" % rows, audit in rows, out)
+check("control: plasma's own row goes with no record -- %s" % rows,
+      not any(r != audit and "bin/plasma session-start" in lib.hook_text(lib.hook_fields(r)) for r in rows), rows)
 
-# T4 of 14.4: forge now writes its python rows `python3 -P ...`. A machine that updated forge and has not synced yet still holds the
-# session-start row before `-P`: uninstall takes it out too (it is forge's, by the record or by construction) and names nothing; a
+# T4 of 14.4: plasma now writes its python rows `python3 -P ...`. A machine that updated plasma and has not synced yet still holds the
+# session-start row before `-P`: uninstall takes it out too (it is plasma's, by the record or by construction) and names nothing; a
 # row a person edited is still left in place (the "edited" world above, control). Red before (uninstall removes only the exact
-# current command): "pre--P row, no record: gone -- ...", "! ~/.claude/settings.json: a SessionStart row that runs forge's
+# current command): "pre--P row, no record: gone -- ...", "! ~/.claude/settings.json: a SessionStart row that runs plasma's
 # session-start was edited, left in place" and the old row stays.
 def before_p(w, claim_too):
     """Put the SessionStart row in ~/.claude/settings.json back to its spelling before `-P` (and, with `claim_too`, the record's claim of it:
-    what a forge that predates `-P` recorded). Returns the old row's identity."""
+    what a plasma that predates `-P` recorded). Returns the old row's identity."""
     s = load(w.settings)
-    row = next(h for g in s["hooks"]["SessionStart"] for h in g["hooks"] if "bin/forge session-start" in lib.hook_text(h))
+    row = next(h for g in s["hooks"]["SessionStart"] for h in g["hooks"] if "bin/plasma session-start" in lib.hook_text(h))
     new = lib.hook_line(row)
     if "args" in row:
         row["args"] = [a for a in row["args"] if a != "-P"]
@@ -707,39 +707,39 @@ for tag, claim_too in (("with its claim", True), ("no record", False)):
     old = before_p(w, claim_too)
     if not claim_too:
         os.remove(w.registry)
-    code, out = w.forge("uninstall", "--apply")
+    code, out = w.plasma("uninstall", "--apply")
     check("pre--P row, %s: exit 0 -- exit %d: %s" % (tag, code, sandbox.tail(out, 3)), code == 0, out)
     check("pre--P row, %s: gone -- %s" % (tag, settings_rows(w)), old not in settings_rows(w), out)
     check("pre--P row, %s: no 'edited, left in place' line -- %s" % (tag, bang_lines(out, "SessionStart", "edited")),
           not bang_lines(out, "SessionStart", "edited"), out)
 
-# F6 and F8: the pointer block is forge's pair only when AGENTS.md holds exactly one BEGIN and one END, BEGIN first;
+# F6 and F8: the pointer block is plasma's pair only when AGENTS.md holds exactly one BEGIN and one END, BEGIN first;
 # otherwise the file is left and named. Red on 34c191b: A: 'IMPORTANT USER NOTE' deleted and the sentence cut;
 # B: the first pair removed, the second pair left unnamed.
 w = World("markers")
 md = os.path.join(w.app, "AGENTS.md")
 synced = read(md)
 block = synced[synced.index(BEGIN_MARK):synced.index(END_MARK) + len(END_MARK)]
-check("control: the synced AGENTS.md holds forge's block", block.startswith(BEGIN_MARK) and block.endswith(END_MARK))
-quoted = "# app\n\nforge puts its block between %s markers.\n\nIMPORTANT USER NOTE: never commit the staging database.\n\n%s\n" % (BEGIN_MARK, block)
+check("control: the synced AGENTS.md holds plasma's block", block.startswith(BEGIN_MARK) and block.endswith(END_MARK))
+quoted = "# app\n\nplasma puts its block between %s markers.\n\nIMPORTANT USER NOTE: never commit the staging database.\n\n%s\n" % (BEGIN_MARK, block)
 write(md, quoted)
-code, out = w.forge("uninstall", "--apply")
-check("a stray BEGIN before forge's block: AGENTS.md untouched and named -- %r" % read(md)[:120],
+code, out = w.plasma("uninstall", "--apply")
+check("a stray BEGIN before plasma's block: AGENTS.md untouched and named -- %r" % read(md)[:120],
       read(md) == quoted and bang_lines(out, "AGENTS.md"), out)
 twice = "%s\n\nMY NOTES\n\n%s\n" % (block, block)
 write(md, twice)
-code, out = w.forge("uninstall", "--apply")
+code, out = w.plasma("uninstall", "--apply")
 check("a block pasted twice: AGENTS.md untouched and named -- %r" % read(md)[:120], read(md) == twice and bang_lines(out, "AGENTS.md"), out)
 
-# Unmigrated CLAUDE.md still holding forge's pointer block: uninstall removes it too and leaves the user's text.
+# Unmigrated CLAUDE.md still holding plasma's pointer block: uninstall removes it too and leaves the user's text.
 w = World("unmigrated-claude-md")
 cmd = os.path.join(w.app, "CLAUDE.md")
 write(cmd, "# unmigrated app\n\n%s\n" % block)
-code, out = w.forge("uninstall", "--apply")
+code, out = w.plasma("uninstall", "--apply")
 check("unmigrated CLAUDE.md: pointer block goes, user text stays -- %r" % read(cmd)[:120],
       code == 0 and read(cmd) == "# unmigrated app\n", out)
 
-# A pointer block fenced by the old LIFEOS-SYSTEM-POINTER pair (written before the rename to FORGE-SYSTEM-POINTER) is
+# A pointer block fenced by the old LIFEOS-SYSTEM-POINTER pair (written before the rename to PLASMA-SYSTEM-POINTER) is
 # removed like the new one, the user's text kept; an old and a new block in one file is left and named.
 # Red before uninstall knew the old pair: the old block stayed in the file.
 w = World("oldmarkers")
@@ -750,7 +750,7 @@ OLD_BEGIN, OLD_END = system_doc.OLD_BEGIN, system_doc.OLD_END
 old_block = block.replace(BEGIN_MARK, OLD_BEGIN).replace(END_MARK, OLD_END)
 check("control: the old block differs from the new", old_block != block and OLD_BEGIN in old_block and BEGIN_MARK not in old_block)
 write(md, "# app\n\nMY NOTES\n\n%s\n" % old_block)
-code, out = w.forge("uninstall", "--apply")
+code, out = w.plasma("uninstall", "--apply")
 check("old markers: the block goes, the user's text stays -- %r" % read(md)[:120],
       read(md) == "# app\n\nMY NOTES\n", out)
 w = World("oldmarkers-mixed")
@@ -759,26 +759,26 @@ synced = read(md)
 block = synced[synced.index(BEGIN_MARK):synced.index(END_MARK) + len(END_MARK)]
 mixed = "%s\n\nMY NOTES\n\n%s\n" % (block.replace(BEGIN_MARK, OLD_BEGIN).replace(END_MARK, OLD_END), block)
 write(md, mixed)
-code, out = w.forge("uninstall", "--apply")
+code, out = w.plasma("uninstall", "--apply")
 check("one old and one new block: AGENTS.md untouched and named -- %r" % read(md)[:120], read(md) == mixed and bang_lines(out, "AGENTS.md"), out)
 
 # F9: the canonical config/AGENT-SYSTEM.md is missing. Red on 34c191b: 'Traceback ... FileNotFoundError' in both runs.
 w = World("nodoc")
 os.rename(os.path.join(w.stack, "config", "AGENT-SYSTEM.md"), os.path.join(w.top, "AGENT-SYSTEM.md.aside"))
 for args in ((), ("--apply",)):
-    code, out = w.forge("uninstall", *args)
+    code, out = w.plasma("uninstall", *args)
     check("canonical doc missing %s: no traceback, a '  ! ' line, exit 1 -- exit %d: %s" % (args, code, sandbox.tail(out, 3)),
           "Traceback" not in out and code == 1 and bang_lines(out, "AGENT-SYSTEM.md"), out)
 check("canonical doc missing: the project's copy stays", os.path.isfile(os.path.join(w.app, ".claude", "AGENT-SYSTEM.md")))
 # The same for one that is not UTF-8 (Codex's review). Red before its fix: 'UnicodeDecodeError' traceback.
 with open(os.path.join(w.stack, "config", "AGENT-SYSTEM.md"), "wb") as fh:
     fh.write(b"\xff\xfe not utf-8")
-code, out = w.forge("uninstall")
+code, out = w.plasma("uninstall")
 check("canonical doc not UTF-8: no traceback, a '  ! ' line, exit 1 -- exit %d: %s" % (code, sandbox.tail(out, 3)),
       "Traceback" not in out and code == 1 and bang_lines(out, "AGENT-SYSTEM.md"), out)
 
 # A project frozen before the canonical doc moved from docs/ to config/ keeps a copy whose banner names docs/AGENT-SYSTEM.md (the
-# sync never rewrites a frozen project); that copy is still forge's, so uninstall removes it (Gemini's review of PR 281).
+# sync never rewrites a frozen project); that copy is still plasma's, so uninstall removes it (Gemini's review of PR 281).
 # Seen failing on 4246928: "FAIL a copy whose banner names docs/AGENT-SYSTEM.md is removed" ("104 checks, 1 failed").
 w = World("olddocbanner")
 copy = os.path.join(w.app, ".claude", "AGENT-SYSTEM.md")
@@ -788,59 +788,59 @@ check("olddocbanner: the synced copy's banner names config/AGENT-SYSTEM.md", "/c
 stack_fs, root_fs = w.stack.replace("\\", "/"), w.root.replace("\\", "/")
 write(copy, synced.replace("from %s/config/AGENT-SYSTEM.md by " % stack_fs, "from %s/docs/AGENT-SYSTEM.md by " % root_fs, 1))
 check("olddocbanner: the copy now names the checkout's docs/", "%s/docs/AGENT-SYSTEM.md by " % root_fs in read(copy), read(copy)[:200])
-code, out = w.forge("uninstall", "--apply")
+code, out = w.plasma("uninstall", "--apply")
 check("a copy whose banner names docs/AGENT-SYSTEM.md is removed -- %s" % sandbox.tail(out, 3), not os.path.lexists(copy), out)
 
-# A copy the user edited is not forge's: uninstall leaves it and names it (Gemini's re-check of PR 281: no check held this).
+# A copy the user edited is not plasma's: uninstall leaves it and names it (Gemini's re-check of PR 281: no check held this).
 # Seen failing on the mutant "ours = True": "FAIL an edited copy of AGENT-SYSTEM.md stays and is named" (106 checks, 1 failed).
 w = World("editedcopy")
 copy = os.path.join(w.app, ".claude", "AGENT-SYSTEM.md")
 write(copy, read(copy) + "MY NOTE\n")
-code, out = w.forge("uninstall", "--apply")
+code, out = w.plasma("uninstall", "--apply")
 check("an edited copy of AGENT-SYSTEM.md stays and is named -- %s" % sandbox.tail(out, 3),
       os.path.isfile(copy) and read(copy).endswith("MY NOTE\n") and bang_lines(out, "AGENT-SYSTEM.md"), out)
 
-# F11 and F17: ~/.cache/forge and ~/.forge/state as links are removed as links, their targets kept.
+# F11 and F17: ~/.cache/plasma and ~/.plasma/state as links are removed as links, their targets kept.
 # Red on 34c191b: 'OSError: Cannot call rmtree on a symbolic link', exit 1, the SessionStart row and the record left.
 w = World("symdirs")
-cache, state = os.path.join(w.home, ".cache", "forge"), os.path.dirname(w.registry)
+cache, state = os.path.join(w.home, ".cache", "plasma"), os.path.dirname(w.registry)
 elsewhere = os.path.join(w.top, "elsewhere")
 os.makedirs(elsewhere)
 for d, n in ((cache, "cache"), (state, "state")):
     shutil.move(d, os.path.join(elsewhere, n))
     sandbox.link(os.path.join(elsewhere, n), d)
-code, out = w.forge("uninstall", "--apply")
+code, out = w.plasma("uninstall", "--apply")
 check("symlinked cache and state dirs: no traceback, exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 3)), "Traceback" not in out and code == 0, out)
 check("symlinked cache and state dirs: the links are gone -- %s" % [os.path.lexists(d) for d in (cache, state)],
       not os.path.lexists(cache) and not os.path.lexists(state))
 check("symlinked cache and state dirs: their targets stay", all(os.path.isdir(os.path.join(elsewhere, n)) for n in ("cache", "state")))
 check("symlinked cache and state dirs: the SessionStart row is gone", not settings_rows(w))
 
-# F12: a second whole uninstall finds nothing left of forge: exit 0, no FAIL, the state directory not made and unmade.
-# Red on 34c191b: exit 1, 'FAIL: looked at zero: no ownership record and nothing forge made by construction' and
-# '~/.forge/state -> remove' printed for the directory the run's own lock made.
+# F12: a second whole uninstall finds nothing left of plasma: exit 0, no FAIL, the state directory not made and unmade.
+# Red on 34c191b: exit 1, 'FAIL: looked at zero: no ownership record and nothing plasma made by construction' and
+# '~/.plasma/state -> remove' printed for the directory the run's own lock made.
 w = World("twice")
-code, out = w.forge("uninstall", "--apply")
-code, out = w.forge("uninstall", "--apply")
-check("second whole uninstall: exit 0, nothing left of forge -- exit %d: %s" % (code, sandbox.tail(out, 4)),
-      code == 0 and "nothing left of forge" in out and "FAIL" not in out, out)
+code, out = w.plasma("uninstall", "--apply")
+code, out = w.plasma("uninstall", "--apply")
+check("second whole uninstall: exit 0, nothing left of plasma -- exit %d: %s" % (code, sandbox.tail(out, 4)),
+      code == 0 and "nothing left of plasma" in out and "FAIL" not in out, out)
 check("second whole uninstall: no line for the state directory, and none left",
-      ".forge/state ->" not in out and not os.path.lexists(os.path.dirname(w.registry)), out)
+      ".plasma/state ->" not in out and not os.path.lexists(os.path.dirname(w.registry)), out)
 
 # F18: the record is read under lib.lock. The driver stands for a sync that recorded a claim just before uninstall got
 # the lock. Red on 34c191b: extra.txt is still there, its claim missing from the record uninstall read before the lock.
 w = World("race")
 extra = os.path.join(w.home, "extra.txt")
-write(extra, "forge wrote this\n")
+write(extra, "plasma wrote this\n")
 driver = r"""
 import argparse, contextlib, sys
 sys.path.insert(0, %r)
-from forge import lib, owned, uninstall
+from plasma import lib, owned, uninstall
 orig = lib.lock
 @contextlib.contextmanager
 def racing(*a, **k):
     with orig(*a, **k):
-        owned.record(%r, [owned.claim("file", [], "forge wrote this\n", "core")], True)
+        owned.record(%r, [owned.claim("file", [], "plasma wrote this\n", "core")], True)
         yield
 lib.lock = racing
 sys.exit(uninstall.main(argparse.Namespace(integration=None, project=None, apply=True)))
@@ -853,12 +853,12 @@ check("race: a claim recorded before the lock was taken is removed", not os.path
 # removable() ignoring the digest: the edited env goes, which the main world's check catches.
 m = World("mutant")
 m.hand_edits()
-src = os.path.join(m.root, "forge", "owned.py")
+src = os.path.join(m.root, "plasma", "owned.py")
 text = read(src)
 anchor = '    return digest(current_value) == c["sum"]\n'
 check("control: the removable() anchor occurs once", text.count(anchor) == 1)
 write(src, text.replace(anchor, "    return True\n"))
-code, out = m.forge("uninstall", "--apply")
+code, out = m.plasma("uninstall", "--apply")
 sl = load(m.slp) if os.path.exists(m.slp) else {}
 check("control: removable() ignoring the digest deletes the edited env (red for the main world) -- env %r" % sl.get("env"),
       "env" not in sl, out)
@@ -866,7 +866,7 @@ check("control: removable() ignoring the digest deletes the edited env (red for 
 # No record: the claim part is NOT RUN, NOT ARMED, the by-construction part still runs and counts.
 n = World("norecord")
 os.remove(n.registry)
-code, out = n.forge("uninstall")
+code, out = n.plasma("uninstall")
 seen = looked(out)
 check("no record: the claim part says NOT RUN, NOT ARMED -- %s" % sandbox.tail(out, 4), "NOT RUN, NOT ARMED" in out, out)
 check("no record: the by-construction count is above 0, exit 0 -- exit %d, %r" % (code, seen),
@@ -881,40 +881,40 @@ def unquoted(out):
 
 
 e = World("empty", sync=False)
-code, out = e.forge("uninstall")
-check("an empty world, whole: exit 0, nothing left of forge -- exit %d: %s" % (code, sandbox.tail(out, 3)),
-      code == 0 and "nothing left of forge" in out and "FAIL" not in out, out)
+code, out = e.plasma("uninstall")
+check("an empty world, whole: exit 0, nothing left of plasma -- exit %d: %s" % (code, sandbox.tail(out, 3)),
+      code == 0 and "nothing left of plasma" in out and "FAIL" not in out, out)
 # Retired integrations (caveman, gsd, mempalace) are no longer valid choices; the exact choices list pins all three are absent.
-# Red with "caveman" put back in lib.INTEGRATIONS: "exit 1: looked at 0 claim(s) and 0 item(s) forge made by construction | FAIL: looked at zero".
+# Red with "caveman" put back in lib.INTEGRATIONS: "exit 1: looked at 0 claim(s) and 0 item(s) plasma made by construction | FAIL: looked at zero".
 # D5: gsd is no longer an integration either. On 987388c it was a valid choice and this command exited 1 with "looked at zero", so this check read
 # "FAIL --integration gsd: argparse refuses it, exit 2 -- exit 1: ... looked at zero".
 # MemPalace is retired: no longer a choice either. Red on 70059b8 (a valid choice): the command exits 1 with "looked at zero", so this check read
 # "FAIL --integration mempalace: argparse refuses it, exit 2 -- exit 1: ... looked at zero".
-code, out = e.forge("uninstall", "--integration", "caveman")
+code, out = e.plasma("uninstall", "--integration", "caveman")
 check("--integration caveman: argparse refuses it, exit 2 -- exit %d: %s" % (code, sandbox.tail(out, 2)),
       code == 2 and "invalid choice: 'caveman' (choose from codex, agy, consent)" in unquoted(out), out)
-code, out = e.forge("uninstall", "--integration", "consent")
+code, out = e.plasma("uninstall", "--integration", "consent")
 check("an empty world, --integration consent: FAIL, looked at zero, exit 1 -- exit %d: %s" % (code, sandbox.tail(out, 3)),
       code == 1 and "FAIL" in out and "looked at zero" in out, out)
 
 # The user's own user-scope MCP servers (top-level mcpServers of ~/.claude.json) that the first sync clears: a copy is kept outside
-# ~/.forge/state, and an uninstall deletes neither the copy nor the .bak that holds them. Red before: "FAIL user-scope servers: a copy is kept
+# ~/.plasma/state, and an uninstall deletes neither the copy nor the .bak that holds them. Red before: "FAIL user-scope servers: a copy is kept
 # -- False" and "FAIL uninstall keeps the .bak that holds the user's servers -- False" (the .bak was deleted, the servers gone for good).
 u = World("userscope", sync=False)
 write_json(u.cj, {"numStartups": 3, "mcpServers": {"mine": {"type": "stdio", "command": "echo"}}, "projects": {}})
-code, out = u.forge("sync", "--all", "--apply")
+code, out = u.plasma("sync", "--all", "--apply")
 copy = os.path.join(u.machine, "credentials", "user-scope-mcp-servers.json")
-check("user-scope servers: a copy is kept in ~/.forge/credentials", os.path.exists(copy) and "mine" in (load(copy) if os.path.exists(copy) else {}), out)
+check("user-scope servers: a copy is kept in ~/.plasma/credentials", os.path.exists(copy) and "mine" in (load(copy) if os.path.exists(copy) else {}), out)
 check("user-scope servers: the sync names where the copy is", "user-scope-mcp-servers.json" in out, out)
 check("user-scope servers: cleared from ~/.claude.json, as before", not load(u.cj).get("mcpServers"))
-code, out = u.forge("uninstall", "--apply")
+code, out = u.plasma("uninstall", "--apply")
 check("uninstall keeps the .bak that holds the user's servers", os.path.exists(u.cj + ".bak") and "mine" in (load(u.cj + ".bak") or {}).get("mcpServers", {}), out)
 check("uninstall keeps the copy of the user's servers", os.path.exists(copy))
 check("uninstall says it kept the .bak", "kept, it holds your user-scope MCP servers" in out, out)
 
-# PR 496 review. (1) The copy holds inline secrets, so the guard must refuse a Read of it: it lives under ~/.forge/credentials.
-# Seen failing at the PR head (copy in ~/.forge/data): the guard answered rc 0 to a Read of it.
-where = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r)\nfrom forge import mcp\nprint(mcp.user_scope_copy())" % u.root], cwd=u.root, env=u.env,
+# PR 496 review. (1) The copy holds inline secrets, so the guard must refuse a Read of it: it lives under ~/.plasma/credentials.
+# Seen failing at the PR head (copy in ~/.plasma/data): the guard answered rc 0 to a Read of it.
+where = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r)\nfrom plasma import mcp\nprint(mcp.user_scope_copy())" % u.root], cwd=u.root, env=u.env,
                        capture_output=True, text=True).stdout.strip()  # the path the engine writes, whatever it is
 p = subprocess.run([sys.executable, os.path.join(u.root, "hooks", "guard_tool_use.py")], capture_output=True, text=True, env=dict(u.env, HOME=u.home, USERPROFILE=u.home),
                    input=json.dumps({"tool_name": "Read", "tool_input": {"file_path": where}, "cwd": u.app}))
@@ -925,9 +925,9 @@ if os.name == "posix":
 # Seen failing at the PR head: the clause named a file that does not exist.
 m = World("nocopy", sync=False)
 write_json(m.cj, {"numStartups": 3, "mcpServers": {"mine": {"type": "stdio", "command": "echo"}}, "projects": {}})
-code, out = m.forge("sync", "--all", "--apply")
+code, out = m.plasma("sync", "--all", "--apply")
 os.remove(os.path.join(m.machine, "credentials", "user-scope-mcp-servers.json"))
-code, out = m.forge("uninstall", "--apply")
+code, out = m.plasma("uninstall", "--apply")
 check("uninstall without a copy: kept line printed, no clause naming a missing copy", "kept, it holds your user-scope MCP servers" in out and "a copy of them is in" not in out, out)
 # (2) a malformed copy is not overwritten, the run says so, and the user-scope servers are not cleared.
 # Seen failing at the PR head: the copy became {"mine": ...} (earlier servers lost) and ~/.claude.json lost its mcpServers.
@@ -936,14 +936,14 @@ bad = os.path.join(b.machine, "credentials", "user-scope-mcp-servers.json")
 os.makedirs(os.path.dirname(bad), exist_ok=True)
 write(bad, "{not json")
 write_json(b.cj, {"numStartups": 3, "mcpServers": {"mine": {"type": "stdio", "command": "echo"}}, "projects": {}})
-code, out = b.forge("sync", "--all", "--apply")
+code, out = b.plasma("sync", "--all", "--apply")
 check("malformed copy: left untouched", open(bad, encoding="utf-8").read() == "{not json", open(bad, encoding="utf-8").read())
 check("malformed copy: a ! line names the file", any(l.lstrip().startswith("!") and "user-scope-mcp-servers.json" in l for l in out.splitlines()), out)
 check("malformed copy: the user-scope servers are not cleared", "mine" in (load(b.cj).get("mcpServers") or {}), load(b.cj))
 # a dry-run writes no copy
 d = World("dryrun", sync=False)
 write_json(d.cj, {"numStartups": 3, "mcpServers": {"mine": {"type": "stdio", "command": "echo"}}, "projects": {}})
-code, out = d.forge("sync", "--all")
+code, out = d.plasma("sync", "--all")
 check("dry-run: no copy written", not os.path.exists(os.path.join(d.machine, "credentials", "user-scope-mcp-servers.json")), out)
 
 print("%d checks, %d failed" % (n_checks[0], len(failures)))

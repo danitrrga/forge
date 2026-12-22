@@ -1,5 +1,5 @@
 {
- "_doc": "The fonts the README images use, each an exact file of an OFL-licensed npm package, fetched from jsDelivr by build.py into ~/.cache/forge/readme-fonts and checked against its sha256 before any render. Changing a font means adding its pin here. A variable file pins a weight range; a stretch, when given, is the width range the browser may use.",
+ "_doc": "The fonts the README images use, each an exact file of an OFL-licensed npm package, fetched from jsDelivr by build.py into ~/.cache/plasma/readme-fonts and checked against its sha256 before any render. Changing a font means adding its pin here. A variable file pins a weight range; a stretch, when given, is the width range the browser may use.",
  "fonts": [
   {
    "family": "Inter",

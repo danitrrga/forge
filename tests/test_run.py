@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`forge run @NAME "PROMPT"` (forge/run.py): one headless session of this project with a session profile, started from a
+"""`plasma run @NAME "PROMPT"` (plasma/run.py): one headless session of this project with a session profile, started from a
 terminal or by an agent from its Bash tool; stdout carries only the final answer.
 
 The world is test_profiles' (an engine copy, a toy HOME, the project `multi` with the profiles `toy-b` and `list`, `none` without
@@ -10,39 +10,39 @@ Cases: 1 the child gets `--model sonnet` when none is given, the caller's otherw
 (--json: the whole JSON), stderr one line `profile P session ID cost USD`; 3 the exit code is the child's, and a child that exits 0
 with `is_error`, or with output that is no result, is exit 1 (never an error counted as success); 4 the refusals (unknown name,
 frozen, no profiles, bare @, not an @, no prompt, an empty prompt, no project, a --cwd that is no folder, claude not on PATH) are
-exit 2 (127 for claude) with `forge start`'s wording, the child not run and nothing written; 5 the child gets the profile flags
-`forge start @NAME` gives for the same profile (settings and servers files byte for byte), and no wider permissions: no
+exit 2 (127 for claude) with `plasma start`'s wording, the child not run and nothing written; 5 the child gets the profile flags
+`plasma start @NAME` gives for the same profile (settings and servers files byte for byte), and no wider permissions: no
 --permission-mode unless asked, never the skip flag; 6 the session record: profile, project, print, launcher pid, `parent` only
 when CLAUDE_CODE_SESSION_ID is set, keyed by the --session-id the child got; 7 the prompt reaches claude on stdin, verbatim, never
 through a shell and never as an argument (a prompt that starts with `-` is not a flag); 8 --cwd: the child runs there and the project
-is that folder's; 9 FORGE_PROFILE and FORGE_PROJECT reach the child, the caller's FORGE_SESSION does not, and a forge switch in the
+is that folder's; 9 PLASMA_PROFILE and PLASMA_PROJECT reach the child, the caller's PLASMA_SESSION does not, and a plasma switch in the
 finished session is refused for its -p; 11 what the caller may ask: a prompt that is no UTF-8, a
---permission-mode outside default, plan, acceptEdits and dontAsk, an empty --model and a FORGE_RUN_DEPTH of 2 or more (or no number) are
-exit 2 with one line, nothing written; the child's FORGE_RUN_DEPTH is one more than the caller's.
+--permission-mode outside default, plan, acceptEdits and dontAsk, an empty --model and a PLASMA_RUN_DEPTH of 2 or more (or no number) are
+exit 2 with one line, nothing written; the child's PLASMA_RUN_DEPTH is one more than the caller's.
 
-Written first and run against the code that had `forge start @NAME` and no `run` subcommand: 47 FAIL lines (the exit was 2, "invalid
+Written first and run against the code that had `plasma start @NAME` and no `run` subcommand: 47 FAIL lines (the exit was 2, "invalid
 choice: 'run'"), the first "FAIL 1: no --model given: the child gets sonnet, once: None, want ['--model', 'sonnet']" and
 "FAIL 3: the child's exit code is ours: 2, want 7".
 Negative controls are no longer run; every behaviour of this file is a plain case that was seen failing first (the FAIL lines quoted in this docstring):
-  skip-perms          the skip flag added to the child     -> "FAIL 5: no wider permissions than forge start gives: ['--dangerously-skip-permissions'], want []"
-  add-dir, tools-all  `--add-dir /`, `--tools default` added -> "FAIL 5: no wider permissions: the child's argv is exactly forge start's flags plus ..."
+  skip-perms          the skip flag added to the child     -> "FAIL 5: no wider permissions than plasma start gives: ['--dangerously-skip-permissions'], want []"
+  add-dir, tools-all  `--add-dir /`, `--tools default` added -> "FAIL 5: no wider permissions: the child's argv is exactly plasma start's flags plus ..."
   any-mode            any --permission-mode accepted       -> "FAIL 11: --permission-mode 'bypassPermissions': exit 2, one line ...: (0, {'argv': ..."
-The fix round (review of the pull request) was written first and run against forge/run.py at 08c8f43: 25 FAIL lines, among them
+The fix round (review of the pull request) was written first and run against plasma/run.py at 08c8f43: 25 FAIL lines, among them
 "FAIL 11: a prompt that is not UTF-8 (a Latin-1 byte): ...: (1, None, False, 11, True), want (2, None, True, 1, False)" (the traceback),
-"FAIL 11: --permission-mode 'bypassPermissions': ...: (0, {'argv': [...", "FAIL 11: the child's FORGE_RUN_DEPTH is 1 when the caller has none: None, want 1".
+"FAIL 11: --permission-mode 'bypassPermissions': ...: (0, {'argv': [...", "FAIL 11: the child's PLASMA_RUN_DEPTH is 1 when the caller has none: None, want 1".
 The cases that already passed (the weak ones the review named) were each seen failing on a one-line change of the engine (the cases stay):
   the no-`result` branch removed  -> "FAIL 3: a result document with no `result` text: ...: (1, '', False, False, True), want (1, '', True, True, False)"
   the non-zero exit branch removed -> "FAIL 3: a good document and a non-zero exit: ...: (3, 'the answer\n', False), want (3, '', True)"
   the prompt encoded with os.fsencode -> "FAIL 11: a prompt that is not UTF-8 (a Latin-1 byte): ...: (0, {'argv': ..."
   an empty --model accepted       -> "FAIL 11: an empty --model '': ...: (0, {'argv': ..."
-  no depth limit                  -> "FAIL 11: FORGE_RUN_DEPTH='2': refused ...: (0, {'argv': ..."
-  the child's depth not counted up -> "FAIL 11: the child's FORGE_RUN_DEPTH is 1 when the caller has none: 0, want 1"
-  the record without `print`      -> "FAIL 9: forge switch in a finished forge run session is refused because it was started with -p ...: (0, False, ['<sid>.json']), want (2, True, False)"
-The external review's round (head d74e26b) was written first and run against forge/run.py and forge/launch.py as they were: 4 FAIL lines:
+  no depth limit                  -> "FAIL 11: PLASMA_RUN_DEPTH='2': refused ...: (0, {'argv': ..."
+  the child's depth not counted up -> "FAIL 11: the child's PLASMA_RUN_DEPTH is 1 when the caller has none: 0, want 1"
+  the record without `print`      -> "FAIL 9: plasma switch in a finished plasma run session is refused because it was started with -p ...: (0, False, ['<sid>.json']), want (2, True, False)"
+The external review's round (head d74e26b) was written first and run against plasma/run.py and plasma/launch.py as they were: 4 FAIL lines:
 "FAIL 4: a claude that cannot be started: ...: (1, 24, True, True, False), want (127, 1, True, False, True)" (a traceback, the record left),
 "FAIL 3: is_error with a `result` that is a list: ...: (1, '', False, True), want (1, '', True, False)" (a TypeError),
 "FAIL 3: --json with output that is no result: ...: (1, 'not json at all', True), want (1, '', True)",
-"FAIL 11: FORGE_RUN_DEPTH='999999999999': ...: (1, None, True, 10, False), want (2, None, True, 1, True)" (5000 digits: a ValueError).
+"FAIL 11: PLASMA_RUN_DEPTH='999999999999': ...: (1, None, True, 10, False), want (2, None, True, 1, True)" (5000 digits: a ValueError).
 One case is stricter on purpose and says so when it cannot run: the `--cwd` that cannot be entered (a process that can enter a mode-000 folder) is
 NOT_ARMED, so the run ends with `NOT RUN, NOT ARMED: <why>` and exit 77, never a pass.
 """
@@ -54,7 +54,7 @@ import sys
 import uuid
 
 if sys.platform == "darwin":  # Linux and Windows run it (14.5); macOS is listed in full-suites.yml as not run
-    print("NOT RUN, NOT ARMED: forge run (profiles) is not ported to macOS: its fakes and its parent-death cases were written for Linux and Windows")
+    print("NOT RUN, NOT ARMED: plasma run (profiles) is not ported to macOS: its fakes and its parent-death cases were written for Linux and Windows")
     sys.exit(77)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -65,7 +65,7 @@ import sandbox  # noqa: E402
 import test_profiles as tp  # noqa: E402
 
 FAKE = """import json, os, sys
-if sys.argv[1:] == ["--version"]:  # forge asks it of a claude that ended at once with an error
+if sys.argv[1:] == ["--version"]:  # plasma asks it of a claude that ended at once with an error
     print("2.1.300 (Claude Code)")
     sys.exit(0)
 with open(os.environ["FAKE_OUT"], "w") as fh:
@@ -110,7 +110,7 @@ def cases():
     fake_dir = os.path.join(w.root, "fakebin")
     fakebin.script(fake_dir, "claude", FAKE)
     fake_path = fakebin.path_with(fake_dir)
-    dumps = sandbox.mkdtemp("forge-dumps-")
+    dumps = sandbox.mkdtemp("plasma-dumps-")
     state = os.path.join(w.machine, "state")
     n = [0]
 
@@ -122,10 +122,10 @@ def cases():
         e["PATH"] = fake_path if fake is True else os.path.join(w.root, "nobin") if fake is False else fake  # a directory: that is the PATH
         return e, out
 
-    def forge(verb, args, cwd=multi, extra=None, fake=True):
-        """(exit code, stdout, stderr, the fake's dump or None) of `forge VERB ARGS`."""
+    def plasma(verb, args, cwd=multi, extra=None, fake=True):
+        """(exit code, stdout, stderr, the fake's dump or None) of `plasma VERB ARGS`."""
         e, out = fenv(extra, fake)
-        r = subprocess.run([sys.executable, os.path.join(w.forge, "bin", "forge"), verb] + args, cwd=cwd, env=e, capture_output=True,
+        r = subprocess.run([sys.executable, os.path.join(w.plasma, "bin", "plasma"), verb] + args, cwd=cwd, env=e, capture_output=True,
                            text=True, stdin=subprocess.DEVNULL, timeout=120)
         dump = None
         if os.path.exists(out):
@@ -134,7 +134,7 @@ def cases():
         return r.returncode, r.stdout, r.stderr, dump
 
     def run(args, **k):
-        return forge("run", args, **k)
+        return plasma("run", args, **k)
 
 
     def flag(argv, name):
@@ -164,7 +164,7 @@ def cases():
     want("1: --model haiku: the child gets haiku, once", argv and ([a for a in argv if a == "--model"], flag(argv, "--model")), (["--model"], "haiku"))
     code, so, se, d = run(["--model", "opus", "@toy-b", "do the thing"])
     want("1: --model before the name works too", d and flag(d["argv"], "--model"), "opus")
-    # a profile with instructions: the run writes its prompt file and names it, as forge start does (review of PR 419)
+    # a profile with instructions: the run writes its prompt file and names it, as plasma start does (review of PR 419)
     code, so, se, d = run(["@ins-only", "do the thing"], cwd=w.pp("insp"))
     pfile = d and flag(d["argv"], "--append-system-prompt-file")
     want("1: a profile's instructions reach the run as a prompt file", (code, bool(pfile), (read(pfile) or "").startswith("- a rule\n")), (0, True, True))
@@ -207,29 +207,29 @@ def cases():
     code, so, se, d = run(["@toy-b", "do the thing"], extra=dict(FAKE_EXIT="3"))
     want("3: a good document and a non-zero exit: that exit, no answer on stdout, the exit named on stderr", (code, so, "claude exited 3" in se), (3, "", True))
 
-    # 4 refusals: exit 2, one line with forge start's wording, the child not run, nothing written.
+    # 4 refusals: exit 2, one line with plasma start's wording, the child not run, nothing written.
     for label, args, cwd, why in (("a project without profiles", ["@toy-b", "hi"], w.pp("none"), "declares no profiles"),
                                   ("a frozen project", ["@list", "hi"], w.pp("frozen-p"), "frozen"),
                                   ("an unknown name", ["@toy-c", "hi"], multi, "toy-b"),
                                   ("a folder that is no project", ["@toy-b", "hi"], home, "not inside a project"),
-                                  ("a bare @", ["@", "hi"], multi, "forge list @"),
+                                  ("a bare @", ["@", "hi"], multi, "plasma list @"),
                                   ("a name with no @", ["toy-b", "hi"], multi, "is not a profile")):
         before = tree()
         code, so, se, d = run(args, cwd=cwd)
         want("4: %s: (exit, child not run, nothing written, stdout)" % label, (code, d, tree() == before, so), (2, None, True, ""))
-        want("4: %s: one line with the reason %r, from forge run" % (label, why),
-             (len(se.strip().splitlines()), why in se, se.startswith("! forge run")), (1, True, True))
+        want("4: %s: one line with the reason %r, from plasma run" % (label, why),
+             (len(se.strip().splitlines()), why in se, se.startswith("! plasma run")), (1, True, True))
     for args, cwd in ((["@toy-b", "hi"], w.pp("none")), (["@list", "hi"], w.pp("frozen-p")), (["@toy-c", "hi"], multi), (["@toy-b", "hi"], home)):
-        _, _, start_err, _ = forge("start", args[:1], cwd=cwd)
+        _, _, start_err, _ = plasma("start", args[:1], cwd=cwd)
         _, _, run_err, _ = run(args, cwd=cwd)
-        # 4.4 U2: each refusal ends with its own command's next step (`forge run @toy-b "PROMPT"` here, `forge start @toy-b` there)
-        want("4: %s: the reason is forge start's, word for word" % args[:1],
-             run_err.replace("forge run", "forge start", 1).replace('`forge run @toy-b "PROMPT"`', "`forge start @toy-b`"), start_err)
+        # 4.4 U2: each refusal ends with its own command's next step (`plasma run @toy-b "PROMPT"` here, `plasma start @toy-b` there)
+        want("4: %s: the reason is plasma start's, word for word" % args[:1],
+             run_err.replace("plasma run", "plasma start", 1).replace('`plasma run @toy-b "PROMPT"`', "`plasma start @toy-b`"), start_err)
     before = tree()
     for label, args in (("no prompt", ["@toy-b"]), ("an empty prompt", ["@toy-b", ""]), ("a blank prompt", ["@toy-b", "  \n "])):
         code, so, se, d = run(args)
         want("4: %s: exit 2, usage or reason, child not run, nothing written" % label,
-             (code, d, tree() == before, "forge run" in se and ("usage" in se or "prompt" in se)), (2, None, True, True))
+             (code, d, tree() == before, "plasma run" in se and ("usage" in se or "prompt" in se)), (2, None, True, True))
     code, so, se, d = run(["@toy-b", "hi"], fake=False)
     want("4: claude not on PATH: exit 127 naming it, nothing written", (code, "claude" in se and "PATH" in se, tree() == before), (127, True, True))
     before_p = set(os.listdir(multi))  # a claude planted in the current folder, which Windows searches first
@@ -266,20 +266,20 @@ def cases():
     code, so, se, d = run(["@toy-b", "hi", "--cwd", os.path.join(w.root, "nothing-here")])
     want("4: a --cwd that is no folder: exit 2", (code, d, "--cwd" in se), (2, None, True))
 
-    # 5 the same profile flags as forge start, and no wider permissions.
-    code, _, _, started = forge("start", ["@toy-b", "-p", "hi"])
+    # 5 the same profile flags as plasma start, and no wider permissions.
+    code, _, _, started = plasma("start", ["@toy-b", "-p", "hi"])
     start_settings, start_mcp = (started["argv"][started["argv"].index(f) + 1] for f in ("--settings", "--mcp-config"))
     start_files = (read(start_settings), read(start_mcp))
-    start_flags = started["argv"][:started["argv"].index("--session-id")]  # what forge start gave claude before its own session id and the test's `-p hi`
+    start_flags = started["argv"][:started["argv"].index("--session-id")]  # what plasma start gave claude before its own session id and the test's `-p hi`
     code, so, se, d = run(["@toy-b", "do the thing"])
     argv = d and d["argv"]
     child_files = (read(flag(argv, "--settings")), read(flag(argv, "--mcp-config")))
     sid = argv and flag(argv, "--session-id")
-    want("5: the child gets the profile flags forge start gives, in the same order", argv and argv[:len(start_flags)], start_flags)
-    want("5: its settings and servers files are forge start's, byte for byte, and are not empty", (child_files == start_files, all(child_files)), (True, True))
+    want("5: the child gets the profile flags plasma start gives, in the same order", argv and argv[:len(start_flags)], start_flags)
+    want("5: its settings and servers files are plasma start's, byte for byte, and are not empty", (child_files == start_files, all(child_files)), (True, True))
     # an equality, not a list of names: before it, `--add-dir /`, `--tools default` and `--permission-mode=bypassPermissions` added to the
     # child passed ("0 fail lines" for each, found by the review)
-    want("5: no wider permissions: the child's argv is exactly forge start's flags plus the session, model and output flags", argv,
+    want("5: no wider permissions: the child's argv is exactly plasma start's flags plus the session, model and output flags", argv,
          start_flags + ["--session-id", sid, "--model", "sonnet", "--output-format", "json", "-p"])
     want("5: the profile's own permissions are in --settings", json.loads(child_files[0] or "{}").get("permissions"), {"allow": ["Read"]})
     code, so, se, d = run(["@toy-b", "do the thing", "--permission-mode", "plan"])
@@ -303,7 +303,7 @@ def cases():
     want("6: the record: profile, project, print, a launcher pid", rec and (rec["profile"], rec["project"], rec.get("print"), isinstance(rec["launcher_pid"], int)),
          ("toy-b", "multi", True, True))
     want("6: the record names the parent session", rec and rec.get("parent"), "outer-session-7")
-    want("6: the record's launcher is the pid the child is told it runs under", rec and d and rec["launcher_pid"], d and int(d["env"].get("FORGE_LAUNCHER_PID", 0)))
+    want("6: the record's launcher is the pid the child is told it runs under", rec and d and rec["launcher_pid"], d and int(d["env"].get("PLASMA_LAUNCHER_PID", 0)))
     if os.name != "nt":  # the Windows fake runs behind a .cmd, so its parent is cmd.exe
         want("6: the record's launcher is the child's parent", rec and d and rec["launcher_pid"], d and d["ppid"])
     code, so, se, d = run(["@toy-b", "do the thing"])
@@ -324,26 +324,26 @@ def cases():
 
     # 8 --cwd.
     code, so, se, d = run(["@toy-b", "hi", "--cwd", multi], cwd=home)
-    want("8: --cwd: the child runs there and the project is that folder's", (code, d and d["cwd"], d and d["env"].get("FORGE_PROJECT")), (0, os.path.realpath(multi), "multi"))
+    want("8: --cwd: the child runs there and the project is that folder's", (code, d and d["cwd"], d and d["env"].get("PLASMA_PROJECT")), (0, os.path.realpath(multi), "multi"))
     code, so, se, d = run(["@toy-b", "hi"])
     want("8: without --cwd the child runs in the current folder", d and d["cwd"], os.path.realpath(multi))
 
     # 9 the environment.
-    code, so, se, d = run(["@toy-b", "hi"], extra=dict(FORGE_SESSION="outer-forge-session", FORGE_LAUNCHER_PID="1"))
+    code, so, se, d = run(["@toy-b", "hi"], extra=dict(PLASMA_SESSION="outer-plasma-session", PLASMA_LAUNCHER_PID="1"))
     sid = d and flag(d["argv"], "--session-id")
-    want("9: FORGE_PROFILE and FORGE_PROJECT reach the child", d and (d["env"].get("FORGE_PROFILE"), d["env"].get("FORGE_PROJECT")), ("toy-b", "multi"))
-    want("9: the child's FORGE_SESSION is its own, not the caller's (a `forge switch` in it must not restart the caller)",
-         d and (d["env"].get("FORGE_SESSION"), d["env"].get("FORGE_LAUNCHER_PID") != "1"), (sid, True))
+    want("9: PLASMA_PROFILE and PLASMA_PROJECT reach the child", d and (d["env"].get("PLASMA_PROFILE"), d["env"].get("PLASMA_PROJECT")), ("toy-b", "multi"))
+    want("9: the child's PLASMA_SESSION is its own, not the caller's (a `plasma switch` in it must not restart the caller)",
+         d and (d["env"].get("PLASMA_SESSION"), d["env"].get("PLASMA_LAUNCHER_PID") != "1"), (sid, True))
     switch_dir = os.path.join(state, "profile-switch")
-    # the record's launcher is forge run, dead by now: the test makes it its own pid, so that the refusal can only be the -p one
-    # (before, the case passed on "not a session started by forge start" and the mutant `print_mode=False` failed only case 6)
+    # the record's launcher is plasma run, dead by now: the test makes it its own pid, so that the refusal can only be the -p one
+    # (before, the case passed on "not a session started by plasma start" and the mutant `print_mode=False` failed only case 6)
     rec_path = os.path.join(state, "profile-sessions", "%s.json" % sid)
     rec = json.loads(read(rec_path) or "{}")
     rec["launcher_pid"] = os.getpid()
     with open(rec_path, "w") as fh:
         json.dump(rec, fh)
-    code, so, se, d = forge("switch", ["@list"], cwd=multi, extra=dict(FORGE_SESSION=sid or "none", FORGE_LAUNCHER_PID=str(os.getpid())))
-    want("9: forge switch in a finished forge run session is refused because it was started with -p, and writes no request",
+    code, so, se, d = plasma("switch", ["@list"], cwd=multi, extra=dict(PLASMA_SESSION=sid or "none", PLASMA_LAUNCHER_PID=str(os.getpid())))
+    want("9: plasma switch in a finished plasma run session is refused because it was started with -p, and writes no request",
          (code, "started with -p" in se, os.path.isdir(switch_dir) and os.listdir(switch_dir)), (2, True, False))
 
     # 11 what the caller may ask: a refusal is exit 2 with one line, the child not run, nothing written.
@@ -369,15 +369,15 @@ def cases():
         want("11: an empty --model %r: exit 2, one line, the child not run, nothing written" % model,
              (code, d, tree() == before, len(se.strip().splitlines())), (2, None, True, 1))
     code, so, se, d = run(["@toy-b", "hi"])
-    want("11: the child's FORGE_RUN_DEPTH is 1 when the caller has none", d and d["env"].get("FORGE_RUN_DEPTH"), "1")
-    code, so, se, d = run(["@toy-b", "hi"], extra=dict(FORGE_RUN_DEPTH="1"))
-    want("11: a child of forge run may call forge run once more: it runs, and its own child has FORGE_RUN_DEPTH 2",
-         (code, d and d["env"].get("FORGE_RUN_DEPTH")), (0, "2"))
+    want("11: the child's PLASMA_RUN_DEPTH is 1 when the caller has none", d and d["env"].get("PLASMA_RUN_DEPTH"), "1")
+    code, so, se, d = run(["@toy-b", "hi"], extra=dict(PLASMA_RUN_DEPTH="1"))
+    want("11: a child of plasma run may call plasma run once more: it runs, and its own child has PLASMA_RUN_DEPTH 2",
+         (code, d and d["env"].get("PLASMA_RUN_DEPTH")), (0, "2"))
     before = tree()
     for depth in ("2", "3", "x", "-1", "", "9" * 5000):  # 5000 digits pass isdigit() and make int() raise at CPython's conversion limit
-        code, so, se, d = run(["@toy-b", "hi"], extra=dict(FORGE_RUN_DEPTH=depth))
-        want("11: FORGE_RUN_DEPTH=%r: refused, exit 2, one line naming FORGE_RUN_DEPTH, the child not run, nothing written" % depth[:12],
-             (code, d, tree() == before, len(se.strip().splitlines()), "FORGE_RUN_DEPTH" in se), (2, None, True, 1, True))
+        code, so, se, d = run(["@toy-b", "hi"], extra=dict(PLASMA_RUN_DEPTH=depth))
+        want("11: PLASMA_RUN_DEPTH=%r: refused, exit 2, one line naming PLASMA_RUN_DEPTH, the child not run, nothing written" % depth[:12],
+             (code, d, tree() == before, len(se.strip().splitlines()), "PLASMA_RUN_DEPTH" in se), (2, None, True, 1, True))
     return failures
 
 

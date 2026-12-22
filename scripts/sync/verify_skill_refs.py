@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail if any project's skills_keep keeps nothing or cannot be read; exit 3 (a WARN) when it names a skill not installed here.
 
-Set subtraction in forge/skills.py write_settings_local makes a dangling entry a silent no-op, so a
+Set subtraction in plasma/skills.py write_settings_local makes a dangling entry a silent no-op, so a
 renamed or deleted skill would otherwise sit in the projects forever while the
 SessionStart banner kept counting it in "kept-global N". Exit 0 = every name resolves.
 
@@ -18,16 +18,16 @@ nothing. A project that really wants no trimming drops the key instead.
 """
 import os, sys
 # Run as `python <this file>` the script's own folder is first on sys.path, so a stdlib-named file beside it would run in place of the stdlib's.
-# `forge` is loaded by path from ROOT: neither ROOT nor a `forge` elsewhere on sys.path is ever imported.
+# `plasma` is loaded by path from ROOT: neither ROOT nor a `plasma` elsewhere on sys.path is ever imported.
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 if __name__ == "__main__":
     sys.path[:] = [p for p in sys.path if not (p and os.path.realpath(p) == os.path.dirname(os.path.realpath(__file__)))]
-if "forge" not in sys.modules:
+if "plasma" not in sys.modules:
     import importlib.util
-    _spec = importlib.util.spec_from_file_location("forge", os.path.join(ROOT, "forge", "__init__.py"), submodule_search_locations=[os.path.join(ROOT, "forge")])
-    sys.modules["forge"] = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(sys.modules["forge"])
-from forge import lib, skills  # noqa: E402
+    _spec = importlib.util.spec_from_file_location("plasma", os.path.join(ROOT, "plasma", "__init__.py"), submodule_search_locations=[os.path.join(ROOT, "plasma")])
+    sys.modules["plasma"] = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(sys.modules["plasma"])
+from plasma import lib, skills  # noqa: E402
 
 DANGLING = 3  # the exit code of a run whose only problem is names not installed on this machine: the doctor's WARN
 
@@ -52,7 +52,7 @@ def main():
             print("  ! %-28s skills_keep: [] -- trimming ON, every global skill off" % name)
             continue
         if "*" in keep:
-            # Keep-all wildcard (forge): not a skill name, so it can never dangle.
+            # Keep-all wildcard (plasma): not a skill name, so it can never dangle.
             print("  = %-28s keep-all wildcard (*), %d installed skills available"
                   % (name, len(installed)))
             continue

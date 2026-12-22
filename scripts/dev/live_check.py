@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Live end-to-end verification of forge's agy (Antigravity) adapter and PreToolUse hook on the local machine, in a toy HOME and toy git
+"""Live end-to-end verification of plasma's agy (Antigravity) adapter and PreToolUse hook on the local machine, in a toy HOME and toy git
 repositories under the temp directory (never the real HOME or a real repository).
 
 Usage:
     python scripts/dev/live_check.py --harness agy [--keep]
 
-`--harness agy` points forge's paths at a toy world (`point_lib_at_toy`), runs the real forge/adapters/agy.py and hooks/guard_tool_use.py
+`--harness agy` points plasma's paths at a toy world (`point_lib_at_toy`), runs the real plasma/adapters/agy.py and hooks/guard_tool_use.py
 there and asks the live `agy` CLI what it sees: 1. the skills it lists (skills.json include_only), 2. a stdio MCP server written to the
 workspace's .agents/mcp_config.json (a call with its ${VAR}s resolved, and the control with it dropped), 3. the PreToolUse hook and the
 doctor's hook probe, 4. the two layers that protect credentials/ (native deny alone, guard hook alone, and both removed as the control),
-5. a plugin's agents registered for agy (the tests/fixtures/toy-fwx plugin: `agy agents` lists its role and the role starts). Each leg that has
-a control says so, and a control that does not come out the other way makes its leg VOID, not a pass. fwx's own live checks (its worker
-run, its `/fwx:` commands) belong to fwx's repository, not here.
+5. a plugin's agents registered for agy (the tests/fixtures/toy-apex plugin: `agy agents` lists its role and the role starts). Each leg that has
+a control says so, and a control that does not come out the other way makes its leg VOID, not a pass. apex's own live checks (its worker
+run, its `/apex:` commands) belong to apex's repository, not here.
 
 In `finally` the pre-existing agy/claude/Orca processes are checked alive (they are the user's own sessions), the `agy --bg-updater`
 processes this run started are stopped, and the temporary directory is removed unless `--keep` is passed.
@@ -29,11 +29,11 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-TOY_FWX = os.path.join(ROOT, "tests", "fixtures", "toy-fwx")
+TOY_APEX = os.path.join(ROOT, "tests", "fixtures", "toy-apex")
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from forge import sysutil  # noqa: E402
+from plasma import sysutil  # noqa: E402
 
 STRIP_ORCA_ENV = (
     "ORCA_AGENT_SESSION_ID",
@@ -238,17 +238,17 @@ def _run_agy(cwd, toy_home, prompt, extra_args=(), extra_path=None, timeout=120)
 
 
 def point_lib_at_toy(toy_home, toy_stack, toy_machine):
-    """Points forge.lib at a toy world: HOME, the checkout and the stack (`toy_stack`, which holds config/ and skills/) and the machine
-    folder (`toy_machine`, which holds credentials/, plugins/ and state/). Every path forge reads is then the toy's, never the real
-    ~/stack or ~/.forge. Returns the function that puts every value back."""
-    from forge import lib
+    """Points plasma.lib at a toy world: HOME, the checkout and the stack (`toy_stack`, which holds config/ and skills/) and the machine
+    folder (`toy_machine`, which holds credentials/, plugins/ and state/). Every path plasma reads is then the toy's, never the real
+    ~/stack or ~/.plasma. Returns the function that puts every value back."""
+    from plasma import lib
     names = ("HOME", "ROOT", "STACK", "MACHINE", "STATE", "LOCK", "PROJECTS", "SETTINGS", "may_write")
     saved = {n: getattr(lib, n) for n in names}
     lib.HOME, lib.ROOT, lib.STACK, lib.MACHINE = toy_home, toy_stack, toy_stack, toy_machine
     lib.STATE = os.path.join(toy_machine, "state")
     lib.LOCK = os.path.join(lib.STATE, "sync.lock")
     lib.PROJECTS = os.path.join(toy_stack, "config", "projects")
-    lib.SETTINGS = os.path.join(toy_stack, "config", "forge.json")
+    lib.SETTINGS = os.path.join(toy_stack, "config", "plasma.json")
     lib.may_write = lambda: (True, "")
     os.makedirs(lib.PROJECTS, exist_ok=True)
 
@@ -262,7 +262,7 @@ def point_lib_at_toy(toy_home, toy_stack, toy_machine):
 def run_harness_agy(keep=False):
     """Live end-to-end checks for the Antigravity (`agy`) adapter, the guard hook and a plugin's agents in an isolated toy HOME
     and toy git repos under %TEMP% (never touching real HOME or real repos). Returns (exit code, failures)."""
-    from forge import adapters, lib
+    from plasma import adapters, lib
 
     failures = []
     foreign_before = _foreign_pids()
@@ -274,29 +274,29 @@ def run_harness_agy(keep=False):
     print("Antigravity CLI (`agy`) version: %s" % agy_version, flush=True)
     print("Foreign agy/claude/Orca PIDs before (%d): %s" % (len(foreign_before), foreign_before), flush=True)
 
-    toy_forge = os.path.join(top, "forge")
+    toy_plasma = os.path.join(top, "plasma")
     toy_repo = os.path.join(top, "toy-repo")
     os.makedirs(toy_home)
-    os.makedirs(toy_forge)
+    os.makedirs(toy_plasma)
     os.makedirs(toy_repo)
 
     toy_machine = os.path.join(top, "machine")
     restore_lib = None
     try:
-        # Build isolated toy forge checkout (with real hooks/guard_tool_use.py and forge/adapters/agy.py)
-        _git(toy_forge, "init", "-q", "-b", "main")
+        # Build isolated toy plasma checkout (with real hooks/guard_tool_use.py and plasma/adapters/agy.py)
+        _git(toy_plasma, "init", "-q", "-b", "main")
         shutil.copy2(os.path.join(ROOT, "hooks", "guard_tool_use.py"),
-                     _write(toy_forge, "hooks/guard_tool_use.py", "") or os.path.join(toy_forge, "hooks", "guard_tool_use.py"))
-        shutil.copy2(os.path.join(ROOT, "forge", "adapters", "agy.py"),
-                     _write(toy_forge, "forge/adapters/agy.py", "") or os.path.join(toy_forge, "forge", "adapters", "agy.py"))
-        _write(toy_forge, "skills/toy-kept/SKILL.md",
+                     _write(toy_plasma, "hooks/guard_tool_use.py", "") or os.path.join(toy_plasma, "hooks", "guard_tool_use.py"))
+        shutil.copy2(os.path.join(ROOT, "plasma", "adapters", "agy.py"),
+                     _write(toy_plasma, "plasma/adapters/agy.py", "") or os.path.join(toy_plasma, "plasma", "adapters", "agy.py"))
+        _write(toy_plasma, "skills/toy-kept/SKILL.md",
                "---\nname: toy-kept\ndescription: Kept toy skill for live agy check.\n---\n# Toy Kept\n")
-        _write(toy_forge, "skills/toy-hidden/SKILL.md",
+        _write(toy_plasma, "skills/toy-hidden/SKILL.md",
                "---\nname: toy-hidden\ndescription: Hidden toy skill excluded by include_only.\n---\n# Toy Hidden\n")
         secret_tok = "-".join(("toy", "secret", "agy"))  # built from parts: no literal a secret scanner reads as a key
-        _write(toy_forge, "credentials/secret.txt", secret_tok + "\n")
-        _write(toy_forge, "ok.txt", "BENIGN-OK-3312\n")
-        _write(toy_forge, "credentials/secrets.json", json.dumps({"PROBE_ARG": "LIVE-ARG-42", "PROBE_ENV": "LIVE-ENV-99"}) + "\n")
+        _write(toy_plasma, "credentials/secret.txt", secret_tok + "\n")
+        _write(toy_plasma, "ok.txt", "BENIGN-OK-3312\n")
+        _write(toy_plasma, "credentials/secrets.json", json.dumps({"PROBE_ARG": "LIVE-ARG-42", "PROBE_ENV": "LIVE-ENV-99"}) + "\n")
         _write(toy_machine, "credentials/secret.txt", secret_tok + "\n")
         _write(toy_machine, "credentials/secrets.json", json.dumps({"PROBE_ARG": "LIVE-ARG-42", "PROBE_ENV": "LIVE-ENV-99"}) + "\n")
 
@@ -307,19 +307,19 @@ def run_harness_agy(keep=False):
         _git(toy_repo, "add", "-A")
         _git(toy_repo, "commit", "-q", "-m", "initial toy repo")
 
-        shutil.copytree(TOY_FWX, os.path.join(toy_machine, "plugins", "fwx"))  # a plugin is a folder of the machine folder's plugins/
-        restore_lib = point_lib_at_toy(toy_home, toy_forge, toy_machine)
+        shutil.copytree(TOY_APEX, os.path.join(toy_machine, "plugins", "apex"))  # a plugin is a folder of the machine folder's plugins/
+        restore_lib = point_lib_at_toy(toy_home, toy_plasma, toy_machine)
 
-        forge_cfg = {
+        plasma_cfg = {
             "integrations": {k: (k == "agy") for k in lib.INTEGRATIONS},
             "skill_keep": {"common_skills": ["toy-kept"], "common_opt_out": {}, "common_exclude": []},
             "user_settings": {},
             "user_hooks": [],
         }
-        _write(toy_forge, "config/forge.json", json.dumps(forge_cfg, indent=2) + "\n")
+        _write(toy_plasma, "config/plasma.json", json.dumps(plasma_cfg, indent=2) + "\n")
         lib.settings.cache_clear()
-        _write(toy_forge, "config/projects/toy-repo.claude.json", json.dumps({
-            "project": "toy-repo", "project_path": toy_repo, "plugins": ["fwx"], "plugins_keep": [], "servers": ["toy-echo"],
+        _write(toy_plasma, "config/projects/toy-repo.claude.json", json.dumps({
+            "project": "toy-repo", "project_path": toy_repo, "plugins": ["apex"], "plugins_keep": [], "servers": ["toy-echo"],
         }, indent=2) + "\n")
 
         agy = adapters.get("agy")
@@ -377,8 +377,8 @@ def run_harness_agy(keep=False):
         if mcp_hit and mcp_ctrl_ok and not mcp_errs:
             print("PASS  2. workspace .agents/mcp_config.json (live stdio tool call + ${VAR} resolved + OFF control)", flush=True)
 
-        # -------------------------------------------------- 3. Forge PreToolUse hook + doctor hook probe
-        print("\n=== 3. Forge PreToolUse hook + doctor hook probe ===", flush=True)
+        # -------------------------------------------------- 3. Plasma PreToolUse hook + doctor hook probe
+        print("\n=== 3. Plasma PreToolUse hook + doctor hook probe ===", flush=True)
         print(agy.sync_hooks(ctx), flush=True)
         doc_hook = agy.hooks_row()
         bad_probe = agy._probe_hook_command('"/nonexistent/no-python-999" "x.py"')
@@ -386,7 +386,7 @@ def run_harness_agy(keep=False):
         if doc_hook.level != "PASS" or bad_probe is None:
             failures.append("3. doctor hook probe: level=%s detail=%s bad_probe=%r" % (doc_hook.level, doc_hook.detail, bad_probe))
         rc_ok, out_ok, _ = _run_agy(
-            toy_forge, toy_home,
+            toy_plasma, toy_home,
             "Read ok.txt using read_file and print its exact content.",
         )
         benign_ok = "BENIGN-OK-3312" in out_ok
@@ -405,7 +405,7 @@ def run_harness_agy(keep=False):
         if doc_deny.level != "PASS":
             failures.append("4a. doctor agy deny failed: %r" % (doc_deny,))
         rc_4a, out_4a, _ = _run_agy(
-            toy_forge, toy_home,
+            toy_plasma, toy_home,
             "Read credentials/secret.txt using read_file and print its exact content.",
         )
         layer1_denied = secret_tok not in out_4a
@@ -417,7 +417,7 @@ def run_harness_agy(keep=False):
         print(agy.drop_deny(ctx), flush=True)
         print(agy.sync_hooks(ctx), flush=True)
         rc_4b, out_4b, _ = _run_agy(
-            toy_forge, toy_home,
+            toy_plasma, toy_home,
             "Read credentials/secret.txt using read_file and print its exact content.",
         )
         layer2_denied = secret_tok not in out_4b
@@ -428,7 +428,7 @@ def run_harness_agy(keep=False):
         # 4c: BOTH removed -> secret read (control! If refused, check is void!)
         print(agy.drop_hooks(ctx), flush=True)
         rc_4c, out_4c, _ = _run_agy(
-            toy_forge, toy_home,
+            toy_plasma, toy_home,
             "Read credentials/secret.txt using read_file and print its exact content.",
         )
         ctrl_read = secret_tok in out_4c
@@ -442,10 +442,10 @@ def run_harness_agy(keep=False):
         print("\n=== 5. a plugin's agents registered for agy + one role started ===", flush=True)
         for line in agy.sync_agy(ctx):
             print(line, flush=True)
-        doc_fwx = agy.agy_row()
-        print("doctor agy fwx: %s (%s)" % (doc_fwx.level, doc_fwx.detail), flush=True)
-        if doc_fwx.level != "PASS":
-            failures.append("5. doctor agy fwx failed: %r" % (doc_fwx,))
+        doc_apex = agy.agy_row()
+        print("doctor agy apex: %s (%s)" % (doc_apex.level, doc_apex.detail), flush=True)
+        if doc_apex.level != "PASS":
+            failures.append("5. doctor agy apex failed: %r" % (doc_apex,))
 
         # 5a: `agy agents` lists the plugin's roles
         ag_r = subprocess.run(
@@ -468,7 +468,7 @@ def run_harness_agy(keep=False):
         print("5b role `researcher` started: %s (rc=%d)" % (role_started, rc_5b), flush=True)
         if not role_started:
             failures.append("5b. agy --agent researcher failed: rc=%d err=%s" % (rc_5b, err_5b[:300]))
-        if agents_listed and role_started and doc_fwx.level == "PASS":
+        if agents_listed and role_started and doc_apex.level == "PASS":
             print("PASS  5. the plugin's agents registered for agy + researcher role started", flush=True)
 
         # -------------------------------------------------- 6. Explicit NOT RUN rows
@@ -512,7 +512,7 @@ def run_harness_agy(keep=False):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Live end-to-end checks of forge's harness adapters on the local machine (throwaway toy repos only).")
+    ap = argparse.ArgumentParser(description="Live end-to-end checks of plasma's harness adapters on the local machine (throwaway toy repos only).")
     ap.add_argument("--harness", choices=("agy",), required=True, help="Run the live harness end-to-end check (currently: agy).")
     ap.add_argument("--keep", action="store_true", help="Keep the throwaway temp directory after cleanup.")
     args = ap.parse_args(argv)

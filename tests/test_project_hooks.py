@@ -28,7 +28,7 @@ Round 8 cases (case 8b), seen failing on a00252c, 7 of 34 red:
   group hooks a string / hook entry a string / group a string -- AttributeError: 'str' object has no
     attribute 'get'
   group null -- AttributeError: 'NoneType' object has no attribute 'get'
-Case 10 (`command_guard`, T2 of .fwx/durable/command-guard-design.md), seen failing on df813da, 17 of 92 red:
+Case 10 (`command_guard`, T2 of .apex/durable/command-guard-design.md), seen failing on df813da, 17 of 92 red:
   guard on: exactly the canonical entry -- PreToolUse was None
   guard on: the line says so -- the line ends "perms allow 2)", no ", command guard on"
   guard on over the legacy entry: another event's copy goes -- the argument-less entry stayed in PostToolUse
@@ -39,12 +39,12 @@ Case 10 (`command_guard`, T2 of .fwx/durable/command-guard-design.md), seen fail
 Passing already on the old code, as controls: no line / false -> no guard entry, hand hooks untouched.
 Negative controls on the finished code, each put back from a copy:
   project-declared entries not protected -- 1 red: guard off, entry declared in the project's hooks
-  every command taken for forge's guard -- 18 red (hand-written hooks removed)
+  every command taken for plasma's guard -- 18 red (hand-written hooks removed)
   `on = True` -- 20 red (a project without the line gets the entry)
   early return blind to a guard entry -- 1 red: no declaration, a guard entry in the file
-  no duplicate collapse -- 1 red; a relative path or another project's copy counted as forge's -- 5 red
+  no duplicate collapse -- 1 red; a relative path or another project's copy counted as plasma's -- 5 red
   an emptied `hooks` left behind -- 2 red: guard off after on, no declaration
-Case 6 now holds the audit hook, not the guard: a guard entry in the file is forge's to remove.
+Case 6 now holds the audit hook, not the guard: a guard entry in the file is plasma's to remove.
 """
 import copy
 import json
@@ -59,25 +59,25 @@ TOY = sandbox.mkdtemp("project-hooks-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from forge import lib, skills  # noqa: E402
+from plasma import lib, skills  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 
 APPLY = lib.Ctx(True, None, False)
 DRY = lib.Ctx(False, None, False)
-FORGE_HOOKS = "/opt/toy-forge/hooks"  # what tests/fixtures/config/projects/hooked-app.claude.json names too
+PLASMA_HOOKS = "/opt/toy-plasma/hooks"  # what tests/fixtures/config/projects/hooked-app.claude.json names too
 HOOKED_SCRIPTS = "/opt/toy-app/scripts/sync"
-GUARD = {"type": "command", "command": "python3 %s/guard_tool_use.py" % FORGE_HOOKS, "timeout": 10}
-AUDIT = {"type": "command", "command": "python3 %s/audit_tool_use.py" % FORGE_HOOKS, "timeout": 10}
-TRACK = {"type": "command", "command": "python3 %s/track_skill_usage.py" % FORGE_HOOKS, "timeout": 10}
+GUARD = {"type": "command", "command": "python3 %s/guard_tool_use.py" % PLASMA_HOOKS, "timeout": 10}
+AUDIT = {"type": "command", "command": "python3 %s/audit_tool_use.py" % PLASMA_HOOKS, "timeout": 10}
+TRACK = {"type": "command", "command": "python3 %s/track_skill_usage.py" % PLASMA_HOOKS, "timeout": 10}
 # The three entries as the hooked app's settings.local.json holds them: same command strings, timeout 10, no matcher.
 DECLARED = {"PreToolUse": [{"hooks": [GUARD]}], "PostToolUse": [{"hooks": [AUDIT, TRACK]}]}
-# the hooked app's own two scripts, hand-written beside them: not forge's to own or remove.
+# the hooked app's own two scripts, hand-written beside them: not plasma's to own or remove.
 TODOIST = {"matcher": "mcp__todoist__todoist_task_create",
            "hooks": [{"type": "command", "command": "python3 %s/refresh_todoist_cache.py" % HOOKED_SCRIPTS, "timeout": 15}]}
 CALENDAR = {"matcher": "mcp__google__google_calendar_create_event",
@@ -173,7 +173,7 @@ check("partial: the missing command only", commands(doc, "PostToolUse") ==
 check("partial: no removal", ((doc.get("hooks") or {}).get("PostToolUse") or [])[:2] == [{"hooks": [AUDIT]}, TODOIST], "the existing groups moved or changed")
 
 # 6. A project without `hooks` leaves the key exactly as it is, hand-written or not.
-hand = {"PostToolUse": [TODOIST], "PreToolUse": [{"hooks": [AUDIT]}]}   # not a guard entry: those are forge's (case 10)
+hand = {"PostToolUse": [TODOIST], "PreToolUse": [{"hooks": [AUDIT]}]}   # not a guard entry: those are plasma's (case 10)
 p = project({"hooks": hand, "permissions": {"allow": ["Edit"]}})
 line = run(p)
 check("no hooks key: untouched", json.loads(read(p)).get("hooks") == hand, "hooks became %r" % json.loads(read(p)).get("hooks"))
@@ -238,19 +238,19 @@ check("well-formed file: nothing is reported as not merged", err is None and "no
 #    hooked-app.claude.json, the shape of the one a real project had (this case read that project, private data
 #    a copy_engine copy lacks: red there before, M1: "FileNotFoundError: .../config/projects/
 #    hooked-app.claude.json" at test_project_hooks.py:242). Its guard moved to the `command_guard` line (T4 of
-#    .fwx/durable/command-guard-design.md), so its `hooks` block holds the audit and the tracker only. Over
+#    .apex/durable/command-guard-design.md), so its `hooks` block holds the audit and the tracker only. Over
 #    a file as it was before T4 (the argument-less guard, the audit and tracker, the two
 #    refreshers) the run swaps the guard for the canonical entry and touches nothing else.
 #    Seen failing on 56eb61d with the project moved and this case unchanged:
 #    "real project: the three, as the hooked app has them hooks were {'PostToolUse': [...]}".
-with open(os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "projects", "hooked-app.claude.json")) as f:
+with open(os.path.join(sandbox.PLASMA, "tests", "fixtures", "config", "projects", "hooked-app.claude.json")) as f:
     hooked = json.load(f)
 HOOKED_HOOKS = {"PostToolUse": [{"hooks": [AUDIT, TRACK]}]}
 check("fixture project: declares hooks", bool(hooked.get("hooks")), "hooked-app.claude.json declares no hooks")
 check("fixture project: the audit and the tracker, no guard", hooked.get("hooks") == HOOKED_HOOKS, "hooks were %r" % hooked.get("hooks"))
 check("fixture project: command_guard is on", hooked.get("command_guard") is True, "command_guard was %r" % hooked.get("command_guard"))
 # Where this checkout has the real project, the checks it used to get run on it too, by script name: its hooks
-# block holds the audit and the tracker only, its command_guard is on, and each script is in forge's hooks/.
+# block holds the audit and the tracker only, its command_guard is on, and each script is in plasma's hooks/.
 REAL_PROJECT = os.path.join(lib.PROJECTS, "life" + "os.claude.json")
 if os.path.exists(REAL_PROJECT):
     with open(REAL_PROJECT) as f:
@@ -265,7 +265,7 @@ if os.path.exists(REAL_PROJECT):
         for g in groups:
             for h in g["hooks"]:
                 script = h["command"].split(" ", 1)[1]
-                check("real project: %s exists in forge's hooks/" % os.path.basename(script),
+                check("real project: %s exists in plasma's hooks/" % os.path.basename(script),
                       os.path.isfile(os.path.join(lib.ROOT, "hooks", os.path.basename(script))), script)
 else:
     print("NOT RUN: the real project's hooks block (four cases) -- no such project in this checkout")
@@ -287,9 +287,9 @@ settled = read(p)
 skills.write_settings_local(APPLY, hooked_project)
 check("fixture project, again: byte-identical", read(p) == settled, "the second run changed the file")
 
-# 10. `command_guard` (T2 of .fwx/durable/command-guard-design.md): a project's "command_guard": true makes
+# 10. `command_guard` (T2 of .apex/durable/command-guard-design.md): a project's "command_guard": true makes
 #     write_settings_local own the guard's PreToolUse entry -- exactly one, canonical, with the
-#     project's name in --project -- and every other entry that runs forge's hooks/guard_tool_use.py
+#     project's name in --project -- and every other entry that runs plasma's hooks/guard_tool_use.py
 #     goes, in every event. Without the line they all go (except what the project's own `hooks`
 #     declares: the hooked app's hand-declared guard stays until T4). Any other hook is untouched.
 GUARD_PY = os.path.join(lib.ROOT, "hooks", "guard_tool_use.py")
@@ -302,7 +302,7 @@ def canon(name="toy"):
 LEGACY = {"type": "command", "command": "python3 %s" % GUARD_PY, "timeout": 10}   # the hooked app's today: no argument
 HAND = {"type": "command", "command": "true", "timeout": 5}
 DECLARED_LEGACY = {"PreToolUse": [{"hooks": [LEGACY]}]}
-# Not forge's guard: a project's own copy under its .claude/hooks (a frozen project has one), never ours.
+# Not plasma's guard: a project's own copy under its .claude/hooks (a frozen project has one), never ours.
 PORTAL_COPY = {"type": "command", "command": "python3 /somewhere/frozen-app/.claude/hooks/guard_tool_use.py", "timeout": 10}
 RELATIVE = {"type": "command", "command": "python3 hooks/guard_tool_use.py", "timeout": 10}
 
@@ -323,7 +323,7 @@ first = read(p)
 line = run(p, command_guard=True)
 check("guard on, again: byte-identical", read(p) == first, "the second run changed the file")
 check("guard on, again: already current", (line or "").endswith("(already current)"), "line was %r" % line)
-# Negative control, same file, the line dropped: forge's entry goes and the file is what it was.
+# Negative control, same file, the line dropped: plasma's entry goes and the file is what it was.
 line = run(p)
 check("guard off after on: the file is what it was before", read(p) == original, "file was %r" % read(p))
 check("guard off after on: the line says it was removed", "guard" in (line or "") and "removed" in (line or ""),
@@ -375,7 +375,7 @@ p = project({"hooks": {"PreToolUse": [{"hooks": [LEGACY, HAND]}]}})
 run(p, DECLARED_LEGACY)
 check("guard off, entry declared in the project's hooks: kept in place",
       hooks_of(p) == {"PreToolUse": [{"hooks": [LEGACY, HAND]}]}, "hooks were %r" % hooks_of(p))
-# A project that does both is in conflict (a doctor FAIL, T3): forge still leaves exactly the canonical one.
+# A project that does both is in conflict (a doctor FAIL, T3): plasma still leaves exactly the canonical one.
 p = project()
 run(p, DECLARED_LEGACY, command_guard=True)
 check("guard on and declared in hooks: exactly the canonical one",
@@ -398,7 +398,7 @@ check("only command_guard declared: written",
       os.path.exists(slp(p)) and commands(json.loads(read(p)), "PreToolUse") == [lib.hook_line(canon())],
       "no file, or no guard in it")
 
-# Other copies of a guard are not forge's: a project's own under .claude/hooks, a relative path.
+# Other copies of a guard are not plasma's: a project's own under .claude/hooks, a relative path.
 for label, other in (("a project's own copy", PORTAL_COPY), ("a relative path", RELATIVE)):
     for state, extra in (("on", {"command_guard": True}), ("off", {})):
         p = project({"hooks": {"PreToolUse": [{"hooks": [other]}]}})
@@ -434,11 +434,11 @@ for label, bad in (("hooks not an object", ["x"]), ("PreToolUse not a list", {"P
     check("guard on, %s: left as it is" % label, hooks_of(p) == bad, "hooks were %r" % hooks_of(p))
     check("guard on, %s: the line says not merged" % label, "guard not merged" in (line or ""), "line was %r" % line)
 
-# 11. `worktree_guard` (W2 of research/21-para-forge/04-guarda-de-worktrees.md): the same ownership
+# 11. `worktree_guard` (W2 of research/21-para-plasma/04-guarda-de-worktrees.md): the same ownership
 #     as the command guard, through one table of two rows. Its canonical entry is a PreToolUse group
 #     WITH the matcher, so a group running the right command behind another matcher (Bash
 #     unguarded) is not the canonical one. `true` or an object turns it on; an object's
-#     `"on": false` declares the parameters with the guard off (forge's own project).
+#     `"on": false` declares the parameters with the guard off (plasma's own project).
 WT_PY = os.path.join(lib.ROOT, "hooks", "worktree_guard.py")
 WT_MATCHER = "Write|Edit|MultiEdit|NotebookEdit|Bash"
 
@@ -501,7 +501,7 @@ p = project()
 run(p, permissions=None, worktree_guard=True)
 check("only worktree_guard declared: written", os.path.exists(slp(p)) and hooks_of(p) == {"PreToolUse": [wt_canon()]},
       "no file, or not the canonical group")
-# A frozen project's own copy and a relative path are not forge's.
+# A frozen project's own copy and a relative path are not plasma's.
 for label, other in (("a frozen project's copy", "python3 /somewhere/frozen-app/.claude/hooks/worktree_guard.py"),
                      ("a relative path", "python3 hooks/worktree_guard.py")):
     for state, extra in (("on", {"worktree_guard": True}), ("off", {})):
@@ -539,7 +539,7 @@ for value, expected in ((True, True), (False, False), (None, False), ({}, True),
 # T4 of 14.4: the guards start `python3 -P` (the hook's folder is not put on sys.path), and a file that holds the pre-`-P` entries
 # (what every project written before holds) ends with one entry per row, with `-P`, and none of the old, after two applies.
 # Red before the code (11e610c2): "guard on: the written entry starts python3 -P -- ['<ROOT>/hooks/guard_tool_use.py', '--project', 'toy']"
-# (the entry has no -P); the replacement itself already works (_runs_forge_guard knows forge's guard by its script, whatever the
+# (the entry has no -P); the replacement itself already works (_runs_plasma_guard knows plasma's guard by its script, whatever the
 # arguments), and goes red only if the guard were matched by its exact command (planted: two entries remain).
 def words_of(h):
     parts = lib.hook_parts(lib.hook_line(h))

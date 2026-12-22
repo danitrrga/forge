@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The once-ever .claude/settings.local.json.bak that forge writes beside a project's settings file is never an untracked, un-ignored
-file in the project (fwx verify refuses a dirty tree). Where the project's own git rules do not ignore it, forge adds the line to
+"""The once-ever .claude/settings.local.json.bak that plasma writes beside a project's settings file is never an untracked, un-ignored
+file in the project (apex verify refuses a dirty tree). Where the project's own git rules do not ignore it, plasma adds the line to
 .git/info/exclude, for every project (a tracked .gitignore is never edited for a backup); where it cannot, no .bak is written
 (the refusal path is shared with .codex/ and is covered there).
 In-process, in a toy HOME and toy git repositories; nothing real is read or written.
@@ -22,15 +22,15 @@ TOY = sandbox.mkdtemp("settings-local-bak-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from forge import lib  # noqa: E402
+from plasma import lib  # noqa: E402
 
-lib.SETTINGS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "fixtures", "config", "forge.json")
-from forge import skills  # noqa: E402
+lib.SETTINGS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "fixtures", "config", "plasma.json")
+from plasma import skills  # noqa: E402
 
 assert lib.HOME == HOME
 APPLY = lib.Ctx(True, None, False)
@@ -77,7 +77,7 @@ for label, extra in (("repo-owned (writes_tracked_files: false)", {"writes_track
     check("%s: the .bak was made (control: it exists)" % label, os.path.exists(bak))
     check("%s: nothing untracked after the second write" % label, not untracked(prof), untracked(prof))
     # the line goes to the clone's .git/info/exclude for every project: a tracked .gitignore is never edited for a backup
-    check("%s: forge wrote no tracked file" % label, not os.path.exists(os.path.join(prof["project_path"], ".gitignore")))
+    check("%s: plasma wrote no tracked file" % label, not os.path.exists(os.path.join(prof["project_path"], ".gitignore")))
 
 # (a) git cannot be made to ignore the .bak: the settings file is still written, no .bak is, nothing shows in git status
 # (backup=keep_bak mutated back to backup=True: "no .bak" goes red). A non-UTF-8 .gitignore makes lib.ensure_ignored raise
@@ -112,7 +112,7 @@ for label, spoil in (("non-UTF-8 .gitignore", bad_gitignore), ("exclude is a dir
 
 # (b) the line is claimed in owned.json under part "settings-local" (lib.may_write stubbed: this checkout may be a worktree)
 lib.may_write = lambda: (True, "")
-from forge import owned  # noqa: E402
+from plasma import owned  # noqa: E402
 prof = repo(writes_tracked_files=False)
 write(prof, "one")
 write(prof, "two")

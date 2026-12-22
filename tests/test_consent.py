@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Part 1.1 (consent window), unit U3: the engine's wiring. The window itself is hooks/guard_tool_use.py --consent
-(U1a-U1c); this suite covers only what forge/lib.py and forge/hooks.py do for it:
+(U1a-U1c); this suite covers only what plasma/lib.py and plasma/hooks.py do for it:
 
 - `consent` is an integration (lib.INTEGRATIONS); absent counts as off.
 - the user-scope hook row (PreToolUse, matcher `Bash|mcp__.*`, `guard_tool_use.py --consent`, timeout 300,
@@ -10,27 +10,27 @@
 - the project field `production` has a row in lib.PROJECT_FIELDS and lib.project_error asks the guard's single
   production_error (imported by importlib: hooks/ is not edited from here).
 - rollback (I8): with consent on, the row written and config/gateway.json broken, `consent: false` and
-  `forge sync --apply` exits 0 and removes the entry, because forge sync never reads gateway.json.
+  `plasma sync --apply` exits 0 and removes the entry, because plasma sync never reads gateway.json.
 - toy-world dry-run with consent true differs from consent false only by the new row's note, and consent absent is
   byte-identical to consent false.
 
-Everything runs against a toy HOME and toy forge.json (in-process, lib.may_write stubbed to allow: this checkout may
-be a linked worktree) or in a copy of the engine in a toy world (subprocess, `forge sync`). Nothing real is read or
+Everything runs against a toy HOME and toy plasma.json (in-process, lib.may_write stubbed to allow: this checkout may
+be a linked worktree) or in a copy of the engine in a toy world (subprocess, `plasma sync`). Nothing real is read or
 written.
 
 Seen failing on 10182c3 (U1a: the guard validates, the engine does not wire; this file run against that commit's
-forge/lib.py and forge/hooks.py, README.md and examples/ with the new files absent), 42 of 79 checks red:
-  on: exactly one entry for the row is written -- []  (line: "appended SessionStart forge session-start ...", no
+plasma/lib.py and plasma/hooks.py, README.md and examples/ with the new files absent), 42 of 79 checks red:
+  on: exactly one entry for the row is written -- []  (line: "appended SessionStart plasma session-start ...", no
     PreToolUse row), and with it the event, matcher, command, timeout, onFailure and entry-type checks (None / {})
   on, codex harness on: the Claude file has the row -- []
   off / absent: the entry holding exactly the row's command is taken out -- the seeded entry was still there; the
-    note says it was dropped -- the line was "appended SessionStart forge session-start ..." (the row is unknown to
+    note says it was dropped -- the line was "appended SessionStart plasma session-start ..." (the row is unknown to
     reconcile, so nothing takes its entry out)
   repair, onFailure missing / wrong: it now says "block" -- the entry stayed as seeded (no onFailure / "allow"), and
     the note says repaired -- it said nothing of the sort
   PROJECT_FIELDS has a row for production -- None; project_error rejects production 'main' / None / [] /
-    {"branches": "main"} / {"branches": [""]} / ... (got None), and says the guard's own words -- forge: None
-  examples/forge.json has "consent": false -- {'codex': False, 'gsd': False, 'hindsight': False}; its _doc names
+    {"branches": "main"} / {"branches": [""]} / ... (got None), and says the guard's own words -- plasma: None
+  examples/plasma.json has "consent": false -- {'codex': False, 'gsd': False, 'hindsight': False}; its _doc names
     consent; examples/gateway.json exists / has the plan's rules / passes consent_config -- missing; README row --
     []
   dry-run: with consent true the output holds the new row's note -- absent
@@ -59,27 +59,27 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
-REPO = sandbox.FORGE
+REPO = sandbox.PLASMA
 TOY = sandbox.mkdtemp("consent-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, REPO)
-from forge import lib  # noqa: E402
-# The cases switch consent on and test what forge does with them; off Linux forge does none of it
+from plasma import lib  # noqa: E402
+# The cases switch consent on and test what plasma does with them; off Linux plasma does none of it
 # (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
 lib.LINUX_ONLY_INTEGRATIONS = ()
 
-lib.SETTINGS = os.path.join(TOY, "forge-0.json")
+lib.SETTINGS = os.path.join(TOY, "plasma-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import hooks, sysutil  # noqa: E402
+from plasma import hooks, sysutil  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 SETTINGS = os.path.join(HOME, ".claude", "settings.json")
@@ -91,7 +91,7 @@ OLD_CMD = lib.hook_command("python3", hooks.HOOK_DIR + "/guard_tool_use.py", "--
 
 
 def with_p(cmd):
-    """`cmd` (python3, then its script) with `-P` after the interpreter, in the spelling of its system: forge's row now."""
+    """`cmd` (python3, then its script) with `-P` after the interpreter, in the spelling of its system: plasma's row now."""
     parts = lib.hook_parts(cmd)
     if parts:
         return json.dumps(parts[:1] + ["-P"] + parts[1:], ensure_ascii=False)
@@ -112,13 +112,13 @@ def check(label, ok, detail=""):
 
 
 def world(consent, codex=False):
-    """A toy forge.json with `consent` (True, False or None for the key absent), hooks reloaded over it (its rows
+    """A toy plasma.json with `consent` (True, False or None for the key absent), hooks reloaded over it (its rows
     are computed at import) and no file a run leaves."""
     _n[0] += 1
     integrations = {"codex": codex, "gsd": False}
     if consent is not None:
         integrations["consent"] = consent
-    lib.SETTINGS = os.path.join(TOY, "forge-%d.json" % _n[0])
+    lib.SETTINGS = os.path.join(TOY, "plasma-%d.json" % _n[0])
     with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
         json.dump({"integrations": integrations, "user_settings": {}, "user_hooks": [], "codex_harness": codex}, fh)
     lib.settings.cache_clear()
@@ -184,8 +184,8 @@ check('on: onFailure is "block"', hook.get("onFailure") == "block", hook)
 check("on: the entry is a command hook", hook.get("type") == "command", hook)
 check("on: a second run is already current", "already current" in str(run(h)), line)
 check("on: the second run left one entry", len(entries(SETTINGS)) == 1, entries(SETTINGS))
-check("control: the toy world's other row is written (SessionStart forge session-start)",
-      bool(entries(SETTINGS, "forge session-start")), load(SETTINGS) if os.path.exists(SETTINGS) else "no settings.json")
+check("control: the toy world's other row is written (SessionStart plasma session-start)",
+      bool(entries(SETTINGS, "plasma session-start")), load(SETTINGS) if os.path.exists(SETTINGS) else "no settings.json")
 
 # Claude Code only: Codex gets no row, even with codex_harness true.
 h = world(True, codex=True)
@@ -199,7 +199,7 @@ for tag, flag in (("off", False), ("absent", None)):
     h = world(flag)
     run(h)
     check("%s: the row is not written" % tag, entries(SETTINGS) == [], entries(SETTINGS))
-    check("%s: control: the toy world's other row is written" % tag, bool(entries(SETTINGS, "forge session-start")), "no SessionStart row")
+    check("%s: control: the toy world's other row is written" % tag, bool(entries(SETTINGS, "plasma session-start")), "no SessionStart row")
 
     h = world(flag)
     seed("PreToolUse", CMD, MATCHER, 300, {"onFailure": "block"})
@@ -251,19 +251,19 @@ for v in BAD:
     if isinstance(v, dict):  # a non-object is the PROJECT_FIELDS type message; an object is judged by the guard alone
         expect = guard.production_error(v)
         check("project_error says the guard's own words for %r" % (v,), isinstance(why, str) and expect in why,
-              "guard: %r, forge: %r" % (expect, why))
+              "guard: %r, plasma: %r" % (expect, why))
 check("control: the guard itself rejects every BAD value (the parity above compares against something)",
       all(guard.production_error(v) is not None for v in BAD if not isinstance(v, (str, type(None), list))), "")
 check("project_error is silent about a project without production", lib.project_error({"project": "toy"}) is None, "")
 
 # ---------------------------------------------------------------- rollback (I8) and the dry-run, in a copy of the engine
 top = sandbox.mkdtemp("consent-world-")
-root, home, tmp = (os.path.join(top, n) for n in ("forge", "home", "tmp"))
+root, home, tmp = (os.path.join(top, n) for n in ("plasma", "home", "tmp"))
 proj = os.path.join(top, "projects", "toy")
 for d in (home, tmp, proj):
     os.makedirs(d)
 sandbox.copy_engine(root)
-stack, machine = sandbox.stack_of(home), os.path.join(home, ".forge")  # the toy <stack> and ~/.forge
+stack, machine = sandbox.stack_of(home), os.path.join(home, ".plasma")  # the toy <stack> and ~/.plasma
 sandbox.seed(root, stack=stack)
 sandbox.git(root, "init", "-q")
 sandbox.git(root, "add", "-A")
@@ -283,7 +283,7 @@ GATEWAY = os.path.join(cfg_dir, "gateway.json")
 
 
 def set_consent(value):
-    p = os.path.join(cfg_dir, "forge.json")
+    p = os.path.join(cfg_dir, "plasma.json")
     fj = load(p)
     fj["integrations"] = {k: False for k in ("codex", "gsd")}
     fj["codex_harness"] = False
@@ -293,8 +293,8 @@ def set_consent(value):
         json.dump(fj, fh)
 
 
-def forge(*args):
-    r = subprocess.run([sys.executable, os.path.join(root, "bin", "forge")] + list(args), cwd=root, env=ENV,
+def plasma(*args):
+    r = subprocess.run([sys.executable, os.path.join(root, "bin", "plasma")] + list(args), cwd=root, env=ENV,
                        capture_output=True, text=True, timeout=600)
     return r.returncode, r.stdout + r.stderr
 
@@ -303,7 +303,7 @@ NOTE = "; appended PreToolUse %s [%s]" % (MARKER, MATCHER)
 outs = {}
 for tag, flag in (("absent", None), ("off", False), ("on", True)):
     set_consent(flag)
-    code, out = forge("sync", "--all")
+    code, out = plasma("sync", "--all")
     outs[tag] = out
     check("dry-run, consent %s: exits 0 (%s)" % (tag, out.strip().splitlines()[-1:] or ""), code == 0, out[-400:])
 check("dry-run: nothing was written by the dry-runs", not os.path.exists(W_SETTINGS), "")
@@ -313,15 +313,15 @@ if sysutil.LINUX:
     check("dry-run: with consent true the output holds the new row's note", NOTE in outs["on"], outs["on"][-600:])
     check("dry-run: with consent true the output differs from off only by that note",
           outs["on"].replace(NOTE, "") == outs["off"], "after taking the note out the outputs still differ")
-else:  # a child process: off Linux consent is off whatever forge.json says (lib.LINUX_ONLY_INTEGRATIONS)
+else:  # a child process: off Linux consent is off whatever plasma.json says (lib.LINUX_ONLY_INTEGRATIONS)
     check("dry-run, off Linux: with consent true the output is the output with it off", outs["on"] == outs["off"], outs["on"][-600:])
 
 BROKEN = "{ this is not json"
 with open(GATEWAY, "w", encoding="utf-8") as fh:
     fh.write(BROKEN)
 set_consent(True)
-code, out = forge("sync", "--apply", "--all")
-check("rollback: sync --apply with consent on and a broken gateway.json exits 0 (forge never reads gateway.json)", code == 0, out[-600:])
+code, out = plasma("sync", "--apply", "--all")
+check("rollback: sync --apply with consent on and a broken gateway.json exits 0 (plasma never reads gateway.json)", code == 0, out[-600:])
 got = entries(W_SETTINGS) if os.path.exists(W_SETTINGS) else []
 if sysutil.LINUX:
     check("rollback: the entry is written, with onFailure block", len(got) == 1 and got[0][2].get("onFailure") == "block", got)
@@ -333,10 +333,10 @@ r = subprocess.run([sys.executable, os.path.join(root, "hooks", "guard_tool_use.
 check("rollback: control: the broken gateway.json really breaks the hook (exit 2, CONSENT_ERROR; got %d %r)" % (r.returncode, r.stderr[:80]),
       r.returncode == 2 and "CONSENT_ERROR" in r.stderr, r.stderr)
 set_consent(False)
-code, out = forge("sync", "--apply", "--all")
+code, out = plasma("sync", "--apply", "--all")
 check("rollback: consent false and sync --apply exits 0 with gateway.json still broken", code == 0, out[-600:])
 check("rollback: the entry is gone", (entries(W_SETTINGS) if os.path.exists(W_SETTINGS) else None) == [], entries(W_SETTINGS))
-check("rollback: the other forge rows are still there", bool(entries(W_SETTINGS, "forge session-start")), "")
+check("rollback: the other plasma rows are still there", bool(entries(W_SETTINGS, "plasma session-start")), "")
 with open(GATEWAY, encoding="utf-8") as fh:
     check("rollback: gateway.json was left exactly as it was (sync does not touch it)", fh.read() == BROKEN, "changed")
 

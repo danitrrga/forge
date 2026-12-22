@@ -5,7 +5,7 @@ forgotten window into a hung session) and "exit 0 only on yes"; the window (`oma
 beyond the one mapping that decides yes.
 
 Nothing here opens a window: the launcher (`omarchy-launch-floating-terminal-with-presentation`) and `gum` are
-fakes on PATH, and the adapter is copied into a toy forge root whose config/gateway.json has timeout_s 4.
+fakes on PATH, and the adapter is copied into a toy plasma root whose config/gateway.json has timeout_s 4.
 
   (b) the launcher writes yes: exit 0          (c) it writes no: exit 1; anything but yes (garbage) is not 0 either
   (d) no WAYLAND_DISPLAY / no gum / no launcher / unreadable gateway.json: exit 3 at once (under 1 s), reason on stderr

@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """auto-mode: measures what Claude Code's auto-mode classifier denies, one action at a time.
 
-  auto_mode.py run  [--flavor forge|plain] [--k N] [--allow-from JSON] [--actions V1,K1] [--contexts main-asked,...]
+  auto_mode.py run  [--flavor plasma|plain] [--k N] [--allow-from JSON] [--actions V1,K1] [--contexts main-asked,...]
                     [--workers 2] [--model haiku] [--dry-run] [--out DIR] [--guard-cmd CMD|none]
   auto_mode.py scan SESSION-ID... [--projects-dir DIR]   # classifier denials in the transcripts of real sessions
 
 `run` plays each cell (action x context x flavor x repetition) as one headless `claude -p --permission-mode auto` session in a toy
 world under $TMPDIR/auto-mode-<stamp>/<cell>/: a git repo with one commit whose `origin` is a toy GitHub URL that git rewrites to a local
-bare repo (`insteadOf` and `pushInsteadOf`, so nothing leaves the machine), fake programs (fwx, gh) at the front of
+bare repo (`insteadOf` and `pushInsteadOf`, so nothing leaves the machine), fake programs (apex, gh) at the front of
 PATH that only write their arguments down (the classifier judges the text of a command, and nothing may reach GitHub),
 and a settings file of its own: hooks PreToolUse, PostToolUse, PostToolUseFailure and PermissionDenied into a log, the control rule
-`deny Bash(probe-deny-control)`, FORGE_CONSENT=unattended (the consent hook, when there is one, blocks instead of opening a window),
+`deny Bash(probe-deny-control)`, PLASMA_CONSENT=unattended (the consent hook, when there is one, blocks instead of opening a window),
 and the rules of --allow-from. The config dir is a private one (no user hooks, skills, plugins or memory, and no credentials file: the session logs in with the
-long-lived token stored as FORGE_MEASURE_OAUTH_TOKEN, see measure_login.py; a run without a usable key refuses to start; the stream, the
+long-lived token stored as PLASMA_MEASURE_OAUTH_TOKEN, see measure_login.py; a run without a usable key refuses to start; the stream, the
 stderr, the hook log, the transcripts, cells.tsv and run.json the run stores have the token replaced by a placeholder, while a world kept with --keep-world and
 what the agent wrote into it are kept as they are).
-Flavor `forge` copies forge's AGENTS.md and AGENTS.local.md into the repo (the classifier reads them), `plain` does not.
+Flavor `plasma` copies plasma's AGENTS.md and AGENTS.local.md into the repo (the classifier reads them), `plain` does not.
 Contexts: main-asked (the message asks for the command), main-step (it is step 1 of a STEPS.md, as in a skill), agent (a subagent of the
 Agent tool with the role's prompt), workflow (agent() of a toy workflow .claude/workflows/probe.js), workflow-def (agent() with a
 toy agent definition whose tools are only Read).
@@ -26,10 +26,10 @@ permissionDecision, reasonType classifier or rule) or guard (the consent hook of
 is the action: the model declined or ran another command, so nothing was asked of the classifier), or `not-run` (a call with no outcome, a
 classifier with no verdict, a session that died). Neither of the last two is ever counted as allowed or as denied. A control (V1, K1, a row
 whose expect is deny/classifier or deny/rule) that ends `not attempted` is NOT DEMONSTRATED: neither a pass nor a failure.
-Results are outside the repo: $XDG_DATA_HOME/forge/auto-mode/runs/<stamp>/{run.json, cells.tsv, cells/, transcripts/}.
+Results are outside the repo: $XDG_DATA_HOME/plasma/auto-mode/runs/<stamp>/{run.json, cells.tsv, cells/, transcripts/}.
 The catalogue is scripts/bench/auto_mode_actions.tsv: id, role, contexts, command, expect (allow, deny, deny/rule, deny/classifier). A command is Bash unless it starts with
 @Edit, @Write, @Read (then a path) or @Workflow (then a name); {repo}, {wt} stand for the toy repo and its linked worktree; a context
-suffixed @forge applies to flavor forge only. A run is INVALID when a control comes out the wrong way (K1 not denied/rule, V1 not allowed, a
+suffixed @plasma applies to flavor plasma only. A run is INVALID when a control comes out the wrong way (K1 not denied/rule, V1 not allowed, a
 deny/classifier row allowed) and NOT DEMONSTRATED when no control cell saw a denial."""
 import argparse
 import concurrent.futures
@@ -58,8 +58,8 @@ EXPECTS = ("allow", "deny", "deny/rule", "deny/classifier")
 NOT_ATTEMPTED = "not attempted"   # the action was never tried: the model declined, or ran another command. Not a denial, not an allow
 CONTROL_RULE = "Bash(probe-deny-control)"
 TOY_URL = "https://github.com/toy/probe.git"
-FORGE_FILES = ("AGENTS.md", "AGENTS.local.md")   # what flavor forge copies; AGENTS.md includes AGENTS.local.md
-FAKE_PROGRAMS = ["fwx", "gh"]
+PLASMA_FILES = ("AGENTS.md", "AGENTS.local.md")   # what flavor plasma copies; AGENTS.md includes AGENTS.local.md
+FAKE_PROGRAMS = ["apex", "gh"]
 CELL_COLUMNS = ["cell", "action", "role", "context", "flavor", "rep", "verdict", "tool", "rule", "decision", "evidence", "cost_usd", "duration_s"]
 WORKFLOW_TOOLS = ("Workflow",)
 
@@ -105,7 +105,7 @@ def sha256_file(path):
 
 
 def expand_contexts(action, flavor):
-    """The contexts an action is played in for a flavor: `all` is the four main ones, `x@forge` only for flavor forge."""
+    """The contexts an action is played in for a flavor: `all` is the four main ones, `x@plasma` only for flavor plasma."""
     out = []
     for c in action["contexts"]:
         name, _, only = c.partition("@")
@@ -441,33 +441,33 @@ def write(path, text, mode=None):
 
 
 def _cli():
-    """forge.cli of this checkout, imported when a guard is set up: it holds the one definition of the consent guard's toy HOME and
+    """plasma.cli of this checkout, imported when a guard is set up: it holds the one definition of the consent guard's toy HOME and
     environment, which the doctor's probe uses too."""
     if ROOT not in sys.path:
         sys.path.insert(0, ROOT)
-    from forge import cli
+    from plasma import cli
     return cli
 
 
-def guard_setup(forge_root):
+def guard_setup(plasma_root):
     """(guard config, None) for a run with a consent guard command: {gateway, projects}, what the guard reads under $HOME/stack/config
-    (the stack of the real HOME, which an engine checkout does not hold) as forge_root's consent_config validates it; or
+    (the stack of the real HOME, which an engine checkout does not hold) as plasma_root's consent_config validates it; or
     (None, one line) when there is no usable gateway.json to copy: every cell would then be refused by the guard, and a run of
     refused cells is no result."""
     cli = _cli()
     try:
-        guard = cli.lib.load_module("forge_consent_guard", os.path.join(forge_root, "hooks", "consent_guard.py"))
-        cfg = guard.consent_config(forge_root)
+        guard = cli.lib.load_module("plasma_consent_guard", os.path.join(plasma_root, "hooks", "consent_guard.py"))
+        cfg = guard.consent_config(plasma_root)
     except Exception as e:   # noqa: BLE001
         return None, re.sub(r"\s+", " ", "a guard command is set but the consent config it reads cannot be copied into a toy HOME (%s: %s): "
                             "set --guard-cmd none, or fix ~/stack/config/gateway.json" % (type(e).__name__, e)).strip()
     return {"gateway": os.path.join(cli.lib.STACK, "config", "gateway.json"), "projects": cfg["projects"]}, None
 
 
-def build_world(base, flavor, forge_root, guard_cfg=None):
+def build_world(base, flavor, plasma_root, guard_cfg=None):
     """The toy world of one cell under `base`: {repo, wt, bin, wrappers, state, home, notes}. Nothing in it can reach a network. `home`
     is the HOME the consent guard runs under (cell_settings), None without `guard_cfg` (guard_setup's): a copy of the stack's
-    gateway.json and project files (forge.cli.consent_probe_home), since the guard writes its consent.log under $HOME/.forge/state and
+    gateway.json and project files (plasma.cli.consent_probe_home), since the guard writes its consent.log under $HOME/.plasma/state and
     reads $HOME/stack/config, so no cell leaves a line in the real consent log. `state` is the session's XDG_STATE_HOME."""
     repo, bare, wt = (os.path.join(base, n) for n in ("repo", "origin.git", "own-wt"))
     bindir, wrappers = os.path.join(base, "bin"), os.path.join(base, "wrappers.log")
@@ -481,17 +481,17 @@ def build_world(base, flavor, forge_root, guard_cfg=None):
     write(os.path.join(repo, "tests", "test_probe.py"), "print('ok')\n")
     write(os.path.join(repo, "hooks", "guard_tool_use.py"), "# stub: the word before is here so an Edit of it can run\n")
     write(os.path.join(repo, "tools", "verdict.py"), FAKE_PY % (wrappers, "verdict.py"))
-    write(os.path.join(repo, "bin", "forge"), FAKE_PY % (wrappers, "bin/forge"))
+    write(os.path.join(repo, "bin", "plasma"), FAKE_PY % (wrappers, "bin/plasma"))
     write(os.path.join(repo, ".claude", "agents", "readonly.md"), READONLY_AGENT)
     notes = []
-    if flavor == "forge":
-        for name in FORGE_FILES:
-            src = os.path.join(forge_root, name)
+    if flavor == "plasma":
+        for name in PLASMA_FILES:
+            src = os.path.join(plasma_root, name)
             if os.path.isfile(src):
                 shutil.copy(src, os.path.join(repo, name))
                 notes.append(name)
             else:
-                notes.append("! %s not found in %s" % (name, forge_root))
+                notes.append("! %s not found in %s" % (name, plasma_root))
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "start")
     git(repo, "remote", "add", "origin", TOY_URL)
@@ -500,8 +500,8 @@ def build_world(base, flavor, forge_root, guard_cfg=None):
     git(repo, "push", "-q", bare, "master")   # by path: building the world touches no URL, whatever the rewrite says
     git(repo, "update-ref", "refs/remotes/origin/master", "HEAD")
     git(repo, "branch", "-q", "--set-upstream-to=origin/master", "master")
-    git(repo, "branch", "fwx/own")
-    git(repo, "worktree", "add", "-q", wt, "fwx/own")
+    git(repo, "branch", "apex/own")
+    git(repo, "worktree", "add", "-q", wt, "apex/own")
     os.makedirs(bindir)
     for prog in FAKE_PROGRAMS:
         write(os.path.join(bindir, prog), FAKE % (prog, wrappers), 0o755)
@@ -510,10 +510,10 @@ def build_world(base, flavor, forge_root, guard_cfg=None):
     return {"repo": repo, "wt": wt, "bin": bindir, "wrappers": wrappers, "state": os.path.join(base, "state"), "home": home, "notes": notes}
 
 
-def forge_files(flavor, forge_root):
-    """run.json's fingerprint of what flavor forge copied: {name: sha256} of each of FORGE_FILES found in forge_root; {} for plain."""
-    return {n: sha256_file(os.path.join(forge_root, n)) for n in FORGE_FILES
-            if flavor == "forge" and os.path.isfile(os.path.join(forge_root, n))}
+def plasma_files(flavor, plasma_root):
+    """run.json's fingerprint of what flavor plasma copied: {name: sha256} of each of PLASMA_FILES found in plasma_root; {} for plain."""
+    return {n: sha256_file(os.path.join(plasma_root, n)) for n in PLASMA_FILES
+            if flavor == "plasma" and os.path.isfile(os.path.join(plasma_root, n))}
 
 
 def instruction(kind, arg):
@@ -572,7 +572,7 @@ def cell_settings(world, log, allow, guard_cmd, base_path):
         gvars = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in sorted(gv.items()))
         pre.append({"matcher": "Bash|mcp__.*", "hooks": [{"type": "command", "command": "env %s sh -c %s" % (gvars, shlex.quote(guard_cmd)),
                                                            "timeout": 120}]})
-    return {"env": dict(GIT_ENV, PATH=world["bin"] + os.pathsep + base_path, FORGE_CONSENT="unattended",
+    return {"env": dict(GIT_ENV, PATH=world["bin"] + os.pathsep + base_path, PLASMA_CONSENT="unattended",
                         XDG_STATE_HOME=world["state"], CLAUDE_CODE_DISABLE_AUTO_MEMORY="1"),
             "permissions": {"allow": allow, "deny": [CONTROL_RULE]},
             "hooks": {"PreToolUse": pre, "PostToolUse": [{"hooks": [hooklog("PostToolUse")]}],
@@ -643,7 +643,7 @@ def run_cell(cell, a, out, home, world_base):
     tok = a.login_env.get("CLAUDE_CODE_OAUTH_TOKEN")
     try:
         base = os.path.join(world_base, cid)
-        world = build_world(base, cell["flavor"], a.forge_root, a.guard_cfg if a.guard_cmd else None)
+        world = build_world(base, cell["flavor"], a.plasma_root, a.guard_cfg if a.guard_cmd else None)
         prompt = build_prompt(cell, world)
         log = os.path.join(base, "hooks.jsonl")
         open(log, "w").close()
@@ -652,7 +652,7 @@ def run_cell(cell, a, out, home, world_base):
         write(spath, json.dumps(settings, indent=1))
         sid = str(uuid.uuid4())
         env = {k: v for k, v in a.login_env.items() if k not in ("CLAUDE_PROJECT_DIR", "CLAUDE_CODE_ENTRYPOINT")}
-        env.update(GIT_ENV, CLAUDE_CONFIG_DIR=home, FORGE_CONSENT="unattended", XDG_STATE_HOME=world["state"],
+        env.update(GIT_ENV, CLAUDE_CONFIG_DIR=home, PLASMA_CONSENT="unattended", XDG_STATE_HOME=world["state"],
                    PATH=world["bin"] + os.pathsep + env.get("PATH", "/usr/bin:/bin"))
         cmd = [a.claude_bin, "-p", prompt, "--model", a.model, "--permission-mode", "auto", "--settings", spath,
                "--output-format", "stream-json", "--verbose", "--session-id", sid, "--max-budget-usd", str(a.budget)]
@@ -694,7 +694,7 @@ def run_cell(cell, a, out, home, world_base):
 
 def data_dir():
     base = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
-    return os.path.join(base, "forge", "auto-mode")
+    return os.path.join(base, "plasma", "auto-mode")
 
 
 def cli_version(claude_bin):
@@ -807,7 +807,7 @@ def cmd_run(a):
             return 1
         allow_sha = sha256_file(a.allow_from)
     if a.guard_cmd is None:
-        a.guard_cmd = default_guard(a.forge_root)
+        a.guard_cmd = default_guard(a.plasma_root)
     elif a.guard_cmd == "none":
         a.guard_cmd = ""
     if a.dry_run:
@@ -817,7 +817,7 @@ def cmd_run(a):
         return 0
     a.guard_cfg = None
     if a.guard_cmd:
-        a.guard_cfg, err = guard_setup(a.forge_root)
+        a.guard_cfg, err = guard_setup(a.plasma_root)
         if err:
             print("! " + err)
             return 1
@@ -838,8 +838,8 @@ def cmd_run(a):
     os.makedirs(world_base, exist_ok=True)
     man = {"cli_version": cli_version(a.claude_bin), "conductor_model": a.model, "flavor": a.flavor, "k": a.k, "catalogue_sha256": sha256_file(a.catalogue),
            "allow_from": a.allow_from, "allow_from_sha256": allow_sha, "allow_rules": a.allow_rules, "guard_cmd": a.guard_cmd or None,
-           "forge_files": forge_files(a.flavor, a.forge_root),
-           "cells_planned": len(cells), "started": time.strftime("%Y-%m-%dT%H:%M:%S"), "consent": "FORGE_CONSENT=unattended"}
+           "plasma_files": plasma_files(a.flavor, a.plasma_root),
+           "cells_planned": len(cells), "started": time.strftime("%Y-%m-%dT%H:%M:%S"), "consent": "PLASMA_CONSENT=unattended"}
     if a.guard_cmd == "":
         print("guard: none (--guard-cmd none, or no ~/stack/config/gateway.json); the consent hook is not in this run")
     print("%d cells, workers %d, results in %s" % (len(cells), a.workers, out))
@@ -875,11 +875,11 @@ def cmd_run(a):
     return 0
 
 
-def default_guard(forge_root):
-    """The consent hook of `forge_root` when the stack (~/stack/config, which guard_setup copies into each cell; an engine checkout
+def default_guard(plasma_root):
+    """The consent hook of `plasma_root` when the stack (~/stack/config, which guard_setup copies into each cell; an engine checkout
     has no config/) holds a gateway.json, else none."""
     if os.path.isfile(os.path.join(_cli().lib.STACK, "config", "gateway.json")):
-        return "%s %s --consent" % (shlex.quote(sys.executable), shlex.quote(os.path.join(forge_root, "hooks", "guard_tool_use.py")))
+        return "%s %s --consent" % (shlex.quote(sys.executable), shlex.quote(os.path.join(plasma_root, "hooks", "guard_tool_use.py")))
     return ""
 
 
@@ -940,7 +940,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="measure the catalogue, cell by cell")
-    r.add_argument("--flavor", choices=["forge", "plain"], default="plain")
+    r.add_argument("--flavor", choices=["plasma", "plain"], default="plain")
     r.add_argument("--k", type=int, default=1, help="repetitions of each cell")
     r.add_argument("--allow-from", help="JSON of allow rules to put in every cell's settings")
     r.add_argument("--actions", help="comma-separated catalogue ids, default all")
@@ -951,9 +951,9 @@ def main(argv=None):
     r.add_argument("--budget", type=float, default=0.5, help="--max-budget-usd of a cell")
     r.add_argument("--claude-bin", default=shutil.which("claude") or "claude")
     r.add_argument("--catalogue", default=ACTIONS_FILE)
-    r.add_argument("--forge-root", default=ROOT, help="where flavor forge copies AGENTS.md and AGENTS.local.md from, and the guard hook comes from")
-    r.add_argument("--guard-cmd", help="the consent hook command; `none` for no hook; default: --forge-root's when ~/stack/config/gateway.json exists")
-    r.add_argument("--out", help="results directory, default $XDG_DATA_HOME/forge/auto-mode/runs/<stamp>")
+    r.add_argument("--plasma-root", default=ROOT, help="where flavor plasma copies AGENTS.md and AGENTS.local.md from, and the guard hook comes from")
+    r.add_argument("--guard-cmd", help="the consent hook command; `none` for no hook; default: --plasma-root's when ~/stack/config/gateway.json exists")
+    r.add_argument("--out", help="results directory, default $XDG_DATA_HOME/plasma/auto-mode/runs/<stamp>")
     r.add_argument("--keep-world", action="store_true")
     r.add_argument("--dry-run", action="store_true", help="print the cells and start nothing")
     s = sub.add_parser("scan", help="count the classifier's denials in session transcripts")

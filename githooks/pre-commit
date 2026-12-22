@@ -2,13 +2,13 @@
 # Refuses a staged path the .gitignore ignores (private data added with `git add -f`), then runs
 # the personal-data check over the staged files and, in the engine, the raw POSIX scan. Enabled per clone: git config core.hooksPath githooks
 # The engine is found from this file's own folder, never from the repository the hook was started in: core.hooksPath is absolute, and a
-# linked worktree (the docs branch's) has no bin/forge. `top` is the repository being committed to or pushed from.
-export NoDefaultCurrentDirectoryInExePath=1  # as bin/forge
+# linked worktree (the docs branch's) has no bin/plasma. `top` is the repository being committed to or pushed from.
+export NoDefaultCurrentDirectoryInExePath=1  # as bin/plasma
 here=$(cd "$(dirname "$0")" && pwd) || exit 1
 engine=$(cd "$here/.." && pwd) || exit 1
-forge="$engine/bin/forge"
+plasma="$engine/bin/plasma"
 top=$(git rev-parse --show-toplevel) || exit 1
-# bin/forge through the first of python3, python and py -3 that runs with -P (as bin/forge.cmd does): a stock Windows has no python3, or only the Store's stub.
+# bin/plasma through the first of python3, python and py -3 that runs with -P (as bin/plasma.cmd does): a stock Windows has no python3, or only the Store's stub.
 py=
 pyflag=
 for c in python3 python; do
@@ -18,8 +18,8 @@ if [ -z "$py" ] && command -v py >/dev/null 2>&1 && py -3 -P -c '' >/dev/null 2>
     py=py
     pyflag=-3
 fi
-if [ ! -f "$forge" ] || [ -z "$py" ]; then
-    echo "pre-commit: refused: $forge is missing or neither python3, python nor py runs, so the personal-data check cannot run" >&2
+if [ ! -f "$plasma" ] || [ -z "$py" ]; then
+    echo "pre-commit: refused: $plasma is missing or neither python3, python nor py runs, so the personal-data check cannot run" >&2
     exit 1
 fi
 ignored=$(git diff --cached --name-only --diff-filter=ACMR -z | git check-ignore --no-index -z --stdin | tr '\0' '\n')
@@ -30,8 +30,8 @@ if [ -n "$ignored" ]; then
     exit 1
 fi
 docs=
-[ "$(git symbolic-ref -q --short HEAD)" = fwx-docs ] && docs=--docs
-"$py" $pyflag -P "$forge" lint $docs --root "$top" --staged || {
+[ "$(git symbolic-ref -q --short HEAD)" = apex-docs ] && docs=--docs
+"$py" $pyflag -P "$plasma" lint $docs --root "$top" --staged || {
     echo "pre-commit: refused: personal data in the staged files, listed above" >&2
     exit 1
 }
@@ -39,14 +39,14 @@ docs=
 # run here. The tree's own copy only says that it is the engine; its files and its baseline are what the scan reads. A deleted .py
 # counts: its baseline line must go too. The other paths are what the scan reads without a .py name.
 scan="$engine/scripts/dev/posix_calls.py"
-if [ -f "$top/scripts/dev/posix_calls.py" ] && [ -n "$(git diff --cached --name-only -- '*.py' bin/forge scripts/consent/omarchy scripts/dev/posix_baseline.txt)" ]; then
-    # Refused, not skipped: a check that could not run is no pass, as with bin/forge above.
+if [ -f "$top/scripts/dev/posix_calls.py" ] && [ -n "$(git diff --cached --name-only -- '*.py' bin/plasma scripts/consent/omarchy scripts/dev/posix_baseline.txt)" ]; then
+    # Refused, not skipped: a check that could not run is no pass, as with bin/plasma above.
     if [ ! -f "$scan" ]; then
         echo "pre-commit: refused: $scan is missing, so the raw POSIX scan cannot run" >&2
         exit 1
     fi
     "$py" $pyflag -P "$scan" --all --root "$top" --baseline "$top/scripts/dev/posix_baseline.txt" || {
-        echo "pre-commit: refused: move each raw POSIX call listed above to forge/sysutil.py, or lower the baseline line it names (it reads the files on disk, so unstaged changes count)" >&2
+        echo "pre-commit: refused: move each raw POSIX call listed above to plasma/sysutil.py, or lower the baseline line it names (it reads the files on disk, so unstaged changes count)" >&2
         exit 1
     }
 fi

@@ -7,8 +7,8 @@
     "PostToolUse": [
       {
         "hooks": [
-          {"type": "command", "command": "python3 /opt/toy-forge/hooks/audit_tool_use.py", "timeout": 10},
-          {"type": "command", "command": "python3 /opt/toy-forge/hooks/track_skill_usage.py", "timeout": 10}
+          {"type": "command", "command": "python3 /opt/toy-plasma/hooks/audit_tool_use.py", "timeout": 10},
+          {"type": "command", "command": "python3 /opt/toy-plasma/hooks/track_skill_usage.py", "timeout": 10}
         ]
       }
     ]

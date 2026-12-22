@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""A secret-bearing file forge writes is the user's alone on every system, and a second write of the same text rewrites nothing.
+"""A secret-bearing file plasma writes is the user's alone on every system, and a second write of the same text rewrites nothing.
 
-lib.write_text(mode=0o600) and its once-ever .bak, mcp.loose_secrets and lib.chmod(path, 0o600) go through forge/sysutil.py: mode 0600
+lib.write_text(mode=0o600) and its once-ever .bak, mcp.loose_secrets and lib.chmod(path, 0o600) go through plasma/sysutil.py: mode 0600
 on POSIX, a protected ACL for the user alone on Windows (os.chmod sets only the read-only bit there, and st_mode & 0o777 reads 0o666
 whatever the ACL says). The bytes written are the text's own: LF stays LF on Windows.
 
-Red before (native Windows, forge/lib.py comparing st_mode & 0o777 with 0o600):
+Red before (native Windows, plasma/lib.py comparing st_mode & 0o777 with 0o600):
   FAIL a second write of the same text = 1 rewrite(s), want 0
   FAIL the written file is the user's alone = False, want True
   FAIL loose_secrets after the write = ['...secret.json'], want []
@@ -16,12 +16,12 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sandbox  # noqa: E402
 
-TMP = sandbox.mkdtemp("forge-private-")
+TMP = sandbox.mkdtemp("plasma-private-")
 HOME = os.path.join(TMP, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib, mcp, sysutil  # noqa: E402
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib, mcp, sysutil  # noqa: E402
 
 failures = []
 looked = [0]

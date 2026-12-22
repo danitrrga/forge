@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
-"""`forge list` (every project, one project) and `forge config` by flags (forge/configure.py, forge/render.py's cards).
+"""`plasma list` (every project, one project) and `plasma config` by flags (plasma/configure.py, plasma/render.py's cards).
 
 The world is a toy (tests/sandbox.py): an engine copy, a toy HOME with the skills toy-common, toy-a .. toy-e, and these projects:
 `multi` (an extras row `@TOYSET`, `toy-c`; two profiles), `plain` (no extras row: its own skills_keep, a server, two options),
 `profiled` (an extras row holding `toy-c`, and the profile `x`, whose row holds `toy-c` too), `bare` (no skills_keep: every global
-skill) and `frozen-p`. Their files are behind the skill tables of config/forge.json (`multi` lists no skill), as any project's are: the
-layers are computed when a project is read, so what a project keeps is read with `forge list NAME --json` (World.kept). `forge sync
---apply --all` runs once before a case starts. Every command runs the copy's bin/forge with only the toy HOME's environment.
+skill) and `frozen-p`. Their files are behind the skill tables of config/plasma.json (`multi` lists no skill), as any project's are: the
+layers are computed when a project is read, so what a project keeps is read with `plasma list NAME --json` (World.kept). `plasma sync
+--apply --all` runs once before a case starts. Every command runs the copy's bin/plasma with only the toy HOME's environment.
 
 Cases (the plan's control list of 4.4 U3b; (h), the screen, belongs to the second half):
-  a  `forge list` and `forge list NAME`: the readable view and --json say the same, key by key.
-  b  a common skill goes off through skill_keep.common_opt_out (forge.json), never by editing the project's skills_keep, and project
+  a  `plasma list` and `plasma list NAME`: the readable view and --json say the same, key by key.
+  b  a common skill goes off through skill_keep.common_opt_out (plasma.json), never by editing the project's skills_keep, and project
      files that are behind the tables neither stop the change nor are rewritten by it; a skill in an extras row is removed from that
-     row; a skill of a project with no row is removed from its own list. Seen failing while forge config ran a script that wrote the
-     layers into every project file: "FAIL b: forge config plain --off skill:toy-common --apply exits 0 -- exit 1, stderr 'forge config:
-     sync_skill_keep.py --check exits 1 (forge doctor's `skill keep` row) before this change, ...'".
+     row; a skill of a project with no row is removed from its own list. Seen failing while plasma config ran a script that wrote the
+     layers into every project file: "FAIL b: plasma config plain --off skill:toy-common --apply exits 0 -- exit 1, stderr 'plasma config:
+     sync_skill_keep.py --check exits 1 (plasma doctor's `skill keep` row) before this change, ...'".
   c  an unknown project, skill, server, set, option, type or profile is exit 2 naming the closest one and the list.
   f  the write rule: no terminal and no flag is a dry-run that changes no file; `--apply` and `--yes` write once; a file in another form is refused.
   g  a skill that arrives through a set is refused (exit 2) with the tree intact and the two commands printed; each of them, run
      in a clean world, does what it says; a call with several flags in which one is refused writes none of them.
-  i  `forge config P @x --off skill:s` changes the profile's row and not the project's extras row.
+  i  `plasma config P @x --off skill:s` changes the profile's row and not the project's extras row.
   k  every printed undo, run as printed, restores the files; l  a server with a missing secret is refused; m  the last skills are
      not taken out; o  the rollback of the first file; differing  its own control; r  the screen's rows say where each skill comes from
      (seen failing with the origins read from the project file alone: "FAIL r: ... -- {'skill:toy-a': 'toy-a', ...");
@@ -27,55 +27,55 @@ Cases (the plan's control list of 4.4 U3b; (h), the screen, belongs to the secon
      skill:toy-b is exit 2, names the shared file and writes nothing -- exit 1, wrote: [...'plain.claude.json'..."), and so they are
      where there is no checkout to read it in (seen failing: "FAIL s: with no checkout ... -- exit 0, wrote: [...'plain.claude.json']").
   j  the rest of the refusals (a project that keeps every skill, a frozen project, a flag given on and off, a malformed TYPE:NAME,
-     no flag and no terminal), `forge list @` and `@NAME` as they were, and that no read changes a file.
+     no flag and no terminal), `plasma list @` and `@NAME` as they were, and that no read changes a file.
 
-Written first, run against master (3ecfca4), which has no `config` and no `forge list` without @: 83 FAIL, among them
-"a: forge list lists the projects -- exit 2, stderr 'forge list: no argument; it takes @ (this project's profiles) or @NAME (one
-profile)'" and "b: forge config plain --off skill:toy-common --apply exits 0 -- exit 2, stderr 'usage: forge [-h] ... forge:
-error: argument cmd: invalid choice: 'config'...". Case j's pinned `forge list @` text was taken from master before the change.
+Written first, run against master (3ecfca4), which has no `config` and no `plasma list` without @: 83 FAIL, among them
+"a: plasma list lists the projects -- exit 2, stderr 'plasma list: no argument; it takes @ (this project's profiles) or @NAME (one
+profile)'" and "b: plasma config plain --off skill:toy-common --apply exits 0 -- exit 2, stderr 'usage: plasma [-h] ... plasma:
+error: argument cmd: invalid choice: 'config'...". Case j's pinned `plasma list @` text was taken from master before the change.
 Negative controls, each a mutation made by hand in the engine, run once and not kept (the first message each produced):
   a  the readable card leaving out its last server -> "FAIL a: list, multi: the readable card and --json say the same -- human and
      json differ: servers"
   c  need() raising with no suggestion -> "FAIL c: config plain --off skill:toy-comon names the closest skill -- no suggestion in:
-     forge config: no skill 'toy-comon'"
+     plasma config: no skill 'toy-comon'"
   d  render.color_on() always true -> "FAIL d: no escape code into a pipe -- escape codes in piped output: '\x1b[1mbare\x1b[0m ..."
   k  skill_on doing nothing (and the verify step out) -> caught by case k ("FAIL k: ... after the undo every file is what it was")
-  f  the write decision `go = yes` made `go = True` -> "FAIL f: and the world did not change -- dry-run wrote: ['forge/config', ...]" and
+  f  the write decision `go = yes` made `go = True` -> "FAIL f: and the world did not change -- dry-run wrote: ['plasma/config', ...]" and
      "FAIL f: in a terminal, n writes nothing -- wrote without asking: [...]"
   f  the staleness check of commit() out -> "FAIL f: a file changed while the owner decided is refused, exit 1, and not written over";
      the form check out -> "FAIL f: a project file in another form is refused (exit 1) and not rewritten -- (0, ..."
   g  plan() writing what it had applied before it re-raises a Refusal -> "FAIL g: a call with several flags in which one is refused
-     writes none -- wrote despite refusal: exit 2; ['forge/config', 'forge/config/forge.json']" (the first try passed: the refused
+     writes none -- wrote despite refusal: exit 2; ['plasma/config', 'plasma/config/plasma.json']" (the first try passed: the refused
      flag was applied before any accepted one, so there was nothing to write; the case now puts toy-c before toy-a)
   i  cmd_config ignoring the @PROFILE -> "FAIL i: the project's extras row did not change -- profile change leaked to the project:
      {'multi.claude.json': ['@TOYSET', 'toy-c'], 'profiled.claude.json': ['toy-d']}"
 Round of fixes after the review of the pull request (each assertion seen failing against 798896c, the merge of master into 84b5b22; 15 FAIL):
   k  every undo the command prints is RUN in the world and every file compared with before: "FAIL k: a set off and a skill of it on (the
-     review's input): the printed undo `forge config multi --on set:TOYSET --off skill:toy-b` runs -- exit 2: forge config: skill
+     review's input): the printed undo `plasma config multi --on set:TOYSET --off skill:toy-b` runs -- exit 2: plasma config: skill
      'toy-b' of project 'multi' is kept after the change although it was asked off"; "FAIL k: a set off: after the undo every file is
-     what it was -- differ: ['forge.json']" (the set came back at the end of its row: `--on set:` now puts it after the sets there).
+     what it was -- differ: ['plasma.json']" (the set came back at the end of its row: `--on set:` now puts it after the sets there).
      The project file's `skills_keep` is compared sorted: a skill switched on again goes at the end of the project's own list.
   l  `--on server:X` with a missing secret: "FAIL l: ... is exit 2 and writes nothing -- exit 1, wrote: [...'plain.claude.json'...];
-     forge config: written, but forge sync plain --apply exits 1"
+     plasma config: written, but plasma sync plain --apply exits 1"
   m  the last skills: "FAIL m: an extras row: taking out every skill is exit 2 and writes nothing -- exit 0, wrote: [...]"
-  n  a file unreadable at the write: a traceback ending in `lib.Unreadable ... Permission denied: '@S@/<stack>/config/forge.json'`
+  n  a file unreadable at the write: a traceback ending in `lib.Unreadable ... Permission denied: '@S@/<stack>/config/plasma.json'`
   o  the rollback of the first file (config/projects read-only, `--off set:TOYSET --on server:toy-two`): it passed at once, so its
-     control is the rollback loop of _write taken out by hand: "FAIL o: both files are byte for byte as before -- differ: ['forge.json']"
+     control is the rollback loop of _write taken out by hand: "FAIL o: both files are byte for byte as before -- differ: ['plasma.json']"
   differing  a card that lost its project name: "FAIL differing: a card that lost its project name is told apart" (the old check
      was "the name appears in the title", and the path contains the name).
 Second round, after the external review (each assertion seen failing against fe9246a, 7 FAIL; messages cut):
-  f  a row added to forge.json while the owner decided, for a change written only to the project file: "FAIL f: a row added to
-     forge.json while the owner decided, ... is refused (exit 1) and nothing is written -- exit 0, project file changed"
+  f  a row added to plasma.json while the owner decided, for a change written only to the project file: "FAIL f: a row added to
+     plasma.json while the owner decided, ... is refused (exit 1) and nothing is written -- exit 0, project file changed"
   k  a project excluded from the common skills, row `@TOYSET`, `--off set:TOYSET --on skill:toy-b`: "FAIL k: the review's input: the
-     printed undo `forge config profiled --off skill:toy-b` runs -- exit 2: forge config: project 'profiled' would be left with no
+     printed undo `plasma config profiled --off skill:toy-b` runs -- exit 2: plasma config: project 'profiled' would be left with no
      skill at all"; the answer is now no command and the row as it was, by hand (checked against the file as it was, then put back
      by hand and compared). Control of the new sequence check: with `restores()` returning True at once, "FAIL k: the review's
-     input: the printed undo `forge config profiled --on set:TOYSET --off skill:toy-b` runs -- exit 2: ... is kept after the change
+     input: the printed undo `plasma config profiled --on set:TOYSET --off skill:toy-b` runs -- exit 2: ... is kept after the change
      although it was asked off" (5 FAIL)
   p  both writes failing (a driver makes lib.write_text raise ENOSPC): a traceback ending `OSError: [Errno 28] No space left on
      device` with no message; the message now names the file, the saved copy and the `cp` that puts it back (the copy is run)
-  d  `forge list` printing nothing: with `cards = ...; raise RuntimeError('boom')` planted, "FAIL d: forge list into a pipe printed the
-     cards (the check below has something to look at) -- forge list did not print the cards: exit 1, stdout '', stderr 'Traceback"
+  d  `plasma list` printing nothing: with `cards = ...; raise RuntimeError('boom')` planted, "FAIL d: plasma list into a pipe printed the
+     cards (the check below has something to look at) -- plasma list did not print the cards: exit 1, stdout '', stderr 'Traceback"
      (the old check, "no escape code in out + err", passed on it)
 """
 import hashlib
@@ -148,22 +148,22 @@ def _world_base():
     Copied once per World() so copy_engine, seed, make_skill and project git-init do not repeat."""
     global _WORLD_BASE
     if _WORLD_BASE is None:
-        base = sandbox.mkdtemp("forge-conf-base-")
-        fg, hm, empty = os.path.join(base, "forge"), os.path.join(base, "home"), os.path.join(base, "empty-repo")
-        stack, machine = sandbox.stack_of(hm), os.path.join(hm, ".forge")  # the toy <stack> and ~/.forge, inside the toy HOME
+        base = sandbox.mkdtemp("plasma-conf-base-")
+        fg, hm, empty = os.path.join(base, "plasma"), os.path.join(base, "home"), os.path.join(base, "empty-repo")
+        stack, machine = sandbox.stack_of(hm), os.path.join(hm, ".plasma")  # the toy <stack> and ~/.plasma, inside the toy HOME
         sandbox.copy_engine(fg)
         sandbox.seed(fg, stack=stack)
         for s in SKILLS:
             sandbox.make_skill(os.path.join(hm, ".claude", "skills"), s)
         cfg = os.path.join(stack, "config")
-        doc = read_json(os.path.join(cfg, "forge.json"))
+        doc = read_json(os.path.join(cfg, "plasma.json"))
         doc["integrations"] = {}
         doc.pop("codex_harness", None)
         for group, names in SETS.items():  # a set is a group folder of skills/
             for n in names:
                 sandbox.make_skill(os.path.join(stack, "skills", group), n)
         doc["skill_keep"]["extras"] = EXTRAS
-        write_json(os.path.join(cfg, "forge.json"), doc)
+        write_json(os.path.join(cfg, "plasma.json"), doc)
         write_json(os.path.join(cfg, "mcp-registry.json"), {"servers": REGISTRY})
         for f in os.listdir(os.path.join(cfg, "projects")):
             os.remove(os.path.join(cfg, "projects", f))
@@ -182,14 +182,14 @@ class World:
 
     def __init__(self, mutate=None):
         base = _world_base()
-        self.root = sandbox.mkdtemp("forge-conf-")
-        self.forge, self.home = os.path.join(self.root, "forge"), os.path.join(self.root, "home")
-        shutil.copytree(os.path.join(base, "forge"), self.forge)
+        self.root = sandbox.mkdtemp("plasma-conf-")
+        self.plasma, self.home = os.path.join(self.root, "plasma"), os.path.join(self.root, "home")
+        shutil.copytree(os.path.join(base, "plasma"), self.plasma)
         shutil.copytree(os.path.join(base, "home"), self.home)
-        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".forge")
+        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".plasma")
         if mutate:
             rel, old, new = mutate
-            p = os.path.join(self.forge, rel)
+            p = os.path.join(self.plasma, rel)
             text = read_text(p)
             assert text.count(old) == 1, "the control's anchor is not in %s" % rel
             with open(p, "w", encoding="utf-8") as fh:
@@ -199,10 +199,10 @@ class World:
         for name, body in PROJECTS.items():
             write_json(os.path.join(cfg, "projects", name + ".claude.json"), dict(body, project=name, project_path=self.pp(name)))
             shutil.copytree(empty, self.pp(name))
-        sandbox.git(self.forge, "init", "-q")
-        sandbox.git(self.forge, "add", "-A")
-        sandbox.git(self.forge, "commit", "-q", "-m", "sandbox")
-        code, out, err = self.forge_cmd(["sync", "--apply", "--all"])
+        sandbox.git(self.plasma, "init", "-q")
+        sandbox.git(self.plasma, "add", "-A")
+        sandbox.git(self.plasma, "commit", "-q", "-m", "sandbox")
+        code, out, err = self.plasma_cmd(["sync", "--apply", "--all"])
         assert code == 0, "the world's first sync failed: %s%s" % (out, err)
 
     def pp(self, name):
@@ -213,26 +213,26 @@ class World:
         return sandbox.bare_env(self.home, self.root, MISE_DATA_DIR=os.path.join(self.home, ".local", "share", "mise"),
                                 MISE_SYSTEM_CONFIG_DIR=os.path.join(self.home, ".config", "mise-system"), **extra)
 
-    def forge_cmd(self, args, cwd=None, **env):
-        """(exit code, stdout, stderr) of bin/forge `args`, the world's root written @S@."""
-        r = subprocess.run([sys.executable, os.path.join(self.forge, "bin", "forge")] + list(args), cwd=cwd or self.forge,
+    def plasma_cmd(self, args, cwd=None, **env):
+        """(exit code, stdout, stderr) of bin/plasma `args`, the world's root written @S@."""
+        r = subprocess.run([sys.executable, os.path.join(self.plasma, "bin", "plasma")] + list(args), cwd=cwd or self.plasma,
                            env=self.env(**env), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
         return r.returncode, r.stdout.replace(self.root, "@S@"), r.stderr.replace(self.root, "@S@")
 
     def doc(self):
-        return read_json(os.path.join(self.stack, "config", "forge.json"))
+        return read_json(os.path.join(self.stack, "config", "plasma.json"))
 
     def proj(self, name):
         return read_json(os.path.join(self.stack, "config", "projects", name + ".claude.json"))
 
     def kept(self, name):
-        """The skills project `name` keeps as forge reads it: its file with the tables of config/forge.json on it."""
-        code, out, err = self.forge_cmd(["list", name, "--json"])
-        assert code == 0, "forge list %s failed: %s%s" % (name, out, err)
+        """The skills project `name` keeps as plasma reads it: its file with the tables of config/plasma.json on it."""
+        code, out, err = self.plasma_cmd(["list", name, "--json"])
+        assert code == 0, "plasma list %s failed: %s%s" % (name, out, err)
         return json.loads(out)["skills"]
 
-    def forge_text(self):
-        return read_text(os.path.join(self.stack, "config", "forge.json"))
+    def plasma_text(self):
+        return read_text(os.path.join(self.stack, "config", "plasma.json"))
 
     def settings_hash(self, name):
         with open(os.path.join(self.pp(name), ".claude", "settings.local.json"), "rb") as fh:
@@ -309,14 +309,14 @@ def case_differing():
 
 
 def case_a(w):
-    code, out, err = w.forge_cmd(["list"])
-    check("a: forge list lists the projects", code == 0 and all(n in out for n in PROJECTS), "exit %d, stdout %r, stderr %r" % (code, out, err))
-    code, js_out, err = w.forge_cmd(["list", "--json"])
+    code, out, err = w.plasma_cmd(["list"])
+    check("a: plasma list lists the projects", code == 0 and all(n in out for n in PROJECTS), "exit %d, stdout %r, stderr %r" % (code, out, err))
+    code, js_out, err = w.plasma_cmd(["list", "--json"])
     cards = json.loads(js_out) if code == 0 else None
-    check("a: forge list --json is one short card per project, by name", cards is not None and [c["project"] for c in cards] == sorted(PROJECTS),
+    check("a: plasma list --json is one short card per project, by name", cards is not None and [c["project"] for c in cards] == sorted(PROJECTS),
           (code, js_out, err))
-    code, names, err = w.forge_cmd(["list", "--names"])
-    check("a: forge list --names is the names, one per line", code == 0 and names.split("\n") == sorted(PROJECTS) + [""], (code, names, err))
+    code, names, err = w.plasma_cmd(["list", "--names"])
+    check("a: plasma list --names is the names, one per line", code == 0 and names.split("\n") == sorted(PROJECTS) + [""], (code, names, err))
     if cards:
         blocks = out.strip("\n").split("\n\n")
         check("a: one block per project in the readable list", len(blocks) == len(cards), "%d blocks for %d cards" % (len(blocks), len(cards)))
@@ -330,22 +330,22 @@ def case_a(w):
               and by["multi"]["profiles"] == {"default": "code", "offered": ["toy-b", "list"]} and by["bare"]["profiles"] is None
               and by["frozen-p"]["frozen"] is True and by["bare"]["skills"] == "*", by)
     for name in PROJECTS:
-        code, out, err = w.forge_cmd(["list", name])
-        code2, js_out, err2 = w.forge_cmd(["list", name, "--json"])
+        code, out, err = w.plasma_cmd(["list", name])
+        code2, js_out, err2 = w.plasma_cmd(["list", name, "--json"])
         card = json.loads(js_out) if code2 == 0 else None
-        check("a: forge list %s exits 0 in both forms" % name, code == 0 and code2 == 0 and card is not None, (code, err, code2, err2))
+        check("a: plasma list %s exits 0 in both forms" % name, code == 0 and code2 == 0 and card is not None, (code, err, code2, err2))
         if card:
             bad = differing(card, out)
             check("a: list %s, the readable card and --json say the same" % name, not bad, "human and json differ: %s" % ", ".join(bad))
             check("a: the full card of %s names where each skill comes from" % name,
                   isinstance(card["skills"], list) and ("origins" in card) == (name != "bare"), card)
-    code, js_out, err = w.forge_cmd(["list", "multi", "--json"])
+    code, js_out, err = w.plasma_cmd(["list", "multi", "--json"])
     card = json.loads(js_out)
     check("a: multi's skills and where they come from",
           card["origins"] == {"toy-a": ["set:TOYSET"], "toy-b": ["set:TOYSET"], "toy-c": ["extras"], "toy-common": ["common"]}
           and sorted(card["skills"]) == ["toy-a", "toy-b", "toy-c", "toy-common"], card)
     check("a: and its sets", card["sets"] == ["TOYSET"], card)
-    code, js_out, err = w.forge_cmd(["list", "plain", "--json"])
+    code, js_out, err = w.plasma_cmd(["list", "plain", "--json"])
     card = json.loads(js_out)
     check("a: plain's skills: the common one and its own", card["origins"] == {"toy-common": ["common", "project"], "toy-d": ["project"]}, card)
 
@@ -357,26 +357,26 @@ def case_b():
     row0 = w.doc()["skill_keep"]["extras"]["multi.claude.json"]
     files = {n: w.proj(n) for n in PROJECTS}
     check("b: (control) a project's file is behind the tables", files["multi"]["skills_keep"] == [] and "toy-common" in w.kept("multi"), files["multi"])
-    code, out, err = w.forge_cmd(["config", "plain", "--off", "skill:toy-common", "--apply"])
-    check("b: forge config plain --off skill:toy-common --apply exits 0", code == 0, "exit %d, stderr %r, stdout %r" % (code, err, out))
+    code, out, err = w.plasma_cmd(["config", "plain", "--off", "skill:toy-common", "--apply"])
+    check("b: plasma config plain --off skill:toy-common --apply exits 0", code == 0, "exit %d, stderr %r, stdout %r" % (code, err, out))
     doc = w.doc()
-    check("b: the opt-out is in forge.json", doc["skill_keep"]["common_opt_out"].get("plain.claude.json") == ["toy-common"],
+    check("b: the opt-out is in plasma.json", doc["skill_keep"]["common_opt_out"].get("plain.claude.json") == ["toy-common"],
           doc["skill_keep"]["common_opt_out"])
     check("b: the project no longer keeps it, and keeps the rest", w.kept("plain") == ["toy-d"], w.kept("plain"))
     check("b: no project file was written", {n: w.proj(n) for n in PROJECTS} == files, [n for n in PROJECTS if w.proj(n) != files[n]])
-    check("b: it said which layer it touched and the command that undoes it", "common_opt_out" in out and "forge config plain --on skill:toy-common" in out, out)
+    check("b: it said which layer it touched and the command that undoes it", "common_opt_out" in out and "plasma config plain --on skill:toy-common" in out, out)
     # A skill in an extras row: removed from the row (not opted out); a project with no row: its own list.
-    code, out, err = w.forge_cmd(["config", "multi", "--off", "skill:toy-c", "--apply"])
+    code, out, err = w.plasma_cmd(["config", "multi", "--off", "skill:toy-c", "--apply"])
     doc = w.doc()
     check("b: a skill of an extras row is removed from the row", code == 0 and doc["skill_keep"]["extras"]["multi.claude.json"] == ["@TOYSET"]
           and "multi.claude.json" not in doc["skill_keep"]["common_opt_out"] and "toy-c" not in w.kept("multi"),
           (code, err, doc["skill_keep"]["extras"]["multi.claude.json"], w.kept("multi")))
-    w.forge_cmd(["config", "plain", "--on", "skill:toy-common", "--apply"])  # (toy-d is now the project's last skill: case m)
-    code, out, err = w.forge_cmd(["config", "plain", "--off", "skill:toy-d", "--apply"])
+    w.plasma_cmd(["config", "plain", "--on", "skill:toy-common", "--apply"])  # (toy-d is now the project's last skill: case m)
+    code, out, err = w.plasma_cmd(["config", "plain", "--off", "skill:toy-d", "--apply"])
     check("b: a skill of a project with no row is removed from its own list", code == 0 and "toy-d" not in w.proj("plain")["skills_keep"],
           (code, err, w.proj("plain")["skills_keep"]))
-    check("b: and forge.json did not take it", "toy-d" not in json.dumps(w.doc()["skill_keep"]["common_opt_out"]), w.doc()["skill_keep"]["common_opt_out"])
-    code, out, err = w.forge_cmd(["config", "multi", "--on", "skill:toy-c", "--apply"])
+    check("b: and plasma.json did not take it", "toy-d" not in json.dumps(w.doc()["skill_keep"]["common_opt_out"]), w.doc()["skill_keep"]["common_opt_out"])
+    code, out, err = w.plasma_cmd(["config", "multi", "--on", "skill:toy-c", "--apply"])
     check("b: --on puts a skill back where it came from", code == 0 and w.doc()["skill_keep"]["extras"]["multi.claude.json"] == row0[:1] + ["toy-c"],
           (code, err, w.doc()["skill_keep"]["extras"]["multi.claude.json"]))
     return w
@@ -398,12 +398,12 @@ def case_c(w):
         (["config", "profiled", "@xx", "--off", "skill:toy-c"], "profile", "@x"),
     )
     for args, kind, near in cases:
-        code, out, err = w.forge_cmd(args)
+        code, out, err = w.plasma_cmd(args)
         # Control: a message with no suggestion fails with `no suggestion in: <message>`.
         check("c: %s is exit 2" % " ".join(args), code == 2 and out == "", "exit %d, stdout %r, stderr %r" % (code, out, err))
         check("c: %s names the closest %s" % (" ".join(args), kind), ("did you mean '%s'?" % near) in err and "There are:" in err,
               "no suggestion in: %s" % err)
-    code, out, err = w.forge_cmd(["config", "plain", "--off", "skill:zzzz"])
+    code, out, err = w.plasma_cmd(["config", "plain", "--off", "skill:zzzz"])
     check("c: a name that is near nothing has no suggestion, and still the list", code == 2 and "did you mean" not in err and "There are:" in err, (code, err))
 
 
@@ -412,24 +412,24 @@ def case_c(w):
 def case_f():
     w = World()
     # A write that cannot be done (a checkout that may not write) is refused before anything is changed: a toy that makes may_write say no.
-    code, out, err = w.forge_cmd(["config", "plain", "--off", "skill:toy-d", "--apply"], HOME=w.home, XDG_CONFIG_HOME="/nonexistent-outside")
+    code, out, err = w.plasma_cmd(["config", "plain", "--off", "skill:toy-d", "--apply"], HOME=w.home, XDG_CONFIG_HOME="/nonexistent-outside")
     check("f: a toy world whose environment points outside it writes nothing", code == 1 and w.proj("plain")["skills_keep"] == ["toy-common", "toy-d"]
           and "nothing written" in out + err, (code, out, err))
     flags = ["config", "plain", "--off", "skill:toy-common", "--off", "server:toy-echo", "--on", "option:command_guard"]
     before = w.tree()
-    code, out, err = w.forge_cmd(flags)
+    code, out, err = w.plasma_cmd(flags)
     check("f: no terminal and no --apply is exit 0 and says dry-run", code == 0 and "dry-run" in out and "--apply" in out, (code, out, err))
-    check("f: and shows the equivalent command", "forge config plain" in out and "--off skill:toy-common" in out, out)
+    check("f: and shows the equivalent command", "plasma config plain" in out and "--off skill:toy-common" in out, out)
     # Control: a version that writes in the dry-run fails with `dry-run wrote`.
     check("f: and the world did not change", w.tree() == before, "dry-run wrote: %s" % changed(before, w.tree()))
-    code, out, err = w.forge_cmd(flags + ["--apply"])
+    code, out, err = w.plasma_cmd(flags + ["--apply"])
     after = w.tree()
     check("f: --apply writes", code == 0 and w.proj("plain")["servers"] == [] and w.proj("plain")["command_guard"] is True
           and w.doc()["skill_keep"]["common_opt_out"].get("plain.claude.json") == ["toy-common"], (code, out, err))
-    code, out, err = w.forge_cmd(flags + ["--apply"])
+    code, out, err = w.plasma_cmd(flags + ["--apply"])
     check("f: the same call again changes nothing and says so", code == 0 and "nothing to change" in out and w.tree() == after,
           (code, out, err, changed(after, w.tree())))
-    code, out, err = w.forge_cmd(["config", "multi", "--off", "skill:toy-c", "--yes"])
+    code, out, err = w.plasma_cmd(["config", "multi", "--off", "skill:toy-c", "--yes"])
     check("f: --yes writes too", code == 0 and "toy-c" not in w.kept("multi"), (code, out, err))
     # A file in another form (here four-space JSON) would be reformatted whole by a write: refused, nothing written.
     path, doc = os.path.join(w.stack, "config", "projects", "plain.claude.json"), w.proj("plain")
@@ -437,8 +437,8 @@ def case_f():
         json.dump(doc, fh, indent=4)
         fh.write("\n")
     before = w.tree()
-    code, out, err = w.forge_cmd(["config", "plain", "--off", "option:ui", "--apply"])
-    check("f: a project file in another form is refused (exit 1) and not rewritten", code == 1 and "form forge writes" in err and w.tree() == before,
+    code, out, err = w.plasma_cmd(["config", "plain", "--off", "option:ui", "--apply"])
+    check("f: a project file in another form is refused (exit 1) and not rewritten", code == 1 and "form plasma writes" in err and w.tree() == before,
           (code, out, err, changed(before, w.tree())))
 
 
@@ -448,26 +448,26 @@ def case_g():
     w = World()
     before = w.tree()
     args = ["config", "multi", "--off", "skill:toy-a", "--apply"]
-    code, out, err = w.forge_cmd(args)
+    code, out, err = w.plasma_cmd(args)
     check("g: a skill from a set is exit 2", code == 2 and out == "", (code, out, err))
     check("g: it names the set", "TOYSET" in err and "toy-a" in err, err)
     check("g: the tree is intact", w.tree() == before, "wrote despite refusal: %s" % changed(before, w.tree()))
-    cmds = [l.strip() for l in err.splitlines() if l.strip().startswith("forge config ")]
-    check("g: the two commands that work are printed", len(cmds) == 2 and cmds[0] == "forge config multi --off set:TOYSET"
-          and cmds[1] == "forge config multi --off set:TOYSET --on skill:toy-b", cmds)
+    cmds = [l.strip() for l in err.splitlines() if l.strip().startswith("plasma config ")]
+    check("g: the two commands that work are printed", len(cmds) == 2 and cmds[0] == "plasma config multi --off set:TOYSET"
+          and cmds[1] == "plasma config multi --off set:TOYSET --on skill:toy-b", cmds)
     # A refused flag among accepted ones writes none of them (toy-c is accepted and applied first, toy-a refused after it).
     before = w.tree()
-    code, out, err = w.forge_cmd(["config", "multi", "--off", "server:toy-echo", "--off", "skill:toy-c", "--off", "skill:toy-a", "--apply"])
+    code, out, err = w.plasma_cmd(["config", "multi", "--off", "server:toy-echo", "--off", "skill:toy-c", "--off", "skill:toy-a", "--apply"])
     # Control: a version that writes the first flag before refusing the second fails with `wrote despite refusal`.
     check("g: a call with several flags in which one is refused writes none", code == 2 and w.tree() == before,
           "wrote despite refusal: exit %d; %s" % (code, changed(before, w.tree())))
-    code, out, err = w.forge_cmd(["config", "multi", "--off", "skill:toy-a", "--off", "set:TOYSET", "--apply"])
+    code, out, err = w.plasma_cmd(["config", "multi", "--off", "skill:toy-a", "--off", "set:TOYSET", "--apply"])
     check("g: ... but with the set switched off in the same call the skill goes", code == 0 and "toy-a" not in w.kept("multi"),
           (code, out, err))
     for i, cmd in enumerate(cmds):
         c = World()
         argv = shlex.split(cmd)[1:] + ["--apply"]
-        code, out, err = c.forge_cmd(argv)
+        code, out, err = c.plasma_cmd(argv)
         kept = c.kept("multi")
         check("g: printed command %d runs" % (i + 1), code == 0, (cmd, code, out, err))
         check("g: printed command %d: toy-a is off in what is resolved" % (i + 1), "toy-a" not in kept, kept)
@@ -478,22 +478,22 @@ def case_g():
     # A skill that arrives through a set but is also a common skill goes off through the opt-out: no refusal.
     # (SOLO is not in multi's row, so `--on set:SOLO` adds it; its one member has no other member: the first command is the only one.)
     c = World()
-    code, out, err = c.forge_cmd(["config", "multi", "--on", "set:SOLO", "--apply"])
+    code, out, err = c.plasma_cmd(["config", "multi", "--on", "set:SOLO", "--apply"])
     check("g: --on set:NAME adds @NAME to the row", code == 0 and c.doc()["skill_keep"]["extras"]["multi.claude.json"] == ["@TOYSET", "@SOLO", "toy-c"]
           and "toy-e" in c.kept("multi"), (code, err, c.doc()["skill_keep"]["extras"]["multi.claude.json"]))
-    code, out, err = c.forge_cmd(["config", "multi", "--off", "skill:toy-e"])
-    check("g: a one-member set: one command", code == 2 and len([l for l in err.splitlines() if l.strip().startswith("forge config ")]) == 1, (code, err))
+    code, out, err = c.plasma_cmd(["config", "multi", "--off", "skill:toy-e"])
+    check("g: a one-member set: one command", code == 2 and len([l for l in err.splitlines() if l.strip().startswith("plasma config ")]) == 1, (code, err))
 
 
 # ---- k: every printed undo works when run as printed -----------------------------------------------------------------------
 
 def snapshot(w, name):
     """The files an undo must restore, as text. The order of the project file's `skills_keep` is not compared (a skill switched on
-    again goes at its end, whatever its place was); the rows of forge.json are."""
+    again goes at its end, whatever its place was); the rows of plasma.json are."""
     proj = json.loads(read_text(os.path.join(w.stack, "config", "projects", name + ".claude.json")))
     if isinstance(proj.get("skills_keep"), list):
         proj["skills_keep"] = sorted(proj["skills_keep"])
-    return {"forge.json": w.forge_text(), "project file": json.dumps(proj, indent=2), "settings.local.json": w.settings_hash(name)}
+    return {"plasma.json": w.plasma_text(), "project file": json.dumps(proj, indent=2), "settings.local.json": w.settings_hash(name)}
 
 
 def case_k():
@@ -516,7 +516,7 @@ def case_k():
     w = World()
     for label, target, setup, flags in cases:
         for step in setup:
-            code, out, err = w.forge_cmd(["config"] + step + ["--apply"])
+            code, out, err = w.plasma_cmd(["config"] + step + ["--apply"])
             assert code == 0, "the setup of %s failed: %s%s" % (label, out, err)
         _, restored = check_undo(label, w, target, flags)
         if not restored:
@@ -534,13 +534,13 @@ def walk(doc, path):
 
 
 def check_undo(label, w, target, flags):
-    """Run `forge config TARGET FLAGS --apply --json`, then every undo it printed as printed; every file is then what it was. Where it
+    """Run `plasma config TARGET FLAGS --apply --json`, then every undo it printed as printed; every file is then what it was. Where it
     printed no command and said `by hand` (no order of commands restores the row), the places it names are checked against the
     files as they were, and put back by hand (the file edited as the line says) the files are what they were too. Returns the doc."""
     name = target[0]
     before = snapshot(w, name)
-    docs0 = {"config/forge.json": json.loads(before["forge.json"]), "config/projects/%s.claude.json" % name: w.proj(name)}
-    code, out, err = w.forge_cmd(["config"] + target + flags + ["--apply", "--json"])
+    docs0 = {"config/plasma.json": json.loads(before["plasma.json"]), "config/projects/%s.claude.json" % name: w.proj(name)}
+    code, out, err = w.plasma_cmd(["config"] + target + flags + ["--apply", "--json"])
     mid = snapshot(w, name)
     check("k: %s: the change exits 0 and changes a file" % label, code == 0 and mid != before, (code, out, err))
     if len(target) == 1 and any(f.startswith(("skill:", "set:")) for f in flags):
@@ -550,7 +550,7 @@ def check_undo(label, w, target, flags):
     cmds, by_hand = doc.get("undo") or [], doc.get("undo_by_hand") or []
     check("k: %s: an undo is printed (commands, or the places to put back by hand)" % label, bool(cmds) != bool(by_hand), (cmds, by_hand))
     for cmd in cmds:
-        code, out2, err2 = w.forge_cmd(shlex.split(cmd)[1:] + ["--apply"])
+        code, out2, err2 = w.plasma_cmd(shlex.split(cmd)[1:] + ["--apply"])
         # Control: the old undo (every flag flipped in one command) exits 2 here with `skill 'toy-b' of project 'multi' is kept
         # after the change although it was asked off`.
         check("k: %s: the printed undo `%s` runs" % (label, cmd), code == 0, "exit %d: %s%s" % (code, out2, err2))
@@ -569,8 +569,8 @@ def check_undo(label, w, target, flags):
             else:
                 node[b["path"][-1]] = b["was"]
             write_json(os.path.join(w.stack, b["file"]), target_doc)
-        code, out3, err3 = w.forge_cmd(["sync", name, "--apply"])
-        check("k: %s: put back by hand, forge sync runs" % label, code == 0, (out3, err3))
+        code, out3, err3 = w.plasma_cmd(["sync", name, "--apply"])
+        check("k: %s: put back by hand, plasma sync runs" % label, code == 0, (out3, err3))
     after = snapshot(w, name)
     restored = after == before
     check("k: %s: after the undo every file is what it was" % label, restored, "differ: %s" % changed(before, after))
@@ -582,13 +582,13 @@ def case_k_excluded():
     would keep the first undo command valid. `--off set:TOYSET --on skill:toy-b` leaves toy-b alone, and the first undo command,
     `--off skill:toy-b`, leaves no skill and is refused; the second would bring the set back with toy-b in it. No order of the two
     works, so the answer is `by hand` and the row as it was. Control, against fe9246a: "FAIL k: the review's input: the printed undo
-    `forge config profiled --off skill:toy-b` runs -- exit 2: forge config: project 'profiled' would be left with no skill at all"."""
+    `plasma config profiled --off skill:toy-b` runs -- exit 2: plasma config: project 'profiled' would be left with no skill at all"."""
     w = World()
     doc = w.doc()
     doc["skill_keep"]["common_exclude"] = ["profiled.claude.json"]
     doc["skill_keep"]["extras"]["profiled.claude.json"] = ["@TOYSET"]
-    write_json(os.path.join(w.stack, "config", "forge.json"), doc)
-    code, out, err = w.forge_cmd(["sync", "--apply", "--all"])
+    write_json(os.path.join(w.stack, "config", "plasma.json"), doc)
+    code, out, err = w.plasma_cmd(["sync", "--apply", "--all"])
     assert code == 0, "the setup of the excluded project failed: %s%s" % (out, err)
     assert sorted(w.kept("profiled")) == ["toy-a", "toy-b"], w.kept("profiled")
     got, _ = check_undo("the review's input", w, ["profiled"], ["--off", "set:TOYSET", "--on", "skill:toy-b"])
@@ -597,8 +597,8 @@ def case_k_excluded():
     doc = w.doc()
     doc["skill_keep"]["common_exclude"] = ["profiled.claude.json"]
     doc["skill_keep"]["extras"]["profiled.claude.json"] = ["@TOYSET", "toy-c"]
-    write_json(os.path.join(w.stack, "config", "forge.json"), doc)
-    code, out, err = w.forge_cmd(["sync", "--apply", "--all"])
+    write_json(os.path.join(w.stack, "config", "plasma.json"), doc)
+    code, out, err = w.plasma_cmd(["sync", "--apply", "--all"])
     assert code == 0, "the setup failed: %s%s" % (out, err)
     got, _ = check_undo("with another skill kept", w, ["profiled"], ["--off", "set:TOYSET", "--on", "skill:toy-b"])
     check("k: with another skill kept an undo that runs is printed, not `by hand`", bool(got.get("undo")) and not got.get("undo_by_hand"), got)
@@ -611,8 +611,8 @@ def case_l():
     reg = dict(REGISTRY, **{"toy-sec": {"type": "stdio", "command": "toy-sec", "args": [], "env": {"K": "${NOPE_MISSING_SECRET}"}}})
     write_json(os.path.join(w.stack, "config", "mcp-registry.json"), {"servers": reg})
     before = w.tree()
-    code, out, err = w.forge_cmd(["config", "plain", "--on", "server:toy-sec", "--apply"])
-    # Control: before the fix this wrote the project file and then failed with `written, but forge sync plain --apply exits 1`.
+    code, out, err = w.plasma_cmd(["config", "plain", "--on", "server:toy-sec", "--apply"])
+    # Control: before the fix this wrote the project file and then failed with `written, but plasma sync plain --apply exits 1`.
     check("l: --on server:X whose registry entry names a missing secret is exit 2 and writes nothing",
           code == 2 and w.tree() == before, "exit %d, wrote: %s; %s%s" % (code, changed(before, w.tree()), out, err))
     check("l: it names the secret variable and where secrets live", "NOPE_MISSING_SECRET" in err and "credentials/secrets.json" in err, err)
@@ -621,7 +621,7 @@ def case_l():
     # the link: the world's first sync stopped, "AssertionError: the world's first sync failed: ... !! config/secrets.json is
     # missing, so no secret resolves.".
     write_json(os.path.join(w.machine, "credentials", "secrets.json"), {"NOPE_MISSING_SECRET": "toy-not-a-secret"})
-    code, out, err = w.forge_cmd(["config", "plain", "--on", "server:toy-sec", "--apply"])
+    code, out, err = w.plasma_cmd(["config", "plain", "--on", "server:toy-sec", "--apply"])
     check("l: with the secret in credentials/secrets.json the same call writes", code == 0 and "toy-sec" in w.proj("plain")["servers"], (code, out, err))
     check("l: and no output carries the value", "toy-not-a-secret" not in out + err, "the secret's value was printed")
 
@@ -633,15 +633,15 @@ def case_m():
     for label, name, first, rest in (("an extras row", "profiled", ["skill:toy-common"], ["skill:toy-c", "skill:toy-d"]),
                                      ("a project's own list", "plain", [], ["skill:toy-common", "skill:toy-d"])):
         for f in first:
-            code, out, err = w.forge_cmd(["config", name, "--off", f, "--apply"])
+            code, out, err = w.plasma_cmd(["config", name, "--off", f, "--apply"])
             assert code == 0, "the setup of %s failed: %s%s" % (label, out, err)
         before = w.tree()
-        code, out, err = w.forge_cmd(["config", name] + [a for f in rest for a in ("--off", f)] + ["--apply"])
+        code, out, err = w.plasma_cmd(["config", name] + [a for f in rest for a in ("--off", f)] + ["--apply"])
         # Control: before the fix this was exit 0 and wrote `skills_keep: []`.
         check("m: %s: taking out every skill is exit 2 and writes nothing" % label, code == 2 and w.tree() == before,
               "exit %d, wrote: %s; %s%s" % (code, changed(before, w.tree()), out, err))
         check("m: %s: and says the project would have no skill at all" % label, "no skill at all" in err and "skills_keep" in err, err)
-        code, out, err = w.forge_cmd(["config", name, "--off", rest[0], "--apply"])
+        code, out, err = w.plasma_cmd(["config", name, "--off", rest[0], "--apply"])
         check("m: %s: all but the last one still goes" % label, code == 0, (code, out, err))
 
 
@@ -650,30 +650,30 @@ def case_m():
 def case_o():
     w = World()
     projects = os.path.join(w.stack, "config", "projects")
-    before = {"forge.json": w.forge_text(), "project": read_text(os.path.join(projects, "multi.claude.json"))}
-    os.chmod(projects, 0o555)  # the second file (the project's) cannot be replaced; the first (forge.json) was written
+    before = {"plasma.json": w.plasma_text(), "project": read_text(os.path.join(projects, "multi.claude.json"))}
+    os.chmod(projects, 0o555)  # the second file (the project's) cannot be replaced; the first (plasma.json) was written
     try:
-        code, out, err = w.forge_cmd(["config", "multi", "--off", "set:TOYSET", "--on", "server:toy-two", "--apply"])
+        code, out, err = w.plasma_cmd(["config", "multi", "--off", "set:TOYSET", "--on", "server:toy-two", "--apply"])
     finally:
         os.chmod(projects, 0o755)
-    after = {"forge.json": w.forge_text(), "project": read_text(os.path.join(projects, "multi.claude.json"))}
-    # Control: with the rollback of `_write` taken out, forge.json keeps the change: "FAIL o: ... forge.json differs".
+    after = {"plasma.json": w.plasma_text(), "project": read_text(os.path.join(projects, "multi.claude.json"))}
+    # Control: with the rollback of `_write` taken out, plasma.json keeps the change: "FAIL o: ... plasma.json differs".
     check("o: the second write failing is exit 1 and says the earlier file was put back", code == 1 and "the earlier file was put back" in err, (code, out, err))
     check("o: both files are byte for byte as before", after == before, "differ: %s" % [k for k in before if before[k] != after[k]])
 
 
 # A write that fails is made by a driver that runs configure.change() in the world's engine copy with lib.write_text failing for
 # the named file (ENOSPC, the review's example: the larger original does not fit back). FAULT `second`: the project's file
-# cannot be written; `restore`: the same, and forge.json cannot be put back; `first`: forge.json cannot be written.
+# cannot be written; `restore`: the same, and plasma.json cannot be put back; `first`: plasma.json cannot be written.
 FAULT_DRIVER = """import os, sys
 root, fault = sys.argv[1], sys.argv[2]
 sys.path.insert(0, root)
-from forge import configure, lib
+from plasma import configure, lib
 real, calls = lib.write_text, {}
 def fake(path, text, *a, **kw):
     name = os.path.basename(path)
     calls[name] = calls.get(name, 0) + 1
-    if (name == "multi.claude.json" and fault in ("second", "restore")) or (name == "forge.json" and (
+    if (name == "multi.claude.json" and fault in ("second", "restore")) or (name == "plasma.json" and (
             fault == "first" or (fault == "restore" and calls[name] == 2))):
         raise OSError(28, "No space left on device")
     return real(path, text, *a, **kw)
@@ -692,29 +692,29 @@ def case_p():
         fh.write(FAULT_DRIVER)
     for fault in ("first", "second", "restore"):
         projects = os.path.join(w.stack, "config", "projects")
-        before = {"forge.json": w.forge_text(), "project": read_text(os.path.join(projects, "multi.claude.json"))}
-        r = subprocess.run([sys.executable, driver, w.forge, fault], cwd=w.forge, env=w.env(), capture_output=True, text=True,
+        before = {"plasma.json": w.plasma_text(), "project": read_text(os.path.join(projects, "multi.claude.json"))}
+        r = subprocess.run([sys.executable, driver, w.plasma, fault], cwd=w.plasma, env=w.env(), capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=120)
         err = r.stderr.replace(w.root, "@S@")
-        after = {"forge.json": w.forge_text(), "project": read_text(os.path.join(projects, "multi.claude.json"))}
+        after = {"plasma.json": w.plasma_text(), "project": read_text(os.path.join(projects, "multi.claude.json"))}
         leftovers = [f for f in os.listdir(os.path.join(w.machine, "state")) if f.startswith("config-restore")]
-        check("p: %s: one message, exit 1, no traceback" % fault, r.returncode == 1 and "Traceback" not in err and err.count("forge config:") == 1,
+        check("p: %s: one message, exit 1, no traceback" % fault, r.returncode == 1 and "Traceback" not in err and err.count("plasma config:") == 1,
               "exit %d; %s" % (r.returncode, err))
         check("p: %s: it names the original error" % fault, "No space left on device" in err, err)
         if fault == "restore":
-            m = re.search(r"cp (\S+config-restore\S+) (\S+forge\.json)", err)
+            m = re.search(r"cp (\S+config-restore\S+) (\S+plasma\.json)", err)
             check("p: restore: it names the file that is changed, its saved copy and the command that puts it back", bool(m)
-                  and "config/forge.json" in err and "multi.claude.json" in err, err)
-            check("p: restore: forge.json is in fact changed and the project's file is not", after["forge.json"] != before["forge.json"]
+                  and "config/plasma.json" in err and "multi.claude.json" in err, err)
+            check("p: restore: plasma.json is in fact changed and the project's file is not", after["plasma.json"] != before["plasma.json"]
                   and after["project"] == before["project"], "after: %s" % [k for k in before if before[k] != after[k]])
             if m:
                 src, dst = (g.replace("@S@", w.root) for g in m.groups())
-                check("p: restore: the saved copy holds what forge.json held", os.path.isfile(src) and read_text(src) == before["forge.json"],
+                check("p: restore: the saved copy holds what plasma.json held", os.path.isfile(src) and read_text(src) == before["plasma.json"],
                       "saved copy %s" % src)
-                check("p: restore: the saved copy is in forge's state folder", os.path.dirname(src) == os.path.join(w.machine, "state"), src)
+                check("p: restore: the saved copy is in plasma's state folder", os.path.dirname(src) == os.path.join(w.machine, "state"), src)
                 with open(src, encoding="utf-8") as fin, open(dst, "w", encoding="utf-8") as fout:  # the command it prints, done
                     fout.write(fin.read())
-                check("p: restore: the printed command puts forge.json back", w.forge_text() == before["forge.json"], "differ")
+                check("p: restore: the printed command puts plasma.json back", w.plasma_text() == before["plasma.json"], "differ")
             check("p: restore: the saved copy is kept (it is the only one)", len(leftovers) == 1, leftovers)
         else:
             check("p: %s: both files are byte for byte as before" % fault, after == before, "differ: %s" % [k for k in before if before[k] != after[k]])
@@ -729,30 +729,30 @@ def case_i():
     w = World()
     extras0 = w.doc()["skill_keep"]["extras"]["profiled.claude.json"]
     before = w.proj("profiled")
-    code, out, err = w.forge_cmd(["config", "profiled", "@x", "--off", "skill:toy-c", "--apply"])
+    code, out, err = w.plasma_cmd(["config", "profiled", "@x", "--off", "skill:toy-c", "--apply"])
     after = w.proj("profiled")
-    check("i: forge config P @x --off skill:s exits 0", code == 0, (code, out, err))
+    check("i: plasma config P @x --off skill:s exits 0", code == 0, (code, out, err))
     check("i: the profile's row lost the skill", after["profiles"]["offered"]["x"].get("skills", []) == [], after["profiles"])
     # Control: a version that writes in extras fails with `profile change leaked to the project`.
     check("i: the project's extras row did not change", w.doc()["skill_keep"]["extras"]["profiled.claude.json"] == extras0
           and sorted(after["skills_keep"]) == sorted(before["skills_keep"]), "profile change leaked to the project: %s" % w.doc()["skill_keep"]["extras"])
-    code, js, err = w.forge_cmd(["list", "@x", "--json"], cwd=w.pp("profiled"))
+    code, js, err = w.plasma_cmd(["list", "@x", "--json"], cwd=w.pp("profiled"))
     check("i: the profile resolves without it", code == 0 and "toy-c" not in json.loads(js)["skills_keep"] and "toy-a" in json.loads(js)["skills_keep"], (code, js, err))
-    code, out, err = w.forge_cmd(["config", "profiled", "@x", "--off", "skill:toy-a", "--apply"])
+    code, out, err = w.plasma_cmd(["config", "profiled", "@x", "--off", "skill:toy-a", "--apply"])
     check("i: a skill that comes from the profile's definition is refused (exit 2) and says where from",
           code == 2 and "config/profile-defs/x.json" in err, (code, err))
-    code, out, err = w.forge_cmd(["config", "profiled", "@x", "--on", "skill:toy-b", "--apply"])
+    code, out, err = w.plasma_cmd(["config", "profiled", "@x", "--on", "skill:toy-b", "--apply"])
     check("i: --on adds it to the row", code == 0 and w.proj("profiled")["profiles"]["offered"]["x"]["skills"] == ["toy-b"], (code, err, w.proj("profiled")["profiles"]))
-    code, out, err = w.forge_cmd(["config", "profiled", "@x", "--off", "option:ui", "--apply"])
+    code, out, err = w.plasma_cmd(["config", "profiled", "@x", "--off", "option:ui", "--apply"])
     check("i: an option is the project's: refused for a profile", code == 2 and "option" in err, (code, err))
-    # From the project's folder, `forge config @x` is the same.
-    code, out, err = w.forge_cmd(["config", "@x", "--off", "skill:toy-b", "--apply"], cwd=w.pp("profiled"))
-    check("i: forge config @x from the project's folder", code == 0 and w.proj("profiled")["profiles"]["offered"]["x"].get("skills", []) == [], (code, out, err))
+    # From the project's folder, `plasma config @x` is the same.
+    code, out, err = w.plasma_cmd(["config", "@x", "--off", "skill:toy-b", "--apply"], cwd=w.pp("profiled"))
+    check("i: plasma config @x from the project's folder", code == 0 and w.proj("profiled")["profiles"]["offered"]["x"].get("skills", []) == [], (code, out, err))
 
 
 # ---- j: the rest -----------------------------------------------------------------------------------------------------------
 
-# What master (3ecfca4) printed for these two, taken from it before forge list changed, byte for byte.
+# What master (3ecfca4) printed for these two, taken from it before plasma list changed, byte for byte.
 LIST_AT = ("project multi: 3 profile(s), the default is code\n"
            "  code         the project file as it is\n"
            "  toy-b  red   toy B\n"
@@ -773,36 +773,36 @@ CARD_TOY_B = ("profile toy-b of project multi\n"
 
 def case_j(w):
     before = w.tree()
-    code, out, err = w.forge_cmd(["config", "bare", "--off", "skill:toy-a"])
+    code, out, err = w.plasma_cmd(["config", "bare", "--off", "skill:toy-a"])
     check("j: a project that keeps every skill refuses --off skill", code == 2 and "every global skill" in err, (code, err))
-    code, out, err = w.forge_cmd(["config", "bare", "--on", "skill:toy-a"])
+    code, out, err = w.plasma_cmd(["config", "bare", "--on", "skill:toy-a"])
     check("j: and --on is nothing to do", code == 0 and "nothing to change" in out, (code, out, err))
-    code, out, err = w.forge_cmd(["config", "frozen-p", "--off", "skill:toy-common"])
+    code, out, err = w.plasma_cmd(["config", "frozen-p", "--off", "skill:toy-common"])
     check("j: a frozen project is refused", code == 2 and "frozen" in err, (code, err))
-    code, out, err = w.forge_cmd(["config", "plain", "--off", "skill:toy-d", "--on", "skill:toy-d"])
+    code, out, err = w.plasma_cmd(["config", "plain", "--off", "skill:toy-d", "--on", "skill:toy-d"])
     check("j: a flag given on and off is refused", code == 2 and "both" in err, (code, err))
     for bad in ("toy-d", "skill:", ":toy-d"):
-        code, out, err = w.forge_cmd(["config", "plain", "--off", bad])
+        code, out, err = w.plasma_cmd(["config", "plain", "--off", bad])
         check("j: --off %r is exit 2 and says the form" % bad, code == 2 and "TYPE:NAME" in err, (code, err))
-    code, out, err = w.forge_cmd(["config", "plain"])
-    check("j: no flag and no terminal is exit 2 naming forge list NAME", code == 2 and "forge list plain" in err, (code, err))
-    code, out, err = w.forge_cmd(["config"], cwd=w.pp("plain"))
-    check("j: the project of the folder is the default, and the same refusal", code == 2 and "forge list plain" in err, (code, err))
-    code, out, err = w.forge_cmd(["config", "--off", "skill:toy-d"], cwd=w.root)
+    code, out, err = w.plasma_cmd(["config", "plain"])
+    check("j: no flag and no terminal is exit 2 naming plasma list NAME", code == 2 and "plasma list plain" in err, (code, err))
+    code, out, err = w.plasma_cmd(["config"], cwd=w.pp("plain"))
+    check("j: the project of the folder is the default, and the same refusal", code == 2 and "plasma list plain" in err, (code, err))
+    code, out, err = w.plasma_cmd(["config", "--off", "skill:toy-d"], cwd=w.root)
     check("j: a folder that is no project is exit 2", code == 2 and "not inside a project" in err, (code, err))
-    code, out, err = w.forge_cmd(["config", "plain", "multi", "--off", "skill:toy-d"])
+    code, out, err = w.plasma_cmd(["config", "plain", "multi", "--off", "skill:toy-d"])
     check("j: two projects are refused", code == 2, (code, err))
-    code, out, err = w.forge_cmd(["list", "plain", "--names"])
+    code, out, err = w.plasma_cmd(["list", "plain", "--names"])
     check("j: --names with a project is exit 2", code == 2, (code, out, err))
-    code, out, err = w.forge_cmd(["list", "plain", "--session", "abc"])
+    code, out, err = w.plasma_cmd(["list", "plain", "--session", "abc"])
     check("j: --session with a project is exit 2", code == 2, (code, out, err))
-    # forge list @ and @NAME are what master printed: the profiles of the folder's project, byte for byte.
-    code, out, err = w.forge_cmd(["list", "@"], cwd=w.pp("multi"))
-    check("j: forge list @ is what master printed", (code, out, err) == (0, LIST_AT, ""), (code, out, err))
-    code, out, err = w.forge_cmd(["list", "@toy-b"], cwd=w.pp("multi"))
-    check("j: forge list @toy-b is what master printed", (code, out, err) == (0, CARD_TOY_B, ""), (code, out, err))
-    code, out, err = w.forge_cmd(["list", "@", "--json"], cwd=w.pp("multi"))
-    check("j: forge list @ --json is what master printed", code == 0 and [r["name"] for r in json.loads(out)] == ["code", "toy-b", "list"], (code, out, err))
+    # plasma list @ and @NAME are what master printed: the profiles of the folder's project, byte for byte.
+    code, out, err = w.plasma_cmd(["list", "@"], cwd=w.pp("multi"))
+    check("j: plasma list @ is what master printed", (code, out, err) == (0, LIST_AT, ""), (code, out, err))
+    code, out, err = w.plasma_cmd(["list", "@toy-b"], cwd=w.pp("multi"))
+    check("j: plasma list @toy-b is what master printed", (code, out, err) == (0, CARD_TOY_B, ""), (code, out, err))
+    code, out, err = w.plasma_cmd(["list", "@", "--json"], cwd=w.pp("multi"))
+    check("j: plasma list @ --json is what master printed", code == 0 and [r["name"] for r in json.loads(out)] == ["code", "toy-b", "list"], (code, out, err))
     check("j: no read changed a file of the world", w.tree() == before, "changed: %s" % changed(before, w.tree()))
 
 
@@ -817,7 +817,7 @@ def attempt(fn, *args):
 def case_q():
     """DTC-155: a project with plugins_keep and no skills_keep is trimmed with nothing kept (the generator hides every global skill), so its
     card counts 0 skills and not `*`. Seen failing before the fix: "FAIL q: plugins_keep and no skills_keep: the card shows no skill kept -- card skills = '*', want 0"."""
-    from forge import configure
+    from plasma import configure
     card = configure.card("t", {"plugins_keep": ["p@m"]})
     check("q: plugins_keep and no skills_keep: the card shows no skill kept", card["skills"] == 0, "card skills = %r, want 0" % (card["skills"],))
     check("q: a project with neither key still keeps every skill", configure.card("t", {})["skills"] == "*", configure.card("t", {}))
@@ -834,28 +834,28 @@ def case_s():
     check("s: (control) the project keeps the shared list", w.kept("plain") == ["toy-a"], w.kept("plain"))
     before = w.tree()
     for flags in (["--on", "skill:toy-b"], ["--off", "skill:toy-a"], ["--off", "skill:toy-common"]):
-        code, out, err = w.forge_cmd(["config", "plain"] + flags + ["--apply"])
+        code, out, err = w.plasma_cmd(["config", "plain"] + flags + ["--apply"])
         check("s: %s is exit 2, names the shared file and writes nothing" % " ".join(flags), code == 2 and "team.json" in err and w.tree() == before,
               "exit %d, wrote: %s; %s%s" % (code, changed(before, w.tree()), out, err))
-    code, out, err = w.forge_cmd(["config", "plain", "--off", "option:ui", "--apply"])
+    code, out, err = w.plasma_cmd(["config", "plain", "--off", "option:ui", "--apply"])
     check("s: a field the shared file does not set is still changed", code == 0 and w.proj("plain")["ui"] is False, (code, out, err))
     shutil.move(w.pp("plain"), w.pp("plain") + "-elsewhere")  # the checkout is not on this machine: what the shared file lists is not known
     before = w.tree()
-    code, out, err = w.forge_cmd(["config", "plain", "--on", "skill:toy-b", "--apply"])
+    code, out, err = w.plasma_cmd(["config", "plain", "--on", "skill:toy-b", "--apply"])
     check("s: with no checkout to read the shared file in, --on skill:toy-b is exit 2, names the file and writes nothing",
           code == 2 and "team.json cannot be read" in err and w.tree() == before, "exit %d, wrote: %s; %s%s" % (code, changed(before, w.tree()), out, err))
 
 
 SECTIONS_DRIVER = """import json, sys
 sys.path.insert(0, sys.argv[1])
-from forge import configure
+from plasma import configure
 print(json.dumps([[title, rows] for title, rows in configure.sections(sys.argv[2], None)]))
 """
 
 
 def screen_of(w, name):
-    """[(title, [(row id, label, ticked)])] of the `forge config NAME` screen."""
-    r = subprocess.run([sys.executable, "-c", SECTIONS_DRIVER, w.forge, name], cwd=w.forge, env=w.env(), capture_output=True, text=True,
+    """[(title, [(row id, label, ticked)])] of the `plasma config NAME` screen."""
+    r = subprocess.run([sys.executable, "-c", SECTIONS_DRIVER, w.plasma, name], cwd=w.plasma, env=w.env(), capture_output=True, text=True,
                        stdin=subprocess.DEVNULL, timeout=120)
     if r.returncode:
         raise AssertionError("the screen of %s: %s" % (name, r.stderr[-400:]))
@@ -863,7 +863,7 @@ def screen_of(w, name):
 
 
 def case_r(w):
-    """The rows of the `forge config multi` screen name the layer each kept skill comes from, though the project file lists none of them."""
+    """The rows of the `plasma config multi` screen name the layer each kept skill comes from, though the project file lists none of them."""
     rows = {row[0]: row[1] for _, section in screen_of(w, "multi") for row in section}
     want = {"skill:toy-a": "toy-a  (set:TOYSET)", "skill:toy-c": "toy-c  (extras)", "skill:toy-common": "toy-common  (common)", "skill:toy-d": "toy-d"}
     got = {k: rows.get(k) for k in want}

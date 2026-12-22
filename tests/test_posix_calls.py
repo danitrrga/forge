@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""scripts/dev/posix_calls.py: a raw POSIX call outside forge/sysutil.py is refused unless the
+"""scripts/dev/posix_calls.py: a raw POSIX call outside plasma/sysutil.py is refused unless the
 baseline (scripts/dev/posix_baseline.txt, today's sites, which may only shrink) lists it.
 
 Toy repos check each kind is found and its portable twin is not, that the module and the test files are exempt, that a site
 beyond the baseline fails naming its file and line, that a baseline larger than the tree fails (it only shrinks), and that a tree
-with nothing to look at fails. The real tree must pass with its baseline (and fail without it, naming forge/lib.py).
+with nothing to look at fails. The real tree must pass with its baseline (and fail without it, naming plasma/lib.py).
 
 Seen red before the script existed: every case `FileNotFoundError` / exit 2 (`can't open file ... posix_calls.py`). With the
 script and an empty baseline, the real tree:
   FAIL the real tree passes with its baseline: exit 1
-  forge/lib.py:6: fcntl: import fcntl
+  plasma/lib.py:6: fcntl: import fcntl
   ...
 """
 import os
@@ -87,7 +87,7 @@ KINDS = [
     ("chmod600", "lib.chmod(path, 0o600)\n", "lib.chmod(path, 0o644)\n"),
     ("termios", "import termios\n", "import shutil\n"),
     ("termios", "import tty, termios\n", "import string\n"),
-    # path checks in forge/ go through sysutil (the council's review of 10.4: commonpath and startswith compared case-blind paths
+    # path checks in plasma/ go through sysutil (the council's review of 10.4: commonpath and startswith compared case-blind paths
     # as strings)
     ("pathcmp", "common = os.path.commonpath((a, b))\n", "inside = sysutil.is_inside(a, b)\n"),
     ("pathcmp", "ok = p.startswith(root + os.sep)\n", "ok = sysutil.is_inside(p, root)\n"),
@@ -95,8 +95,8 @@ KINDS = [
 
 
 def t_pathcmp_scope():
-    """pathcmp looks at forge/ only, the engine whose path checks go through sysutil: a hook keeps its own (part 3's guard)."""
-    d, bl = toy({"forge/x.py": "x = 1\n", "hooks/h.py": "ok = p.startswith(root + os.sep)\n"})
+    """pathcmp looks at plasma/ only, the engine whose path checks go through sysutil: a hook keeps its own (part 3's guard)."""
+    d, bl = toy({"plasma/x.py": "x = 1\n", "hooks/h.py": "ok = p.startswith(root + os.sep)\n"})
     try:
         code, out = run(d, bl)
         check(code == 0, "pathcmp leaves hooks/ alone", out)
@@ -106,13 +106,13 @@ def t_pathcmp_scope():
 
 def t_kinds():
     for kind, bad, good in KINDS:
-        d, bl = toy({"forge/x.py": "x = 1\n" + bad})
+        d, bl = toy({"plasma/x.py": "x = 1\n" + bad})
         try:
             code, out = run(d, bl)
-            check(code == 1 and ("forge/x.py:2: %s:" % kind) in out, "the lint finds %s in %r" % (kind, bad), out)
+            check(code == 1 and ("plasma/x.py:2: %s:" % kind) in out, "the lint finds %s in %r" % (kind, bad), out)
         finally:
             sandbox.rmtree(d)
-        d, bl = toy({"forge/x.py": "x = 1\n" + good})
+        d, bl = toy({"plasma/x.py": "x = 1\n" + good})
         try:
             code, out = run(d, bl)
             check(code == 0, "the lint passes the portable %r" % good, out)
@@ -122,7 +122,7 @@ def t_kinds():
 
 def t_exempt():
     bad = "import fcntl\nimport pwd\nos.symlink(a, b)\nopen(p, 'w')\n"
-    d, bl = toy({"forge/sysutil.py": bad, "tests/test_x.py": bad, "tests/sub/test_y.py": bad, "hooks/test_z.py": bad, "forge/ok.py": "x = 1\n"})
+    d, bl = toy({"plasma/sysutil.py": bad, "tests/test_x.py": bad, "tests/sub/test_y.py": bad, "hooks/test_z.py": bad, "plasma/ok.py": "x = 1\n"})
     try:
         code, out = run(d, bl)
         check(code == 0, "the sysutil module and the test files are exempt", out)
@@ -141,26 +141,26 @@ def t_shebang():
 
 
 def t_baseline():
-    files = {"forge/new.py": "import fcntl\nx = 1\n", "forge/other.py": "y = 2\n"}
-    d, bl = toy(files, "forge/new.py fcntl 1\n")
+    files = {"plasma/new.py": "import fcntl\nx = 1\n", "plasma/other.py": "y = 2\n"}
+    d, bl = toy(files, "plasma/new.py fcntl 1\n")
     try:
         code, out = run(d, bl)
         check(code == 0, "a site the baseline lists passes", out)
-        with open(os.path.join(d, "forge", "new.py"), "a", newline="") as f:
+        with open(os.path.join(d, "plasma", "new.py"), "a", newline="") as f:
             f.write("import fcntl as again\n")
         code, out = run(d, bl)
-        check(code == 1 and "forge/new.py:3: fcntl:" in out, "a planted `import fcntl` beyond the baseline fails naming file and line",
+        check(code == 1 and "plasma/new.py:3: fcntl:" in out, "a planted `import fcntl` beyond the baseline fails naming file and line",
               out)
-        with open(os.path.join(d, "forge", "other.py"), "a", newline="") as f:
+        with open(os.path.join(d, "plasma", "other.py"), "a", newline="") as f:
             f.write("import pwd\n")
         code, out = run(d, bl)
-        check(code == 1 and "forge/other.py:2: pwd:" in out, "a new kind in a file the baseline does not list fails", out)
+        check(code == 1 and "plasma/other.py:2: pwd:" in out, "a new kind in a file the baseline does not list fails", out)
     finally:
         sandbox.rmtree(d)
-    d, bl = toy({"forge/new.py": "x = 1\n"}, "forge/new.py fcntl 1\n")
+    d, bl = toy({"plasma/new.py": "x = 1\n"}, "plasma/new.py fcntl 1\n")
     try:
         code, out = run(d, bl)
-        check(code == 1 and "forge/new.py fcntl" in out and "lower" in out,
+        check(code == 1 and "plasma/new.py fcntl" in out and "lower" in out,
               "a baseline line with more sites than the tree fails: the baseline only shrinks", out)
     finally:
         sandbox.rmtree(d)
@@ -186,7 +186,7 @@ def t_real_tree():
         bl = os.path.join(empty, "none.txt")
         open(bl, "w").close()
         code, out = run(ROOT, bl)
-        check(code == 1 and "forge/lib.py:" in out, "the real tree without a baseline fails naming forge/lib.py", out[:2000])
+        check(code == 1 and "plasma/lib.py:" in out, "the real tree without a baseline fails naming plasma/lib.py", out[:2000])
     finally:
         sandbox.rmtree(empty)
 

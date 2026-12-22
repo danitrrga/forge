@@ -9,7 +9,7 @@ toy HOME with repository R (project a at R, project b at R/sub), a second reposi
 c), and a plain directory P that is no repository (project d at P, project e at P/inner, itself a
 repository): it calls write_settings_local in-process and reads the settings.local.json it wrote.
 
-Red on master (forge/skills.py before the fix), the first assertion of each case:
+Red on master (plasma/skills.py before the fix), the first assertion of each case:
   "a (R): x: off missing from a's skillOverrides, got ['g1']"
   "b (R/sub): y: off missing from b's skillOverrides, got ['g1']"
 Round 8: with the os.sep removed from neighbour_skills' prefix test (other.startswith(here) or
@@ -26,18 +26,18 @@ import sandbox  # noqa: E402
 TOY = sandbox.mkdtemp("skill-neighbours-test-")
 HOME = os.path.join(TOY, "home")
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from forge import lib, skills  # noqa: E402
+from plasma import lib, skills  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.PROJECTS = os.path.join(TOY, "projects")  # read at call time by lib.projects()
 os.makedirs(lib.PROJECTS)
-lib.SETTINGS = os.path.join(TOY, "forge.json")  # lib.projects() reads the skill_keep table: the toy has an empty one
+lib.SETTINGS = os.path.join(TOY, "plasma.json")  # lib.projects() reads the skill_keep table: the toy has an empty one
 with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as _fh:
     _fh.write("{}\n")
 CTX = lib.context([])._replace(apply=True)

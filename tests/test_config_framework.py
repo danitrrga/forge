@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""`forge config NAME --on option:framework` and `--off option:framework` are gone (14.1/T6): fwx is a plugin, switched on by listing
-`plugins: ["fwx"]` in the project file, so the old option is refused with the line that says so, and nothing is written.
+"""`plasma config NAME --on option:framework` and `--off option:framework` are gone (14.1/T6): apex is a plugin, switched on by listing
+`plugins: ["apex"]` in the project file, so the old option is refused with the line that says so, and nothing is written.
 
-The world is a toy (tests/sandbox.py): an engine copy, a toy HOME, forge.json from examples/ and the projects `demo` and `fixed`. Every
-command runs the copy's bin/forge with no terminal.
+The world is a toy (tests/sandbox.py): an engine copy, a toy HOME, plasma.json from examples/ and the projects `demo` and `fixed`. Every
+command runs the copy's bin/plasma with no terminal.
 
 Cases:
-  a  `--on option:framework` (dry-run and --apply) exits 2 naming `"plugins": ["fwx"]` and changes no file; so does `--off`.
+  a  `--on option:framework` (dry-run and --apply) exits 2 naming `"plugins": ["apex"]` and changes no file; so does `--off`.
   b  `--names` does not list option:framework, and the options that remain (ui) still switch on: the refusal is of this one only.
   c  a misspelling (option:framwork) is the generic refusal naming the options there are.
 
-Seen failing first, written before forge/configure.py refused the option by name (the option was still served): "FAIL a: --on option:framework
-exits 2 -- exit 0" and "FAIL a: --on option:framework names plugins: fwx -- ...". The refusal taken out of forge/configure.py (option() falling to
+Seen failing first, written before plasma/configure.py refused the option by name (the option was still served): "FAIL a: --on option:framework
+exits 2 -- exit 0" and "FAIL a: --on option:framework names plugins: apex -- ...". The refusal taken out of plasma/configure.py (option() falling to
 `need`) is caught by a and by b ("--names ... option:framework", with the option back in OPTIONS).
 """
 import hashlib
@@ -47,7 +47,7 @@ def write_json(p, doc):
         fh.write("\n")
 
 
-PROJECTS = {"demo": {}, "fixed": {"plugins": ["fwx"], "plugins_keep": ["only@mk"]}}
+PROJECTS = {"demo": {}, "fixed": {"plugins": ["apex"], "plugins_keep": ["only@mk"]}}
 
 
 _BASE = None
@@ -57,7 +57,7 @@ def _base():
     global _BASE
     if _BASE is None:
         base = sandbox.mkdtemp("conf-fw-base-")
-        eng, empty = os.path.join(base, "forge"), os.path.join(base, "empty-repo")
+        eng, empty = os.path.join(base, "plasma"), os.path.join(base, "empty-repo")
         sandbox.copy_engine(eng)
         sandbox.git(eng, "init", "-q")
         sandbox.git(eng, "add", "-A")
@@ -72,11 +72,11 @@ class World:
     def __init__(self, mutate=()):
         base = _base()
         self.top = sandbox.mkdtemp("conf-fw-")
-        self.root, self.home = os.path.join(self.top, "forge"), os.path.join(self.top, "home")
+        self.root, self.home = os.path.join(self.top, "plasma"), os.path.join(self.top, "home")
         self.tmp, self.logs = os.path.join(self.top, "tmp"), os.path.join(self.top, "log")
         for d in (self.home, os.path.join(self.home, ".claude"), self.tmp, self.logs):
             os.makedirs(d)
-        shutil.copytree(os.path.join(base, "forge"), self.root)
+        shutil.copytree(os.path.join(base, "plasma"), self.root)
         for rel, old, new in mutate:
             p = os.path.join(self.root, rel)
             with open(p, encoding="utf-8") as fh:
@@ -84,16 +84,16 @@ class World:
             assert text.count(old) == 1, "the control's anchor is not in %s: %r" % (rel, old)
             with open(p, "w", encoding="utf-8") as fh:
                 fh.write(text.replace(old, new))
-        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".forge")  # the toy <stack> and ~/.forge
+        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".plasma")  # the toy <stack> and ~/.plasma
         cfg = os.path.join(self.stack, "config")
         os.makedirs(os.path.join(cfg, "projects"))
-        doc = read_json(os.path.join(self.root, "examples", "forge.json"))
+        doc = read_json(os.path.join(self.root, "examples", "plasma.json"))
         doc.pop("projects_dir", None)
         doc["integrations"] = {}
         doc["skill_keep"]["common_plugins"] = ["common@mk"]
         doc["skill_keep"]["common_skills"] = ["toy-common"]  # case b: a project that gets plugins_keep also keeps these (DTC-155)
         sandbox.make_skill(os.path.join(self.home, ".claude", "skills"), "toy-common")
-        write_json(os.path.join(cfg, "forge.json"), doc)
+        write_json(os.path.join(cfg, "plasma.json"), doc)
         write_json(os.path.join(self.home, ".claude", "settings.json"), {"enabledPlugins": {"mine@mk": True, "off@mk": False}})
         for name in ("mcp-registry.json", "gateway.json"):
             with open(os.path.join(self.root, "examples", name), encoding="utf-8") as fh, open(os.path.join(cfg, name), "w", encoding="utf-8") as out:
@@ -108,7 +108,7 @@ class World:
             write_json(os.path.join(cfg, "projects", name + ".claude.json"), dict(body, project=name, project_path=self.pp(name)))
             shutil.copytree(empty, self.pp(name))
         bin_dir = sandbox.stub_claude(os.path.join(self.top, "bin"), os.path.join(self.logs, "claude.log"))
-        self.env = sandbox.bare_env(self.home, self.tmp, bin_dir, FORGE_WRITE_LOG=os.path.join(self.logs, "writes.log"),
+        self.env = sandbox.bare_env(self.home, self.tmp, bin_dir, PLASMA_WRITE_LOG=os.path.join(self.logs, "writes.log"),
                                     GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
                                     GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
 
@@ -121,8 +121,8 @@ class World:
     def proj(self, name):
         return read_json(self.pfile(name))
 
-    def forge(self, *args):
-        r = subprocess.run([sys.executable, os.path.join(self.root, "bin", "forge")] + list(args), cwd=self.root, env=self.env,
+    def plasma(self, *args):
+        r = subprocess.run([sys.executable, os.path.join(self.root, "bin", "plasma")] + list(args), cwd=self.root, env=self.env,
                            capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
         return r.returncode, r.stdout.replace(self.top, "@W@"), r.stderr.replace(self.top, "@W@")
 
@@ -143,21 +143,21 @@ class World:
 def case_a(w):
     before = w.fingerprint()
     for args in (("demo", "--on", "option:framework"), ("demo", "--on", "option:framework", "--apply"), ("fixed", "--off", "option:framework", "--apply")):
-        code, out, err = w.forge("config", *args)
-        check("a: forge config %s exits 2" % " ".join(args), code == 2, "exit %d, stdout %r, stderr %r" % (code, out.strip()[-200:], err.strip()[:300]))
-        check("a: forge config %s names plugins: fwx" % " ".join(args), '"plugins": ["fwx"]' in err, err.strip()[:300])
+        code, out, err = w.plasma("config", *args)
+        check("a: plasma config %s exits 2" % " ".join(args), code == 2, "exit %d, stdout %r, stderr %r" % (code, out.strip()[-200:], err.strip()[:300]))
+        check("a: plasma config %s names plugins: apex" % " ".join(args), '"plugins": ["apex"]' in err, err.strip()[:300])
     check("a: no file changed", w.fingerprint() == before, "files changed")
 
 
 def case_b(w):
-    code, out, err = w.forge("config", "--names")
+    code, out, err = w.plasma("config", "--names")
     check("b: --names exits 0 and does not list option:framework", code == 0 and "option:framework" not in out, out)
-    code, out, err = w.forge("config", "demo", "--on", "option:ui")
+    code, out, err = w.plasma("config", "demo", "--on", "option:ui")
     check("b: control, the options that remain still switch on (option:ui dry-run exits 0)", code == 0 and "option:ui" in out, "exit %d %s" % (code, err.strip()[:300]))
 
 
 def case_c(w):
-    code, out, err = w.forge("config", "demo", "--on", "option:framwork")
+    code, out, err = w.plasma("config", "demo", "--on", "option:framwork")
     check("c: a misspelling is exit 2 naming an option there is", code == 2 and "no option" in err and "command_guard" in err, "exit %d, %s" % (code, err.strip()[:300]))
 
 

@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""forge leaves Orca's own rows and servers alone.
+"""plasma leaves Orca's own rows and servers alone.
 
 Orca (the agent IDE) writes its own hook rows into the harnesses' user-scope files, a command under ~/.orca/agent-hooks/ on every
 event with no matcher (~/.codex/hooks.json on the Windows machine this phase runs on, the same shape for ~/.claude/settings.json),
-and its MCP servers launch through `orca mcp connect` with ORCA_USER_DATA_PATH in their env. forge takes out only what it wrote,
-matched by exact command (forge/hooks.py reconcile, forge/owned.py), so:
+and its MCP servers launch through `orca mcp connect` with ORCA_USER_DATA_PATH in their env. plasma takes out only what it wrote,
+matched by exact command (plasma/hooks.py reconcile, plasma/owned.py), so:
 
 1. an Orca-shaped hook row in ~/.claude/settings.json and in ~/.codex/hooks.json survives two applied syncs (the second with
-   forge's ownership record in place);
-2. `forge doctor`'s rows that read those files and the record (owned, codex hooks, secret deny) name nothing of Orca's, with an
+   plasma's ownership record in place);
+2. `plasma doctor`'s rows that read those files and the record (owned, codex hooks, secret deny) name nothing of Orca's, with an
    Orca hook row and an Orca-owned MCP server entry in the project's servers of ~/.claude.json.
 
-Everything runs in-process against a toy HOME and a toy config/forge.json; lib.may_write is stubbed to allow (this checkout may
+Everything runs in-process against a toy HOME and a toy config/plasma.json; lib.may_write is stubbed to allow (this checkout may
 be a linked worktree, which never writes).
 
 Red on the mutation that makes reconcile() take out every entry it does not match by exact command (a sync that "owns" the
@@ -30,18 +30,18 @@ TOY = sandbox.mkdtemp("orca-coexist-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib  # noqa: E402
-lib.SETTINGS = os.path.join(TOY, "forge-0.json")
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib  # noqa: E402
+lib.SETTINGS = os.path.join(TOY, "plasma-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import cli, hooks  # noqa: E402
+from plasma import cli, hooks  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 SETTINGS = os.path.join(HOME, ".claude", "settings.json")
@@ -81,8 +81,8 @@ def commands(p):
 
 
 def world():
-    """Codex on with its harness, so both files are forge's to write; hooks reloaded over that forge.json."""
-    lib.SETTINGS = os.path.join(TOY, "forge-1.json")
+    """Codex on with its harness, so both files are plasma's to write; hooks reloaded over that plasma.json."""
+    lib.SETTINGS = os.path.join(TOY, "plasma-1.json")
     with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
         json.dump({"integrations": {"codex": True, "gsd": False}, "user_settings": {}, "codex_harness": True},
                   fh)
@@ -110,7 +110,7 @@ def hook_rows():
             got = commands(path)
             check("the Orca row in %s after applied sync %d" % (os.path.basename(path), n),
                   all((ev, cmd) in got for ev in ORCA_EVENTS), got)
-            check("forge wrote its own rows beside Orca's in %s (control: the sync did write, pass %d)" % (os.path.basename(path), n),
+            check("plasma wrote its own rows beside Orca's in %s (control: the sync did write, pass %d)" % (os.path.basename(path), n),
                   any(c != cmd for _, c in got), got)
 
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Claude Code's setup on Windows is safe and working (forge/adapters/claude.py and what it renders):
+"""Claude Code's setup on Windows is safe and working (plasma/adapters/claude.py and what it renders):
 
-  hooks       forge's user-scope rows are exec form: `command` the interpreter running forge (absolute, forward slashes), `args`
+  hooks       plasma's user-scope rows are exec form: `command` the interpreter running plasma (absolute, forward slashes), `args`
               the script and its arguments; never a `python3 C:\\...` shell line, which Claude Code cannot start with a space in a
               path and then lets the call through (docs/harness-facts.md)
   deny        the secret rules name the checkout as `//c/...` (Read and Edit refuse through it) and never `/c/...` (void); Windows
@@ -17,7 +17,7 @@ checkout, a toy HOME, the fixture projects, each command a child process) checks
 NOT RUN elsewhere, and their Linux controls run there.
 
 Red before T4 (this file on the commit before it), the in-process rows:
-  FAIL Windows row forge session-start is exec form -- {'command': 'python3 C:/.../bin/forge session-start || printf ...'}
+  FAIL Windows row plasma session-start is exec form -- {'command': 'python3 C:/.../bin/plasma session-start || printf ...'}
   FAIL Windows row memory_doctor.py is exec form -- {'command': 'python3 .../memory_doctor.py --hook'}
   FAIL Windows row guard_tool_use.py --consent is exec form -- {'command': 'python3 .../guard_tool_use.py --consent'}
   FAIL sync.tool_deny on Windows -- no sync.tool_deny
@@ -42,21 +42,21 @@ TOY = sandbox.mkdtemp("adapter-claude-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME", "MISE_CONFIG_DIR",
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME", "MISE_CONFIG_DIR",
             "MISE_PYTHON_DEFAULT_PACKAGES_FILE"):
     os.environ.pop(var, None)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib, sysutil  # noqa: E402
-lib.SETTINGS = os.path.join(TOY, "forge.json")
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib, sysutil  # noqa: E402
+lib.SETTINGS = os.path.join(TOY, "plasma.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": dict({k: False for k in lib.INTEGRATIONS}, consent=True)}, fh)
-from forge import hooks, sync  # noqa: E402
+from plasma import hooks, sync  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 failures, looked = [], [0]
-PY_MARKERS = ("forge session-start", "guard_tool_use.py --consent")
+PY_MARKERS = ("plasma session-start", "guard_tool_use.py --consent")
 MISSING = "TOY_MISSING_SECRET"
 
 
@@ -67,7 +67,7 @@ def check(label, ok, detail=""):
 
 
 def windows_rows():
-    """forge's user-scope rows as Windows renders them: hooks reloaded with sysutil.WINDOWS set."""
+    """plasma's user-scope rows as Windows renders them: hooks reloaded with sysutil.WINDOWS set."""
     saved = sysutil.WINDOWS
     try:
         sysutil.WINDOWS = True
@@ -98,11 +98,11 @@ def rendering():
     linux = {row[3]: row for row in hooks.USER_HOOKS}
     if not sysutil.WINDOWS:
         check("this system's session-start row is the shell line it always was, with -P (control)",
-              linux["forge session-start"][1].startswith("python3 -P %s/bin/forge session-start || printf" % lib.ROOT),
-              linux["forge session-start"][1])
+              linux["plasma session-start"][1].startswith("python3 -P %s/bin/plasma session-start || printf" % lib.ROOT),
+              linux["plasma session-start"][1])
 
-    rules = hooks.secret_deny("C:\\src\\a b\\forge", windows=True)
-    check("Windows secret rules name the checkout as //c/", "Read(//c/src/a b/forge/credentials/**)" in rules, rules)
+    rules = hooks.secret_deny("C:\\src\\a b\\plasma", windows=True)
+    check("Windows secret rules name the checkout as //c/", "Read(//c/src/a b/plasma/credentials/**)" in rules, rules)
     check("no Windows rule uses the void /c/ form", not [r for r in rules if r.startswith(("Read(/c/", "Edit(/c/"))], rules)
     check("Windows rules take the %APPDATA% GitHub CLI and Vercel stores",
           {"Read(~/AppData/Roaming/GitHub CLI/hosts.yml)", "Read(~/AppData/Roaming/com.vercel.cli/**)"} <= set(rules), rules)
@@ -111,45 +111,45 @@ def rendering():
           "no sync.tool_deny" if tool_deny is None else tool_deny(windows=True))
     check("sync.tool_deny elsewhere is empty (control)", tool_deny is not None and tool_deny(windows=False) == [], tool_deny)
     try:
-        bad = sysutil.rule_path("C:\\src\\forge(1)", True)
+        bad = sysutil.rule_path("C:\\src\\plasma(1)", True)
     except ValueError:
         bad = None
     check("a path holding ')' has no rule form (it would end the rule early)", bad is None, bad)
 
-    # C1 of PR 364's review: forge/hooks.py computed SECRET_DENY at import, so a checkout under a path with ')' (`forge (1)`,
-    # `Program Files (x86)`) could not even import. Red before: "a checkout path with ')': import forge.hooks -> rc 1, ... ValueError:
+    # C1 of PR 364's review: plasma/hooks.py computed SECRET_DENY at import, so a checkout under a path with ')' (`plasma (1)`,
+    # `Program Files (x86)`) could not even import. Red before: "a checkout path with ')': import plasma.hooks -> rc 1, ... ValueError:
     # 'C:\...\x)y' holds ')', which ends a permission rule early" . It now imports, drops the two rules it cannot name and
-    # says so (hooks.SECRET_DENY_ERROR, shown by `forge sync` and the doctor's `secret deny` row).
+    # says so (hooks.SECRET_DENY_ERROR, shown by `plasma sync` and the doctor's `secret deny` row).
     odd = os.path.join(TOY, "odd", "x)y")
-    odd_home = os.path.join(TOY, "odd-home")  # the stack is the toy HOME's <stack>, where lib reads config/forge.json
+    odd_home = os.path.join(TOY, "odd-home")  # the stack is the toy HOME's <stack>, where lib reads config/plasma.json
     odd_stack = sandbox.stack_of(odd_home)
     os.makedirs(os.path.join(odd_stack, "config"))
-    shutil.copytree(os.path.join(sandbox.FORGE, "forge"), os.path.join(odd, "forge"), ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copy(os.path.join(sandbox.FORGE, "examples", "forge.json"), os.path.join(odd_stack, "config", "forge.json"))
-    probe = ("from forge import hooks; "
+    shutil.copytree(os.path.join(sandbox.PLASMA, "plasma"), os.path.join(odd, "plasma"), ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(os.path.join(sandbox.PLASMA, "examples", "plasma.json"), os.path.join(odd_stack, "config", "plasma.json"))
+    probe = ("from plasma import hooks; "
              "print(len(hooks.SECRET_DENY), sum('/credentials/' in r or '/config/secrets' in r for r in hooks.SECRET_DENY), bool(hooks.SECRET_DENY_ERROR), "
              "hooks.SECRET_DENY_ERROR)")
     r = subprocess.run([sys.executable, "-c", probe], cwd=odd, capture_output=True, text=True, env=sandbox.bare_env(odd_home, TOY, PYTHONPATH=odd))
-    check("a checkout path with ')': import forge.hooks does not crash", r.returncode == 0, (r.returncode, r.stderr[-300:]))
+    check("a checkout path with ')': import plasma.hooks does not crash", r.returncode == 0, (r.returncode, r.stderr[-300:]))
     want = r.stdout.split(None, 3)
     check("...the two rules naming the checkout are skipped, the rest kept, and the error names the path",
           r.returncode == 0 and want[:3] == [str(len(hooks.SECRET_DENY) - 2), "2", "True"] and "x)y" in want[3], r.stdout)
-    # forge_deny: red before, "ValueError: ... holds ')'" out of sync.forge_deny.
+    # plasma_deny: red before, "ValueError: ... holds ')'" out of sync.plasma_deny.
     proj = os.path.join(TOY, "odd-project")
     os.makedirs(proj)
     saved = lib.ROOT
     lib.ROOT = odd
     try:
         try:
-            rules, err, _ = sync.forge_deny("p", {"project_path": proj})
+            rules, err, _ = sync.plasma_deny("p", {"project_path": proj})
         except ValueError as e:
             rules, err = None, "raised %s" % e
     finally:
         lib.ROOT = saved
-    check("forge_deny for a checkout path with ')': no crash, no rule, a `!` line naming the path and the fix",
+    check("plasma_deny for a checkout path with ')': no crash, no rule, a `!` line naming the path and the fix",
           rules == [] and err and err.lstrip().startswith("!") and "x)y" in err and "move it" in err, (rules, err))
     # The doctor's `secret deny` row: WARN, never a PASS, while the error stands (a toy settings.json holding every rule).
-    cli = importlib.import_module("forge.cli")
+    cli = importlib.import_module("plasma.cli")
     toy_settings = os.path.join(TOY, "toy-settings.json")
     with open(toy_settings, "w", encoding="utf-8") as fh:
         json.dump({"permissions": {"deny": list(hooks.SECRET_DENY)}}, fh)
@@ -196,16 +196,16 @@ def council_cases(engine, env, app):
         with open(slp, "w", encoding="utf-8") as fh:
             json.dump(doc, fh)
         for args in (("doctor",), ("doctor", "app")):
-            code, out = test_adapters.forge(engine, env, *args)
+            code, out = test_adapters.plasma(engine, env, *args)
             row = [l for l in out.splitlines() if l.split()[:2] == ["FAIL", "powershell"]]
             check("doctor FAILs a managed project whose settings.local.json lost the PowerShell deny, naming the fix (%s)" % " ".join(args),
-                  code == 1 and len(row) == 1 and "forge sync --apply app" in row[0], (code, out[-1200:]))
-        test_adapters.forge(engine, env, "sync", "--apply", "--all")
-        code, out = test_adapters.forge(engine, env, "doctor", "app")
+                  code == 1 and len(row) == 1 and "plasma sync --apply app" in row[0], (code, out[-1200:]))
+        test_adapters.plasma(engine, env, "sync", "--apply", "--all")
+        code, out = test_adapters.plasma(engine, env, "doctor", "app")
         check("after a sync the PowerShell deny row passes (control)", any(l.split()[:2] == ["PASS", "powershell"] for l in out.splitlines()),
               out[-1200:])
     else:
-        code, out = test_adapters.forge(engine, env, "doctor")
+        code, out = test_adapters.plasma(engine, env, "doctor")
         check("elsewhere the PowerShell deny row is a SKIP (control)", any(l.split()[:2] == ["SKIP", "powershell"] for l in out.splitlines()),
               out[-1200:])
 
@@ -215,7 +215,7 @@ def council_cases(engine, env, app):
         with open(os.path.join(test_adapters.stack_of(e), "config", "projects", "ghost.claude.json"), "w", encoding="utf-8") as fh:
             json.dump({"project": "ghost", "project_path": ghost}, fh)
     eng, env3, _ = test_adapters.world(os.path.join(TOY, "w-ghost"), None, edit=add_ghost)
-    test_adapters.forge(eng, env3, "sync", "--apply", "--all")
+    test_adapters.plasma(eng, env3, "sync", "--apply", "--all")
     check("a project whose folder is not there gets no folder and no settings", not os.path.exists(ghost), os.path.exists(ghost))
 
 
@@ -228,7 +228,7 @@ def world():
     top = os.path.join(TOY, "w")
     engine, env, paths = test_adapters.world(top, None, edit=None)
     home = env["HOME"]
-    code, out = test_adapters.forge(engine, env, "sync", "--apply", "--all")
+    code, out = test_adapters.plasma(engine, env, "sync", "--apply", "--all")
     check("the world's sync --apply exits 0", code == 0, [l for l in out.splitlines() if l.strip().startswith("!")])
     settings = json.loads(read(os.path.join(home, ".claude", "settings.json")))
     starts = [h for g in settings["hooks"]["SessionStart"] for h in g["hooks"] if "session-start" in (lib.hook_line(h) or "")]
@@ -248,7 +248,7 @@ def world():
               and starts[0]["command"].startswith("python3 -P "), starts)
         check("elsewhere: no PowerShell deny (control)", "PowerShell" not in deny, deny)
         check("elsewhere: ~/.claude.json is 0600", os.stat(cj).st_mode & 0o777 == 0o600, oct(os.stat(cj).st_mode))
-    code, out = test_adapters.forge(engine, env, "skills", "--apply")
+    code, out = test_adapters.plasma(engine, env, "skills", "--apply")
     link = os.path.join(home, ".claude", "skills", "toy-common")
     if sysutil.can_symlink():
         isjunction = getattr(os.path, "isjunction", lambda p: False)
@@ -260,7 +260,7 @@ def world():
 
     top2 = os.path.join(TOY, "w-secret")
     engine2, env2, _ = test_adapters.world(top2, None, edit=add_secret_server)
-    code, out = test_adapters.forge(engine2, env2, "sync", "--apply", "--all")
+    code, out = test_adapters.plasma(engine2, env2, "sync", "--apply", "--all")
     # An unset secret leaves out that server only (#463): the sync goes on, exits 0 and names the secret on a NOT RUN, NOT ARMED line.
     # Seen failing before: "an unset ${VAR} leaves the server out, naming it -- (1, ...)" (the whole project aborted).
     check("an unset ${VAR} leaves the server out, naming it", code == 0 and MISSING in out and "NOT RUN, NOT ARMED" in out
@@ -273,7 +273,7 @@ def world():
 def linux_only_and_absent(engine):
     """The fixture config with consent switched on and the `other` project's folder gone from this machine."""
     stk = test_adapters.stack_of(engine)
-    cfg = os.path.join(stk, "config", "forge.json")
+    cfg = os.path.join(stk, "config", "plasma.json")
     with open(cfg, encoding="utf-8") as fh:
         doc = json.load(fh)
     doc["integrations"].update(consent=True)
@@ -287,13 +287,13 @@ def linux_only_and_absent(engine):
 
 def machine_cases():
     """What this machine runs (heal 04, E3 and E6), in a world whose shared config switches on consent and names a
-    project whose folder is not here. Off Linux, `forge sync --apply --all` writes no consent row, exits 0, and writes nothing
+    project whose folder is not here. Off Linux, `plasma sync --apply --all` writes no consent row, exits 0, and writes nothing
     for the absent project; on Linux the consent row is written (the control). The absent project is one plain line and nothing written on every system.
     Red at 2bce86c on Windows: "off Linux: no consent row, exit 0 -- exit 1, consent row True" and "the absent project: one plain line, no folder, no ~/.claude.json key -- line False, folder True, key
     True" (the sync made the absent project's folder)."""
     top = os.path.join(TOY, "w-machine")
     engine, env, paths = test_adapters.world(top, None, edit=linux_only_and_absent)
-    code, out = test_adapters.forge(engine, env, "sync", "--apply", "--all")
+    code, out = test_adapters.plasma(engine, env, "sync", "--apply", "--all")
     home = env["HOME"]
     user = read(os.path.join(home, ".claude", "settings.json")) if os.path.exists(os.path.join(home, ".claude", "settings.json")) else ""
     cj = json.loads(read(os.path.join(home, ".claude.json"))) if os.path.exists(os.path.join(home, ".claude.json")) else {}
@@ -333,7 +333,7 @@ def absent_unregistered_cases():
     references servers not in registry: ['not-in-registry']'"."""
     top = os.path.join(TOY, "w-absent-unreg")
     engine, env, _ = test_adapters.world(top, None, edit=absent_names_unregistered)
-    code, out = test_adapters.forge(engine, env, "sync", "--all")
+    code, out = test_adapters.plasma(engine, env, "sync", "--all")
     bangs = [l for l in out.splitlines() if "not in registry" in l]
     check("an absent project naming an unregistered server: skipped, exit 0, no registry line", code == 0 and not bangs,
           "exit %r, %s" % (code, bangs or out[-1500:]))
@@ -348,21 +348,21 @@ def absent_unregistered_cases():
         with open(p, "w", encoding="utf-8") as fh:
             json.dump(doc, fh, indent=2)
     engine, env, _ = test_adapters.world(top, None, edit=present)
-    code, out = test_adapters.forge(engine, env, "sync", "--all")
+    code, out = test_adapters.plasma(engine, env, "sync", "--all")
     check("control: a present project naming an unregistered server still prints the line and exits 1",
           code == 1 and any("not in registry" in l for l in out.splitlines()), "exit %r\n%s" % (code, out[-1500:]))
 
 
 def upgrade_cases():
-    """A machine whose ~/.claude/settings.json holds the rows forge wrote before `-P` (`python3 <script>`) and the retired
-    memory_doctor row: two applies leave exactly one entry per forge row, each with `-P`, none of the old, and the retired row
-    (which keeps its pre-`-P` spelling) still goes. Red before the code (11e610c2): "upgrade: no forge row carries -P -- [...]";
+    """A machine whose ~/.claude/settings.json holds the rows plasma wrote before `-P` (`python3 <script>`) and the retired
+    memory_doctor row: two applies leave exactly one entry per plasma row, each with `-P`, none of the old, and the retired row
+    (which keeps its pre-`-P` spelling) still goes. Red before the code (11e610c2): "upgrade: no plasma row carries -P -- [...]";
     under a naive `-P` for every python3 call in lib.hook_command: "upgrade: the retired memory_doctor row is gone -- 1 left" (the
-    row written with its old spelling no longer equals the one forge renders)."""
+    row written with its old spelling no longer equals the one plasma renders)."""
     top = os.path.join(TOY, "w-upgrade")
     engine, env, _ = test_adapters.world(top, None, edit=linux_only_and_absent)
     settings = os.path.join(env["HOME"], ".claude", "settings.json")
-    code, out = test_adapters.forge(engine, env, "sync", "--apply", "--all")
+    code, out = test_adapters.plasma(engine, env, "sync", "--apply", "--all")
     check("upgrade: the first sync exits 0", code == 0, out[-800:])
 
     def without_p(h):
@@ -374,23 +374,23 @@ def upgrade_cases():
         return h
 
     doc = json.loads(read(settings))
-    forge_marks = [m for m in PY_MARKERS if sysutil.LINUX or m != "guard_tool_use.py --consent"]
+    plasma_marks = [m for m in PY_MARKERS if sysutil.LINUX or m != "guard_tool_use.py --consent"]
     old = set()
     for groups in doc["hooks"].values():
         for g in groups:
-            g["hooks"] = [without_p(h) if any(m in lib.hook_text(h) for m in forge_marks) else h for h in g["hooks"]]
-            old.update(lib.hook_line(h) for h in g["hooks"] if any(m in lib.hook_text(h) for m in forge_marks))
+            g["hooks"] = [without_p(h) if any(m in lib.hook_text(h) for m in plasma_marks) else h for h in g["hooks"]]
+            old.update(lib.hook_line(h) for h in g["hooks"] if any(m in lib.hook_text(h) for m in plasma_marks))
     retired = lib.hook_command("python3", os.path.join(os.path.realpath(engine), "scripts", "sync", "memory_doctor.py"), "--hook")
     doc["hooks"]["SessionStart"].append({"hooks": [dict({"type": "command", "timeout": 15}, **lib.hook_fields(retired))]})
     with open(settings, "w", encoding="utf-8") as fh:
         json.dump(doc, fh)
-    check("upgrade: the world holds the old rows (control)", len(old) == len(forge_marks) and all("-P" not in lib.hook_text(lib.hook_fields(o)).split() for o in old), old)
+    check("upgrade: the world holds the old rows (control)", len(old) == len(plasma_marks) and all("-P" not in lib.hook_text(lib.hook_fields(o)).split() for o in old), old)
 
     for n in (1, 2):
-        code, out = test_adapters.forge(engine, env, "sync", "--apply", "--all")
+        code, out = test_adapters.plasma(engine, env, "sync", "--apply", "--all")
         check("upgrade: apply %d exits 0" % n, code == 0, out[-800:])
     entries = [h for groups in json.loads(read(settings))["hooks"].values() for g in groups for h in g["hooks"]]
-    for mark in forge_marks:
+    for mark in plasma_marks:
         mine = [h for h in entries if mark in lib.hook_text(h)]
         check("upgrade: exactly one %s entry, carrying -P" % mark,
               len(mine) == 1 and "-P" in lib.hook_text(mine[0]).split()[:3], mine)
@@ -401,11 +401,11 @@ def upgrade_cases():
 
 def missing_cases():
     """A machine whose `claude` is not on PATH, or is there and does not run, is told how to install the official one, with its system's
-    command from https://code.claude.com/docs/en/setup: init's preflight line (detect), `forge start` (claude_missing), the
-    `integrations` row of forge doctor and `forge toolchain`. The one that does not run is the shim mise leaves when
+    command from https://code.claude.com/docs/en/setup: init's preflight line (detect), `plasma start` (claude_missing), the
+    `integrations` row of plasma doctor and `plasma toolchain`. The one that does not run is the shim mise leaves when
     config/toolchain.json stops listing claude: measured on mise 2026.12.6, the install and the shim stay, and the shim exits 1 with
     "No version is set for shim: claude". The control is a claude that runs: nobody says a word."""
-    from forge import adapters, cli, profiles, toolchain
+    from plasma import adapters, cli, profiles, toolchain
     commands = {True: "irm https://claude.ai/install.ps1 | iex", False: "curl -fsSL https://claude.ai/install.sh | bash"}
     here = commands[sysutil.WINDOWS]
     bins = {k: os.path.join(TOY, "bin-" + k) for k in ("none", "dead", "works")}
@@ -418,7 +418,7 @@ def missing_cases():
         os.environ["PATH"] = bins["none"]
         for windows, command in commands.items():
             sysutil.WINDOWS = windows
-            for who, said in (("detect", adapters.get("claude").detect().detail), ("claude_missing", profiles.claude_missing("forge start"))):
+            for who, said in (("detect", adapters.get("claude").detect().detail), ("claude_missing", profiles.claude_missing("plasma start"))):
                 check("missing: %s names the command of its system (Windows: %s)" % (who, windows),
                       command in said and commands[not windows] not in said, said)
         sysutil.WINDOWS = saved[1]
@@ -432,16 +432,16 @@ def missing_cases():
             with contextlib.redirect_stdout(out):
                 code = toolchain.cmd(argparse.Namespace(fix=False))
             said = [(l[:4], here in l) for l in out.getvalue().splitlines() if "claude" in l.lower()]
-            check("missing: forge toolchain with claude %s" % state, (code, said) == (0, [] if state == "works" else [("WARN", True)]), (code, said))
+            check("missing: plasma toolchain with claude %s" % state, (code, said) == (0, [] if state == "works" else [("WARN", True)]), (code, said))
     finally:
         os.environ["PATH"], sysutil.WINDOWS, toolchain.MANIFEST = saved
 
 
 def dead_or_planted_cases():
-    """The second round of missing_cases, on every place that looks for claude and then runs it: detect(), the `profiles` row, `forge start
-    NAME` and the marketplace step (`forge start @NAME` and `forge run` are in test_launch.py and test_run.py).
+    """The second round of missing_cases, on every place that looks for claude and then runs it: detect(), the `profiles` row, `plasma start
+    NAME` and the marketplace step (`plasma start @NAME` and `plasma run` are in test_launch.py and test_run.py).
       planted  a claude in the current folder is never run: Windows looks there first, and a `.` on PATH names it anywhere
-      dead     the shim mise leaves: the `profiles` row and `forge start` give the official install command too; on POSIX, where forge start
+      dead     the shim mise leaves: the `profiles` row and `plasma start` give the official install command too; on POSIX, where plasma start
                becomes claude, before it does and only for a mise shim (a link to `mise`) that does not run in the folder of the start: one
                that works is silent, and no other claude is asked
       detect   asks from the home folder, with no stdin and a limit that holds, and says why when claude could not be run at all
@@ -449,7 +449,7 @@ def dead_or_planted_cases():
       FAIL detect: the limit holds when a .cmd's own child hangs -- ... timed out after 3 seconds (and the child had ended by itself)
       FAIL dead: the profiles row asks the version from the home folder too -- ... this one is 1.0.0; upgrade Claude Code
       FAIL dead: a claude that runs in this folder only, and failed here, is not called dead -- ... claude.CMD does not run"""
-    from forge import adapters, launch, marketplace, profiles, toolchain
+    from plasma import adapters, launch, marketplace, profiles, toolchain
     here = "irm https://claude.ai/install.ps1 | iex" if sysutil.WINDOWS else "curl -fsSL https://claude.ai/install.sh | bash"
     detect = adapters.get("claude").detect
     top = os.path.join(TOY, "dead")
@@ -463,7 +463,7 @@ def dead_or_planted_cases():
     execs = []
 
     def start():
-        """(exit code, what forge start says) of a launcher with no variables."""
+        """(exit code, what plasma start says) of a launcher with no variables."""
         said = io.StringIO()
         with contextlib.redirect_stderr(said):
             code = launch.cmd(argparse.Namespace(name="toy", args=[], dry_run=False))
@@ -481,7 +481,7 @@ def dead_or_planted_cases():
         for path in (none, "."):
             os.environ["PATH"] = path
             for who, call in (("detect", lambda: detect().level == "WARN"), ("the profiles row", lambda: profiles.doctor_row().level == "FAIL"),
-                              ("forge start", lambda: start()[0] == 127),
+                              ("plasma start", lambda: start()[0] == 127),
                               ("the marketplace step", lambda: "is not on PATH" in marketplace.register(True, "toy", "toy", project)[0])):
                 ok = call()
                 check("planted: %s takes no claude of the current folder (PATH %s)" % (who, "." if path == "." else "with none"),
@@ -495,14 +495,14 @@ def dead_or_planted_cases():
         check("dead: the profiles row names the command", row.level == "FAIL" and here in row.detail, row)
         said = io.StringIO()
         with contextlib.redirect_stderr(said):
-            launch.cannot_exec("forge start", "claude", OSError(2, "no interpreter"))
-        check("dead: a claude that cannot be started names the command and not the pin", here in said.getvalue() and "forge toolchain" not in said.getvalue(),
+            launch.cannot_exec("plasma start", "claude", OSError(2, "no interpreter"))
+        check("dead: a claude that cannot be started names the command and not the pin", here in said.getvalue() and "plasma toolchain" not in said.getvalue(),
               said.getvalue())
         if sysutil.WINDOWS:
             code, text = start()
-            check("dead: forge start keeps the exit code and names the command", code == 1 and here in text, (code, text))
+            check("dead: plasma start keeps the exit code and names the command", code == 1 and here in text, (code, text))
             os.environ["PATH"] = works
-            check("dead: forge start with a claude that works says nothing (control)", start() == (0, ""), "")
+            check("dead: plasma start with a claude that works says nothing (control)", start() == (0, ""), "")
             pathext = os.environ["PATHEXT"]
             os.environ["PATHEXT"] = ""
             check("detect: an empty PATHEXT is the default list", detect().level == "PASS", detect())
@@ -532,11 +532,11 @@ def dead_or_planted_cases():
                 sandbox.link(os.path.join(d, target), os.path.join(d, "claude"))
                 os.environ["PATH"] = d
                 text = start()[1]
-                check("dead: POSIX, forge start becomes claude (%s, %s), and names the command first only for a mise shim that does not run" % (target, state),
+                check("dead: POSIX, plasma start becomes claude (%s, %s), and names the command first only for a mise shim that does not run" % (target, state),
                       len(execs) == 1 and ("does not run" in text and "https://claude.ai/install.sh" in text if (target, state) == ("mise", "dead") else not text),
                       (execs, text))
                 if not saved[3]:
-                    check("dead: POSIX, forge start asks only a mise shim (%s, %s)" % (target, state), os.path.exists(asked) == (target == "mise"), "")
+                    check("dead: POSIX, plasma start asks only a mise shim (%s, %s)" % (target, state), os.path.exists(asked) == (target == "mise"), "")
                     if os.path.exists(asked):
                         os.remove(asked)
                 execs.clear()
@@ -550,7 +550,7 @@ def dead_or_planted_cases():
         check("detect: a claude that only the project's own mise file starts is dead", detect().level == "WARN", detect())
         said = io.StringIO()
         with contextlib.redirect_stderr(said):
-            launch.say_if_dead("forge start", 3, time.monotonic(), {"PATH": cwd_dir})
+            launch.say_if_dead("plasma start", 3, time.monotonic(), {"PATH": cwd_dir})
         check("dead: a claude that runs in this folder only, and failed here, is not called dead", not said.getvalue(), said.getvalue())
         check("detect: the hint says that the official one comes before any other claude", "before any other claude" in detect().detail, detect())
         broken = os.path.join(top, "broken")
@@ -579,7 +579,7 @@ def dead_or_planted_cases():
                 time.sleep(0.05)
         stdin_dir = os.path.join(top, "stdin")
         fakebin.script(stdin_dir, "claude", "import sys\nsys.exit(int(bool(sys.stdin.read())))\n")
-        r = subprocess.run([sys.executable, "-c", "from forge import lib, adapters; print(adapters.get('claude').detect().level)"], cwd=sandbox.FORGE,
+        r = subprocess.run([sys.executable, "-c", "from plasma import lib, adapters; print(adapters.get('claude').detect().level)"], cwd=sandbox.PLASMA,
                            env=sandbox.bare_env(HOME, TOY, PATH=stdin_dir), input="typed\n", capture_output=True, text=True, timeout=60)
         check("detect: claude --version gets no stdin", r.stdout.strip() == "PASS", r.stdout + r.stderr)
     finally:

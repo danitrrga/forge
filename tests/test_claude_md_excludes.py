@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The project field `claude_md_excludes` (a list of paths or globs of CLAUDE.md files a nested project must not load,
 the one above its folder) is written as `claudeMdExcludes` into <project>/.claude/settings.local.json by
-skills.write_settings_local, is typed by lib.PROJECT_FIELDS, and is a claim forge owns (forge/owned.py): the list is
-written whole, a project that stops declaring it gets the key taken out while it is still what forge wrote, and one
+skills.write_settings_local, is typed by lib.PROJECT_FIELDS, and is a claim plasma owns (plasma/owned.py): the list is
+written whole, a project that stops declaring it gets the key taken out while it is still what plasma wrote, and one
 edited by hand since stays and is named. A project without the field gets the same file as before, byte for byte.
 
 Runs in-process against a toy HOME and toy projects; lib.may_write() is stubbed to allow, because this checkout may be
@@ -20,14 +20,14 @@ Relative and ~ entries (Claude Code matches absolute paths, so they match nothin
 Single-star entries and a bare ** (a * does not cross /, so '*/CLAUDE.md', '*.md', '*upper/CLAUDE.md' match nothing against an
 absolute path, and ** would hide the project's own file) were accepted by the `/ or *` check: 4 of 29 red:
   FAIL project_error: '*/CLAUDE.md' is refused, naming it and the two valid forms -- None  (likewise '*.md', '*upper/CLAUDE.md', '**')
-The '  ! ' prefix check on the hand-edit line, seen red with the print's prefix taken out of forge/skills.py:
+The '  ! ' prefix check on the hand-edit line, seen red with the print's prefix taken out of plasma/skills.py:
   FAIL edited by hand: named on a '  ! ' line -- <path>: claudeMdExcludes was edited by hand, left in place
-The accepting checks, seen red under a mutation of the validator in forge/lib.py (each put back, 1 of 29 red each):
+The accepting checks, seen red under a mutation of the validator in plasma/lib.py (each put back, 1 of 29 red each):
   entries starting with **/ rejected (startswith(("/",))):
     FAIL project_error: '**/monorepo/CLAUDE.md' is fine -- claude_md_excludes entry '**/monorepo/CLAUDE.md' is not absolute: it must start with / or **/
   an empty list rejected (a `== []` guard returning "claude_md_excludes is empty"):
     FAIL project_error: an empty list is fine (declared, nothing excluded) -- claude_md_excludes is empty
-Controls on the finished code, each mutation put back from a copy of forge/skills.py, each seen red: the key not written
+Controls on the finished code, each mutation put back from a copy of plasma/skills.py, each seen red: the key not written
 (crash, KeyError: 'claudeMdExcludes', exit 1); no claim recorded (4 FAIL); the prune branch dropped (3); the prune
 ignoring the digest, so a hand edit is removed (2)."""
 import contextlib
@@ -44,12 +44,12 @@ TOY = sandbox.mkdtemp("claude-md-excludes-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: lib.STATE is computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
-from forge import lib, owned, skills  # noqa: E402
+from plasma import lib, owned, skills  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 
@@ -134,7 +134,7 @@ run(p, claude_md_excludes=[UP])
 check("declared: a changed list replaces the old one whole", doc(p).get("claudeMdExcludes") == [UP], doc(p))
 check("declared: the changed list is the claim now", KEY in claims(p) and claims(p)[KEY]["sum"] == owned.digest([UP]), sorted(claims(p)))
 
-# 3. Stops declaring it: taken out while it is still what forge wrote, claim gone with it.
+# 3. Stops declaring it: taken out while it is still what plasma wrote, claim gone with it.
 run(p, **OTHER)
 check("no longer declared: the key goes", "claudeMdExcludes" not in doc(p), doc(p))
 check("no longer declared: the claim goes", KEY not in claims(p), sorted(claims(p)))

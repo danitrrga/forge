@@ -4,42 +4,42 @@ the engine reads them as this machine's paths (lib.expand, lib.resolved) and nev
 
 A desktop-shaped toy world (HOME its own, every project folder made empty at HOME/dev/Projects/<name>, the checkout beside
 HOME as tests/sandbox.py's worlds keep it, the one shape lib.may_write lets a toy HOME write on Windows) is built twice at the
-same place: once with its project files, MCP registry, forge.json and AGENT-SYSTEM.md in the portable form, once with the
-absolute paths that form names. `forge sync --apply --all` must write the same bytes in both (every file under HOME and what it
+same place: once with its project files, MCP registry, plasma.json and AGENT-SYSTEM.md in the portable form, once with the
+absolute paths that form names. `plasma sync --apply --all` must write the same bytes in both (every file under HOME and what it
 writes into the checkout, whose config/ is left out) and print the same lines: the tokens expand to what was written before.
 Then, in the portable world, the writers of config/ keep the tokens:
-  * `forge config` on a machine that lacks a declared skill writes the change, and the project still keeps that skill;
-  * `forge project add PATH` (a folder under HOME) and `forge project add NAME --template T` (projects_dir `~/dev/Projects`) write `~/dev/Projects/<name>`;
-  * `forge init` writes `<ROOT>` as the forge project's project_path and no plugin_source (fwx is the folder plugins/fwx, 14.1/T6);
+  * `plasma config` on a machine that lacks a declared skill writes the change, and the project still keeps that skill;
+  * `plasma project add PATH` (a folder under HOME) and `plasma project add NAME --template T` (projects_dir `~/dev/Projects`) write `~/dev/Projects/<name>`;
+  * `plasma init` writes `<ROOT>` as the plasma project's project_path and no plugin_source (apex is the folder plugins/apex, 14.1/T6);
   * the framework table's paths read `<ROOT>` (E4);
   * the pointer block names a checkout under HOME `~/...`, and `<ROOT>` in AGENT-SYSTEM.md is the checkout in the copy (E10).
 
 Red on 2bce86c, this file as it is: 14 of 25 checks on Linux, 15 on Windows (the LF check), first lines:
-  FAIL sync --apply: the two worlds write the same files -- ... 'forge/~/dev/Projects/tool/.codex/config.toml', ...
+  FAIL sync --apply: the two worlds write the same files -- ... 'plasma/~/dev/Projects/tool/.codex/config.toml', ...
   FAIL sync --apply: the two worlds print the same lines --    claude key: ~/dev/Projects/app
   FAIL unit: ran -- Traceback (most recent call last):
-  FAIL E10: the pointer names the checkout as ~/<its folder> when it is under HOME -- <!-- BEGIN FORGE-SYSTEM-POINTER ...
+  FAIL E10: the pointer names the checkout as ~/<its folder> when it is under HOME -- <!-- BEGIN PLASMA-SYSTEM-POINTER ...
   FAIL E10: <ROOT> in AGENT-SYSTEM.md is the checkout in the copy --
   FAIL E4: framework.plugin_source <ROOT> -- [None, 'framework.plugin_source.path <ROOT>/plugins/toyfw is not absolute (or ~/...)', ...
   FAIL E4: framework.paths <ROOT> -- {'verdict': '<ROOT>/scripts/design/design.py'}
   FAIL E4: local_plugins <ROOT> -- [[], ['local_plugins[0] <ROOT>/plugins/toyfw is not absolute (or ~/...)']]
-  FAIL forge new PATH writes ~/dev/Projects/newp -- '<HOME>/dev/Projects/newp'
-  FAIL forge new NAME writes ~/dev/Projects/demo -- '<HOME>/dev/Projects/demo'
-  FAIL forge init: forge's project_path is <ROOT> -- '<world>/init/forge'
-  FAIL forge init: plugin_source is <ROOT>/plugins/fwx -- <world>/init/forge/plugins/fwx
-The council's round (fix_cases, and the forge config check), red on 8cd6b94, 14 of 49 on Linux, first lines:
+  FAIL plasma new PATH writes ~/dev/Projects/newp -- '<HOME>/dev/Projects/newp'
+  FAIL plasma new NAME writes ~/dev/Projects/demo -- '<HOME>/dev/Projects/demo'
+  FAIL plasma init: plasma's project_path is <ROOT> -- '<world>/init/plasma'
+  FAIL plasma init: plugin_source is <ROOT>/plugins/apex -- <world>/init/plasma/plugins/apex
+The council's round (fix_cases, and the plasma config check), red on 8cd6b94, 14 of 49 on Linux, first lines:
   FAIL H5: the worktree guard refuses a `~name/...` config path -- accepted
   FAIL H1: <ROOT> in a deny rule is refused, naming the absolute form -- None   (the same for ask, allow_read)
-  FAIL H3: a ~ word beside <ROOT> is expanded -- python3 '~/x.py' '<world>/my forge/y'
+  FAIL H3: a ~ word beside <ROOT> is expanded -- python3 '~/x.py' '<world>/my plasma/y'
   FAIL H2: the ponytail probe runs an exec form -- toy got no ruleset (exit 127: /bin/sh: 1: [/usr/bin/python3,: not found)
   FAIL H4: a missing program in a project hook refuses the project on Windows -- None
-  FAIL forge config on a machine missing a declared skill: written and as predicted -- exit 1: forge config: written, but ...
+  FAIL plasma config on a machine missing a declared skill: written and as predicted -- exit 1: plasma config: written, but ...
   Their controls: agy without lib.expand, project_error without either refusal, kept() pruning, sets not warned: each red.
 The last round (final_cases), red on 4a1928f, 9 of 56 on Linux and Windows:
   FAIL sync --apply: the two worlds write the same files -- ... differ: ['home/.claude.json']
   FAIL N3: a project_path not absolute after expansion is refused, ~/ok and <ROOT> are not -- [False, False, False, False, False]
-  FAIL N4: <ROOT>-evil is left as written in a hook command -- python3 <world>/forge-evil/x.py
-  FAIL L2: the hint is <ROOT> for this checkout's paths, mid-string too, and ~/ under HOME -- ['<world>/forge/scripts/x.py', ...]
+  FAIL N4: <ROOT>-evil is left as written in a hook command -- python3 <world>/plasma-evil/x.py
+  FAIL L2: the hint is <ROOT> for this checkout's paths, mid-string too, and ~/ under HOME -- ['<world>/plasma/scripts/x.py', ...]
   FAIL N5: another user's Temp is a home path, this machine's temp folder is not -- [0, 0]
   FAIL L6: a project whose folder is not here is one SKIP line naming it -- None   (and its PASS control)
 Negative controls of the first round on the finished code, each mutation put back (FAILs it produced):
@@ -47,7 +47,7 @@ Negative controls of the first round on the finished code, each mutation put bac
   resolved_server without lib.expand             -- 1: the two worlds write the same files (home/.claude.json)
   system_doc.doc_text returning the text as is    -- 2: the same files (the AGENT-SYSTEM.md copies), <ROOT> in AGENT-SYSTEM.md
   ROOT_DOC absolute                               -- 1: the pointer names the checkout as ~/<its folder>
-  lib.portable returning its argument             -- 5: unit: portable, forge new PATH and NAME, forge init (both)
+  lib.portable returning its argument             -- 5: unit: portable, plasma new PATH and NAME, plasma init (both)
 """
 import difflib
 import json
@@ -61,7 +61,7 @@ import sandbox  # noqa: E402
 
 failures, looked = [], [0]
 PROJECTS_REL = os.path.join("dev", "Projects")
-EXTRA_DOC = "\nThe checkout's own settings: <ROOT>/config/forge.json.\n"
+EXTRA_DOC = "\nThe checkout's own settings: <ROOT>/config/plasma.json.\n"
 
 
 def check(label, ok, detail=""):
@@ -87,8 +87,8 @@ def run(engine, env, *args, cwd=None):
     return r.returncode, r.stdout
 
 
-def forge(engine, env, *args, cwd=None):
-    return run(engine, env, os.path.join(engine, "bin", "forge"), *args, cwd=cwd)
+def plasma(engine, env, *args, cwd=None):
+    return run(engine, env, os.path.join(engine, "bin", "plasma"), *args, cwd=cwd)
 
 
 def py(engine, env, code):
@@ -101,8 +101,8 @@ def stack_of(engine):
 
 
 def machine_of(engine):
-    """The toy `~/.forge` of that world (lib.MACHINE: credentials/, data/, state/)."""
-    return os.path.join(os.path.dirname(engine), "home", ".forge")
+    """The toy `~/.plasma` of that world (lib.MACHINE: credentials/, data/, state/)."""
+    return os.path.join(os.path.dirname(engine), "home", ".plasma")
 
 
 def world(top, portable):
@@ -112,7 +112,7 @@ def world(top, portable):
         sandbox.rmtree(top)
     home, tmp = os.path.join(top, "home"), os.path.join(top, "tmp")
     projects = os.path.join(home, PROJECTS_REL)
-    engine = os.path.join(top, "forge")
+    engine = os.path.join(top, "plasma")
     stk = stack_of(engine)
     sandbox.copy_checkout(engine, skip=sandbox.ASSETS | {"benchmarks", "docs", "plugins", "tests"})
     os.makedirs(tmp)
@@ -125,7 +125,7 @@ def world(top, portable):
         p = os.path.join(pdir, name)
         doc = read_json(p)
         base = os.path.basename(doc["project_path"])
-        if base == "forge":
+        if base == "plasma":
             doc["project_path"] = root_t if portable else engine
         else:
             doc["project_path"] = ("~/dev/Projects/" + base) if portable else os.path.join(projects, base)
@@ -139,7 +139,7 @@ def world(top, portable):
                 doc["env"]["TOY_PATH"] = os.path.normpath(doc["env"]["TOY_PATH"])
                 doc["permissions"]["additionalDirectories"] = [os.path.join(engine, "design")]
         if doc.get("hooks"):
-            text = json.dumps(doc["hooks"]).replace("/opt/toy-forge", root_t)
+            text = json.dumps(doc["hooks"]).replace("/opt/toy-plasma", root_t)
             doc["hooks"] = json.loads(text)
             if os.name == "nt" and not portable:  # what `python3 <ROOT>/...` is on Windows: the exec form (lib.hook_command)
                 for groups in doc["hooks"].values():
@@ -175,11 +175,11 @@ def world(top, portable):
 
 
 def tree(home, engine):
-    """{path: bytes} of every file under HOME and of what sync writes into the checkout (the forge project's own files), less
+    """{path: bytes} of every file under HOME and of what sync writes into the checkout (the plasma project's own files), less
     the stack's config/, the machine folder's credentials/ and .git (their own forms differ on purpose)."""
     out = {}
     top = os.path.dirname(engine)
-    skip = {os.path.join(engine, ".git"), os.path.join(sandbox.stack_of(home), "config"), os.path.join(home, ".forge", "credentials")}
+    skip = {os.path.join(engine, ".git"), os.path.join(sandbox.stack_of(home), "config"), os.path.join(home, ".plasma", "credentials")}
     for base in (home, engine):
         for d, dirs, files in os.walk(base):
             dirs[:] = [x for x in dirs if os.path.join(d, x) not in skip and x != ".git"]
@@ -200,12 +200,12 @@ def project_files(engine):
 
 
 def same_output(top):
-    """Builds both worlds at `top` and runs `forge sync --apply --all` in each; returns the portable world (engine, home, env)."""
+    """Builds both worlds at `top` and runs `plasma sync --apply --all` in each; returns the portable world (engine, home, env)."""
     seen = {}
     for portable in (False, True):
         engine, home, env = world(top, portable)
         before = project_files(engine)
-        code, out = forge(engine, env, "sync", "--apply", "--all")
+        code, out = plasma(engine, env, "sync", "--apply", "--all")
         seen[portable] = (code, out, tree(home, engine))
         if portable:
             check("sync --apply: the project files are not written", project_files(engine) == before,
@@ -213,7 +213,7 @@ def same_output(top):
     (c0, o0, t0), (c1, o1, t1) = seen[False], seen[True]
     check("sync --apply: the portable world exits as the absolute one does", c1 == c0, (c1, o1))
     check("sync --apply: the absolute world wrote a project's settings (control)",
-          "home/dev/Projects/app/.claude/settings.local.json" in t0, sorted(k for k in t0 if not k.startswith("forge/"))[:20])
+          "home/dev/Projects/app/.claude/settings.local.json" in t0, sorted(k for k in t0 if not k.startswith("plasma/"))[:20])
     diff = sorted(k for k in set(t0) | set(t1) if t0.get(k) != t1.get(k))
     first = next((k for k in diff if k in t0 and k in t1), None)
     check("sync --apply: the two worlds write the same files",
@@ -231,50 +231,50 @@ def same_output(top):
 
 
 def missing_skill_case(engine, home, env):
-    """toy-elsewhere is declared in common_skills and installed on another machine only: `forge config` still writes, and it stays."""
-    cfg_p = os.path.join(stack_of(engine), "config", "forge.json")
+    """toy-elsewhere is declared in common_skills and installed on another machine only: `plasma config` still writes, and it stays."""
+    cfg_p = os.path.join(stack_of(engine), "config", "plasma.json")
     cfg = read_json(cfg_p)
     cfg["skill_keep"]["common_skills"] = ["toy-common", "toy-elsewhere"]
     write_json(cfg_p, cfg)
     sandbox.make_skill(os.path.join(home, ".claude", "skills"), "toy-extra")
-    code, out = forge(engine, env, "config", "app", "--on", "skill:toy-extra", "--apply")
-    check("forge config on a machine missing a declared skill: written", code == 0 and "written, but" not in out,
+    code, out = plasma(engine, env, "config", "app", "--on", "skill:toy-extra", "--apply")
+    check("plasma config on a machine missing a declared skill: written", code == 0 and "written, but" not in out,
           "exit %d: %s" % (code, out[-700:]))
-    code, out = forge(engine, env, "list", "app", "--json")
+    code, out = plasma(engine, env, "list", "app", "--json")
     kept = json.loads(out)["skills"] if code == 0 else out
-    check("forge config on a machine missing a declared skill: the project keeps both", {"toy-extra", "toy-elsewhere"} <= set(kept), kept)
+    check("plasma config on a machine missing a declared skill: the project keeps both", {"toy-extra", "toy-elsewhere"} <= set(kept), kept)
 
 
 def new_cases(engine, home, env):
     stack = stack_of(engine)
     folder = os.path.join(home, PROJECTS_REL, "newp")
     os.makedirs(folder)
-    code, out = forge(engine, env, "project", "add", folder, "--no-guard", "--no-guard-reason", "a toy world", "--apply")
+    code, out = plasma(engine, env, "project", "add", folder, "--no-guard", "--no-guard-reason", "a toy world", "--apply")
     p = os.path.join(stack, "config", "projects", "newp.claude.json")
     got = read_json(p).get("project_path") if os.path.exists(p) else None
-    check("forge project add PATH writes ~/dev/Projects/newp", got == "~/dev/Projects/newp", "%r (exit %d: %s)" % (got, code, out[-600:]))
-    cfg_p = os.path.join(stack, "config", "forge.json")
+    check("plasma project add PATH writes ~/dev/Projects/newp", got == "~/dev/Projects/newp", "%r (exit %d: %s)" % (got, code, out[-600:]))
+    cfg_p = os.path.join(stack, "config", "plasma.json")
     cfg = read_json(cfg_p)
     cfg["projects_dir"] = "~/dev/Projects"
     write_json(cfg_p, cfg)
     cwd = os.path.join(os.path.dirname(home), "cwd")
     os.makedirs(cwd, exist_ok=True)
     genv = dict(env, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
-    code, out = forge(engine, genv, "project", "add", "demo", "--template", "generic", "--no-guard", "--no-guard-reason", "a toy world", "--apply", cwd=cwd)
+    code, out = plasma(engine, genv, "project", "add", "demo", "--template", "generic", "--no-guard", "--no-guard-reason", "a toy world", "--apply", cwd=cwd)
     p = os.path.join(stack, "config", "projects", "demo.claude.json")
     got = read_json(p).get("project_path") if os.path.exists(p) else None
-    check("forge project add NAME writes ~/dev/Projects/demo", got == "~/dev/Projects/demo", "%r (exit %d: %s)" % (got, code, out[-600:]))
+    check("plasma project add NAME writes ~/dev/Projects/demo", got == "~/dev/Projects/demo", "%r (exit %d: %s)" % (got, code, out[-600:]))
 
 
 def framework_cases(engine, env):
     plug = os.path.join(machine_of(engine), "plugins", "toyfw")
     os.makedirs(os.path.join(plug, ".claude-plugin"))
     write_json(os.path.join(plug, ".claude-plugin", "marketplace.json"), {"name": "toyfw", "plugins": [{"name": "toyfw"}]})
-    cfg_p = os.path.join(stack_of(engine), "config", "forge.json")
+    cfg_p = os.path.join(stack_of(engine), "config", "plasma.json")
     cfg = read_json(cfg_p)
     cfg.setdefault("framework", {})["paths"] = {"verdict": "<ROOT>/scripts/design/design.py"}
     write_json(cfg_p, cfg)
-    code, out = py(engine, env, "import json\nfrom forge import plugins\n"
+    code, out = py(engine, env, "import json\nfrom plasma import plugins\n"
                    "doc = plugins.document({'project_path': %r}, 'toyfw', 'toy')\nprint(json.dumps(doc['paths']))" % engine)
     try:
         paths = json.loads(out.strip().splitlines()[-1])
@@ -284,11 +284,11 @@ def framework_cases(engine, env):
 
 
 def doc_cases(engine, home, env):
-    """E10. The pointer block, read with HOME the checkout's parent (the desktop's shape: forge under HOME), names the checkout
+    """E10. The pointer block, read with HOME the checkout's parent (the desktop's shape: plasma under HOME), names the checkout
     as `~/<its folder>`; `<ROOT>` in AGENT-SYSTEM.md is the checkout, in forward slashes, in the project copy sync wrote."""
     top = os.path.dirname(engine)
     code, out = py(engine, dict(env, HOME=top, USERPROFILE=top), "\n".join([
-        "import json, os", "from forge import lib",
+        "import json, os", "from plasma import lib",
         "mod = lib.load_module('toy_sync_system_doc', os.path.join(lib.ROOT, 'scripts', 'sync', 'sync_system_doc.py'))",
         "print(json.dumps(mod.POINTER))"]))
     try:
@@ -304,27 +304,27 @@ def doc_cases(engine, home, env):
 
 
 def init_case(top):
-    """`forge init`'s writer alone (cli.init_write), in a toy HOME whose machine folder holds a plugins/fwx folder."""
-    engine = os.path.join(top, "forge")
+    """`plasma init`'s writer alone (cli.init_write), in a toy HOME whose machine folder holds a plugins/apex folder."""
+    engine = os.path.join(top, "plasma")
     stack = stack_of(engine)
     sandbox.copy_engine(engine)
     home, tmp = os.path.join(top, "home"), os.path.join(top, "tmp")
-    for d in (home, tmp, os.path.join(home, ".forge", "plugins", "fwx")):
+    for d in (home, tmp, os.path.join(home, ".plasma", "plugins", "apex")):
         os.makedirs(d, exist_ok=True)
     env = sandbox.bare_env(home, tmp)
-    code, out = py(engine, env, "from forge import cli\ncli.init_write({})")
-    cfg_p = os.path.join(stack, "config", "forge.json")
-    fj_p = os.path.join(stack, "config", "projects", "forge.claude.json")
+    code, out = py(engine, env, "from plasma import cli\ncli.init_write({})")
+    cfg_p = os.path.join(stack, "config", "plasma.json")
+    fj_p = os.path.join(stack, "config", "projects", "plasma.claude.json")
     src = read_json(cfg_p).get("framework", {}).get("plugin_source") if os.path.exists(cfg_p) else "no file"
     pp = read_json(fj_p).get("project_path") if os.path.exists(fj_p) else None
-    check("forge init: forge's project_path is <ROOT>", pp == "<ROOT>", "%r (exit %d: %s)" % (pp, code, out[-600:]))
-    check("forge init: no plugin_source is written (fwx is the folder plugins/fwx)", src is None or src == {"source": "git", "url": "https://example.org/fwx.git"}, src)
+    check("plasma init: plasma's project_path is <ROOT>", pp == "<ROOT>", "%r (exit %d: %s)" % (pp, code, out[-600:]))
+    check("plasma init: no plugin_source is written (apex is the folder plugins/apex)", src is None or src == {"source": "git", "url": "https://example.org/apex.git"}, src)
 
 
 def unit_cases(engine, env):
     """lib.expand, lib.portable and lib.resolved in the world's engine, HOME the world's."""
     code, out = py(engine, env, "\n".join([
-        "import json, os", "from forge import lib",
+        "import json, os", "from plasma import lib",
         "home, root = lib.HOME, lib.ROOT",
         "prof = {'project_path': '~/dev/Projects/app', 'env': {'A': '~/x', 'B': '${SECRET}', 'C': '/abs'},",
         "        'permissions': {'allow': ['Bash(python3 <ROOT>/x.py:*)'], 'additionalDirectories': ['<ROOT>/design'], 'deny': ['Read(~/y)']},",
@@ -357,14 +357,14 @@ def unit_cases(engine, env):
 
 FINAL_PROBE = r"""
 import json, os, shutil, sys, tempfile
-from forge import lib, cli
+from plasma import lib, cli
 out = {}
 # N3: a project_path that is not absolute after lib.expand is refused, as the guards refuse it
 out["n3"] = [lib.project_error({"project_path": v}) is not None for v in ("~bob/x", "<ROOT>x", "rel/x", "~/ok", "<ROOT>")]
 # N4: a sibling of the checkout is no <ROOT> in a hook command either
 out["n4"] = lib.expand_command("python3 <ROOT>-evil/x.py")
 # N1 (Sonnet): a shell operator after <ROOT> ends the word, it is no sibling name
-from forge import sysutil
+from plasma import sysutil
 out["n1"] = [lib.expand("Bash(cd <ROOT>&& ls)"), lib.expand("Bash(cd <ROOT>; ls)"),
              # on Windows a hook command is an exec form, whose program `cd` is no program: the POSIX shell line is what is asked
              "x" if sysutil.WINDOWS else lib.expand_command("cd <ROOT>&& ls")]
@@ -378,7 +378,7 @@ out["l2"] = [cli._portable_form(R + "/scripts/x.py"), cli._portable_form("Bash(p
              cli._portable_form("python3 " + R + "/hooks/x.py"), cli._portable_form(os.path.join(lib.HOME, "dev", "x"))]
 # N5: only this machine's temp folder is exempt, never another user's Temp
 hits, mine = [], []
-cli._absolute_homes("f:", "\\".join(["C:", "Users", "other", "AppData", "Local", "Temp", "x"]), hits)  # built from parts: forge lint
+cli._absolute_homes("f:", "\\".join(["C:", "Users", "other", "AppData", "Local", "Temp", "x"]), hits)  # built from parts: plasma lint
 cli._absolute_homes("f:", os.path.join(os.path.realpath(tempfile.gettempdir()), "x"), mine)
 out["n5"] = [len(hits), len(mine)]
 # A toy HOME's world (the checkout's folder, lib.may_write's) is a test's scratch: its paths are no config's, wherever the world
@@ -386,7 +386,7 @@ out["n5"] = [len(hits), len(mine)]
 world = []
 cli._absolute_homes("f:", os.path.join(os.path.dirname(os.path.realpath(lib.ROOT)), "projects", "x"), world)
 out["n5_world"] = len(world)
-# S5: a HOME overridden to a folder outside the checkout's parent (`HOME=/x forge doctor`) does not widen the exemption to it
+# S5: a HOME overridden to a folder outside the checkout's parent (`HOME=/x plasma doctor`) does not widen the exemption to it
 parent = os.path.dirname(os.path.realpath(lib.ROOT))
 real_lib_home = lib.HOME
 lib.HOME = tempfile.mkdtemp(prefix="s5-home-", dir=os.path.dirname(parent))  # beside the world, not in it
@@ -420,17 +420,17 @@ finally:
     os.remove(ghost)
 r = row() if row else None
 out["l6_none"] = r.level if r else None
-# #370's `framework tags` row never asks a framework project whose folder is not on this machine (no plan, no git, no fwx there)
-from forge import plugins
-fwx_dir = plugins.folder("fwx")  # ~/.forge/plugins/fwx of the world (the engine copy has none): a plugin with a catalogue command, nothing more
-os.makedirs(os.path.join(fwx_dir, "bin"), exist_ok=True)
-with open(os.path.join(fwx_dir, "bin", "fwx"), "w") as fh:
+# #370's `framework tags` row never asks a framework project whose folder is not on this machine (no plan, no git, no apex there)
+from plasma import plugins
+apex_dir = plugins.folder("apex")  # ~/.plasma/plugins/apex of the world (the engine copy has none): a plugin with a catalogue command, nothing more
+os.makedirs(os.path.join(apex_dir, "bin"), exist_ok=True)
+with open(os.path.join(apex_dir, "bin", "apex"), "w") as fh:
     fh.write("")
-with open(os.path.join(fwx_dir, "forge-plugin.json"), "w") as fh:
-    json.dump({"harness": ["claude"], "catalogue": ["bin/fwx", "tags", "list", "--json"]}, fh)
+with open(os.path.join(apex_dir, "plasma-plugin.json"), "w") as fh:
+    json.dump({"harness": ["claude"], "catalogue": ["bin/apex", "tags", "list", "--json"]}, fh)
 ghostfw = os.path.join(lib.PROJECTS, "ghostfw.claude.json")
 with open(ghostfw, "w") as fh:
-    json.dump({"project": "ghostfw", "project_path": "~/dev/Projects/ghostfw", "plugins": ["fwx"], "plugins_keep": []}, fh)
+    json.dump({"project": "ghostfw", "project_path": "~/dev/Projects/ghostfw", "plugins": ["apex"], "plugins_keep": []}, fh)
 asked, real_catalogue = [], plugins._catalogue
 plugins._catalogue = lambda plugin, path: asked.append(path) or real_catalogue(plugin, path)
 try:
@@ -462,7 +462,7 @@ def final_cases(engine, env, home):
           got["l2"] == ["<ROOT>/scripts/x.py", "Bash(python3 <ROOT>/x.py:*)", "python3 <ROOT>/hooks/x.py", "~/dev/x"], got["l2"])
     check("N5: another user's Temp is a home path, this machine's temp folder is not", got["n5"] == [1, 0], got["n5"])
     # Red on 3c433c0 (Windows; Linux's temp is no home path): "N5: a toy HOME's world is not a home path -- 1", and
-    # tests/test_fresh_install.py's "FAIL after the controls forge doctor exits 0 again -- ... portable config ... demo.claude.json".
+    # tests/test_fresh_install.py's "FAIL after the controls plasma doctor exits 0 again -- ... portable config ... demo.claude.json".
     check("N5: a toy HOME's world is not a home path", got["n5_world"] == 0, got["n5_world"])
     # Red on 59049a5: "S5: a HOME outside the checkout's parent does not exempt that parent -- True"
     check("S5: a HOME outside the checkout's parent does not exempt that parent", got["s5_outside"] is False, got["s5_outside"])
@@ -480,21 +480,21 @@ def final_cases(engine, env, home):
 
 FIX_PROBE = r"""
 import json, os, sys
-from forge import lib, sysutil, cli
-from forge.adapters import agy
+from plasma import lib, sysutil, cli
+from plasma.adapters import agy
 out = {}
 def err(prof):
     return lib.project_error(prof)
 # H1: <ROOT> in a deny or ask rule, or in a path rule anywhere, is refused; in a Bash allow rule it is expanded
 out["deny"] = err({"permissions": {"deny": ["Edit(<ROOT>/hooks/**)"]}})
-out["ask"] = err({"permissions": {"ask": ["Bash(<ROOT>/bin/forge:*)"]}})
+out["ask"] = err({"permissions": {"ask": ["Bash(<ROOT>/bin/plasma:*)"]}})
 out["allow_read"] = err({"permissions": {"allow": ["Read(<ROOT>/design/**)"]}})
 out["allow_bash"] = err({"permissions": {"allow": ["Bash(python3 <ROOT>/x.py:*)"]}})
 out["resolved_read"] = lib.resolved({"permissions": {"allow": ["Read(<ROOT>/design/**)"]}})["permissions"]["allow"]
 # H5: <ROOT> not followed by a separator or the end is no checkout path
 out["sibling"] = [lib.expand("<ROOT>xyz"), lib.expand("<ROOT>xyz/a"), lib.expand("Bash(<ROOT>xyz/a)"), lib.expand("~bob/x")]
 # H3: a ~ word is expanded beside <ROOT> when the command is split (a root with a space)
-out["h3"] = lib.expand_command("python3 ~/x.py <ROOT>/y", root=os.path.join(os.path.dirname(lib.ROOT), "my forge"))
+out["h3"] = lib.expand_command("python3 ~/x.py <ROOT>/y", root=os.path.join(os.path.dirname(lib.ROOT), "my plasma"))
 # K4: agy's own resolver expands the program and its arguments
 out["agy"] = agy._resolve_agy_server("toy", {"command": "<ROOT>/scripts/tools/toy-mcp", "args": ["~/.toy/s.js", "--flag"]}, {}, [])
 # H2: the ponytail probe runs an exec-form identity without a shell
@@ -559,7 +559,7 @@ ABSENT_ROWS = ("skill names", "project roots", "instruction files", "agents md",
 
 STACK_PROBE = r"""
 import json, os
-from forge import lib, cli, sysutil
+from plasma import lib, cli, sysutil
 out = {"stack": lib.STACK, "root": lib.ROOT}
 out["expand"] = [lib.expand("<STACK>/config/hooks/x.py"), lib.expand("<STACK>"), lib.expand("Bash(python3 <STACK>/x.py:*)"),
                  lib.expand("<STACK>-evil/x"), lib.expand("<STACK>x"), lib.expand("<STACK>;x")]
@@ -588,7 +588,7 @@ print(json.dumps(out))
 def stack_cases(engine, env):
     """`<STACK>` (the person's <stack>) beside `<ROOT>` (the checkout): expanded wherever `<ROOT>` is, with its sibling-word guard,
     and a doctor row that names a `<ROOT>/config/` or `<ROOT>/skills/` reference as stale. Red before: "stack: ran -- AttributeError:
-    module 'forge.cli' has no attribute 'stale_root_row'" and, with the row stubbed, "stack: <STACK> expands to the stack in a value
+    module 'plasma.cli' has no attribute 'stale_root_row'" and, with the row stubbed, "stack: <STACK> expands to the stack in a value
     -- ['<STACK>/config/hooks/x.py', '<STACK>', 'Bash(python3 <STACK>/x.py:*)', ...]"."""
     code, out = py(engine, env, STACK_PROBE)
     try:
@@ -622,7 +622,7 @@ def sysutil_windows(command):
 
 
 def doctor_lines(out):
-    """{row name: [(level, detail)]} of a `forge doctor` output (lib.report's `LEVEL  name  detail` lines)."""
+    """{row name: [(level, detail)]} of a `plasma doctor` output (lib.report's `LEVEL  name  detail` lines)."""
     rows = {}
     for line in out.splitlines():
         level = line[:4].strip()
@@ -635,43 +635,43 @@ def doctor_lines(out):
 
 def absent_cases(engine, home, env):
     """L4: a registered project whose folder is not on this machine (the shared config's other machine's) is a SKIP saying so in
-    every doctor row that reads inside its folder, in `forge doctor` and `forge doctor NAME`, never a FAIL; a project whose folder
+    every doctor row that reads inside its folder, in `plasma doctor` and `plasma doctor NAME`, never a FAIL; a project whose folder
     is here but whose settings.local.json is missing still FAILs its guard row (control).
-    Red on 59049a5, 13 of 76 checks on Linux (`forge doctor ghost`, the full doctor's guard rows, memory_doctor.py), first lines:
-      FAIL L4: forge doctor ghost has no FAIL -- ['skill names', 'project roots', 'instruction files', 'agents md', 'guard ghost',
+    Red on 59049a5, 13 of 76 checks on Linux (`plasma doctor ghost`, the full doctor's guard rows, memory_doctor.py), first lines:
+      FAIL L4: plasma doctor ghost has no FAIL -- ['skill names', 'project roots', 'instruction files', 'agents md', 'guard ghost',
            'worktree guard ghost', 'framework ignore', 'memory']
-      FAIL L4: forge doctor: guard ghost is a SKIP saying it is not on this machine -- [('FAIL', '...ghost/.claude/settings.local.json
-           cannot be read (FileNotFoundError) -- forge sync --apply NAME; ...')]"""
+      FAIL L4: plasma doctor: guard ghost is a SKIP saying it is not on this machine -- [('FAIL', '...ghost/.claude/settings.local.json
+           cannot be read (FileNotFoundError) -- plasma sync --apply NAME; ...')]"""
     pdir = os.path.join(stack_of(engine), "config", "projects")
     ghost, bare = os.path.join(pdir, "ghost.claude.json"), os.path.join(pdir, "bare.claude.json")
     common = {"command_guard": True, "worktree_guard": True, "plugins": ["toyfw"], "plugins_keep": ["claude-mem-lite@sdsrss"]}
-    # a plugin with an ignore block (this world carries none in ~/.forge/plugins): the rows that read inside a project's folder are those the project's plugins ask for
+    # a plugin with an ignore block (this world carries none in ~/.plasma/plugins): the rows that read inside a project's folder are those the project's plugins ask for
     os.makedirs(os.path.join(machine_of(engine), "plugins", "toyfw"))
-    write_json(os.path.join(machine_of(engine), "plugins", "toyfw", "forge-plugin.json"), {"harness": ["claude"], "ignore": True})
+    write_json(os.path.join(machine_of(engine), "plugins", "toyfw", "plasma-plugin.json"), {"harness": ["claude"], "ignore": True})
     write_json(ghost, dict(common, project="ghost", project_path="~/dev/Projects/ghost"))
     write_json(bare, {"project": "bare", "project_path": "~/dev/Projects/bare", "command_guard": True})
     bare_dir = os.path.join(home, PROJECTS_REL, "bare")
     os.makedirs(bare_dir, exist_ok=True)
     try:
-        code, out = forge(engine, env, "doctor", "ghost")
+        code, out = plasma(engine, env, "doctor", "ghost")
         rows = doctor_lines(out)
-        check("L4: forge doctor ghost ran its rows", "project" in rows, out[-1500:])
-        check("L4: forge doctor ghost has no FAIL", not any(l == "FAIL" for rs in rows.values() for l, _ in rs),
+        check("L4: plasma doctor ghost ran its rows", "project" in rows, out[-1500:])
+        check("L4: plasma doctor ghost has no FAIL", not any(l == "FAIL" for rs in rows.values() for l, _ in rs),
               sorted(n for n, rs in rows.items() if any(l == "FAIL" for l, _ in rs)))
-        # Off Linux the memory row is Linux-only (forge doctor's own SKIP); on Windows the powershell deny row reads the settings file.
+        # Off Linux the memory row is Linux-only (plasma doctor's own SKIP); on Windows the powershell deny row reads the settings file.
         for name in ABSENT_ROWS + (("powershell deny",) if os.name == "nt" else ()):
             got = rows.get(name, [])
             linux_only = not sys.platform.startswith("linux") and name == "memory"
-            check("L4: forge doctor ghost: %s is a SKIP saying it is not on this machine" % name,
+            check("L4: plasma doctor ghost: %s is a SKIP saying it is not on this machine" % name,
                   bool(got) and all(l == "SKIP" and (linux_only or "ghost" in d and "not on this machine" in d) for l, d in got), got)
-        code, out = forge(engine, env, "doctor")
+        code, out = plasma(engine, env, "doctor")
         rows = doctor_lines(out)
-        check("L4: forge doctor: no FAIL names ghost",
+        check("L4: plasma doctor: no FAIL names ghost",
               not any(l == "FAIL" and "ghost" in n + d for n, rs in rows.items() for l, d in rs),
               [(n, l, d[:200]) for n, rs in rows.items() for l, d in rs if l == "FAIL" and "ghost" in n + d])
         for name in ("guard ghost", "worktree guard ghost"):
             got = rows.get(name, [])
-            check("L4: forge doctor: %s is a SKIP saying it is not on this machine" % name,
+            check("L4: plasma doctor: %s is a SKIP saying it is not on this machine" % name,
                   bool(got) and all(l == "SKIP" and "not on this machine" in d for l, d in got), got)
         code, out = run(engine, env, os.path.join(engine, "scripts", "sync", "memory_doctor.py"), "--project", "ghost", "--verbose")
         # The toy world's machine checks fail on their own; only ghost's lines are this case's.
@@ -680,11 +680,11 @@ def absent_cases(engine, home, env):
               not ghost_fails and "ghost is not on this machine" in out, "exit %d: %s" % (code, ghost_fails or out[-800:]))
         # Control, green before and after: a folder that is here with no settings file is a real fault.
         got = rows.get("guard bare", [])
-        check("L4 control: forge doctor: guard bare (folder here, no settings.local.json) still FAILs",
+        check("L4 control: plasma doctor: guard bare (folder here, no settings.local.json) still FAILs",
               bool(got) and all(l == "FAIL" and "cannot be read (FileNotFoundError)" in d for l, d in got), got)
-        code, out = forge(engine, env, "doctor", "bare")
+        code, out = plasma(engine, env, "doctor", "bare")
         got = doctor_lines(out).get("guard bare", [])
-        check("L4 control: forge doctor bare: the guard row still FAILs, exit 1",
+        check("L4 control: plasma doctor bare: the guard row still FAILs, exit 1",
               code == 1 and bool(got) and all(l == "FAIL" and "cannot be read (FileNotFoundError)" in d for l, d in got), [code, got])
     finally:
         for p in (ghost, bare):

@@ -1,7 +1,7 @@
 name: Review gate
 
-# Written by `forge guard`: calls the gate provider's workflow, pinned to one commit (the same value in `uses:` and in the input).
-# The pin moves with the provider's recorded pin: `forge guard NAME --apply` opens the PR that re-pins it.
+# Written by `plasma guard`: calls the gate provider's workflow, pinned to one commit (the same value in `uses:` and in the input).
+# The pin moves with the provider's recorded pin: `plasma guard NAME --apply` opens the PR that re-pins it.
 # The PR is read through the API only and never checked out or run.
 
 on:
@@ -20,7 +20,7 @@ jobs:
       pull-requests: read
       issues: read
       statuses: write
-    uses: danitrrga/fwx/.github/workflows/review-gate.yml@18850bee97d89264ace7d1682c93da9473ac61ae
+    uses: danitrrga/apex/.github/workflows/review-gate.yml@18850bee97d89264ace7d1682c93da9473ac61ae
     with:
-      engine_repo: danitrrga/fwx
+      engine_repo: danitrrga/apex
       engine_sha: 18850bee97d89264ace7d1682c93da9473ac61ae

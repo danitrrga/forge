@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Step 3a of .fwx/durable/toolchain-design.md: `forge lock` records, in config/forge.lock.json, the versions mise does not
-install (Claude Code plugins, outside skills, the npx MCP packages), and `forge update --check [--md]`
-(was `forge versions`) prints those and the mise tool pins together, for release notes.
+"""Step 3a of .apex/durable/toolchain-design.md: `plasma lock` records, in config/plasma.lock.json, the versions mise does not
+install (Claude Code plugins, outside skills, the npx MCP packages), and `plasma update --check [--md]`
+(was `plasma versions`) prints those and the mise tool pins together, for release notes.
 
 The world is a toy HOME and a toy checkout under /tmp, set into lib.ROOT, lib.HOME and toolchain.MANIFEST: nothing
 of this machine is read. Every number a test expects is a count of fixtures it wrote, so a lock that looked at
 nothing cannot match.
 
-Seen failing on 94fab40, before forge/lockfile.py existed: "ImportError: cannot import name 'lockfile' from
-'forge'" (every case). Controls on the finished code, each put back afterwards, are in the commit message:
+Seen failing on 94fab40, before plasma/lockfile.py existed: "ImportError: cannot import name 'lockfile' from
+'plasma'" (every case). Controls on the finished code, each put back afterwards, are in the commit message:
 newest plugin entry chosen by the wrong key, a NOTICE form left unparsed, the unparsable-skill failure removed,
 the sort removed, the dry-run writing.
 
@@ -25,8 +25,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import sandbox  # noqa: E402
-from forge import cli, lib, lockfile, toolchain  # noqa: E402
-# The cases switch consent on and test what forge does with them; off Linux forge does none of it
+from plasma import cli, lib, lockfile, toolchain  # noqa: E402
+# The cases switch consent on and test what plasma does with them; off Linux plasma does none of it
 # (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
 lib.LINUX_ONLY_INTEGRATIONS = ()
 
@@ -45,19 +45,19 @@ def put(path, text):
 
 
 top = sandbox.mkdtemp("lockfile-test-")
-# The two homes (14.2): the lock is the stack's file, `root` is the stack `<stack>`; the engine is `~/.forge/engine`.
+# The two homes (14.2): the lock is the stack's file, `root` is the stack `<stack>`; the engine is `~/.plasma/engine`.
 home = os.path.join(top, "home")
 root = sandbox.stack_of(home)
-lib.ROOT, lib.HOME = os.path.join(home, ".forge", "engine"), home
-lib.STACK, lib.MACHINE = root, os.path.join(home, ".forge")
+lib.ROOT, lib.HOME = os.path.join(home, ".plasma", "engine"), home
+lib.STACK, lib.MACHINE = root, os.path.join(home, ".plasma")
 toolchain.MANIFEST = os.path.join(root, "config", "toolchain.json")
-lib.SETTINGS = os.path.join(root, "config", "forge.json")
+lib.SETTINGS = os.path.join(root, "config", "plasma.json")
 lib.settings.cache_clear()
 lib.may_write = lambda: (True, "")  # the toy checkout is not the installed one
-LOCK = os.path.join(root, "config", "forge.lock.json")
+LOCK = os.path.join(root, "config", "plasma.lock.json")
 SHA_A, SHA_B = "a" * 40, "b" * 40
 want("the lock's path is the stack's file, in no other home", (lockfile.path(), lockfile.path().startswith(lib.STACK + os.sep)),
-     (os.path.join(lib.STACK, "config", "forge.lock.json"), True))
+     (os.path.join(lib.STACK, "config", "plasma.lock.json"), True))
 
 # plugins: three installs of one plugin, listed so that the newest by lastUpdated is neither the first, the last
 # nor the highest version; one plugin with no sha; the plugins listed out of order.
@@ -76,7 +76,7 @@ put(os.path.join(root, "skills", "two", "NOTICE.md"),
     "# Notice\n\n- Repository: https://github.com/o/s\n- Commit: %s\n- Upstream path: skills/two/SKILL.md\n" % SHA_B)
 put(os.path.join(root, "skills", "three", "NOTICE.md"),
     "From the npm package pkg-x@6.5.0 (https://www.npmjs.com/package/pkg-x/v/6.5.0, dist.integrity sha512-abc==), skills/three.\n")
-put(os.path.join(root, "skills", "mine", "SKILL.md"), "forge's own\n")
+put(os.path.join(root, "skills", "mine", "SKILL.md"), "plasma's own\n")
 put(os.path.join(home, ".claude", "gsd-core", "VERSION"), "9.9.9")  # bait: the lock no longer reads it
 put(os.path.join(root, "config", "mcp-registry.json"), json.dumps({"servers": {
     "pinned": {"command": "npx", "args": ["-y", "@scope/pkg-p@1.3.0"]},
@@ -85,7 +85,7 @@ put(os.path.join(root, "config", "mcp-registry.json"), json.dumps({"servers": {
     "remote": {"command": "npx", "args": ["-y", "mcp-remote", "https://example.invalid/mcp"]},
     "script": {"command": "python", "args": ["x.py"]}, "url": {"url": "https://example.invalid"}}}))
 # the lock is the stack's own file and never published: every installed plugin is in it, and `lock_exclude` is gone
-# Red before the move: "want <stack>/config/forge.lock.json, got <engine>/config/forge.lock.json" (the first lock case)
+# Red before the move: "want <stack>/config/plasma.lock.json, got <engine>/config/plasma.lock.json" (the first lock case)
 put(lib.SETTINGS, json.dumps({}))
 put(toolchain.MANIFEST, json.dumps({"tools": [{"name": "node", "version": "26.12.1", "why": "runtime"},
                                               {"name": "pipx:optional", "version": "1.0", "why": "w", "when": {"integration": "agy"}}],
@@ -123,7 +123,7 @@ import argparse  # noqa: E402
 
 
 def versions(md=False):
-    """forge update --check [--md], through the real parser (the old `forge versions` is gone)."""
+    """plasma update --check [--md], through the real parser (the old `plasma versions` is gone)."""
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         try:
@@ -180,9 +180,9 @@ want("versions --md: a markdown table", (code, "| node | 26.12.1 |" in out, "| a
 if os.path.exists(LOCK):
     os.remove(LOCK)
 code, out = versions()
-want("versions with no lock file: exit 1 naming forge lock", (code, "forge lock" in out), (1, True))
+want("versions with no lock file: exit 1 naming plasma lock", (code, "plasma lock" in out), (1, True))
 
-# Non-object JSON in installed_plugins.json, mcp-registry.json and config/forge.lock.json returns cleanly
+# Non-object JSON in installed_plugins.json, mcp-registry.json and config/plasma.lock.json returns cleanly
 # with empty sections instead of crashing with AttributeError (each reader checked independently).
 # Red on 502ab18 (19 failures across plugins/mcp/cmd_lock/rows):
 #   FAIL plugins() with non-object JSON ([]) = ("AttributeError: 'list' object has no attribute 'get'", None), want (None, {})
@@ -216,7 +216,7 @@ want("plugins() with non-list / empty installs", (err, val), (None, {}))
 put(reg_path, json.dumps({"servers": {"bad": "not-a-dict"}}))
 val, err = try_call(lockfile.mcp)
 want("mcp() with non-dict server entry", (err, val), (None, {}))
-# Valid inputs for collect() so cmd_lock() reaches reading config/forge.lock.json even before plugins/mcp are fixed.
+# Valid inputs for collect() so cmd_lock() reaches reading config/plasma.lock.json even before plugins/mcp are fixed.
 put(plugins_path, "{}")
 put(reg_path, "{}")
 for bad_json in ("[]", "null", '"x"', "42"):

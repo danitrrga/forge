@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""The small helpers of forge/lib.py that replaced copies of the same few lines in several components: json_or_error (open
+"""The small helpers of plasma/lib.py that replaced copies of the same few lines in several components: json_or_error (open
 as UTF-8, json.load, and the OSError or ValueError handed back for the caller to word), load_module (a file of hooks/ or
 scripts/ loaded by path), unreadable_projects (the names
 lib.projects left out, with why). Each copy they replaced behaved the same: the sync fixture's --compare and the suites'
 counts are the evidence that nothing changed; this suite pins the helpers themselves.
 
-Written before the helpers existed and seen failing on master: "AttributeError: module 'forge.lib' has no attribute
+Written before the helpers existed and seen failing on master: "AttributeError: module 'plasma.lib' has no attribute
 'json_or_error'". The controls, each seen failing on a mutated lib.py: a json_or_error catching Exception, "json_or_error(None)
 (a caller's bug, not an unreadable file) = (None, TypeError('expected str, bytes or os.PathLike object, not NoneType')),
 want 'raised TypeError'"; one reading latin-1, "json_or_error of a file that is not UTF-8 = (..., 'NoneType'), want (None,
@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from forge import lib  # noqa: E402
+from plasma import lib  # noqa: E402
 
 
 def cases(tmp):
@@ -53,10 +53,10 @@ def cases(tmp):
     mod_path = os.path.join(tmp, "toy_module.py")
     with open(mod_path, "w") as fh:
         fh.write("LOADS = []\nLOADS.append(1)\nVALUE = 'toy'\n")
-    a, b = lib.load_module("forge_toy_a", mod_path), lib.load_module("forge_toy_a", mod_path)
-    want("load_module runs the file", (a.__name__, a.VALUE, a.LOADS), ("forge_toy_a", "toy", [1]))
+    a, b = lib.load_module("plasma_toy_a", mod_path), lib.load_module("plasma_toy_a", mod_path)
+    want("load_module runs the file", (a.__name__, a.VALUE, a.LOADS), ("plasma_toy_a", "toy", [1]))
     want("load_module loads afresh on every call (a caller that wants one copy caches it)", a is b, False)
-    want("load_module puts nothing in sys.modules", "forge_toy_a" in sys.modules, False)
+    want("load_module puts nothing in sys.modules", "plasma_toy_a" in sys.modules, False)
 
     want("unreadable_projects", lib.unreadable_projects([("a.claude.json", "why a"), ("b.c.claude.json", "why b")]),
          {"a": "why a", "b.c": "why b"})
@@ -66,7 +66,7 @@ def cases(tmp):
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="forge-lib-helpers-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="plasma-lib-helpers-") as tmp:
         failures, n = cases(tmp)
     for msg in failures:
         print("FAIL", msg)

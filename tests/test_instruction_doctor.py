@@ -18,9 +18,9 @@ Checks:
   6. Frozen projects SKIP when named (`only`), skipped in full run; missing directory with live
      projects FAILs (looking at zero is a failure).
 
-  7. 14.5/T3: an AGENTS.md that includes `@.fwx/AGENTS.local.md` (where the private part lives once it moves) passes whether the
+  7. 14.5/T3: an AGENTS.md that includes `@.apex/AGENTS.local.md` (where the private part lives once it moves) passes whether the
      included file exists or not, and its size counts the include only when it is there; README.md and AGENTS.md say what the
-     engine now is (Quickstart through install.sh and install.ps1 then `forge plugin add`, profiles and the toolchain run on Windows,
+     engine now is (Quickstart through install.sh and install.ps1 then `plasma plugin add`, profiles and the toolchain run on Windows,
      the memory backends, the write-deny boundary of 14.4-hardening with the sandbox sentence, commits by plain git); and git does not
      ignore CONTRIBUTING.md. Seen failing on the base of 14.5/T3 (the include cases passed there: the reader already returns 0 for a
      missing file, so they are characterization, with the present and oversize cases as the controls): "FAIL: Quickstart does not name
@@ -46,15 +46,15 @@ TOY = sandbox.mkdtemp("instruction-doctor-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 
-sys.path.insert(0, sandbox.FORGE)
-from forge import cli, lib, sysutil  # noqa: E402
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import cli, lib, sysutil  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
-lib.SETTINGS = os.path.join(TOY, "forge.json")  # lib.projects() reads the skill_keep table: the toy has an empty one
+lib.SETTINGS = os.path.join(TOY, "plasma.json")  # lib.projects() reads the skill_keep table: the toy has an empty one
 with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as _fh:
     _fh.write("{}\n")
 
@@ -84,7 +84,7 @@ def remove_if(p):
 
 
 def lines(*parts):
-    """The lines joined, one newline after each (an `@name.md` line built here is not read as an address by forge lint)."""
+    """The lines joined, one newline after each (an `@name.md` line built here is not read as an address by plasma lint)."""
     return "\n".join(parts) + "\n"
 
 
@@ -111,9 +111,9 @@ def levels_and_text(res):
     return [r.level for r in rows], "\n".join(r.detail for r in rows)
 
 
-README = os.path.join(sandbox.FORGE, "README.md")
-AGENTS = os.path.join(sandbox.FORGE, "AGENTS.md")
-CONTRIBUTING = os.path.join(sandbox.FORGE, "CONTRIBUTING.md")
+README = os.path.join(sandbox.PLASMA, "README.md")
+AGENTS = os.path.join(sandbox.PLASMA, "AGENTS.md")
+CONTRIBUTING = os.path.join(sandbox.PLASMA, "CONTRIBUTING.md")
 
 
 def text_of(path):
@@ -141,7 +141,7 @@ def section_of(text, heading):
 
 def git_ignored(path):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    return subprocess.run(["git", "check-ignore", "--no-index", "-q", path], cwd=sandbox.FORGE, env=env).returncode == 0
+    return subprocess.run(["git", "check-ignore", "--no-index", "-q", path], cwd=sandbox.PLASMA, env=env).returncode == 0
 
 
 # What 14.4-hardening shipped, as a document says it (whitespace flattened): the same four statements in README.md's Security and AGENTS.md.
@@ -149,8 +149,8 @@ BOUNDARY = (
     ("says that Edit deny rules cover the built-in file tools only", r"`Edit`.{0,120}built-in file tools.{0,40}only"),
     ("says that K4 in hooks/guard_tool_use.py is the layer for Bash while command_guard is on", r"K4.{0,240}`command_guard`"),
     ("says command_guard is the default for new projects and --no-command-guard opts out", r"default for new projects.{0,80}`--no-command-guard`"),
-    ("says that a session of the forge project writes ~/stack and ~/.forge with the file tools only",
-     r"forge project.{0,200}`~/stack`.{0,60}`~/\.forge`.{0,100}file tools only"),
+    ("says that a session of the plasma project writes ~/stack and ~/.plasma with the file tools only",
+     r"plasma project.{0,200}`~/stack`.{0,60}`~/\.plasma`.{0,100}file tools only"),
 )
 SANDBOX = ("says Claude Code's OS sandbox runs on Linux and macOS, not on native Windows", r"OS sandbox.{0,200}Linux and macOS.{0,60}native Windows")
 
@@ -168,9 +168,9 @@ def doc_checks():
     install = quick.split("### Your first skill")[0]
     check("Quickstart is there to look at", len(install) > 200, len(install))
     pos = [install.find(x) for x in ("install.sh", "install.ps1")]
-    check("Quickstart names install.sh and install.ps1, each followed by forge plugin add",
-          min(pos) >= 0 and all(install.find("forge plugin add", p) > p for p in pos), pos)
-    check("Quickstart has no git clone and no bin\\forge.cmd step", "git clone" not in install and "forge.cmd" not in install, install[:300])
+    check("Quickstart names install.sh and install.ps1, each followed by plasma plugin add",
+          min(pos) >= 0 and all(install.find("plasma plugin add", p) > p for p in pos), pos)
+    check("Quickstart has no git clone and no bin\\plasma.cmd step", "git clone" not in install and "plasma.cmd" not in install, install[:300])
 
     linux = re.findall(r"[^.]*Linux-only[^.]*\.", readme)
     check("README says what stays Linux-only (one sentence to look at)", len(linux) == 1, len(linux))
@@ -195,12 +195,12 @@ def doc_checks():
         check("AGENTS.md " + msg, False)
     check("README.md and AGENTS.md link docs/agent-guide.md", "docs/agent-guide.md" in readme and "docs/agent-guide.md" in agents)
     for label, text in (("README.md", readme), ("AGENTS.md", agents)):
-        check("%s says a change is committed with plain git, not forge commit" % label, "forge commit" not in text and "plain git" in text)
+        check("%s says a change is committed with plain git, not plasma commit" % label, "plasma commit" not in text and "plain git" in text)
 
     # Controls: each statement is found when written and named when cut.
     good = " ".join(["`Edit` rules cover the built-in file tools only.", "K4 in `hooks/guard_tool_use.py` covers Bash while `command_guard` is on.",
                      "It is the default for new projects, and `--no-command-guard` opts out.",
-                     "A session of the forge project writes `~/stack` and `~/.forge` with the file tools only.",
+                     "A session of the plasma project writes `~/stack` and `~/.plasma` with the file tools only.",
                      "Claude Code's OS sandbox runs on Linux and macOS, not on native Windows."])
     check("control: the whole boundary is found", boundary_problems(good, [SANDBOX]) == [], boundary_problems(good, [SANDBOX]))
     for sentence in good.split(". ")[:4] + [good.split(". ")[-1]]:
@@ -208,7 +208,7 @@ def doc_checks():
         check("control: a boundary without %r is named" % sentence[:30], len(boundary_problems(cut, [SANDBOX])) == 1, boundary_problems(cut, [SANDBOX]))
 
     contrib = text_of(CONTRIBUTING)
-    check("CONTRIBUTING.md is there and says how to verify a change", all(w in contrib for w in ("AGENTS.md", "forge test", "forge lint")), contrib[:200])
+    check("CONTRIBUTING.md is there and says how to verify a change", all(w in contrib for w in ("AGENTS.md", "plasma test", "plasma lint")), contrib[:200])
     check("git does not ignore CONTRIBUTING.md", not git_ignored("CONTRIBUTING.md"))
     check("control: git ignores a path the plain .gitignore lists (git_ignored can say yes)", git_ignored("credentials/token.json"))
 
@@ -274,7 +274,7 @@ def main():
             # lines moved into warns and the old summary: "FAIL no PASS beside a shadow: levels ['WARN', 'PASS']"
             check("shadow WARN, not FAIL, on %s (names file and the migrate command)" % label,
                   lv.count("WARN") >= 1 and "FAIL" not in lv and os.path.basename(path) in txt
-                  and (path in txt or lib.short(path) in txt) and "forge sync --migrate --apply app" in txt,
+                  and (path in txt or lib.short(path) in txt) and "plasma sync --migrate --apply app" in txt,
                   (lv, txt))
             check("no PASS beside a shadow on %s: the summary is WARN" % label, "PASS" not in lv and lv[-1] == "WARN", (lv, txt))
             remove_if(path)
@@ -373,22 +373,22 @@ def main():
         remove_if(loc)
         write(ag, clean_ag)
 
-        # 14.5/T3: the private part of the instructions moves to `.fwx/AGENTS.local.md`; the include reads whether it is there or not.
-        fwx_local = os.path.join(app, ".fwx", "AGENTS.local.md")
-        write(ag, lines("# app", "@.fwx/AGENTS.local.md", "@[local](.fwx/AGENTS.local.md)"))
+        # 14.5/T3: the private part of the instructions moves to `.apex/AGENTS.local.md`; the include reads whether it is there or not.
+        apex_local = os.path.join(app, ".apex", "AGENTS.local.md")
+        write(ag, lines("# app", "@.apex/AGENTS.local.md", "@[local](.apex/AGENTS.local.md)"))
         own = len(read_bytes(ag))
         lv, txt = levels_and_text(row_fn("app"))
-        check("an AGENTS.md that includes @.fwx/AGENTS.local.md passes with that file missing", lv == ["PASS"] and "1 project" in txt, (lv, txt))
+        check("an AGENTS.md that includes @.apex/AGENTS.local.md passes with that file missing", lv == ["PASS"] and "1 project" in txt, (lv, txt))
         check("a missing include adds nothing to the size", cli._expanded_agents_bytes(ag, app) == own, (cli._expanded_agents_bytes(ag, app), own))
-        write(fwx_local, "z" * 500)
+        write(apex_local, "z" * 500)
         lv, txt = levels_and_text(row_fn("app"))
-        check("an AGENTS.md that includes @.fwx/AGENTS.local.md passes with that file there", lv == ["PASS"], (lv, txt))
+        check("an AGENTS.md that includes @.apex/AGENTS.local.md passes with that file there", lv == ["PASS"], (lv, txt))
         check("an include that is there is counted once, by both syntaxes", cli._expanded_agents_bytes(ag, app) == own + 500,
               (cli._expanded_agents_bytes(ag, app), own + 500))
-        write(fwx_local, "z" * cap)  # control: the row does read the include (own + cap > cap)
+        write(apex_local, "z" * cap)  # control: the row does read the include (own + cap > cap)
         lv, txt = levels_and_text(row_fn("app"))
-        check("control: an oversize @.fwx/AGENTS.local.md WARNs", "WARN" in lv and "FAIL" not in lv and str(own + cap) in txt, (lv, txt))
-        remove_if(fwx_local)
+        check("control: an oversize @.apex/AGENTS.local.md WARNs", "WARN" in lv and "FAIL" not in lv and str(own + cap) in txt, (lv, txt))
+        remove_if(apex_local)
         write(ag, clean_ag)
 
         # --- Council round of part 8 (SF3, B3, SF1, SF4); each seen failing on 6f088c5, quoted per check.

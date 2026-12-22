@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """Codex skill trim (10.7 T3):
   1. $CODEX_HOME/skills holds ONLY skill_keep.common_skills (non-common skills are absent and
-     stale forge-owned links to non-common skills are pruned; unowned real dirs/files and
+     stale plasma-owned links to non-common skills are pruned; unowned real dirs/files and
      foreign symlinks stay; Claude Code's ~/.claude/skills still links every skill in skills/).
   2. Each project's <project>/.agents/skills/ holds BOTH the project's own .claude/skills/ AND
-     its skill_keep extras (selected skills beyond common_skills that live in forge's skills/)
+     its skill_keep extras (selected skills beyond common_skills that live in plasma's skills/)
      as real symlinks made through sysutil.symlink on every OS.
   3. An unowned real directory or regular file in <project>/.agents/skills/ is NEVER replaced
      and is named in output.
   4. Removing an extra from skills_keep removes its stale symlink on the next sync (including
      when it was the only link in .agents/skills/).
-  5. `forge uninstall` (whole and `--integration codex`) removes BOTH own-skill links and
+  5. `plasma uninstall` (whole and `--integration codex`) removes BOTH own-skill links and
      extras' links from <project>/.agents/skills/ (and $CODEX_HOME/skills), leaving unowned
      real directories/files and foreign symlinks intact.
   6. `common_opt_out` and `common_exclude` gaps for harnesses without per-project global-skill
-     hiding are surfaced via forge/skills.py (SHARED_SKILL_GAP and skill_trim_gaps).
+     hiding are surfaced via plasma/skills.py (SHARED_SKILL_GAP and skill_trim_gaps).
   7. On Windows without Developer Mode, sysutil.SymlinkError is reported cleanly with the
      Developer Mode instructions without crashing unrelated steps; pure logic and dry-run
      checks run everywhere, and real-symlink checks run wherever sysutil.can_symlink() is True.
@@ -33,17 +33,17 @@ import sandbox  # noqa: E402
 TOP = sandbox.mkdtemp("codex-trim-test-")
 HOME = os.path.join(TOP, "inproc-home")
 os.makedirs(HOME)
-sandbox.set_home(HOME)  # before importing forge: HOME-derived constants are computed at import
-for _var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
+sandbox.set_home(HOME)  # before importing plasma: HOME-derived constants are computed at import
+for _var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
     os.environ.pop(_var, None)
 os.environ.update(sandbox.GIT_ENV)
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib, skills, sysutil  # noqa: E402
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib, skills, sysutil  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 
-FIXTURE_JSON = os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "forge.json")
+FIXTURE_JSON = os.path.join(sandbox.PLASMA, "tests", "fixtures", "config", "plasma.json")
 RELINK = os.path.join("scripts", "sync", "relink_skills.py")
 ALL_SKILLS = ("common-a", "extra-b", "extra-c", "other-d")
 
@@ -78,9 +78,9 @@ def make_skill(parent, name):
 
 
 def build_relink_world(tag, codex=True, common=("common-a",)):
-    """A toy forge checkout for relink_skills.py: four skills in skills/, toy forge.json, empty HOME."""
+    """A toy plasma checkout for relink_skills.py: four skills in skills/, toy plasma.json, empty HOME."""
     base = os.path.join(TOP, tag)
-    root = os.path.join(base, "forge")
+    root = os.path.join(base, "plasma")
     home = os.path.join(base, "home")
     codex_home = os.path.join(base, "codex-home")
     tmp = os.path.join(base, "tmp")
@@ -93,7 +93,7 @@ def build_relink_world(tag, codex=True, common=("common-a",)):
         cfg = json.load(fh)
     cfg["integrations"]["codex"] = codex
     cfg["skill_keep"]["common_skills"] = list(common)
-    write_json(os.path.join(stack, "config", "forge.json"), cfg)
+    write_json(os.path.join(stack, "config", "plasma.json"), cfg)
     for n in ALL_SKILLS:
         make_skill(os.path.join(stack, "skills"), n)
     return base, root, home, codex_home, tmp
@@ -112,9 +112,9 @@ def counts(out):
 
 
 def build_full_world(tag, common=("common-a",)):
-    """A self-contained engine copy with forge/skills/, toy config/forge.json, two projects, and a toy HOME."""
+    """A self-contained engine copy with plasma/skills/, toy config/plasma.json, two projects, and a toy HOME."""
     base = os.path.join(TOP, tag)
-    root = os.path.join(base, "forge")
+    root = os.path.join(base, "plasma")
     home = os.path.join(base, "home")
     codex_home = os.path.join(base, "codex-home")
     app = os.path.join(base, "projects", "app")
@@ -122,12 +122,12 @@ def build_full_world(tag, common=("common-a",)):
     tmp = os.path.join(base, "tmp")
     for d in (home, app, extras_only, tmp):
         os.makedirs(d, exist_ok=True)
-    stack, machine = sandbox.stack_of(home), os.path.join(home, ".forge")  # the toy <stack> and ~/.forge
+    stack, machine = sandbox.stack_of(home), os.path.join(home, ".plasma")  # the toy <stack> and ~/.plasma
     sandbox.copy_engine(root)
     sandbox.seed(root, stack=stack)
     for n in ALL_SKILLS:
         make_skill(os.path.join(stack, "skills"), n)
-    cfg_path = os.path.join(stack, "config", "forge.json")
+    cfg_path = os.path.join(stack, "config", "plasma.json")
     with open(cfg_path, encoding="utf-8") as fh:
         cfg = json.load(fh)
     cfg["integrations"] = {"codex": True, "consent": False}
@@ -160,8 +160,8 @@ def build_full_world(tag, common=("common-a",)):
     return base, root, home, codex_home, app, extras_only, env
 
 
-def run_forge(root, env, *args):
-    r = subprocess.run([sys.executable, os.path.join(root, "bin", "forge")] + list(args),
+def run_plasma(root, env, *args):
+    r = subprocess.run([sys.executable, os.path.join(root, "bin", "plasma")] + list(args),
                        cwd=root, env=env, capture_output=True, text=True, timeout=180)
     return r.returncode, r.stdout + r.stderr
 
@@ -170,7 +170,7 @@ def run_forge(root, env, *args):
 # Group A: pure logic, dry-run, and Developer Mode error handling (every OS)
 # ==============================================================================
 def run_pure_and_dryrun():
-    # A1. Gap contract helpers in forge/skills.py
+    # A1. Gap contract helpers in plasma/skills.py
     gap_text = getattr(skills, "SHARED_SKILL_GAP", "")
     check("SHARED_SKILL_GAP names common_opt_out and common_exclude",
           isinstance(gap_text, str) and "common_opt_out" in gap_text and "common_exclude" in gap_text,
@@ -190,31 +190,31 @@ def run_pure_and_dryrun():
               got == {"common_opt_out": {"p1.claude.json": ["common-a"]}, "common_exclude": ["p3.claude.json"]},
               repr(got))
     else:
-        check("skills.skill_trim_gaps exists", False, "missing forge.skills.skill_trim_gaps")
+        check("skills.skill_trim_gaps exists", False, "missing plasma.skills.skill_trim_gaps")
 
     # A2. Pure project_extra_skills computation
     extra_fn = getattr(skills, "project_extra_skills", None)
-    toy_forge_skills = os.path.join(TOP, "pure-forge-skills")
+    toy_plasma_skills = os.path.join(TOP, "pure-plasma-skills")
     for n in ALL_SKILLS:
-        make_skill(toy_forge_skills, n)
+        make_skill(toy_plasma_skills, n)
     toy_proj = os.path.join(TOP, "pure-proj")
     make_skill(os.path.join(toy_proj, ".claude", "skills"), "own-s")
-    make_skill(os.path.join(toy_proj, ".claude", "skills"), "extra-c")  # own skill collides with forge skill
+    make_skill(os.path.join(toy_proj, ".claude", "skills"), "extra-c")  # own skill collides with plasma skill
     sk = {"common_skills": ["common-a"]}
     if callable(extra_fn):
-        check("project_extra_skills: trimmed project gets only non-common forge skills (own wins)",
+        check("project_extra_skills: trimmed project gets only non-common plasma skills (own wins)",
               extra_fn({"project_path": toy_proj, "skills_keep": ["common-a", "extra-b", "extra-c", "missing-s"]},
-                       sk, toy_forge_skills) == ["extra-b"],
+                       sk, toy_plasma_skills) == ["extra-b"],
               extra_fn({"project_path": toy_proj, "skills_keep": ["common-a", "extra-b", "extra-c", "missing-s"]},
-                       sk, toy_forge_skills))
-        check("project_extra_skills: wildcard '*' gets all non-common non-own forge skills",
-              extra_fn({"project_path": toy_proj, "skills_keep": ["*"]}, sk, toy_forge_skills) == ["extra-b", "other-d"],
-              extra_fn({"project_path": toy_proj, "skills_keep": ["*"]}, sk, toy_forge_skills))
+                       sk, toy_plasma_skills))
+        check("project_extra_skills: wildcard '*' gets all non-common non-own plasma skills",
+              extra_fn({"project_path": toy_proj, "skills_keep": ["*"]}, sk, toy_plasma_skills) == ["extra-b", "other-d"],
+              extra_fn({"project_path": toy_proj, "skills_keep": ["*"]}, sk, toy_plasma_skills))
         check("project_extra_skills: untrimmed (no skills_keep) gets no extras",
-              extra_fn({"project_path": toy_proj}, sk, toy_forge_skills) == [],
-              extra_fn({"project_path": toy_proj}, sk, toy_forge_skills))
+              extra_fn({"project_path": toy_proj}, sk, toy_plasma_skills) == [],
+              extra_fn({"project_path": toy_proj}, sk, toy_plasma_skills))
     else:
-        check("skills.project_extra_skills exists", False, "missing forge.skills.project_extra_skills")
+        check("skills.project_extra_skills exists", False, "missing plasma.skills.project_extra_skills")
 
     # A3. relink_skills.py dry-run counts ONLY common_skills for Codex (4 Claude + 1 Codex = 5, not 8)
     _, root, home, ch, tmp = build_relink_world("dry-relink", codex=True, common=("common-a",))
@@ -226,12 +226,12 @@ def run_pure_and_dryrun():
     # A4. mirror_for_codex dry-run (own + extras, extras-only, and unowned real dir/file named)
     saved_root, saved_stack, saved_settings = lib.ROOT, lib.STACK, lib.SETTINGS
     try:
-        inproc_forge = os.path.join(TOP, "inproc-forge")
+        inproc_plasma = os.path.join(TOP, "inproc-plasma")
         for n in ALL_SKILLS:
-            make_skill(os.path.join(inproc_forge, "skills"), n)
-        cfg_file = os.path.join(inproc_forge, "config", "forge.json")
+            make_skill(os.path.join(inproc_plasma, "skills"), n)
+        cfg_file = os.path.join(inproc_plasma, "config", "plasma.json")
         write_json(cfg_file, {"integrations": {"codex": True}, "skill_keep": {"common_skills": ["common-a"]}})
-        lib.ROOT = lib.STACK = inproc_forge  # the toy stack is the folder holding config/ and skills/
+        lib.ROOT = lib.STACK = inproc_plasma  # the toy stack is the folder holding config/ and skills/
         lib.SETTINGS = cfg_file
         lib.settings.cache_clear()
 
@@ -310,7 +310,7 @@ def run_symlink_cases():
     codex_skills = os.path.join(ch, "skills")
     claude_skills = os.path.join(home, ".claude", "skills")
     os.makedirs(codex_skills, exist_ok=True)
-    # Pre-seed stale forge links to non-common skills, an unowned real dir, and a foreign symlink
+    # Pre-seed stale plasma links to non-common skills, an unowned real dir, and a foreign symlink
     sandbox.link(os.path.join(stack, "skills", "extra-b"), os.path.join(codex_skills, "extra-b"))
     sandbox.link(os.path.join(stack, "skills", "other-d"), os.path.join(codex_skills, "other-d"))
     write(os.path.join(codex_skills, "user-dir", "SKILL.md"), "user owned\n")
@@ -351,7 +351,7 @@ def run_symlink_cases():
     # B2. Full world sync: .agents/skills holds own skills AND skill_keep extras as real symlinks
     base, root, home, ch, app, extras_only, env = build_full_world("sym-full")
     stack = sandbox.stack_of(home)
-    rc, out = run_forge(root, env, "sync", "--all", "--apply")
+    rc, out = run_plasma(root, env, "sync", "--all", "--apply")
     check("full world sync --all --apply exits 0", rc == 0, sandbox.tail(out, 8))
     rc_sk, out_sk = run_relink(root, home, ch, os.path.join(base, "tmp"), "--apply")
     check("full world relink --apply exits 0", rc_sk == 0, out_sk)
@@ -381,7 +381,7 @@ def run_symlink_cases():
     doc = json.loads(read(app_cfg))
     doc["skills_keep"] = ["common-a", "extra-b", "extra-c", "other-d"]
     write_json(app_cfg, doc)
-    rc, out = run_forge(root, env, "sync", "app", "--apply")
+    rc, out = run_plasma(root, env, "sync", "app", "--apply")
     check("unowned real dir and regular file colliding with extras: exit 0, both named in output, neither replaced",
           rc == 0 and "extra-c" in out and "other-d" in out
           and not os.path.islink(os.path.join(app_agents, "extra-c"))
@@ -404,11 +404,11 @@ def run_symlink_cases():
     eo_doc = json.loads(read(eo_cfg))
     eo_doc["skills_keep"] = ["common-a", "extra-c"]  # drop extra-b
     write_json(eo_cfg, eo_doc)
-    rc_dry, out_dry = run_forge(root, env, "sync", "extras-only")
+    rc_dry, out_dry = run_plasma(root, env, "sync", "extras-only")
     check("removing extra-b dry-run: reports -1 and leaves link until --apply",
           rc_dry == 0 and "-1" in out_dry and os.path.islink(os.path.join(eo_agents, "extra-b")),
           sandbox.tail(out_dry, 6))
-    rc, out = run_forge(root, env, "sync", "extras-only", "--apply")
+    rc, out = run_plasma(root, env, "sync", "extras-only", "--apply")
     check("removing extra-b apply: extra-b gone, extra-c + foreign + real dir stay",
           rc == 0 and not os.path.lexists(os.path.join(eo_agents, "extra-b"))
           and os.path.islink(os.path.join(eo_agents, "extra-c"))
@@ -419,14 +419,14 @@ def run_symlink_cases():
     # Drop the LAST remaining extra (extra-c) on a project with NO .claude/skills/
     eo_doc["skills_keep"] = ["common-a"]
     write_json(eo_cfg, eo_doc)
-    rc, out = run_forge(root, env, "sync", "extras-only", "--apply")
+    rc, out = run_plasma(root, env, "sync", "extras-only", "--apply")
     check("removing the LAST extra on an extras-only project: stale link pruned, foreign & real dir stay",
           rc == 0 and not os.path.lexists(os.path.join(eo_agents, "extra-c"))
           and os.path.islink(os.path.join(eo_agents, "eo-foreign"))
           and read(os.path.join(eo_agents, "eo-real-dir", "NOTE.txt")) == "mine\n",
           sandbox.tail(out, 6))
 
-    # B5. forge uninstall removes BOTH own-skill links AND extras' links, leaving unowned dirs/files & foreign links
+    # B5. plasma uninstall removes BOTH own-skill links AND extras' links, leaving unowned dirs/files & foreign links
     app_foreign_src = os.path.join(base, "elsewhere", "app-foreign")
     make_skill(os.path.join(base, "elsewhere"), "app-foreign")
     os.makedirs(app_agents, exist_ok=True)
@@ -435,16 +435,16 @@ def run_symlink_cases():
     check("control before uninstall: app/.agents/skills has own-s and extra-b symlinks",
           os.path.islink(os.path.join(app_agents, "own-s")) and os.path.islink(os.path.join(app_agents, "extra-b")),
           sorted(os.listdir(app_agents)))
-    # Also ensure an extra-link into forge's skills/ exists before uninstall so uninstall itself is tested even on base
+    # Also ensure an extra-link into plasma's skills/ exists before uninstall so uninstall itself is tested even on base
     if not os.path.lexists(os.path.join(app_agents, "extra-b")):
         sandbox.link(os.path.join(stack, "skills", "extra-b"), os.path.join(app_agents, "extra-b"))
 
-    rc_dry, out_dry = run_forge(root, env, "uninstall")
+    rc_dry, out_dry = run_plasma(root, env, "uninstall")
     check("uninstall dry-run: exits 0 and leaves both own-s and extra-b intact",
           rc_dry == 0 and os.path.islink(os.path.join(app_agents, "own-s")) and os.path.islink(os.path.join(app_agents, "extra-b")),
           sandbox.tail(out_dry, 8))
 
-    rc, out = run_forge(root, env, "uninstall", "--apply")
+    rc, out = run_plasma(root, env, "uninstall", "--apply")
     check("uninstall --apply: exits 0", rc == 0, sandbox.tail(out, 8))
     check("uninstall --apply: removes BOTH own-s AND extra-b from app/.agents/skills (and $CODEX_HOME/skills/common-a)",
           not os.path.lexists(os.path.join(app_agents, "own-s"))
@@ -453,7 +453,7 @@ def run_symlink_cases():
           and not os.path.lexists(os.path.join(home, ".claude", "skills", "common-a")),
           "app_agents=%r codex=%r" % (sorted(os.listdir(app_agents)),
                                       sorted(os.listdir(os.path.join(ch, "skills"))) if os.path.isdir(os.path.join(ch, "skills")) else []))
-    check("uninstall --apply: leaves unowned real dir, regular file, foreign symlink, and forge skill targets intact",
+    check("uninstall --apply: leaves unowned real dir, regular file, foreign symlink, and plasma skill targets intact",
           not os.path.islink(os.path.join(app_agents, "extra-c"))
           and read(os.path.join(app_agents, "extra-c", "SENTINEL.txt")) == "do-not-replace-dir\n"
           and not os.path.islink(os.path.join(app_agents, "other-d"))
@@ -463,13 +463,13 @@ def run_symlink_cases():
           and os.path.isfile(os.path.join(stack, "skills", "extra-b", "SKILL.md")),
           sorted(os.listdir(app_agents)))
 
-    # B6. Scoped `forge uninstall --integration codex --apply` removes own + extra links + $CODEX_HOME/skills,
+    # B6. Scoped `plasma uninstall --integration codex --apply` removes own + extra links + $CODEX_HOME/skills,
     #     leaving ~/.claude/skills/ intact!
     base2, root2, home2, ch2, app2, _, env2 = build_full_world("sym-uninstall-codex")
     stack2 = sandbox.stack_of(home2)
-    run_forge(root2, env2, "sync", "--all", "--apply")
+    run_plasma(root2, env2, "sync", "--all", "--apply")
     run_relink(root2, home2, ch2, os.path.join(base2, "tmp"), "--apply")
-    cfg2_path = os.path.join(stack2, "config", "forge.json")
+    cfg2_path = os.path.join(stack2, "config", "plasma.json")
     cfg2 = json.loads(read(cfg2_path))
     cfg2["integrations"]["codex"] = False
     write_json(cfg2_path, cfg2)
@@ -477,7 +477,7 @@ def run_symlink_cases():
     os.makedirs(app2_agents, exist_ok=True)
     if not os.path.lexists(os.path.join(app2_agents, "extra-b")):
         sandbox.link(os.path.join(stack2, "skills", "extra-b"), os.path.join(app2_agents, "extra-b"))
-    rc, out = run_forge(root2, env2, "uninstall", "--integration", "codex", "--apply")
+    rc, out = run_plasma(root2, env2, "uninstall", "--integration", "codex", "--apply")
     check("uninstall --integration codex --apply: removes own-s, extra-b, and $CODEX_HOME/skills/common-a; keeps ~/.claude/skills",
           rc == 0
           and not os.path.lexists(os.path.join(app2_agents, "own-s"))
@@ -488,25 +488,25 @@ def run_symlink_cases():
           sandbox.tail(out, 10))
 
     # B7 (B3 security): symlink escape on .agents and .agents/skills is refused by both mirror_for_codex and codex.uninstall
-    from forge import adapters
+    from plasma import adapters
     codex = adapters.get("codex")
     saved_root, saved_stack, saved_settings = lib.ROOT, lib.STACK, lib.SETTINGS
     try:
-        esc_forge = os.path.join(TOP, "esc-forge")
+        esc_plasma = os.path.join(TOP, "esc-plasma")
         for n in ALL_SKILLS:
-            make_skill(os.path.join(esc_forge, "skills"), n)
-        esc_cfg = os.path.join(esc_forge, "config", "forge.json")
+            make_skill(os.path.join(esc_plasma, "skills"), n)
+        esc_cfg = os.path.join(esc_plasma, "config", "plasma.json")
         write_json(esc_cfg, {"integrations": {"codex": True}, "skill_keep": {"common_skills": ["common-a"]}})
-        lib.ROOT = lib.STACK = esc_forge
+        lib.ROOT = lib.STACK = esc_plasma
         lib.SETTINGS = esc_cfg
         lib.settings.cache_clear()
-        from forge import uninstall
+        from plasma import uninstall
 
         for case_label, link_parent in ((".agents symlink escape", True), (".agents/skills symlink escape", False)):
             outside = os.path.join(TOP, "outside-" + ("parent" if link_parent else "skills"))
             outside_skills = os.path.join(outside, "skills") if link_parent else outside
             os.makedirs(outside_skills, exist_ok=True)
-            # Plant a link inside outside_skills that looks like a forge-owned link: uninstall MUST NOT delete it!
+            # Plant a link inside outside_skills that looks like a plasma-owned link: uninstall MUST NOT delete it!
             sentinel_link = os.path.join(outside_skills, "own-s")
             sandbox.link(os.path.join("..", "..", ".claude", "skills", "own-s"), sentinel_link)
 

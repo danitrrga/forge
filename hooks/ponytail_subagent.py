@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""SubagentStart: give Ponytail's ruleset to the framework's two reviewers (`fwx:reviewer`,
-`fwx:security-reviewer`), and to no other.
-SessionStart: the same for a worker of `fwx wave run`, which is a top-level session where SubagentStart never fires: its
-worktree's git dir holds `fwx-worker.json` (`{"role", ...}`), and a role in WORKER_ROLES gets what those agents get, at the
+"""SubagentStart: give Ponytail's ruleset to the framework's two reviewers (`apex:reviewer`,
+`apex:security-reviewer`), and to no other.
+SessionStart: the same for a worker of `apex wave run`, which is a top-level session where SubagentStart never fires: its
+worktree's git dir holds `apex-worker.json` (`{"role", ...}`), and a role in WORKER_ROLES gets what those agents get, at the
 level of its own session; any other role, no marker or one that cannot be read gets nothing.
 UserPromptSubmit: remember a manual `/ponytail` change for the rest of that session, and only that session.
 
@@ -12,13 +12,13 @@ SubagentStart hook injects only while the session's mode is on, so the main thre
 are always on together. This hook breaks that tie: a project that wires it starts its sessions with
 `PONYTAIL_DEFAULT_MODE=off` and still gets the ruleset in the agents of AGENTS, whatever the mode.
 
-The framework's agents are named `<plugin>:<agent>`: a workflow's `agentType: 'fwx:reviewer'` reaches this hook as
-`agent_type` `fwx:reviewer`, and without `agentType` it is `workflow-subagent`, which gets nothing. Ponytail is for
-reviewing, so `fwx:executor` and `fwx:review-verifier` are not listed.
+The framework's agents are named `<plugin>:<agent>`: a workflow's `agentType: 'apex:reviewer'` reaches this hook as
+`agent_type` `apex:reviewer`, and without `agentType` it is `workflow-subagent`, which gets nothing. Ponytail is for
+reviewing, so `apex:executor` and `apex:review-verifier` are not listed.
 
 The list is an allowlist checked here, not a hook matcher, so a missing or unknown agent_type gets
 nothing. The text is Ponytail's own, built by the installed plugin's hooks/ponytail-instructions.js:
-forge copies none of it; the one sentence after it, which tells the reviewers to run the plugin's review skill, is the
+plasma copies none of it; the one sentence after it, which tells the reviewers to run the plugin's review skill, is the
 hook's. A broken install exits 1, which Claude Code shows and does not block on.
 
 A `/ponytail lite|full|ultra|off`, a bare `/ponytail`, "stop ponytail" or "normal mode" changes the level
@@ -30,12 +30,12 @@ and `/ponytail band` change no session. The plugin's own subagent injection is o
 """
 import json, os, re, subprocess, sys, time
 
-if os.name == "nt":  # as bin/forge: git and node are looked up on PATH only
+if os.name == "nt":  # as bin/plasma: git and node are looked up on PATH only
     os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
 
 PLUGIN = "ponytail@ponytail"
 LEVEL = "full"
-AGENTS = {"fwx:reviewer", "fwx:security-reviewer"}
+AGENTS = {"apex:reviewer", "apex:security-reviewer"}
 WORKER_ROLES = {"reviewer", "security-reviewer"}
 # Ponytail's ruleset does not name its review skill, so the reviewers' own texts used to; the hook says it once for all projects.
 REVIEW = ("\n\nRun the skill `ponytail:ponytail-review` on the diff you review, and judge what it returns by the same rules as "
@@ -50,7 +50,7 @@ def state_path(session):
     """The file that holds `session`'s level, None for an id that is not a plain name."""
     if not isinstance(session, str) or not SESSION_ID.match(session):
         return None
-    return os.path.join(os.path.expanduser("~"), ".local", "state", "forge", "ponytail", session)
+    return os.path.join(os.path.expanduser("~"), ".local", "state", "plasma", "ponytail", session)
 
 
 def session_level(session):
@@ -112,14 +112,14 @@ def ruleset(level):
 
 
 def worker_role(cwd):
-    """The role in the fwx-worker.json of the git dir `cwd` is in, None when there is none or it cannot be read."""
+    """The role in the apex-worker.json of the git dir `cwd` is in, None when there is none or it cannot be read."""
     if not isinstance(cwd, str) or not os.path.isdir(cwd):
         return None
     try:
         r = subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=cwd, capture_output=True, text=True, timeout=10)
         if r.returncode != 0:
             return None
-        with open(os.path.join(r.stdout.strip(), "fwx-worker.json"), encoding="utf-8") as fh:
+        with open(os.path.join(r.stdout.strip(), "apex-worker.json"), encoding="utf-8") as fh:
             role = json.load(fh).get("role")
     except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
         return None

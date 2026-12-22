@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Mutation check for test_guard_tool_use.py: weakens guard_tool_use.py one rule at a
-time and requires the suite to fail on every mutant. Runs under `forge test --mutants`.
+time and requires the suite to fail on every mutant. Runs under `plasma test --mutants`.
 
 Why it exists: a test suite that cannot tell a working guard from a weakened one proves
 nothing. Mutants cover the security invariants only (CLAUDE.md rule 3): each one is the
@@ -92,44 +92,44 @@ MUTANTS = {
     "K1: the user CLI stores dropped":
         ('    r"\\.config/gh/hosts\\.yml", r"\\.npmrc\\b", r"com\\.vercel\\.cli/(?:data/)?auth\\.json", r"github cli/hosts\\.yml",\n',
          ''),
-    "K1: forge's credentials/ and config/secrets dropped":
-        ('    r"(?:^|[\\s/=])\\.claude\\.json", r"\\.aws/config\\b", FORGE_CREDENTIALS,\n    FORGE_CONFIG_SECRETS,',
+    "K1: plasma's credentials/ and config/secrets dropped":
+        ('    r"(?:^|[\\s/=])\\.claude\\.json", r"\\.aws/config\\b", PLASMA_CREDENTIALS,\n    PLASMA_CONFIG_SECRETS,',
          '    r"(?:^|[\\s/=])\\.claude\\.json", r"\\.aws/config\\b",\n   '),
-    "K1: ~/.forge/credentials dropped from the words of a command":
-        ("FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, MACHINE_PROFILE_SETTINGS, STACK_CONFIG_SECRETS, STORE_DIRS,",
-         "FORGE_CONFIG_SECRETS, MACHINE_PROFILE_SETTINGS, STACK_CONFIG_SECRETS, STORE_DIRS,"),
-    "K1: ~/.forge/credentials dropped from the paths a file tool names":
-        ("FORGE_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH, STACK_CONFIG_SECRETS_PATH,",
-         "FORGE_CONFIG_SECRETS_PATH, STACK_CONFIG_SECRETS_PATH,"),
+    "K1: ~/.plasma/credentials dropped from the words of a command":
+        ("PLASMA_CONFIG_SECRETS, MACHINE_CREDENTIALS, MACHINE_PROFILE_SETTINGS, STACK_CONFIG_SECRETS, STORE_DIRS,",
+         "PLASMA_CONFIG_SECRETS, MACHINE_PROFILE_SETTINGS, STACK_CONFIG_SECRETS, STORE_DIRS,"),
+    "K1: ~/.plasma/credentials dropped from the paths a file tool names":
+        ("PLASMA_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH, STACK_CONFIG_SECRETS_PATH,",
+         "PLASMA_CONFIG_SECRETS_PATH, STACK_CONFIG_SECRETS_PATH,"),
     "S1: the profile sessions' servers files dropped from the paths a file tool names":
         ("    MACHINE_PROFILE_SETTINGS_PATH,\n", "\n"),
     "K1: <stack>/config/secrets* dropped from the words of a command":
-        ("FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, MACHINE_PROFILE_SETTINGS, STACK_CONFIG_SECRETS, STORE_DIRS,",
-         "FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, MACHINE_PROFILE_SETTINGS, STORE_DIRS,"),
+        ("PLASMA_CONFIG_SECRETS, MACHINE_CREDENTIALS, MACHINE_PROFILE_SETTINGS, STACK_CONFIG_SECRETS, STORE_DIRS,",
+         "PLASMA_CONFIG_SECRETS, MACHINE_CREDENTIALS, MACHINE_PROFILE_SETTINGS, STORE_DIRS,"),
     "K1: <stack>/config/secrets* dropped from the paths a file tool names":
-        ("FORGE_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH, STACK_CONFIG_SECRETS_PATH,",
-         "FORGE_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH,"),
-    "K1: the real path of a linked ~/.forge not a name for its credentials (paths)":
+        ("PLASMA_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH, STACK_CONFIG_SECRETS_PATH,",
+         "PLASMA_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH,"),
+    "K1: the real path of a linked ~/.plasma not a name for its credentials (paths)":
         ('re.escape(norm(m)) + r"/credentials(?:/|$)" for m in MACHINES[1:]', 're.escape(norm(m)) + r"/credentials(?:/|$)" for m in []'),
-    "K1: the real path of a linked ~/.forge not a name for its credentials (words)":
+    "K1: the real path of a linked ~/.plasma not a name for its credentials (words)":
         ('    r"(?:^|[\\s\'\\"=])" + re.escape(norm(m)) + r"/credentials\\b" for m in MACHINES[1:]])',
          '    r"(?:^|[\\s\'\\"=])" + re.escape(norm(m)) + r"/credentials\\b" for m in []])'),
     "K4: the stack's config/gateway.json and config/guard/ not harness files":
         ('    + [re.escape(p) + "/(?:" + STACK_HARNESS + ")" for st in STACKS for p in spellings(st)]))',
          '    ))'),
-    "K1: forge's stores written relatively not seen in forge":
-        ('    pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else []) + secrets',
+    "K1: plasma's stores written relatively not seen in plasma":
+        ('    pats = SECRET_FILES + (PLASMA_RELATIVE_STORES if IN_PLASMA else []) + secrets',
          '    pats = SECRET_FILES + secrets'),
-    "K1: forge's relative stores counted in every project":
-        ('    pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else []) + secrets',
-         '    pats = SECRET_FILES + FORGE_RELATIVE_STORES + secrets'),
+    "K1: plasma's relative stores counted in every project":
+        ('    pats = SECRET_FILES + (PLASMA_RELATIVE_STORES if IN_PLASMA else []) + secrets',
+         '    pats = SECRET_FILES + PLASMA_RELATIVE_STORES + secrets'),
     "K1: .ssh and .aws as directories dropped":
         ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, AGY_STORES_WORD,', 'HOME_STORE_DIRS, APPDATA_STORE_DIRS, AGY_STORES_WORD,'),
     "K1: the home store directories dropped":
         ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, AGY_STORES_WORD,', 'STORE_DIRS, APPDATA_STORE_DIRS, AGY_STORES_WORD,'),
     "K1: the project's secret_paths not read":
-        ('    pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else []) + secrets',
-         '    pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else [])'),
+        ('    pats = SECRET_FILES + (PLASMA_RELATIVE_STORES if IN_PLASMA else []) + secrets',
+         '    pats = SECRET_FILES + (PLASMA_RELATIVE_STORES if IN_PLASMA else [])'),
     "K1: cd and pushd are metadata":
         ('METADATA = {"ls", "stat", "test", "[", "du", "rm", "chmod", "mkdir"}',
          'METADATA = {"ls", "stat", "test", "[", "du", "rm", "chmod", "mkdir", "cd", "pushd"}'),
@@ -183,10 +183,10 @@ MUTANTS = {
     "K4: the rule off":
         ('        target = written(st, harness)\n', '        target = None\n'),
     "K4: a redirect target ignored":
-        ('        if ">" in op and target and (harness_word(target, harness) or forge_refusal(target)):', '        if False:'),
+        ('        if ">" in op and target and (harness_word(target, harness) or plasma_refusal(target)):', '        if False:'),
     "K4: >| and &> not taken as writes":
-        ('        if ">" in op and target and (harness_word(target, harness) or forge_refusal(target)):',
-         '        if op in (">", ">>") and target and (harness_word(target, harness) or forge_refusal(target)):'),
+        ('        if ">" in op and target and (harness_word(target, harness) or plasma_refusal(target)):',
+         '        if op in (">", ">>") and target and (harness_word(target, harness) or plasma_refusal(target)):'),
     "K4: rm dropped from the write verbs":
         ('WRITE_VERBS = {"cp", "mv", "rm", ', 'WRITE_VERBS = {"cp", "mv", '),
     "K4: sed -i not taken as a write":
@@ -206,21 +206,21 @@ MUTANTS = {
          '"dd"}'),
     "K4: .claude, .git and .husky as whole words not seen":
         ('|(?:^|/)\\.(?:claude|git|husky)/?$', ''),
-    "K4: forge's relative hooks/ counted in every project":
-        ('(IN_FORGE and FORGE_RELATIVE.match(w))', 'FORGE_RELATIVE.match(w)'),
+    "K4: plasma's relative hooks/ counted in every project":
+        ('(IN_PLASMA and PLASMA_RELATIVE.match(w))', 'PLASMA_RELATIVE.match(w)'),
     "K4: the linked-worktree detection off":
-        ('    if os.path.realpath(project) == FORGE:\n        return True\n',
-         '    if os.path.realpath(project) == FORGE:\n        return True\n    return False\n'),
-    # ---- K4 into forge's own folders (T2): the engine checkout, <stack> and ~/.forge, by the world rows of test_guard_tool_use.py
+        ('    if os.path.realpath(project) == PLASMA:\n        return True\n',
+         '    if os.path.realpath(project) == PLASMA:\n        return True\n    return False\n'),
+    # ---- K4 into plasma's own folders (T2): the engine checkout, <stack> and ~/.plasma, by the world rows of test_guard_tool_use.py
     "K4: the engine checkout not a protected folder":
-        ('[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS + MACHINES]', '[("home", canon(h)) for h in STACKS + MACHINES]'),
+        ('[("engine", canon(PLASMA))] + [("home", canon(h)) for h in STACKS + MACHINES]', '[("home", canon(h)) for h in STACKS + MACHINES]'),
     "K4: <stack> not a protected folder":
-        ('[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS + MACHINES]', '[("engine", canon(FORGE))] + [("home", canon(h)) for h in MACHINES]'),
-    "K4: ~/.forge not a protected folder":
-        ('[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS + MACHINES]', '[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS]'),
-    "K4: the real path of a linked <stack> and ~/.forge not protected":
-        ('[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS + MACHINES]',
-         '[("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS[:1] + MACHINES[:1]]'),
+        ('[("engine", canon(PLASMA))] + [("home", canon(h)) for h in STACKS + MACHINES]', '[("engine", canon(PLASMA))] + [("home", canon(h)) for h in MACHINES]'),
+    "K4: ~/.plasma not a protected folder":
+        ('[("engine", canon(PLASMA))] + [("home", canon(h)) for h in STACKS + MACHINES]', '[("engine", canon(PLASMA))] + [("home", canon(h)) for h in STACKS]'),
+    "K4: the real path of a linked <stack> and ~/.plasma not protected":
+        ('[("engine", canon(PLASMA))] + [("home", canon(h)) for h in STACKS + MACHINES]',
+         '[("engine", canon(PLASMA))] + [("home", canon(h)) for h in STACKS[:1] + MACHINES[:1]]'),
     "K4: a file judged by its spelling, not its real path (a link into a folder passes, and out of it is refused)":
         ('    zone = zone_of(real)\n', '    zone = zone_of(lexical)\n'),
     "K4: a link inside a protected folder to a clone judged as the folder itself":
@@ -234,43 +234,43 @@ MUTANTS = {
         ('    if within(canon(OWN_ROOT[0] or own), folder) and within(real, own):\n', '    if within(real, own):\n'),
     "K4: the exemption widened to a project whose folder holds or lies in the protected one":
         ('    if within(canon(OWN_ROOT[0] or own), folder) and within(real, own):\n', '    if (within(canon(OWN_ROOT[0] or own), folder) or within(folder, own)) and within(real, own):\n'),
-    "K4: the forge session exempt from the two homes (Option A)":
-        ('    if kind == "engine" and own_in_forge():', '    if kind in ("engine", "home") and own_in_forge():'),
-    "K4: the forge session refused its engine tree":
-        ('    if kind == "engine" and own_in_forge():', '    if False:'),
-    "K4: the engine tree of the forge session judged by the call's folder, not by the repository": 
-        ('    return OWN_FORGE[0] if OWN[0] is not None else IN_FORGE', '    return IN_FORGE'),
-    "K4: forge_root_of walks past a nested repository's .git":
+    "K4: the plasma session exempt from the two homes (Option A)":
+        ('    if kind == "engine" and own_in_plasma():', '    if kind in ("engine", "home") and own_in_plasma():'),
+    "K4: the plasma session refused its engine tree":
+        ('    if kind == "engine" and own_in_plasma():', '    if False:'),
+    "K4: the engine tree of the plasma session judged by the call's folder, not by the repository": 
+        ('    return OWN_PLASMA[0] if OWN[0] is not None else IN_PLASMA', '    return IN_PLASMA'),
+    "K4: plasma_root_of walks past a nested repository's .git":
         ('        if os.path.exists(os.path.join(here, ".git")):\n            return None\n', ''),
     "K4: every git command naming a home refused":
         ('        ops = rest[1:] if rest[:1] and rest[0] in ("rm", "mv", "restore", "checkout") else []', '        ops = rest[1:]'),
     "K4: every checkout operand taken as a file":
         ('            if sub != ["checkout"] or dashed or os.path.exists(real_spellings(path)[2]):', '            if True:'),
-    "K4: one refusal text for every project (the forge session's names no file tool)":
-        ('    if kind == "home" and own_in_forge():', '    if False:'),
-    # The git rm/mv allowance of the forge session (the owner's correction of plan round 8): each widening must fail the suite.
-    "K4: the forge session's git rm/mv allowance widened to the machine folder (~/.forge)":
-        ('    if git_removal and kind == "home" and folder in map(canon, STACKS) and own_in_forge():',
-         '    if git_removal and kind == "home" and own_in_forge():'),
+    "K4: one refusal text for every project (the plasma session's names no file tool)":
+        ('    if kind == "home" and own_in_plasma():', '    if False:'),
+    # The git rm/mv allowance of the plasma session (the owner's correction of plan round 8): each widening must fail the suite.
+    "K4: the plasma session's git rm/mv allowance widened to the machine folder (~/.plasma)":
+        ('    if git_removal and kind == "home" and folder in map(canon, STACKS) and own_in_plasma():',
+         '    if git_removal and kind == "home" and own_in_plasma():'),
     "K4: the git rm/mv allowance widened to every project":
-        ('    if git_removal and kind == "home" and folder in map(canon, STACKS) and own_in_forge():',
+        ('    if git_removal and kind == "home" and folder in map(canon, STACKS) and own_in_plasma():',
          '    if git_removal and kind == "home" and folder in map(canon, STACKS):'),
     "K4: the git rm/mv allowance widened to checkout and restore":
-        ('forge_refusal(f, rest[0] in ("rm", "mv"))', 'forge_refusal(f, True)'),
-    "K4: every write of the forge session allowed into the stack (forge_refusal)":
-        ('    if git_removal and kind == "home" and folder in map(canon, STACKS) and own_in_forge():',
-         '    if kind == "home" and folder in map(canon, STACKS) and own_in_forge():'),
+        ('plasma_refusal(f, rest[0] in ("rm", "mv"))', 'plasma_refusal(f, True)'),
+    "K4: every write of the plasma session allowed into the stack (plasma_refusal)":
+        ('    if git_removal and kind == "home" and folder in map(canon, STACKS) and own_in_plasma():',
+         '    if kind == "home" and folder in map(canon, STACKS) and own_in_plasma():'),
     "K4: git rm/mv operands not judged as harness files (the allowance would take config/guard)":
         ('        return (next((t for t in targets if harness_word(t, harness)), None)\n                or next((f for f in git_files',
          '        return (None\n                or next((f for f in git_files'),
-    "K4: the forge session's refusal text for every project (it names the file tools)":
-        ('    if kind == "home" and own_in_forge():', '    if kind == "home":'),
-    "K4: a redirect into forge's own folders not refused":
-        ('        if ">" in op and target and (harness_word(target, harness) or forge_refusal(target)):', '        if ">" in op and target and harness_word(target, harness):'),
-    "K4: a patch into forge's own folders not refused":
-        ('if harness_word(p, harness) or forge_refusal(p)), None)', 'if harness_word(p, harness)), None)'),
-    "K4: the write verbs' operands not judged against forge's own folders":
-        ('            or next((t for t in targets if not t.startswith("-") and forge_refusal(t)), None))', '            or None)'),
+    "K4: the plasma session's refusal text for every project (it names the file tools)":
+        ('    if kind == "home" and own_in_plasma():', '    if kind == "home":'),
+    "K4: a redirect into plasma's own folders not refused":
+        ('        if ">" in op and target and (harness_word(target, harness) or plasma_refusal(target)):', '        if ">" in op and target and harness_word(target, harness):'),
+    "K4: a patch into plasma's own folders not refused":
+        ('if harness_word(p, harness) or plasma_refusal(p)), None)', 'if harness_word(p, harness)), None)'),
+    "K4: the write verbs' operands not judged against plasma's own folders":
+        ('            or next((t for t in targets if not t.startswith("-") and plasma_refusal(t)), None))', '            or None)'),
     "K4: $HOME, ${HOME}, %USERPROFILE% and $env:USERPROFILE not expanded":
         ('    w = HOME + word[m.end():] if m else os.path.expanduser(word) if word.startswith("~") else word',
          '    w = os.path.expanduser(word) if word.startswith("~") else word'),
@@ -361,27 +361,27 @@ MUTANTS = {
     "agy: a tool's path arguments not read":
         ('    if tool.startswith(AGY):\n', '    if False:\n'),
     "agy: the project taken from the hook's working folder, not the call's paths":
-        ('    if in_forge or not os.environ.get("CLAUDE_PROJECT_DIR"):\n        set_project(',
+        ('    if in_plasma or not os.environ.get("CLAUDE_PROJECT_DIR"):\n        set_project(',
          '    if False:\n        set_project('),
-    "agy: forge's rules only when the last path named is in forge":
-        ('    in_forge = next((f for f in map(forge_root_of, places) if f), None)',
-         '    in_forge = forge_root_of(places[-1])'),
+    "agy: plasma's rules only when the last path named is in plasma":
+        ('    in_plasma = next((f for f in map(plasma_root_of, places) if f), None)',
+         '    in_plasma = plasma_root_of(places[-1])'),
     "agy: a Cwd outside the workspace taken as the call's own folder (the model picks Cwd for each call)":
         ('        held = [r for r in roots if within(canon(real), canon(r))]', '        held = [real]'),
-    "agy: the call's own folder judged forge by the Cwd alone, not the workspace root that holds it":
-        ('bool(forge_root_of(real) and forge_root_of(root))', 'bool(forge_root_of(real))'),
-    "agy: the call's own folder judged forge by the workspace root alone, not the Cwd":
-        ('bool(forge_root_of(real) and forge_root_of(root))', 'bool(forge_root_of(root))'),
+    "agy: the call's own folder judged plasma by the Cwd alone, not the workspace root that holds it":
+        ('bool(plasma_root_of(real) and plasma_root_of(root))', 'bool(plasma_root_of(real))'),
+    "agy: the call's own folder judged plasma by the workspace root alone, not the Cwd":
+        ('bool(plasma_root_of(real) and plasma_root_of(root))', 'bool(plasma_root_of(root))'),
     "agy: a call with no folder of its own taken for the first path it names":
-        ('    OWN[0] = OWN_ROOT[0] = os.path.abspath(os.sep)\n    OWN_FORGE[0] = False\n',
-         '    OWN[0] = OWN_ROOT[0] = os.path.realpath(run_in or cwd)\n    OWN_FORGE[0] = False\n'),
+        ('    OWN[0] = OWN_ROOT[0] = os.path.abspath(os.sep)\n    OWN_PLASMA[0] = False\n',
+         '    OWN[0] = OWN_ROOT[0] = os.path.realpath(run_in or cwd)\n    OWN_PLASMA[0] = False\n'),
     "agy: a call naming no path read with the hook's own folder":
         ('    if not places:\n        return None', '    if not places:\n        places = [os.getcwd()]'),
     "agy: a payload in both shapes read as agy's":
         ('    if "tool_name" in payload or "tool_input" in payload:\n        return None',
          '    if False:\n        return None'),
     "Codex: a patch onto the harness not refused":
-        ('        target = next((p for p, _ in opened(tool, tool_input) if harness_word(p, harness) or forge_refusal(p)), None)',
+        ('        target = next((p for p, _ in opened(tool, tool_input) if harness_word(p, harness) or plasma_refusal(p)), None)',
          '        target = None'),
     "Codex: a patch that is not text read as it can be":
         ('        if tool == "apply_patch" and not all(', '        if False and not all('),
@@ -399,7 +399,7 @@ MUTANTS = {
         ('    if tool == "apply_patch":\n        return [(p, "")', '    if False:\n        return [(p, "")'),
     "a broken config runs the core":
         ('        deny("guard config: %s. Every call is refused until it is fixed; instead of retrying, "\n'
-         '             "fix that file in forge or ask the user." % e)',
+         '             "fix that file in plasma or ask the user." % e)',
          '        config = ([], [])'),
     "the alert log not written":
         ('        if reason in ("secret_dump_blocked", "keyring_dump_blocked"):', '        if False:'),
@@ -416,8 +416,8 @@ if os.name == "nt":
 
 
 def place(tmp, label, text):
-    """Writes text as <tmp>/<label>/hooks/guard_tool_use.py, the layout of a forge checkout:
-    the guard finds forge's hooks/ and config/guard/ from its own location, so a mutant
+    """Writes text as <tmp>/<label>/hooks/guard_tool_use.py, the layout of a plasma checkout:
+    the guard finds plasma's hooks/ and config/guard/ from its own location, so a mutant
     written anywhere else would fail every case that depends on them and count as killed."""
     d = os.path.join(tmp, label, "hooks")
     os.makedirs(d)

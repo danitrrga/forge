@@ -8,11 +8,11 @@ needs `unshare -rn`, so it cannot run on Windows or macOS; this file can.
 lib.git_dir and lib.installed_root are stubbed (this checkout may be a linked worktree, and the machine's own settings.json is
 not this test's business); nothing is written.
 
-Red before (native Windows, forge/lib.py with no refusal and os.path.commonpath across drives):
+Red before (native Windows, plasma/lib.py with no refusal and os.path.commonpath across drives):
   FAIL the account's own profile as HOME = (True, ''), want refused on Windows
   FAIL a WRITE_ENV variable on another drive = raised ValueError: Paths don't have the same drive
 Red before part 5 T7 lifted the refusal (native Windows):
-  FAIL the account's own profile as HOME = (False, "forge: on Windows forge does not write this account's own profile (...) yet:
+  FAIL the account's own profile as HOME = (False, "plasma: on Windows plasma does not write this account's own profile (...) yet:
   its hook rows are not rendered for Windows -- nothing written"), want (True, '')
 """
 import os
@@ -24,23 +24,23 @@ import sandbox  # noqa: E402
 TOY = sandbox.mkdtemp("write-refusal-test-")
 WORLD = os.path.join(TOY, "a world")  # a space, as in a Windows account named with two words
 HOME = os.path.join(WORLD, "home")
-os.makedirs(os.path.join(WORLD, "forge", "config", "projects"))
+os.makedirs(os.path.join(WORLD, "plasma", "config", "projects"))
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME", "MISE_CONFIG_DIR",
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME", "MISE_CONFIG_DIR",
             "MISE_PYTHON_DEFAULT_PACKAGES_FILE"):
     os.environ.pop(var, None)
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib, sysutil  # noqa: E402
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib, sysutil  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.git_dir = lambda path: (os.path.join(path, ".git"), False)
 lib.installed_root = lambda home=None: None
-lib.ROOT = os.path.join(WORLD, "forge")
+lib.ROOT = os.path.join(WORLD, "plasma")
 lib.PROJECTS = os.path.join(lib.ROOT, "config", "projects")
 os.makedirs(os.path.join(lib.ROOT, "config"), exist_ok=True)
-lib.SETTINGS = os.path.join(os.path.join(lib.ROOT, "config"), "forge.json")  # lib.projects() reads the skill_keep table: the toy has an empty one
+lib.SETTINGS = os.path.join(os.path.join(lib.ROOT, "config"), "plasma.json")  # lib.projects() reads the skill_keep table: the toy has an empty one
 with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as _fh:
     _fh.write("{}\n")
 failures, looked = [], [0]
@@ -75,7 +75,7 @@ def main():
     want("the account's own profile as HOME, from a checkout in the temp dir with no install recorded",
          (verdict_temp[0], "temp directory" in verdict_temp[1]), (False, True))
     world_root = lib.ROOT
-    lib.ROOT = os.path.join(real, "dev", "forge")
+    lib.ROOT = os.path.join(real, "dev", "plasma")
     want("the account's own profile as HOME", verdict(), (True, ""))
     if sysutil.WINDOWS:
         lib.HOME = real.upper()

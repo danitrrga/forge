@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""A hook must start, and only forge's checkout may install one (PR 364 security review, S4 to S6). In-process, in a toy HOME;
+"""A hook must start, and only plasma's checkout may install one (PR 364 security review, S4 to S6). In-process, in a toy HOME;
 nothing real is read or written. Each case marked RED was run first against 41a752c and failed there:
 
   S4  RED  hook_command("prog", windows=True) with the current directory holding prog and PATH naming it only as `.`, or empty:
              FAIL hook_command refuses a program found only in the current directory (PATH '.') -- None
            (it returned a bare or ./ name instead of raising FileNotFoundError); `_expand` of a missing program: no exit.
   S5  RED  may_write() on Windows from a virtualenv's Python: FAIL may_write from a virtualenv on Windows -- (True, '')
-           the `hook programs` doctor row: AttributeError: module 'forge.cli' has no attribute 'hook_programs_row'
+           the `hook programs` doctor row: AttributeError: module 'plasma.cli' has no attribute 'hook_programs_row'
   S6  RED  may_write() from a copy in the temp directory with no install and the account's own HOME:
              FAIL may_write from a copy in the temp dir with no install recorded -- (True, '')
 """
@@ -22,16 +22,16 @@ TOY = sandbox.mkdtemp("hook-programs-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME", "MISE_CONFIG_DIR",
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME", "MISE_CONFIG_DIR",
             "MISE_PYTHON_DEFAULT_PACKAGES_FILE"):
     os.environ.pop(var, None)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib, sysutil  # noqa: E402
-lib.SETTINGS = os.path.join(TOY, "forge.json")
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib, sysutil  # noqa: E402
+lib.SETTINGS = os.path.join(TOY, "plasma.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import cli, hooks  # noqa: E402
+from plasma import cli, hooks  # noqa: E402
 
 assert lib.HOME == HOME
 failures, looked = [], [0]
@@ -116,11 +116,11 @@ def write_cases():
         lib.ROOT = os.path.join(tempfile.gettempdir(), "a-review-clone")
         ok, why = lib.may_write()
         check("may_write from a copy in the temp dir with no install recorded", not ok and "temp" in why, (ok, why))
-        lib.ROOT = os.path.abspath(os.path.join(os.sep, "srv", "dev", "forge"))  # outside the temp dir
+        lib.ROOT = os.path.abspath(os.path.join(os.sep, "srv", "dev", "plasma"))  # outside the temp dir
         ok, why = lib.may_write()
         check("may_write from the main checkout, first install (control)", ok, (ok, why))
         lib.HOME = HOME
-        lib.ROOT = os.path.join(tempfile.gettempdir(), "a-test-world", "forge")
+        lib.ROOT = os.path.join(tempfile.gettempdir(), "a-test-world", "plasma")
         ok, why = lib.may_write()
         check("a throwaway profile (HOME in the temp dir) may install from the temp dir (control)", ok, (ok, why))
         lib.HOME = os.path.abspath(os.path.join(os.sep, "srv", "account"))
@@ -129,7 +129,7 @@ def write_cases():
         ok, why = lib.may_write()
         check("may_write from the installed checkout even in the temp dir (control)", ok, (ok, why))
 
-        lib.ROOT = os.path.abspath(os.path.join(os.sep, "srv", "dev", "forge"))  # outside the temp dir
+        lib.ROOT = os.path.abspath(os.path.join(os.sep, "srv", "dev", "plasma"))  # outside the temp dir
         lib.installed_root = lambda *a, **k: None
         saved_win, saved_prefix = sysutil.WINDOWS, sys.prefix
         try:
@@ -189,9 +189,9 @@ def doctor_cases(good):
 
 def newcomer_cases():
     """S6: scripts/dev/newcomer.py edits the HOME it sees, so it refuses the account's own. RED before the fix: there was no
-    toy_home() (AttributeError), and the script ran `forge init --yes` and `forge sync --apply --all` in whatever HOME it had."""
+    toy_home() (AttributeError), and the script ran `plasma init --yes` and `plasma sync --apply --all` in whatever HOME it had."""
     import importlib.util
-    spec = importlib.util.spec_from_file_location("newcomer", os.path.join(sandbox.FORGE, "scripts", "dev", "newcomer.py"))
+    spec = importlib.util.spec_from_file_location("newcomer", os.path.join(sandbox.PLASMA, "scripts", "dev", "newcomer.py"))
     nc = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(nc)
     saved, ci = sysutil.real_home, os.environ.pop("GITHUB_ACTIONS", None)

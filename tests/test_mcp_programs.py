@@ -54,12 +54,12 @@ def want(label, got, expected):
 PROBE = r"""
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
-from forge import sysutil
+from plasma import sysutil
 if sys.argv[2] == "on" and not sysutil.WINDOWS:  # Windows patched on elsewhere: PATH's folders as they are (no drive letter)
     sysutil._path_dirs = lambda path=None: [d for d in (os.environ["PATH"] if path is None else path).split(os.pathsep) if os.path.isabs(d)]
 sysutil.WINDOWS = sys.argv[2] == "on"
-from forge import mcp
-from forge.adapters import agy
+from plasma import mcp
+from plasma.adapters import agy
 reg, secrets = json.loads(sys.argv[3]), json.loads(sys.argv[4])
 out = {}
 for name, regdef in reg.items():
@@ -73,7 +73,7 @@ print(json.dumps(out))
 
 def probe(top, windows, registry, path, secrets=None):
     env = sandbox.bare_env(os.path.join(top, "home"), os.path.join(top, "tmp"), PATH=path)
-    r = subprocess.run([sys.executable, "-c", PROBE, sandbox.FORGE, "on" if windows else "off", json.dumps(registry),
+    r = subprocess.run([sys.executable, "-c", PROBE, sandbox.PLASMA, "on" if windows else "off", json.dumps(registry),
                         json.dumps(secrets or {})], env=env, capture_output=True, text=True, timeout=120)
     try:
         return json.loads(r.stdout.strip().splitlines()[-1])

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Render the README images from their sources, the same way on any machine.
 
-    python3 docs/assets/src/capture.py      # only when forge's output changed: rewrites transcript.json
+    python3 docs/assets/src/capture.py      # only when plasma's output changed: rewrites transcript.json
     python3 docs/assets/src/build.py        # every page in PAGES -> docs/assets/<name>.png, and <name>-dark.png for THEMED
     python3 docs/assets/src/build.py --preview DIR   # the pages, fonts and data in DIR, to look at live
 
 Each page is plain HTML and CSS at a fixed size. The fonts are the exact files pinned in fonts.json, fetched once into
-~/.cache/forge/readme-fonts and refused when a byte differs from the pin. The data every page draws (data.js) is made
-here from transcript.json, which capture.py wrote from a real forge run, so an image cannot show output forge does not
+~/.cache/plasma/readme-fonts and refused when a byte differs from the pin. The data every page draws (data.js) is made
+here from transcript.json, which capture.py wrote from a real plasma run, so an image cannot show output plasma does not
 print. The render is headless Chromium in a temporary directory; the PNG is reduced to a 256-colour palette.
-A changed PNG needs its new sha256 in PUBLIC_ASSETS (forge/publish.py) after someone has looked at it: build.py prints it."""
+A changed PNG needs its new sha256 in PUBLIC_ASSETS (plasma/publish.py) after someone has looked at it: build.py prints it."""
 import argparse
 import hashlib
 import json
@@ -22,11 +22,11 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 OUT = os.path.dirname(HERE)
-CACHE = os.path.join(os.path.expanduser("~"), ".cache", "forge", "readme-fonts")
+CACHE = os.path.join(os.path.expanduser("~"), ".cache", "plasma", "readme-fonts")
 CHROMIUM = os.environ.get("CHROMIUM", "/usr/bin/chromium")
 # name: (width, height). The file is <name>.html beside this script and the image docs/assets/<name>.png.
 PAGES = {"banner": (1280, 640), "social-preview": (1200, 630), "fig-sync": (1280, 560), "fig-trim": (1280, 480), "fig-bench": (1280, 400)}
-SHARED = ("forge.css", "field.js")
+SHARED = ("plasma.css", "field.js")
 # Pages the README shows, so each also renders on Carbon's dark theme as docs/assets/<name>-dark.png, for GitHub's
 # dark mode (<picture> with prefers-color-scheme). The social preview is one image: GitHub shows it on no theme.
 THEMED = ("banner", "fig-sync", "fig-trim", "fig-bench")
@@ -72,7 +72,7 @@ def stage(dst):
         fh.write("\n".join(css) + "\n")
     t = json.load(open(os.path.join(HERE, "transcript.json")))
     with open(os.path.join(dst, "data.js"), "w") as fh:
-        fh.write("window.FORGE = " + json.dumps(data(t), indent=1) + ";\n")
+        fh.write("window.PLASMA = " + json.dumps(data(t), indent=1) + ";\n")
     for name in PAGES:
         shutil.copy(os.path.join(HERE, name + ".html"), dst)
     for name in THEMED:
@@ -86,7 +86,7 @@ def stage(dst):
 
 
 def data(t):
-    """What the pages draw, read off the transcript: the files forge wrote, and which project got which server and skill."""
+    """What the pages draw, read off the transcript: the files plasma wrote, and which project got which server and skill."""
     files = t["files"]
     api = json.loads(files["config/projects/api.claude.json"])
     site = json.loads(files["config/projects/site.claude.json"])
@@ -95,7 +95,7 @@ def data(t):
     skills = ["review", "release"]
     servers = ["playwright", "docs"]
     rows = []
-    for name, key in (("~/code/api", "~/code/api"), ("~/code/site", "~/code/site"), ("~/.forge/engine", "~/.forge/engine")):
+    for name, key in (("~/code/api", "~/code/api"), ("~/code/site", "~/code/site"), ("~/.plasma/engine", "~/.plasma/engine")):
         have = set(claude[key]["mcpServers"])
         off = overrides if name == "~/code/api" else {}
         rows.append([name, [int(s in have) for s in servers] + [int(off.get(k) != "off") for k in skills]])
@@ -131,7 +131,7 @@ def main():
         stage(a.preview)
         print("staged %d page(s) in %s" % (len(pages()), a.preview))
         return
-    with tempfile.TemporaryDirectory(prefix="forge-assets-") as d:
+    with tempfile.TemporaryDirectory(prefix="plasma-assets-") as d:
         stage(d)
         render(d)
 

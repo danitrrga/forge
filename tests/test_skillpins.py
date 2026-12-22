@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Step 3b of .fwx/durable/toolchain-design.md: online skills are `skills` entries in config/toolchain.json, each naming an
-`http:` tool (the archive of a repository at a commit, with a checksum) and a path inside it. `forge skills`
+"""Step 3b of .apex/durable/toolchain-design.md: online skills are `skills` entries in config/toolchain.json, each naming an
+`http:` tool (the archive of a repository at a commit, with a checksum) and a path inside it. `plasma skills`
 copies that path out of the mise install into skills/<name> and writes NOTICE.md from the entry, so a copy is
-byte-identical to the archive plus one generated file, and a newcomer's `forge init` rebuilds it from the manifest.
+byte-identical to the archive plus one generated file, and a newcomer's `plasma init` rebuilds it from the manifest.
 
 The world is a toy checkout and a toy mise under /tmp: `mise` on PATH is a script that answers `mise where
 <tool>@<version>` with a directory of the test's and fails for any other tool, so nothing of this machine is
 read and no archive is fetched. Every expectation is a file the test wrote.
 
-Seen failing on b1097b1, before forge/skillpins.py existed: "ImportError: cannot import name 'skillpins' from
-'forge'" (every case). Controls on the finished code, each put back afterwards, are in the commit message: the
+Seen failing on b1097b1, before plasma/skillpins.py existed: "ImportError: cannot import name 'skillpins' from
+'plasma'" (every case). Controls on the finished code, each put back afterwards, are in the commit message: the
 byte compare weakened, the extra-file removal removed, the checksum requirement removed, the path-escape check
 removed, the NOT RUN line replaced by a pass, the dry-run writing."""
 import contextlib
@@ -22,10 +22,10 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import sandbox  # noqa: E402
-from forge import lib, lockfile, skillpins, toolchain  # noqa: E402
+from plasma import lib, lockfile, skillpins, toolchain  # noqa: E402
 
 if sys.platform != "linux":  # Windows and macOS: SKIP (phase 10 context, decisions)
-    print("NOT RUN, NOT ARMED: skill pins are fetched by mise, and the toolchain (mise, forge update) is Linux-only until phase 11")
+    print("NOT RUN, NOT ARMED: skill pins are fetched by mise, and the toolchain (mise, plasma update) is Linux-only until phase 11")
     sys.exit(77)
 
 failures = []
@@ -51,7 +51,7 @@ def get(path):
 
 
 top = sandbox.mkdtemp("skillpins-test-")
-root, home, src, bindir = (os.path.join(top, d) for d in ("forge", "home", "archive", "bin"))
+root, home, src, bindir = (os.path.join(top, d) for d in ("plasma", "home", "archive", "bin"))
 lib.ROOT, lib.HOME, lib.STACK, toolchain.MANIFEST = root, home, root, os.path.join(root, "config", "toolchain.json")  # root holds config/ and skills/: the toy stack
 lib.may_write = lambda: (True, "")
 SHA = "c0ffee" + "0" * 34
@@ -104,7 +104,7 @@ manifest([ALPHA])
 code, out = run()
 want("dry-run, copy absent: exit 0, names the skill, writes nothing", (code, "alpha" in out and "would create" in out, os.path.exists(DEST)), (0, True, False))
 
-# apply: byte-identical copy (a binary file, CRLF) plus a generated NOTICE.md that forge lock reads back
+# apply: byte-identical copy (a binary file, CRLF) plus a generated NOTICE.md that plasma lock reads back
 code, out = run(apply=True)
 want("apply: exit 0", code, 0)
 got, base = tree(DEST), tree(os.path.join(src, "skills", "eng", "alpha"))
@@ -112,7 +112,7 @@ notice = got.pop("NOTICE.md", b"").decode()
 want("apply: every file of the archive path byte-identical, nothing else but NOTICE.md", got, base)
 want("apply: NOTICE.md says repo, commit and path, then the licence",
      (notice.startswith("From https://github.com/o/toy-skills at commit %s, skills/eng/alpha.\n" % SHA), "Toy licence\nline two\n" in notice), (True, True))
-want("the NOTICE.md is what forge lock reads: repo and commit", lockfile.notice(notice), {"repo": "https://github.com/o/toy-skills", "commit": SHA})
+want("the NOTICE.md is what plasma lock reads: repo and commit", lockfile.notice(notice), {"repo": "https://github.com/o/toy-skills", "commit": SHA})
 
 # in sync: nothing to do, and nothing written
 before = os.stat(os.path.join(DEST, "SKILL.md")).st_mtime_ns
@@ -151,7 +151,7 @@ import shutil  # noqa: E402
 shutil.rmtree(DEST)
 manifest([ALPHA], [dict(TOOLS[0], version="deadbeef" + "0" * 32)])
 code, out = run(apply=True)
-want("source not installed: exit 1, names forge toolchain --fix, writes nothing", (code, "forge toolchain --fix" in out, os.path.exists(DEST)), (1, True, False))
+want("source not installed: exit 1, names plasma toolchain --fix, writes nothing", (code, "plasma toolchain --fix" in out, os.path.exists(DEST)), (1, True, False))
 
 # the manifest refuses what would let a wrong copy pass
 manifest([ALPHA], [dict(TOOLS[0], options={"url": TOOLS[0]["options"]["url"]})])
@@ -194,7 +194,7 @@ want("group pin: NOTICE.md beside them names repo, commit and path", gnotice.sta
 want("group pin: no skills/<name> folder is made", os.path.exists(os.path.join(root, "skills", "marketing-suite")), False)
 want("group pin: the owner's own skill in the group is untouched", get(os.path.join(GDEST, "mine", "SKILL.md")), b"the owner's own skill in the same group\n")
 problems = []
-want("forge lock reads the group's NOTICE.md as one pin", (lockfile.skills(problems).get("marketing"), problems),
+want("plasma lock reads the group's NOTICE.md as one pin", (lockfile.skills(problems).get("marketing"), problems),
      ({"repo": "https://github.com/o/toy-skills", "commit": SHA}, []))
 put(os.path.join(GDEST, "alpha", "junk.md"), "not upstream\n")
 code, out = run(apply=True)

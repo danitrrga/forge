@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/dev/review_clone.py cleanup deletes only the clones it made: a directory without `.git/forge-review-clone` is refused,
+"""scripts/dev/review_clone.py cleanup deletes only the clones it made: a directory without `.git/plasma-review-clone` is refused,
 by path and under `--all`. clone_problem() is the only check before force_remove, so a wrong answer deletes a real checkout.
 
 Plain script: prints its FAILs and exits 1 on any. Needs only git and python.

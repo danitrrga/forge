@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Linux output cannot change unnoticed: the `forge sync` and `forge skills` dry-runs of two revisions, compared byte for byte.
+"""Linux output cannot change unnoticed: the `plasma sync` and `plasma skills` dry-runs of two revisions, compared byte for byte.
 
     dryrun_cmp.py --base REV [--head REV] [--named-in FILE]
                                               exit 0 identical, 1 different (the diff is printed), 2 a revision could not run;
                                               with --named-in (a pull request labelled dryrun-change), a difference is 0
-                                              when FILE, its body, quotes each changed line (as printed: <forge>/...)
+                                              when FILE, its body, quotes each changed line (as printed: <plasma>/...)
     dryrun_cmp.py --self-test                 the comparison can fail: HEAD against itself is identical, and HEAD against a copy
                                               with one character changed in a generated line is not
 
@@ -28,10 +28,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import sandbox  # noqa: E402
 
-STEPS = (("forge sync", ["sync"]), ("forge skills", ["skills"]))
-# The plant of --self-test: one character of a generated line of `forge sync` (the matcher of the read scanner's hook row,
+STEPS = (("plasma sync", ["sync"]), ("plasma skills", ["skills"]))
+# The plant of --self-test: one character of a generated line of `plasma sync` (the matcher of the read scanner's hook row,
 # which the dry-run prints as `[Read]`).
-PLANT = (os.path.join("forge", "hooks.py"), '"hooks/read-injection-scanner.js", "Read",', '"hooks/read-injection-scanner.js", "Reaf",')
+PLANT = (os.path.join("plasma", "hooks.py"), '"hooks/read-injection-scanner.js", "Read",', '"hooks/read-injection-scanner.js", "Reaf",')
 
 
 def die(message):
@@ -56,7 +56,7 @@ def world(top, rev, plant=False):
     """The toy world at `top` around `rev`'s engine: returns (engine dir, environment)."""
     if os.path.exists(top):
         sandbox.rmtree(top)
-    engine, home, projects, tmp = (os.path.join(top, n) for n in ("forge", "home", "projects", "tmp"))
+    engine, home, projects, tmp = (os.path.join(top, n) for n in ("plasma", "home", "projects", "tmp"))
     unpack(rev, engine)
     for d in (home, projects, tmp):
         os.makedirs(d)
@@ -82,10 +82,10 @@ def world(top, rev, plant=False):
         fh.write("{}\n")
     os.chmod(os.path.join(engine, "credentials", "secrets.json"), 0o600)
     # The two homes (14.2): a revision from before them reads config/, skills/ and credentials/ in the checkout, one from after them in
-    # the toy stack and machine folder (~/.forge). The same files go to every place, so one world serves both revisions: the stack
-    # sits under both its names, `forge` (a revision from before the stack's rename reads it there) and `stack` (one from after it).
-    for src, dst in [(s, os.path.join(home, name, s)) for name in ("forge", "stack") for s in ("config", "skills")] + [
-            ("credentials", os.path.join(home, ".forge", "credentials"))]:
+    # the toy stack and machine folder (~/.plasma). The same files go to every place, so one world serves both revisions: the stack
+    # sits under both its names, `plasma` (a revision from before the stack's rename reads it there) and `stack` (one from after it).
+    for src, dst in [(s, os.path.join(home, name, s)) for name in ("plasma", "stack") for s in ("config", "skills")] + [
+            ("credentials", os.path.join(home, ".plasma", "credentials"))]:
         shutil.copytree(os.path.join(engine, src), dst)  # copy2 keeps the secret store's 0600
     sandbox.installed_settings(home, engine)
     if plant:
@@ -97,7 +97,7 @@ def world(top, rev, plant=False):
             die("dryrun_cmp: the plant's text %r is not in %s once" % (old, rel))
         with open(p, "w", encoding="utf-8") as fh:
             fh.write(text.replace(old, new))
-    # A git repository, as a checkout is (forge's write deny lists the checkout's tracked files).
+    # A git repository, as a checkout is (plasma's write deny lists the checkout's tracked files).
     sandbox.git(engine, "init", "-q")
     sandbox.git(engine, "add", "-A")
     sandbox.git(engine, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "world")
@@ -109,11 +109,11 @@ def outputs(top, rev, plant=False):
     engine, env = world(top, rev, plant)
     ns = list(sandbox.UNSHARE) if sandbox.unshare_ok()[0] else []  # (works, what the probe said)
     out = {}
-    # The world's paths as names, so a line can be quoted in a pull request: <forge>/AGENTS.md, not a temp folder.
-    names = [(os.path.join(top, n).encode(), ("<%s>" % n).encode()) for n in ("forge", "projects", "home")] + [
+    # The world's paths as names, so a line can be quoted in a pull request: <plasma>/AGENTS.md, not a temp folder.
+    names = [(os.path.join(top, n).encode(), ("<%s>" % n).encode()) for n in ("plasma", "projects", "home")] + [
         (top.encode(), b"<world>")]
     for label, args in STEPS:
-        r = subprocess.run(ns + [sys.executable, os.path.join(engine, "bin", "forge")] + args, cwd=engine, env=env,
+        r = subprocess.run(ns + [sys.executable, os.path.join(engine, "bin", "plasma")] + args, cwd=engine, env=env,
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
         text = r.stdout
         for path, name in names:
@@ -227,12 +227,12 @@ def self_test():
         failures.append("a body missing a changed line passes")
     # A line moved from one project's section to another's: the same lines, in another place, is a change too.
     moved = dict(head)
-    lines = head["forge sync"].split(b"\n")
+    lines = head["plasma sync"].split(b"\n")
     sections = [i for i, l in enumerate(lines) if l.startswith(b"== ") and l.endswith(b"==")]
     first = next(i for i in range(sections[0] + 1, len(lines)) if lines[i].startswith(b"   "))
     line = lines.pop(first)
     lines.insert(sections[-1], line)
-    moved["forge sync"] = b"\n".join(lines)
+    moved["plasma sync"] = b"\n".join(lines)
     if not compare(head, moved):
         failures.append("the moved line made no difference: the case is wrong")
     elif not unnamed(head, moved, "a body that names nothing"):

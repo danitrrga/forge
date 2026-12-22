@@ -1,22 +1,22 @@
-"""hooks/ponytail_subagent.py against a toy Ponytail install: the framework's two reviewers (fwx:reviewer,
-fwx:security-reviewer) get the ruleset, every other agent gets nothing (the eight gsd-* agents, fwx:executor,
-fwx:review-verifier and workflow-subagent included), a broken install is a visible error, and a
+"""hooks/ponytail_subagent.py against a toy Ponytail install: the framework's two reviewers (apex:reviewer,
+apex:security-reviewer) get the ruleset, every other agent gets nothing (the eight gsd-* agents, apex:executor,
+apex:review-verifier and workflow-subagent included), a broken install is a visible error, and a
 manual /ponytail change holds for its own session and no other.
 
 Seen to fail first for the gsd-* names leaving AGENTS, on the hook as it was: "gsd-executor: want no output, got the
 ruleset" (the brief's "got PONYTAIL MODE ACTIVE" is the first words of that ruleset) and the same for the other seven
 gsd-* names, 8 of 37 cases failed.
-Seen to fail first for the framework's reviewers (3.4 U6), on the hook as it was: "fwx:reviewer: want the full
-ruleset, got exit 0, stdout ''" and the same for fwx:security-reviewer, 2 of 40 cases failed; the OFF names
+Seen to fail first for the framework's reviewers (3.4 U6), on the hook as it was: "apex:reviewer: want the full
+ruleset, got exit 0, stdout ''" and the same for apex:security-reviewer, 2 of 40 cases failed; the OFF names
 already passed, as they must. Earlier: before the hook existed every case failed ("can't open file .../ponytail_subagent.py",
 17 of 17), and with the allowlist check removed 7 failed, from "gsd-planner: want no output, got the
 ruleset" to "(empty agent_type): want no output, got the ruleset".
-Seen to fail first for the review sentence (09.3 T31), on the hook as it was: "fwx:reviewer is told to run
+Seen to fail first for the review sentence (09.3 T31), on the hook as it was: "apex:reviewer is told to run
 ponytail:ponytail-review, and to go on without it when it is not available -> not in its context" and the same for
-fwx:security-reviewer, 2 of 39 cases failed (Ponytail 5.3.2's own ruleset does not mention its review skill).
-Seen to fail first for the review sentence with a ruleset that does not build, on the hook as it was: "fwx:reviewer,
+apex:security-reviewer, 2 of 39 cases failed (Ponytail 5.3.2's own ruleset does not mention its review skill).
+Seen to fail first for the review sentence with a ruleset that does not build, on the hook as it was: "apex:reviewer,
 ruleset build fails: want exit 0, the review sentence without the ruleset, the error on stderr; got exit 1, stdout ''"
-and the same for fwx:security-reviewer, 2 of 42 cases failed.
+and the same for apex:security-reviewer, 2 of 42 cases failed.
 The per-session cases (SEQUENCES) were added before the UserPromptSubmit half: 7 of 32 failed on the hook
 without it ("off: (silent, executor, planner, a new session) = (True, 'full', '-', 'full'), want (True, '-',
 '-', 'full')"). Mutated after: the session level ignored, 7 failed; "stop ponytail" ignored, "stop ponytail:
@@ -29,12 +29,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 import sandbox  # noqa: E402
 
 HOOK = os.path.join(os.path.dirname(os.path.realpath(__file__)), "ponytail_subagent.py")
-ON = ["fwx:reviewer", "fwx:security-reviewer"]
+ON = ["apex:reviewer", "apex:security-reviewer"]
 # The framework's executor and review-verifier never get it (ponytail only when reviewing), and neither does a
 # framework agent launched without agentType, which reaches the hook as "workflow-subagent".
 OFF = ["gsd-executor", "gsd-debugger", "gsd-code-fixer", "gsd-code-reviewer", "gsd-verifier", "gsd-security-auditor",
        "gsd-nyquist-auditor", "gsd-integration-checker", "gsd-planner", "general-purpose", "Explore", "",
-       "fwx:executor", "fwx:review-verifier", "workflow-subagent", "fwx:reviewer-x", "x-fwx:reviewer", "reviewer"]
+       "apex:executor", "apex:review-verifier", "workflow-subagent", "apex:reviewer-x", "x-apex:reviewer", "reviewer"]
 # The toy plugin's builder answers like Ponytail's: the header, then the level it was asked for.
 STUB = "exports.getPonytailInstructions = m => 'PONYTAIL MODE ACTIVE — level: ' + m + '\\n\\nrules';\n"
 
@@ -54,7 +54,7 @@ def toy(with_plugin=True):
 
 
 def run(cfg, payload):
-    # HOME is the toy too: the session levels live under it (~/.local/state/forge/ponytail).
+    # HOME is the toy too: the session levels live under it (~/.local/state/plasma/ponytail).
     env = dict({k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, CLAUDE_CONFIG_DIR=cfg, HOME=cfg, PYTHONUTF8="1")  # no GIT_DIR of a caller's hook
     # The hook gives node 10 s; a loaded Windows runner once took longer to start node (run 47595896089: "... timed out after 10
     # seconds"). This run of the hook alone gets 60 s per call; the product's limit is unchanged.
@@ -76,7 +76,7 @@ def prompt(text, session):
     return json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": text})
 
 
-def level(cfg, session, agent="fwx:reviewer"):
+def level(cfg, session, agent="apex:reviewer"):
     """The level the session's `agent` gets, "-" for none."""
     r = run(cfg, start(agent, session))
     if not r.stdout.strip():
@@ -116,7 +116,7 @@ if r.returncode != 0 or r.stdout.strip():
 
 # An allowlisted agent with Ponytail not installed: no output, a non-blocking error that names the fix.
 checked += 1
-r = run(toy(with_plugin=False), start("fwx:reviewer"))
+r = run(toy(with_plugin=False), start("apex:reviewer"))
 if r.stdout.strip() or r.returncode != 1 or "ponytail@ponytail" not in r.stderr:
     fails.append("no plugin: want exit 1, no stdout, stderr naming ponytail@ponytail; got exit %d, stdout %r, stderr %r"
                  % (r.returncode, r.stdout[:120], r.stderr[-200:]))
@@ -146,9 +146,9 @@ for agent in ON:
         fails.append("%s, ruleset build fails: want exit 0, the review sentence without the ruleset, the error on stderr; got exit %d, stdout %r, stderr %r"
                      % (agent, r.returncode, r.stdout[:120], r.stderr[-120:]))
 checked += 1
-r = run(broken, start("fwx:executor"))
+r = run(broken, start("apex:executor"))
 if r.stdout.strip():
-    fails.append("fwx:executor, ruleset build fails: want no output, got %r" % r.stdout[:120])
+    fails.append("apex:executor, ruleset build fails: want no output, got %r" % r.stdout[:120])
 
 # A manual change holds for its session and no other: a new session starts at the default again.
 # (prompts in order, the level the session's executor then gets)
@@ -174,7 +174,7 @@ for i, (label, texts, want_level) in enumerate(SEQUENCES):
     for t in texts:
         r = run(cfg, prompt(t, sid))
         quiet = quiet and r.returncode == 0 and not r.stdout.strip()
-    got = (quiet, level(cfg, sid), level(cfg, sid, "fwx:executor"), level(cfg, "fresh-%d" % i))
+    got = (quiet, level(cfg, sid), level(cfg, sid, "apex:executor"), level(cfg, "fresh-%d" % i))
     if got != (True, want_level, "-", "full"):
         fails.append("%s: (silent, executor, planner, a new session) = %r, want %r" % (label, got, (True, want_level, "-", "full")))
 
@@ -189,7 +189,7 @@ stray = [os.path.join(dp, f) for dp, _, fs in os.walk(cfg) for f in fs if "escap
 if stray or level(cfg, "../../escape") != "full":
     fails.append("session id ../../escape: want nothing written and full, got %s and %s" % (stray, level(cfg, "../../escape")))
 
-# SessionStart: a worker (a top-level session, so no SubagentStart) whose worktree's git dir holds fwx-worker.json with the
+# SessionStart: a worker (a top-level session, so no SubagentStart) whose worktree's git dir holds apex-worker.json with the
 # role reviewer or security-reviewer gets what those agents get, under hookEventName SessionStart; any other role, no marker or
 # a marker that cannot be read gets nothing.
 # A git hook that runs this suite exports GIT_DIR and GIT_WORK_TREE, and `cwd=` does not override them: with them inherited the fixture's
@@ -205,7 +205,7 @@ def git(*args, cwd):
 
 
 def worker_tree(marker, linked=True):
-    """A worktree (a linked one, as `fwx wave run` makes, or a main checkout) whose git dir holds `marker` as fwx-worker.json
+    """A worktree (a linked one, as `apex wave run` makes, or a main checkout) whose git dir holds `marker` as apex-worker.json
     (a str is written as it is, a dict as JSON, None writes nothing); returns the worktree."""
     main = sandbox.mkdtemp("ponytail-worker-")
     git("init", "-q", cwd=main)
@@ -216,7 +216,7 @@ def worker_tree(marker, linked=True):
         git("worktree", "add", "-q", "--detach", tree, cwd=main)
     gitdir = subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=tree, capture_output=True, text=True, check=True, env=fixture_env(tree)).stdout.strip()
     if marker is not None:
-        with open(os.path.join(gitdir, "fwx-worker.json"), "w") as fh:
+        with open(os.path.join(gitdir, "apex-worker.json"), "w") as fh:
             fh.write(marker if isinstance(marker, str) else json.dumps(marker))
     return tree
 
@@ -284,8 +284,8 @@ if r.stdout.strip() or r.returncode != 1 or "ponytail@ponytail" not in r.stderr:
 
 # A SubagentStart is still answered under its own event name.
 checked += 1
-if json.loads(run(cfg, start("fwx:reviewer")).stdout)["hookSpecificOutput"]["hookEventName"] != "SubagentStart":
-    fails.append("fwx:reviewer at SubagentStart is answered under SubagentStart")
+if json.loads(run(cfg, start("apex:reviewer")).stdout)["hookSpecificOutput"]["hookEventName"] != "SubagentStart":
+    fails.append("apex:reviewer at SubagentStart is answered under SubagentStart")
 
 sandbox.cleanup(fails)
 for f in fails:

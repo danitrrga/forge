@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""forge doctor row `skill refs`: a skills_keep name that is not installed on this machine is a WARN, not a FAIL (a skill can be installed
+"""plasma doctor row `skill refs`: a skills_keep name that is not installed on this machine is a WARN, not a FAIL (a skill can be installed
 on another machine of the user's), while the real defects stay FAILs: `skills_keep: []` (trimming on, every global skill off), a project
 file that cannot be read, and no project read at all. A dangling name next to one of those is a FAIL.
 
@@ -25,7 +25,7 @@ tmps = []
 
 PROBE = """
 import sys; sys.path.insert(0, %r)
-from forge import lib, cli
+from plasma import lib, cli
 lib.ROOT = %r
 name, cmd, fix = [c for c in cli.CHECKS if c[0] == "skill refs"][0]
 if callable(cmd):
@@ -43,7 +43,7 @@ def world(keeps, raw=None, installed=("alpha", "beta")):
     """A toy world whose installed skills are `installed` and whose projects are `keeps` ({name: skills_keep}); `raw` {file: text} are written as is."""
     tmp = sandbox.mkdtemp("skill-refs-row-")
     tmps.append(tmp)
-    root, home = os.path.join(tmp, "forge"), os.path.join(tmp, "home")
+    root, home = os.path.join(tmp, "plasma"), os.path.join(tmp, "home")
     stack = sandbox.stack_of(home)
     os.makedirs(os.path.join(stack, "config", "projects"))
     sandbox.mini_root(root, os.path.join("scripts", "sync", "verify_skill_refs.py"), stack=stack)
@@ -63,8 +63,8 @@ def world(keeps, raw=None, installed=("alpha", "beta")):
 def run(tmp):
     """(the row's level, its detail, the script's exit code, the script's output)."""
     env = sandbox.bare_env(os.path.join(tmp, "home"), tmp)
-    root = os.path.join(tmp, "forge")
-    r = subprocess.run([sys.executable, "-c", PROBE % (sandbox.FORGE, root)], cwd=tmp, env=env,
+    root = os.path.join(tmp, "plasma")
+    r = subprocess.run([sys.executable, "-c", PROBE % (sandbox.PLASMA, root)], cwd=tmp, env=env,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
     level, _, detail = r.stdout.strip().partition("|")
     s = subprocess.run([sys.executable, os.path.join(root, "scripts", "sync", "verify_skill_refs.py")], cwd=tmp, env=env,

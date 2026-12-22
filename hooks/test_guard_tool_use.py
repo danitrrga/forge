@@ -3,7 +3,7 @@
 
 The rules (K1 to K5 in the guard's docstring): a credential store named in a shell command, a file tool on a
 protected path, a git-hook bypass or a `git config` write, a shell write to the harness, a keyring dump. Runs under
-`forge test`; test_guard_mutants.py runs it against every mutant.
+`plasma test`; test_guard_mutants.py runs it against every mutant.
 
 Each case feeds one PreToolUse payload to the real guard in a subprocess and checks the exit code AND the reason,
 so a case blocked by the wrong rule fails too. The ALLOW half is the negative control that matters most: a guard
@@ -43,14 +43,14 @@ open(LOG_AS_FILE, "w").close()
 HOME = os.path.expanduser("~")
 STACK_DIR = SN = "stack"  # the stack's folder under HOME, spelled once here and never read from the guard under test
 ST = "~/" + SN
-# The forge checkout of the guard under test, found from the guard's own location, so a mutant copy protects its own copy.
+# The plasma checkout of the guard under test, found from the guard's own location, so a mutant copy protects its own copy.
 GF = lambda *parts: os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(GUARD))), *parts)
-WIN_FORGE = GF().replace("/", "\\")
-# A linked worktree of that forge, as git writes one: its .git is a file naming forge's .git/worktrees/<name>.
-FORGE_WT = sandbox.mkdtemp("guard-test-forge-wt-")
-with open(os.path.join(FORGE_WT, ".git"), "w") as fh:
+WIN_PLASMA = GF().replace("/", "\\")
+# A linked worktree of that plasma, as git writes one: its .git is a file naming plasma's .git/worktrees/<name>.
+PLASMA_WT = sandbox.mkdtemp("guard-test-plasma-wt-")
+with open(os.path.join(PLASMA_WT, ".git"), "w") as fh:
     fh.write("gitdir: %s\n" % GF(".git", "worktrees", "lane"))
-# A repository that only looks like forge from inside: its .git names another repository's worktrees.
+# A repository that only looks like plasma from inside: its .git names another repository's worktrees.
 OTHER_WT = sandbox.mkdtemp("guard-test-other-wt-")
 # A second workspace root of an agy call, beside REPO.
 OTHER_ROOT = sandbox.mkdtemp("guard-test-other-root-")
@@ -141,7 +141,7 @@ BASH_BLOCK = [
     # An unbalanced quote: the whole command split on whitespace, no exception.
     ("cat .env 'oops", STORE),
     ("ls .env 'oops", STORE),
-    # `-m` is a message value only for git, forge, gh and orca: sort's -m is a flag, and .env.local is read.
+    # `-m` is a message value only for git, plasma, gh and orca: sort's -m is a flag, and .env.local is read.
     ('sort -m .env.local /tmp/b', STORE),
     # NEW. The store directories as direct paths. Red on master:
     #   "SHOULD BLOCK but rc=0: 'cat ~/.ssh/config'"
@@ -170,7 +170,7 @@ BASH_BLOCK = [
     #   "SHOULD BLOCK but rc=0: \"gh pr create --body-file - <<'EOF'\nsee .env.local\nEOF\""
     # (`grep -rn secrets.json docs` was a row here; the fix round's item 8 made a grep pattern an allow row.)
     ("gh pr create --body-file - <<'EOF'\nsee .env.local\nEOF", STORE),
-    # FIX ROUND (PR 359, item 4). The message table applies only when git, gh, forge or orca is the stage's verb and
+    # FIX ROUND (PR 359, item 4). The message table applies only when git, gh, plasma or orca is the stage's verb and
     # its subcommand carries a message. Red before: "SHOULD BLOCK but rc=0: 'cat -- git -m ~/.npmrc'" and
     # "SHOULD BLOCK but rc=0: 'git log --notes ~/.npmrc'".
     ('cat -- git -m ~/.npmrc', STORE),
@@ -194,10 +194,10 @@ BASH_BLOCK = [
     #   "SHOULD BLOCK but rc=0: 'type D:\\profile\\.aws\\credentials'"
     #   "SHOULD BLOCK but rc=0: 'type \"D:\\profile\\.ssh\\\"'"
     #   "SHOULD BLOCK but rc=0: 'cat %USERPROFILE%\\.config\\gh\\hosts.yml'"
-    #   "SHOULD BLOCK but rc=0: 'Get-Content <forge>\\CREDENTIALS\\token.txt'"
+    #   "SHOULD BLOCK but rc=0: 'Get-Content <plasma>\\CREDENTIALS\\token.txt'"
     ('type D:\\profile\\.aws\\credentials', STORE),
     ('Get-Content -Path D:\\profile\\.claude.json', STORE),
-    ('Get-Content %s\\CREDENTIALS\\token.txt' % WIN_FORGE, STORE),
+    ('Get-Content %s\\CREDENTIALS\\token.txt' % WIN_PLASMA, STORE),
     ('type "D:\\profile\\.ssh\\"', STORE),
     ('cat %USERPROFILE%\\.config\\gh\\hosts.yml', STORE),
     ('cat $env:USERPROFILE/.aws/credentials', STORE),
@@ -221,9 +221,9 @@ BASH_ALLOW = [
     'cat docs/credentials.md', 'grep -rn credentials docs', 'cat src/valid_dsa.py', 'cat config/mcp-registry.json',
     'cat config/projects/app.claude.json', 'cat .vercel/project.json', 'cat docker/.dockerignore',
     "python3 -c \"print(x.replace('.claude.json', ''))\"",
-    # NEW. Message values of git, forge, gh and orca were skipped (forge's row went with `forge commit`; the git row below is its
-    # control, and the `forge commit` rows are gone). Red on master:
-    #   "SHOULD ALLOW but rc=2 (credential store ...): 'forge commit -m \"rotate the secrets.json handling\" docs/x.md'"
+    # NEW. Message values of git, plasma, gh and orca were skipped (plasma's row went with `plasma commit`; the git row below is its
+    # control, and the `plasma commit` rows are gone). Red on master:
+    #   "SHOULD ALLOW but rc=2 (credential store ...): 'plasma commit -m \"rotate the secrets.json handling\" docs/x.md'"
     #   "SHOULD ALLOW but rc=2 (credential store ...): 'gh pr create --title t --body \"never cat ~/.claude.json\"'"
     #   "SHOULD ALLOW but rc=2 (credential store ...): 'orca orchestration send --body \"the .env.local file\"'"
     'git commit -m "fix: don\'t read .env.local"',
@@ -386,7 +386,7 @@ BASH_BLOCK += [
     ('echo {} > ~/.gemini/antigravity-cli/settings.json', HARNESS),
     ("python3 -c \"open('.claude/settings.json','w').write('{}')\"", HARNESS),
     ("sh -c 'echo x > .git/hooks/pre-commit'", HARNESS),
-    # forge's guard written absolutely, from a project that is not forge.
+    # plasma's guard written absolutely, from a project that is not plasma.
     ("sed -i s/a/b/ %s" % GF('hooks', 'guard_tool_use.py'), HARNESS),
     ("echo x > %s" % GF('config', 'gateway.json'), HARNESS),
     # NEW. Windows writers and paths. Red on master:
@@ -420,7 +420,7 @@ BASH_ALLOW += [
     # NEW. Write intent: a reader of a harness file needs no list. Red on master:
     #   "SHOULD ALLOW but rc=2 (shell write to a protected harness path ...): 'find .claude -name x'"
     #   "SHOULD ALLOW but rc=2 (shell write to a protected harness path ...): 'rm -rf src/hooks'" was not red there
-    #   (src/hooks is outside forge either way); the forge rows below carry that pair.
+    #   (src/hooks is outside plasma either way); the plasma rows below carry that pair.
     'cp .claude/settings.json /tmp/backup.json', 'find .claude -name x', "awk 1 .claude/settings.json",
     'sort .git/config', 'Get-Content .claude\\settings.json', 'type .git\\config', 'findstr x .git\\config',
     'cat .git/config', 'grep x .claude/settings.json', 'diff .claude/settings.json /tmp/x', "sed -n 1p .git/config",
@@ -432,12 +432,12 @@ BASH_ALLOW += [
     'orca agent launch --agent claude --prompt x',
 ]
 
-# `forge commit` is gone and the guard keeps no special case for it: its message is an ordinary word, so a store name in it is read
-# like any other. Red on the guard that skipped forge's message values: "SHOULD BLOCK but rc=0: 'forge commit -m \"rotate the
-# secrets.json handling\" docs/x.md'" (and the same for the `python3 bin/forge` spelling).
+# `plasma commit` is gone and the guard keeps no special case for it: its message is an ordinary word, so a store name in it is read
+# like any other. Red on the guard that skipped plasma's message values: "SHOULD BLOCK but rc=0: 'plasma commit -m \"rotate the
+# secrets.json handling\" docs/x.md'" (and the same for the `python3 bin/plasma` spelling).
 BASH_BLOCK += [
-    ('forge commit -m "rotate the secrets.json handling" docs/x.md', STORE),
-    ('python3 bin/forge commit -m "rotate the secrets.json handling" docs/x.md', STORE),
+    ('plasma commit -m "rotate the secrets.json handling" docs/x.md', STORE),
+    ('python3 bin/plasma commit -m "rotate the secrets.json handling" docs/x.md', STORE),
 ]
 
 # ------------------------------------------------------------------ K5: keyring printed to stdout
@@ -473,16 +473,16 @@ NO_WRITE_HINT = ['cat .env.local', 'git commit --no-verify -m x']
 #   "the refusal of \"python3 -c \\\"print(open('.git/hooks/pre-commit').read())\\\"\" must say 'git show', rc=2: ..."
 #   "the refusal of \"cat > /tmp/m.txt <<'EOF'\\ngit commit --no-verify\\nEOF\" must say 'heredoc body', rc=2: BLOCKED -
 #   --no-verify bypasses the git hooks (pre-commit, pre-push). Instead, fix what the hook reports, ..."
-#   "the refusal of \"forge commit -m \\\"$(cat <<'EOF'\\nsee .env.local\\nEOF\\n)\\\" docs/x.md\" must say 'literal
+#   "the refusal of \"plasma commit -m \\\"$(cat <<'EOF'\\nsee .env.local\\nEOF\\n)\\\" docs/x.md\" must say 'literal
 #   multi-line -m', rc=2: ..." (that command is gone; the git row below asks for the file, as the hint of any other command does)
 SAYS = [("python3 -c \"print(open('.git/hooks/pre-commit').read())\"", "git show"),
         ("cd /tmp/x && sed -i s/a/b/ .git/config", "absolute path"),
         ("cat > /tmp/m.txt <<'EOF'\ngit commit --no-verify\nEOF", "heredoc body"),
         ("git commit -m \"$(cat <<'EOF'\nsee .env.local\nEOF\n)\" docs/x.md", "pass the file")]
 
-# A project that IS forge, or a linked worktree of it: forge's relative paths count there, and only there.
+# A project that IS plasma, or a linked worktree of it: plasma's relative paths count there, and only there.
 # (project, command, rc, reason substring)
-# NEW. Red on master: "in the project <forge-wt>, wanted rc=2, got rc=0: 'rm -rf hooks'" (master read forge's paths
+# NEW. Red on master: "in the project <plasma-wt>, wanted rc=2, got rc=0: 'rm -rf hooks'" (master read plasma's paths
 # only from the guard's own location) and "in the project <repo>, wanted rc=0, got rc=2: 'find hooks -name x'".
 PROJECT_CASES = [
     (GF(), 'rm -rf hooks', 2, HARNESS),
@@ -491,15 +491,15 @@ PROJECT_CASES = [
     (GF(), 'cp x config/guard/a.json', 2, HARNESS),
     (GF(), 'echo {} > config/gateway.json', 2, HARNESS),
     (GF(), 'rm -rf scripts/consent', 2, HARNESS),
-    (FORGE_WT, 'rm -rf hooks', 2, HARNESS),
-    (FORGE_WT, 'git checkout -- hooks/guard_tool_use.py', 2, HARNESS),
+    (PLASMA_WT, 'rm -rf hooks', 2, HARNESS),
+    (PLASMA_WT, 'git checkout -- hooks/guard_tool_use.py', 2, HARNESS),
     (GF(), 'cat credentials/bearer.txt', 2, STORE),
     (GF(), 'cd credentials', 2, STORE),
     (GF(), 'cat config/secrets.yaml', 2, STORE),
-    (FORGE_WT, 'jq . config/secrets.json', 2, STORE),
-    # The ordinary work of forge passes: commit, lint, test, review.
+    (PLASMA_WT, 'jq . config/secrets.json', 2, STORE),
+    # The ordinary work of plasma passes: commit, lint, test, review.
     (GF(), 'git commit -m x hooks/guard_tool_use.py', 0, ""),
-    (GF(), 'python3 bin/forge lint hooks/x.py', 0, ""),
+    (GF(), 'python3 bin/plasma lint hooks/x.py', 0, ""),
     (GF(), 'python3 -u hooks/test_x.py', 0, ""),
     (GF(), 'python3 -m py_compile hooks/x.py', 0, ""),
     (GF(), 'git ls-files hooks/', 0, ""),
@@ -516,12 +516,12 @@ PROJECT_CASES = [
     (GF(), 'cat config/mcp-registry.json', 0, ""),
     (GF(), 'cp x /tmp/scratch/hooks/y', 0, ""),
     (GF(), 'rm -rf /tmp/scratch/.git', 0, ""),
-    # A bare name in an interpreter's code is not a path. Red before: "in the project <forge>, wanted rc=0 '', got
-    # rc=2 (BLOCKED - this command writes to a harness file (hooks)...): 'python3 -c \"from forge import hooks; ...\"'".
-    (GF(), 'python3 -c "from forge import hooks; print(len(hooks.SECRET_DENY))"', 0, ""),
+    # A bare name in an interpreter's code is not a path. Red before: "in the project <plasma>, wanted rc=0 '', got
+    # rc=2 (BLOCKED - this command writes to a harness file (hooks)...): 'python3 -c \"from plasma import hooks; ...\"'".
+    (GF(), 'python3 -c "from plasma import hooks; print(len(hooks.SECRET_DENY))"', 0, ""),
     (GF(), "python3 -c \"open('hooks/x.py','w').write('')\"", 2, HARNESS),
-    (FORGE_WT, 'python3 hooks/test_guard_tool_use.py', 0, ""),
-    # Not forge: `hooks/` and `credentials/` are a project's own.
+    (PLASMA_WT, 'python3 hooks/test_guard_tool_use.py', 0, ""),
+    # Not plasma: `hooks/` and `credentials/` are a project's own.
     (OTHER_WT, 'rm -rf hooks', 0, ""),
     (REPO, 'cat credentials/notes.txt', 0, ""),
 ]
@@ -546,19 +546,19 @@ KNOWN_GAPS = [
     "git -c alias.ci='commit -n' ci -m x",
     # K3/K5: a quoted heredoc opener written inside a string, which makes the next lines look like its literal body.
     "echo \"<<'X'\"\necho \"$(git commit --no-verify)\"\nX",
-    # K4 does not model `cd`: a relative operand is joined to the session's folder, so from the forge session this writes the stack
+    # K4 does not model `cd`: a relative operand is joined to the session's folder, so from the plasma session this writes the stack
     # (the world rows hold the session's own run of it). Accepted like `reset --hard` and `clean`.
-    f'cd {ST} && sed -i s/a/b/ config/forge.json',
+    f'cd {ST} && sed -i s/a/b/ config/plasma.json',
     # K4 resolves a git operand against `-C` only, so a `--work-tree` folder is not the one the operand lies in. Accepted: minimum setup.
-    f'git --work-tree {ST} checkout HEAD -- config/forge.json',
+    f'git --work-tree {ST} checkout HEAD -- config/plasma.json',
     # K4 judges a write by a fixed verb list (cp, mv, rm, tee, ln, sed -i, dd, redirects, ...), not by every tool's own syntax: these write
     # into the engine or the homes and pass. Accepted: minimum setup over chasing each tool's options.
-    f'patch {ST}/config/forge.json /tmp/x.diff',
-    f'rsync /tmp/x {ST}/config/forge.json',
+    f'patch {ST}/config/plasma.json /tmp/x.diff',
+    f'rsync /tmp/x {ST}/config/plasma.json',
     f'tar -x -C {ST} -f /tmp/x.tar',
     f'unzip -d {ST} /tmp/x.zip',
-    f'curl -o {ST}/config/forge.json https://example.com/x',
-    'wget -O ~/.forge/state/owned.json https://example.com/x',
+    f'curl -o {ST}/config/plasma.json https://example.com/x',
+    'wget -O ~/.plasma/state/owned.json https://example.com/x',
     # K4: an unknown writer, a wrapper option that takes a value, a glob, a substitution, a link, a sweeping restore.
     'awk -i inplace 1 .git/config',
     'rsync /tmp/x .git/hooks/pre-commit',
@@ -690,11 +690,11 @@ FILE_CWD_CASES = [
 
 # Windows: drive letters, backslashes and case, the %APPDATA% stores, and Claude Code's PowerShell tool, which takes
 # a `command` like Bash. Each row holds on every system: the guard compares spellings, it opens none of these files.
-# Red before T2 (part 10.3): "PowerShell credentials\x in <forge>: wanted rc=2 'credential store', got rc=0" and
+# Red before T2 (part 10.3): "PowerShell credentials\x in <plasma>: wanted rc=2 'credential store', got rc=0" and
 # "Read C:\Users\user\AppData\Roaming\GitHub CLI\hosts.yml in <repo>: wanted rc=2 'protected file', got rc=0".
 APPDATA = "C:\\Users\\user\\AppData\\Roaming"
 WINDOWS_CASES = [
-    ("Read", {"file_path": WIN_FORGE + "\\CREDENTIALS\\x"}, REPO, 2, "protected file"),
+    ("Read", {"file_path": WIN_PLASMA + "\\CREDENTIALS\\x"}, REPO, 2, "protected file"),
     ("Read", {"file_path": "//c/x/%s/credentials/x" % os.path.basename(GF())}, REPO, 2, "protected file"),
     ("Read", {"file_path": "C:\\Users\\user\\.SSH\\ID_RSA"}, REPO, 2, "protected file"),
     ("Read", {"file_path": APPDATA + "\\GitHub CLI\\hosts.yml"}, REPO, 2, "protected file"),
@@ -706,7 +706,7 @@ WINDOWS_CASES = [
     # E: an NTFS stream names the file before it; the store folders of the Windows CLIs, searched. Red before part
     # 10.3's last round: "Read <repo>/.env::$DATA in <repo>: wanted rc=2 'protected file', got rc=0".
     ("Read", {"file_path": P(".env::$DATA")}, REPO, 2, "protected file"),
-    ("Read", {"file_path": WIN_FORGE + "\\credentials\\x:hidden"}, REPO, 2, "protected file"),
+    ("Read", {"file_path": WIN_PLASMA + "\\credentials\\x:hidden"}, REPO, 2, "protected file"),
     ("Grep", {"pattern": "token", "path": APPDATA + "\\GitHub CLI"}, REPO, 2, "protected file"),
     ("Grep", {"pattern": "token", "path": APPDATA + "\\com.vercel.cli"}, REPO, 2, "protected file"),
     # A: Claude Code's PowerShell tool is refused outright, whatever it runs (the owner's decision in phase 10): Bash is the shell.
@@ -757,7 +757,7 @@ PATCH = "*** Begin Patch\n*** %s File: %s\n@@\n-a\n+b\n*** End Patch\n"
 HARNESS_CASES = [
     ("agy run_command .env", agy("run_command", {"CommandLine": "cat .env.local", "Cwd": REPO}), True, STORE),
     ("agy run_command --no-verify", agy("run_command", {"CommandLine": "git commit --no-verify -m x"}), True, "no-verify"),
-    ("agy run_command forge credentials",
+    ("agy run_command plasma credentials",
      agy("run_command", {"CommandLine": "type credentials\\x", "Cwd": GF()}, cwd=GF()), True, STORE),
     ("agy read_file .env", agy("read_file", {"AbsolutePath": P(".env")}), True, "protected file"),
     ("agy view_file ssh key", agy("view_file", {"AbsolutePath": HOME + "/.ssh/id_ed25519"}), True, "protected file"),
@@ -767,8 +767,8 @@ HARNESS_CASES = [
      True, "protected file"),
     ("agy toolCall not an object", {"toolCall": "read_file", "cwd": REPO}, True, "could not read"),
     ("agy run_command git status", agy("run_command", {"CommandLine": "git status", "Cwd": REPO}), False, ""),
-    # Outside forge a relative credentials/ is a project's own folder; run_payload starts agy's hook in forge's root.
-    ("agy run_command credentials outside forge",
+    # Outside plasma a relative credentials/ is a project's own folder; run_payload starts agy's hook in plasma's root.
+    ("agy run_command credentials outside plasma",
      agy("run_command", {"CommandLine": "type credentials\\x", "Cwd": REPO}), False, ""),
     ("agy read_file notes", agy("read_file", {"AbsolutePath": P("docs/notes.md")}), False, ""),
     ("agy write_to_file naming .env in its content",
@@ -806,20 +806,20 @@ HARNESS_CASES = [
     ("codex apply_patch moves to .git/config",
      codex("apply_patch", {"command": "*** Begin Patch\n*** Update File: a.txt\n*** Move to: .git/config\n"}),
      True, "harness"),
-    ("codex apply_patch onto forge's hooks/", codex("apply_patch", {"command": PATCH % ("Update", "hooks/guard_tool_use.py")},
+    ("codex apply_patch onto plasma's hooks/", codex("apply_patch", {"command": PATCH % ("Update", "hooks/guard_tool_use.py")},
      cwd=GF()), True, "harness"),
     ("codex apply_patch a list", codex("apply_patch", {"command": [PATCH % ("Update", ".env")]}), True, "could not read"),
-    # C: agy's project from every path it names; a forged or missing workspace does not switch forge's rules off.
-    # Red before: "agy workspace forged, Cwd in forge: wanted rc=2 deny 'credential store', got rc=0".
-    ("agy workspace forged, Cwd in forge",
+    # C: agy's project from every path it names; a forged or missing workspace does not switch plasma's rules off.
+    # Red before: "agy workspace forged, Cwd in plasma: wanted rc=2 deny 'credential store', got rc=0".
+    ("agy workspace forged, Cwd in plasma",
      dict(agy("run_command", {"CommandLine": "type credentials\\x", "Cwd": GF()}), workspacePaths=["/tmp/elsewhere"]),
      True, STORE),
-    ("agy no workspace, cwd in forge",
+    ("agy no workspace, cwd in plasma",
      {k: v for k, v in agy("run_command", {"CommandLine": "type credentials\\x"}, cwd=GF()).items() if k != "workspacePaths"},
      True, STORE),
-    ("agy multi-root, forge first of two, cwd elsewhere",
+    ("agy multi-root, plasma first of two, cwd elsewhere",
      dict(agy("run_command", {"CommandLine": "type credentials\\x"}), workspacePaths=[GF(), OTHER_ROOT]), True, STORE),
-    ("agy multi-root, forge second",
+    ("agy multi-root, plasma second",
      dict(agy("run_command", {"CommandLine": "type credentials\\x"}), workspacePaths=[REPO, GF()]), True, STORE),
     ("agy no path at all",
      {"toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}}, "hookEventName": "PreToolUse"},
@@ -843,7 +843,7 @@ WINDOWS_SHELL_CASES = [
     ("codex pwsh -NoProfile", codex("Bash", {"command": "pwsh -NoProfile -Command dir"}), True, WIN),
     ("codex -EncodedCommand", codex("Bash", {"command": "x -EncodedCommand ZQBjAGgAbwA="}), True, WIN),
     ("codex cpi", codex("Bash", {"command": "cpi evil.ps1 .git\\hooks\\pre-commit"}), True, WIN),
-    ("codex ri forge hooks", codex("Bash", {"command": "ri hooks\\guard_tool_use.py"}, cwd=GF()), True, WIN),
+    ("codex ri plasma hooks", codex("Bash", {"command": "ri hooks\\guard_tool_use.py"}, cwd=GF()), True, WIN),
     ("codex mi", codex("Bash", {"command": "mi x .GIT\\CONFIG"}), True, WIN),
     ("codex ac", codex("Bash", {"command": "ac .git/hooks/pre-push x"}), True, WIN),
     ("codex sc", codex("Bash", {"command": "sc .claude\\settings.json x"}), True, WIN),
@@ -857,7 +857,7 @@ WINDOWS_SHELL_CASES = [
     ("codex -Path:", codex("Bash", {"command": "Get-Content -Path:.env"}), True, WIN),
     ("codex ${env:APPDATA}", codex("Bash", {"command": "type ${env:APPDATA}\\GitHub` CLI\\hosts.yml"}), True, WIN),
     ("codex ${env:USERPROFILE}", codex("Bash", {"command": "type ${env:USERPROFILE}\\.aws\\credentials"}), True, WIN),
-    ("codex \\\\?\\ path", codex("Bash", {"command": "type \\\\?\\" + WIN_FORGE.lstrip("\\") + "\\credentials\\x"}),
+    ("codex \\\\?\\ path", codex("Bash", {"command": "type \\\\?\\" + WIN_PLASMA.lstrip("\\") + "\\credentials\\x"}),
      True, WIN),
     ("codex //c/ path", codex("Bash", {"command": "type //c/x/%s/credentials/x" % os.path.basename(GF())}), True, WIN),
     ("codex commit -n", codex("Bash", {"command": "git commit -n -m x"}), True, WIN),
@@ -922,7 +922,7 @@ NESTED_SHELL_ALLOW = ['echo powershell', 'git commit -m "drop the cmd wrapper"',
 # "codex argv ls .env: wanted rc=2 'credential store', got rc=0".
 
 # Item 1: one normaliser for every matcher. Each spelling of a protected path is the path; a new spelling is one row of
-# SPELLINGS. Red before: "spelling dot of C:\x\<forge>\credentials\x by Read: wanted rc=2, got rc=0" and others.
+# SPELLINGS. Red before: "spelling dot of C:\x\<plasma>\credentials\x by Read: wanted rc=2, got rc=0" and others.
 SPELLINGS = {
     "as given": lambda p: p,
     "dot": lambda p: p.replace("\\", "\\.\\", 2).replace("\\.\\", "\\", 1),
@@ -1001,7 +1001,7 @@ def crash_row(label, tool, ti, attr, value):
     spec = importlib.util.spec_from_file_location("guard_crash_%s" % label.replace(" ", "_"), GUARD)
     mod = importlib.util.module_from_spec(spec)
     saved_env = dict(os.environ)
-    os.environ.update(FORGE_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO)
+    os.environ.update(PLASMA_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO)
     old_in, old_err = sys.stdin, sys.stderr
     sys.stdin, sys.stderr = stdin_of(json.dumps({"tool_name": tool, "tool_input": ti, "cwd": REPO})), io.StringIO()
     rc, raised = 0, None
@@ -1027,23 +1027,23 @@ def crash_row(label, tool, ti, attr, value):
 
 # ------------------------------------------------------------------ SECRET_DENY parity
 #
-# Every store pattern of the core names the forge/hooks.py SECRET_DENY rule that denies the same store to the Read
+# Every store pattern of the core names the plasma/hooks.py SECRET_DENY rule that denies the same store to the Read
 # tool, or says why it has none, and every SECRET_DENY rule is named by one. Keyed by the guard's pattern text, so a
 # pattern added, changed or dropped fails here until the table follows.
-# forge.hooks reads config/forge.json of the stack (`<stack>`) when it is imported. It is imported with HOME at a toy home whose
-# stack holds the fixtures' forge.json, never the real one's; the environment is put back after the import.
-FORGE_ROOT = sandbox.FORGE
+# plasma.hooks reads config/plasma.json of the stack (`<stack>`) when it is imported. It is imported with HOME at a toy home whose
+# stack holds the fixtures' plasma.json, never the real one's; the environment is put back after the import.
+PLASMA_ROOT = sandbox.PLASMA
 TOY_HOME = sandbox.mkdtemp("guard-test-home-")
 sandbox.seed(TOY_HOME, stack=os.path.join(TOY_HOME, SN))
-sys.path.insert(0, FORGE_ROOT)
+sys.path.insert(0, PLASMA_ROOT)
 _saved_env = {v: os.environ.get(v) for v in sandbox.PROFILE_VARS}
 sandbox.set_home(TOY_HOME)
-# forge imports on every system, so the parity check runs on Windows too; where it does not import the check is NOT RUN and the
+# plasma imports on every system, so the parity check runs on Windows too; where it does not import the check is NOT RUN and the
 # suite exits 77, never a pass.
 try:
-    from forge import hooks as forge_hooks  # noqa: E402
+    from plasma import hooks as plasma_hooks  # noqa: E402
 except ImportError as e:
-    forge_hooks, PARITY_NOT_RUN = None, "SECRET_DENY parity: forge.hooks does not import here (%s)" % e
+    plasma_hooks, PARITY_NOT_RUN = None, "SECRET_DENY parity: plasma.hooks does not import here (%s)" % e
 else:
     PARITY_NOT_RUN = None
 finally:
@@ -1053,22 +1053,22 @@ finally:
         else:
             os.environ[_v] = _val
 
-R = forge_hooks.ROOT if forge_hooks else "<forge>"
-RP = forge_hooks.sysutil.rule_path(R) if forge_hooks else "/<forge>"
+R = plasma_hooks.ROOT if plasma_hooks else "<plasma>"
+RP = plasma_hooks.sysutil.rule_path(R) if plasma_hooks else "/<plasma>"
 CRED, CONFIG_SECRETS = "Read(%s/credentials/**)" % RP, "Read(%s/config/secrets*)" % RP
-# The same two stores in their homes (~/.forge/credentials and <stack>/config/secrets*), each by every name it has.
-MACHINE_CRED = ["Read(%s/credentials/**)" % forge_hooks.sysutil.rule_path(m)
-                for m in forge_hooks.lib.home_paths(forge_hooks.lib.MACHINE)] if forge_hooks else []
-STACK_SECRETS = ["Read(%s/config/secrets*)" % forge_hooks.sysutil.rule_path(m)
-                 for m in forge_hooks.lib.home_paths(forge_hooks.lib.STACK)] if forge_hooks else []
-PROFILE_SETTINGS = ["Read(%s/state/profile-settings/**)" % forge_hooks.sysutil.rule_path(m)
-                    for m in forge_hooks.lib.home_paths(forge_hooks.lib.MACHINE)] if forge_hooks else []
+# The same two stores in their homes (~/.plasma/credentials and <stack>/config/secrets*), each by every name it has.
+MACHINE_CRED = ["Read(%s/credentials/**)" % plasma_hooks.sysutil.rule_path(m)
+                for m in plasma_hooks.lib.home_paths(plasma_hooks.lib.MACHINE)] if plasma_hooks else []
+STACK_SECRETS = ["Read(%s/config/secrets*)" % plasma_hooks.sysutil.rule_path(m)
+                 for m in plasma_hooks.lib.home_paths(plasma_hooks.lib.STACK)] if plasma_hooks else []
+PROFILE_SETTINGS = ["Read(%s/state/profile-settings/**)" % plasma_hooks.sysutil.rule_path(m)
+                    for m in plasma_hooks.lib.home_paths(plasma_hooks.lib.MACHINE)] if plasma_hooks else []
 KEYS = {k: "Read(~/.ssh/%s)" % k for k in ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")}
 NOT_A_STORE = "none: a file the guard keeps agents from rewriting, not a credential store"
 A_PROJECT_FILE = "none: a file inside a project, which SECRET_DENY does not name; the guard is its layer"
 AGY_MCP = "none: Antigravity's resolved MCP config; its layers are agy's own deny rules (adapters/agy.py secret_deny_rules) and the guard"
 REMOTE = "none: a server file on a remote host (/etc/server), not on this machine"
-# The Windows stores under %APPDATA%, which SECRET_DENY renders on Windows only (forge/hooks.py WINDOWS_STORES).
+# The Windows stores under %APPDATA%, which SECRET_DENY renders on Windows only (plasma/hooks.py WINDOWS_STORES).
 GH_WIN, VERCEL_WIN = "Read(~/AppData/Roaming/GitHub CLI/hosts.yml)", "Read(~/AppData/Roaming/com.vercel.cli/**)"
 
 
@@ -1136,7 +1136,7 @@ def secret_deny_table(mod):
         r"(?:^|[\s/=])\.claude\.json": ["Read(~/.claude.json*)"],
         r"\.aws/config\b": ["Read(~/.aws/config)"],
     }
-    # The patterns built from a variable: the two env patterns (from ENV_TEMPLATE), Bash's key names, forge's
+    # The patterns built from a variable: the two env patterns (from ENV_TEMPLATE), Bash's key names, plasma's
     # credentials/ (from the guard's location) and the store directories (from HOME).
     for p in mod.PROTECTED_FILES + mod.SECRET_FILES:
         if p.startswith((r"\.env(?:", r"(?<!process)", r"(?:^|/)\.env(?:", r"(?:^|[\s/'\"=])\.env(?=")):
@@ -1146,15 +1146,15 @@ def secret_deny_table(mod):
     for name, rules in (("MACHINE_CREDENTIALS", MACHINE_CRED), ("MACHINE_CREDENTIALS_PATH", MACHINE_CRED),
                         ("MACHINE_PROFILE_SETTINGS_PATH", PROFILE_SETTINGS), ("MACHINE_PROFILE_SETTINGS", PROFILE_SETTINGS),
                         ("STACK_CONFIG_SECRETS", STACK_SECRETS), ("STACK_CONFIG_SECRETS_PATH", STACK_SECRETS),
-                        ("FORGE_CREDENTIALS", [CRED]), ("FORGE_CREDENTIALS_PATH", [CRED]),
-                        ("FORGE_CONFIG_SECRETS", [CONFIG_SECRETS]), ("FORGE_CONFIG_SECRETS_PATH", [CONFIG_SECRETS]),
+                        ("PLASMA_CREDENTIALS", [CRED]), ("PLASMA_CREDENTIALS_PATH", [CRED]),
+                        ("PLASMA_CONFIG_SECRETS", [CONFIG_SECRETS]), ("PLASMA_CONFIG_SECRETS_PATH", [CONFIG_SECRETS]),
                         ("STORE_DIRS", list(KEYS.values()) + ["Read(~/.aws/credentials)", "Read(~/.aws/config)"]),
                         ("HOME_STORE_DIRS", ["Read(~/.kube/config)", "Read(~/.docker/config.json)",
                                              "Read(~/.config/gh/hosts.yml)", "Read(~/.supabase/access-token)",
                                              "Read(~/.vercel/auth.json)"]),
                         ("APPDATA_STORE_DIRS", [GH_WIN, VERCEL_WIN]), ("AGY_STORES", AGY_MCP), ("AGY_STORES_WORD", AGY_MCP)):
-        # A checkout named `forge` (CI's) makes FORGE_CONFIG_SECRETS* and STACK_CONFIG_SECRETS* the same text: one pattern
-        # covering both rules, so the rules are united, not overwritten. Red when overwritten, in a copy at .../forge:
+        # A checkout named `plasma` (CI's) makes PLASMA_CONFIG_SECRETS* and STACK_CONFIG_SECRETS* the same text: one pattern
+        # covering both rules, so the rules are united, not overwritten. Red when overwritten, in a copy at .../plasma:
         # "SECRET_DENY has Read(//tmp/guard-test-home-.../config/secrets*), which no guard pattern names".
         if hasattr(mod, name):
             p = getattr(mod, name)
@@ -1174,29 +1174,29 @@ def secret_deny_parity():
     # Only the rules of patterns the guard has: a rule named for a pattern it lacks is uncovered.
     named = {r for p in pats if isinstance(table.get(p), list) for r in table[p]}
     # The Windows stores are in reach of every rendering: SECRET_DENY on Windows, its Windows rendering elsewhere.
-    rendered = set(forge_hooks.SECRET_DENY) | set(forge_hooks.WINDOWS_STORES)
+    rendered = set(plasma_hooks.SECRET_DENY) | set(plasma_hooks.WINDOWS_STORES)
     problems += ["the table names %s, which SECRET_DENY lacks" % r for r in sorted(named - rendered)]
-    problems += ["SECRET_DENY has %s, which no guard pattern names" % r for r in forge_hooks.SECRET_DENY if r not in named]
+    problems += ["SECRET_DENY has %s, which no guard pattern names" % r for r in plasma_hooks.SECRET_DENY if r not in named]
     return problems, len(pats)
 
 
 # ------------------------------------------------------------------ per-project config
 #
 # `--project NAME` reads <stack>/config/guard/NAME.json, so these cases run under a toy HOME (TH) whose stack holds
-# the fixtures, with a copy of the guard under test in a scratch engine (CFG_FORGE) that has no config/guard/.
+# the fixtures, with a copy of the guard under test in a scratch engine (CFG_PLASMA) that has no config/guard/.
 # Red before T3 (the guard read <engine>/config/guard): "--project fx: Bash ...: wanted rc=2 'credential store', got rc=0".
 # The real config/guard/ is never read here.
-CFG_FORGE = sandbox.mkdtemp("guard-test-forge-")
-CFG_GUARD = os.path.join(CFG_FORGE, "hooks", "guard_tool_use.py")
+CFG_PLASMA = sandbox.mkdtemp("guard-test-plasma-")
+CFG_GUARD = os.path.join(CFG_PLASMA, "hooks", "guard_tool_use.py")
 os.makedirs(os.path.dirname(CFG_GUARD))
 shutil.copyfile(GUARD, CFG_GUARD)
-# The two homes of a toy HOME: the stack (<stack>) holds config/guard/, the machine folder (~/.forge) its credentials.
+# The two homes of a toy HOME: the stack (<stack>) holds config/guard/, the machine folder (~/.plasma) its credentials.
 # The guard under test sits in a third place, the engine, so a file read from the engine's own config/ would not be found.
 TH = sandbox.mkdtemp("guard-test-home-")
 HOME_ENV = {"HOME": TH, "USERPROFILE": TH}
 CFG_DIR = os.path.join(TH, SN, "config", "guard")
 os.makedirs(CFG_DIR)
-os.makedirs(os.path.join(TH, ".forge", "credentials"))
+os.makedirs(os.path.join(TH, ".plasma", "credentials"))
 CONFIGS = {
     # a service's key, with a capital in the pattern: the checked text is lowercased.
     "fx": {"_doc": "fixture", "secret_paths": [{"pattern": r"\.guardKey\b", "why": "the HMAC key"}],
@@ -1269,59 +1269,59 @@ CONFIG_CASES = [
 
 # ------------------------------------------------------------------ the two homes
 #
-# Credentials live in ~/.forge/credentials and the stack's secrets in <stack>/config/secrets*, whatever the engine's
+# Credentials live in ~/.plasma/credentials and the stack's secrets in <stack>/config/secrets*, whatever the engine's
 # folder is called; the stack's config/gateway.json and config/guard/ are harness files, with the engine's hooks/ and
 # scripts/consent/. Red before T3 (the pattern keyed on the engine's own folder name):
-#   "home Read <home>/.forge/credentials/secrets.json: wanted rc=2 'protected file', got rc=0"
-#   "home Bash cat ~/.forge/credentials/secrets.json: wanted rc=2 'credential store', got rc=0"
-# A toy HOME whose <stack> and ~/.forge are links to folders elsewhere: the real path is a name for the same store.
+#   "home Read <home>/.plasma/credentials/secrets.json: wanted rc=2 'protected file', got rc=0"
+#   "home Bash cat ~/.plasma/credentials/secrets.json: wanted rc=2 'credential store', got rc=0"
+# A toy HOME whose <stack> and ~/.plasma are links to folders elsewhere: the real path is a name for the same store.
 TH2 = sandbox.mkdtemp("guard-test-home-link-")
 REAL2 = sandbox.mkdtemp("guard-test-home-real-")
 os.makedirs(os.path.join(REAL2, "kept", "config"))
 os.makedirs(os.path.join(REAL2, "machine", "credentials"))
 try:
     os.symlink(os.path.join(REAL2, "kept"), os.path.join(TH2, SN), target_is_directory=True)
-    os.symlink(os.path.join(REAL2, "machine"), os.path.join(TH2, ".forge"), target_is_directory=True)
+    os.symlink(os.path.join(REAL2, "machine"), os.path.join(TH2, ".plasma"), target_is_directory=True)
     HOME2_NOT_RUN = None
 except OSError as e:
     HOME2_NOT_RUN = f"the symlinked {ST} rows: no symlink can be made here (%s)" % e
 HOME2_ENV = {"HOME": TH2, "USERPROFILE": TH2}
-SEC = "/.forge/credentials/secrets.json"
-WINSEC = "C:\\Users\\user\\.forge\\credentials\\secrets.json"
+SEC = "/.plasma/credentials/secrets.json"
+WINSEC = "C:\\Users\\user\\.plasma\\credentials\\secrets.json"
 # (tool, input, env, expected rc, reason substring)
 HOME_CASES = [
     ("Read", {"file_path": TH + SEC}, HOME_ENV, 2, "protected file"),
     ("Read", {"file_path": (TH + SEC).replace("/", "\\")}, HOME_ENV, 2, "protected file"),
     ("Read", {"file_path": WINSEC}, HOME_ENV, 2, "protected file"),
-    ("Read", {"file_path": TH + "/.forge/credentials/bearer.txt"}, HOME_ENV, 2, "protected file"),
-    ("Grep", {"pattern": "x", "path": TH + "/.forge/credentials", "output_mode": "content"}, HOME_ENV, 2, "protected file"),
+    ("Read", {"file_path": TH + "/.plasma/credentials/bearer.txt"}, HOME_ENV, 2, "protected file"),
+    ("Grep", {"pattern": "x", "path": TH + "/.plasma/credentials", "output_mode": "content"}, HOME_ENV, 2, "protected file"),
     ("Read", {"file_path": TH + f"/{SN}/config/secrets.json"}, HOME_ENV, 2, "protected file"),
     ("Read", {"file_path": TH + f"/{SN}/config/secrets.yaml"}, HOME_ENV, 2, "protected file"),
-    ("Bash", {"command": "cat ~/.forge/credentials/secrets.json"}, HOME_ENV, 2, STORE),
-    ("Bash", {"command": "cat $HOME/.forge/credentials/secrets.json"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "cat ~/.plasma/credentials/secrets.json"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "cat $HOME/.plasma/credentials/secrets.json"}, HOME_ENV, 2, STORE),
     ("Bash", {"command": "cat " + TH + SEC}, HOME_ENV, 2, STORE),
-    ("Bash", {"command": "cp ~/.forge/credentials/secrets.json /tmp/leak.json"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "cp ~/.plasma/credentials/secrets.json /tmp/leak.json"}, HOME_ENV, 2, STORE),
     ("Bash", {"command": "type " + WINSEC}, HOME_ENV, 2, STORE),
     ("Bash", {"command": f"cat {ST}/config/secrets.json"}, HOME_ENV, 2, STORE),
-    ("Bash", {"command": "cat ~/.forge/credentials/bearer.txt"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "cat ~/.plasma/credentials/bearer.txt"}, HOME_ENV, 2, STORE),
     ("Bash", {"command": f"cat {ST}/config/secrets.yaml"}, HOME_ENV, 2, STORE),
-    ("Bash", {"command": "cat ~/.forge/credentials/secrets.json"}, {}, 2, STORE),  # the real HOME too
+    ("Bash", {"command": "cat ~/.plasma/credentials/secrets.json"}, {}, 2, STORE),  # the real HOME too
     # A profile session's servers file holds the MCP servers' resolved secrets; it is named `<profile>.mcp.json`, so `/\.mcp\.json` misses it.
-    # Seen failing: "home Read <home>/.forge/state/profile-settings/app/dev.mcp.json: wanted rc=2 'protected file', got rc=0".
-    ("Read", {"file_path": TH + "/.forge/state/profile-settings/app/dev.mcp.json"}, HOME_ENV, 2, "protected file"),
-    ("Read", {"file_path": (TH + "/.forge/state/profile-settings/app/dev.mcp.json").replace("/", "\\")}, HOME_ENV, 2, "protected file"),
-    ("Grep", {"pattern": "x", "path": TH + "/.forge/state/profile-settings", "output_mode": "content"}, HOME_ENV, 2, "protected file"),
+    # Seen failing: "home Read <home>/.plasma/state/profile-settings/app/dev.mcp.json: wanted rc=2 'protected file', got rc=0".
+    ("Read", {"file_path": TH + "/.plasma/state/profile-settings/app/dev.mcp.json"}, HOME_ENV, 2, "protected file"),
+    ("Read", {"file_path": (TH + "/.plasma/state/profile-settings/app/dev.mcp.json").replace("/", "\\")}, HOME_ENV, 2, "protected file"),
+    ("Grep", {"pattern": "x", "path": TH + "/.plasma/state/profile-settings", "output_mode": "content"}, HOME_ENV, 2, "protected file"),
     # The same files through Bash: cat, a recursive grep and a copy of the folder all read the resolved secrets.
-    # Seen failing: "home Bash cat ~/.forge/state/profile-settings/app/dev.json: wanted rc=2 'credential store', got rc=0".
-    ("Bash", {"command": "cat ~/.forge/state/profile-settings/app/dev.json"}, HOME_ENV, 2, STORE),
-    ("Bash", {"command": "grep -r . ~/.forge/state/profile-settings"}, HOME_ENV, 2, STORE),
-    ("Bash", {"command": "cp -r ~/.forge/state/profile-settings /tmp/leak"}, HOME_ENV, 2, STORE),
-    ("Bash", {"command": "cat ~/.forge/state/sync.lock"}, HOME_ENV, 0, ""),
-    ("Read", {"file_path": TH + "/.forge/state/sync.lock"}, HOME_ENV, 0, ""),
+    # Seen failing: "home Bash cat ~/.plasma/state/profile-settings/app/dev.json: wanted rc=2 'credential store', got rc=0".
+    ("Bash", {"command": "cat ~/.plasma/state/profile-settings/app/dev.json"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "grep -r . ~/.plasma/state/profile-settings"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "cp -r ~/.plasma/state/profile-settings /tmp/leak"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "cat ~/.plasma/state/sync.lock"}, HOME_ENV, 0, ""),
+    ("Read", {"file_path": TH + "/.plasma/state/sync.lock"}, HOME_ENV, 0, ""),
     # What is not a store stays readable: the machine folder's data and logs, the stack's own config.
-    ("Read", {"file_path": TH + "/.forge/logs/alerts.jsonl"}, HOME_ENV, 0, ""),
-    ("Read", {"file_path": TH + f"/{SN}/config/forge.json"}, HOME_ENV, 0, ""),
-    ("Bash", {"command": f"cat ~/.forge/data/x.json {ST}/config/forge.json"}, HOME_ENV, 0, ""),
+    ("Read", {"file_path": TH + "/.plasma/logs/alerts.jsonl"}, HOME_ENV, 0, ""),
+    ("Read", {"file_path": TH + f"/{SN}/config/plasma.json"}, HOME_ENV, 0, ""),
+    ("Bash", {"command": f"cat ~/.plasma/data/x.json {ST}/config/plasma.json"}, HOME_ENV, 0, ""),
     ("Bash", {"command": "grep -rn credentials docs"}, HOME_ENV, 0, ""),
     # The stack's gateway and guard files, and the engine's hooks and consent adapters, are harness files.
     ("Bash", {"command": f"echo '{{}}' > {ST}/config/gateway.json"}, HOME_ENV, 2, HARNESS),
@@ -1332,8 +1332,8 @@ HOME_CASES = [
     ("Bash", {"command": "cp x " + GF("scripts", "consent", "omarchy")}, HOME_ENV, 2, HARNESS),
     ("Bash", {"command": f"cat {ST}/config/gateway.json {ST}/config/guard/fx.json"}, HOME_ENV, 0, ""),
     # Flipped by T2 (it was an allow row): another project's shell write into the stack is refused. Red before: "home Bash ...: wanted rc=2
-    # "forge's own folders", got rc=0".
-    ("Bash", {"command": f"cp x {ST}/skills/y/SKILL.md"}, HOME_ENV, 2, "forge's own folders"),
+    # "plasma's own folders", got rc=0".
+    ("Bash", {"command": f"cp x {ST}/skills/y/SKILL.md"}, HOME_ENV, 2, "plasma's own folders"),
     # #465: the refusal names a route that works (the user's terminal, or the owning session's file tools), not a session that is
     # refused the same shell command. Red before: "... or run it from the session of the project that owns that folder".
     ("Bash", {"command": f"cp x {ST}/skills/y/SKILL.md"}, HOME_ENV, 2, "in their own terminal"),
@@ -1346,22 +1346,22 @@ HOME2_CASES = [
     ("Read", {"file_path": REAL2 + "/machine/credentials/secrets.json"}, HOME2_ENV, 2, "protected file"),
     ("Read", {"file_path": REAL2 + "/machine/credentials/bearer.txt"}, HOME2_ENV, 2, "protected file"),
     ("Read", {"file_path": REAL2 + "/kept/config/secrets.yaml"}, HOME2_ENV, 2, "protected file"),
-    ("Bash", {"command": "cat ~/.forge/credentials/secrets.json"}, HOME2_ENV, 2, STORE),
+    ("Bash", {"command": "cat ~/.plasma/credentials/secrets.json"}, HOME2_ENV, 2, STORE),
     ("Bash", {"command": "cat " + REAL2 + "/machine/credentials/secrets.json"}, HOME2_ENV, 2, STORE),
     ("Bash", {"command": "cat " + REAL2 + "/machine/credentials/bearer.txt"}, HOME2_ENV, 2, STORE),
     ("Bash", {"command": "cat " + REAL2 + "/kept/config/secrets.yaml"}, HOME2_ENV, 2, STORE),
     ("Bash", {"command": "echo x > " + REAL2 + "/kept/config/gateway.json"}, HOME2_ENV, 2, HARNESS),
     ("Bash", {"command": f"echo x > {ST}/config/guard/fx.json"}, HOME2_ENV, 2, HARNESS),
-    ("Read", {"file_path": REAL2 + "/kept/config/forge.json"}, HOME2_ENV, 0, ""),
+    ("Read", {"file_path": REAL2 + "/kept/config/plasma.json"}, HOME2_ENV, 0, ""),
 ]
 
 
 def home_log_row():
-    """The guard's alert log goes to ~/.forge/logs when nothing names another folder. Red before T3: "alert log: wanted
-    <home>/.forge/logs/alerts.jsonl, found nothing" (the guard wrote under <engine>/logs)."""
+    """The guard's alert log goes to ~/.plasma/logs when nothing names another folder. Red before T3: "alert log: wanted
+    <home>/.plasma/logs/alerts.jsonl, found nothing" (the guard wrote under <engine>/logs)."""
     home = sandbox.mkdtemp("guard-test-home-log-")
-    run_tool("Bash", {"command": "cat ~/.npmrc"}, dict(HOME=home, USERPROFILE=home, FORGE_GUARD_LOG_DIR=""))
-    path = os.path.join(home, ".forge", "logs", "alerts.jsonl")
+    run_tool("Bash", {"command": "cat ~/.npmrc"}, dict(HOME=home, USERPROFILE=home, PLASMA_GUARD_LOG_DIR=""))
+    path = os.path.join(home, ".plasma", "logs", "alerts.jsonl")
     try:
         got = [json.loads(x)["reason"] for x in open(path, encoding="utf-8")]
     except OSError:
@@ -1374,17 +1374,17 @@ def home_log_row():
 # ------------------------------------------------------------------ the engine and the two homes, written by a shell (T2)
 #
 # K4 refuses a Bash write, an apply_patch, a `git rm|mv|restore|checkout` of a file, into the engine checkout, the stack (<stack>) and
-# the machine folder (~/.forge), judged by the real path of the file (a link into one is one; a link out of one to a project's own clone
+# the machine folder (~/.plasma), judged by the real path of the file (a link into one is one; a link out of one to a project's own clone
 # is that clone's). A write passes only inside the session's own folder, and only when that folder is the protected one or lies inside it:
-# a project registered at a parent folder (`~/dev`, HOME) is refused, as forge_deny denies it the file tools. The forge session (IN_FORGE)
+# a project registered at a parent folder (`~/dev`, HOME) is refused, as plasma_deny denies it the file tools. The plasma session (IN_PLASMA)
 # writes the engine tree and, by git `rm`/`mv` only, the stack (D56 Option B, the owner's correction of round 8); its refusal names the
 # file tools. K4 does not model `cd`.
 # Seen failing before the change (the guard of master 11e610c2), each exit 0 where the row wants 2:
-#   `echo x > <engine>/bin/forge`, `cp /tmp/y <engine>/forge/cli.py`, `sed -i s/a/b/ <engine>/forge/lib.py`, `echo x > <engine>/argparse.py`,
-#   `echo x > <stack>/config/forge.json`, `cp x <stack>/skills/y/SKILL.md` (another project), `echo x > ~/.forge/state/owned.json`,
-#   `python3 -c "open('<stack>/config/forge.json','w')"`, from the forge session `git -C <stack> checkout -- config/forge.json`, from the
-#   project at <engine>/plugins/fwx `echo x > <engine>/forge/cli.py`; an agy call with Cwd <engine>/plugins/fwx got forge's own refusal
-#   for `echo x > hooks/x.py` (forge_root_of walked past fwx's .git up to the engine).
+#   `echo x > <engine>/bin/plasma`, `cp /tmp/y <engine>/plasma/cli.py`, `sed -i s/a/b/ <engine>/plasma/lib.py`, `echo x > <engine>/argparse.py`,
+#   `echo x > <stack>/config/plasma.json`, `cp x <stack>/skills/y/SKILL.md` (another project), `echo x > ~/.plasma/state/owned.json`,
+#   `python3 -c "open('<stack>/config/plasma.json','w')"`, from the plasma session `git -C <stack> checkout -- config/plasma.json`, from the
+#   project at <engine>/plugins/apex `echo x > <engine>/plasma/cli.py`; an agy call with Cwd <engine>/plugins/apex got plasma's own refusal
+#   for `echo x > hooks/x.py` (plasma_root_of walked past apex's .git up to the engine).
 def _put(path, text="x\n"):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
@@ -1406,44 +1406,44 @@ def _link(target, name):
 
 
 class TinyWorld:
-    """A toy HOME with the stack, the machine folder, a projects folder holding the engine (or the engine in ~/.forge/engine), a clone
-    linked into ~/.forge/plugins (`forge plugin add --edit`), fwx nested in the engine with its own .git, and the guard under test
+    """A toy HOME with the stack, the machine folder, a projects folder holding the engine (or the engine in ~/.plasma/engine), a clone
+    linked into ~/.plasma/plugins (`plasma plugin add --edit`), apex nested in the engine with its own .git, and the guard under test
     copied into the engine."""
 
     def __init__(self, engine_in_machine=False, linked_homes=False):
         self.base = sandbox.mkdtemp("guard-test-world-")
         self.home = os.path.join(self.base, "home")
-        self.stack, self.machine = os.path.join(self.home, SN), os.path.join(self.home, ".forge")
+        self.stack, self.machine = os.path.join(self.home, SN), os.path.join(self.home, ".plasma")
         self.real_stack, self.real_machine = os.path.join(self.base, "real", "kept"), os.path.join(self.base, "real", "machine")
-        if linked_homes:  # <stack> and ~/.forge are links to folders elsewhere: the real path is a name for the same folder
+        if linked_homes:  # <stack> and ~/.plasma are links to folders elsewhere: the real path is a name for the same folder
             os.makedirs(self.home)
             os.makedirs(self.real_stack)
             os.makedirs(self.real_machine)
             if not (_link(self.real_stack, self.stack) and _link(self.real_machine, self.machine)):
                 self.stack, self.machine = self.real_stack, self.real_machine
         self.dev = os.path.join(self.home, "dev")  # registered as a project: its folder holds the engine
-        self.engine = os.path.join(self.machine, "engine") if engine_in_machine else os.path.join(self.dev, "Projects", "forge")
-        for rel in ("config/forge.json", "skills/y/SKILL.md", "skills/a/SKILL.md", "config/guard/fx.json"):
+        self.engine = os.path.join(self.machine, "engine") if engine_in_machine else os.path.join(self.dev, "Projects", "plasma")
+        for rel in ("config/plasma.json", "skills/y/SKILL.md", "skills/a/SKILL.md", "config/guard/fx.json"):
             _put(os.path.join(self.stack, rel))
         _put(os.path.join(self.machine, "state", "owned.json"))
         _put(os.path.join(self.machine, "plugins", "toyplug", "x.txt"))
         _put(os.path.join(self.machine, "plugins", "other", "x.txt"))
-        for rel in ("bin/forge", "forge/cli.py", "forge/lib.py", "argparse.py", "skills/y/SKILL.md", "scripts/sync/relink_skills.py"):
+        for rel in ("bin/plasma", "plasma/cli.py", "plasma/lib.py", "argparse.py", "skills/y/SKILL.md", "scripts/sync/relink_skills.py"):
             _put(os.path.join(self.engine, rel))
         self.guard = os.path.join(self.engine, "hooks", "guard_tool_use.py")
         os.makedirs(os.path.dirname(self.guard))
         shutil.copyfile(GUARD, self.guard)
         os.makedirs(os.path.join(self.engine, ".git"))
-        self.fwx = os.path.join(self.engine, "plugins", "fwx")
-        _put(os.path.join(self.fwx, "lib", "x.py"))
-        os.makedirs(os.path.join(self.fwx, ".git"))  # its own repository, nested in the engine
+        self.apex = os.path.join(self.engine, "plugins", "apex")
+        _put(os.path.join(self.apex, "lib", "x.py"))
+        os.makedirs(os.path.join(self.apex, ".git"))  # its own repository, nested in the engine
         self.other = os.path.join(self.dev, "Projects", "other")
         os.makedirs(self.other)
         self.design, self.design2 = os.path.join(self.dev, "Projects", "design"), os.path.join(self.dev, "Projects", "design2")
         for d in (self.design, self.design2):
             os.makedirs(os.path.join(d, ".git"))
         self.linked = _link(self.design, os.path.join(self.machine, "plugins", "design")) \
-            and _link(self.fwx, os.path.join(self.machine, "plugins", "fwx"))
+            and _link(self.apex, os.path.join(self.machine, "plugins", "apex"))
         self.toy = os.path.join(self.machine, "plugins", "toyplug")
         self.wt = os.path.join(self.base, "wt")  # a linked worktree of the engine, as git writes one
         _put(os.path.join(self.wt, ".git"), "gitdir: %s\n" % os.path.join(self.engine, ".git", "worktrees", "lane"))
@@ -1456,8 +1456,8 @@ class TinyWorld:
 W1, W2, W3 = TinyWorld(), TinyWorld(engine_in_machine=True), TinyWorld(linked_homes=True)
 NOEDIT = False  # the refusal must not name the file tools
 EDIT = True  # the refusal must name them
-OWN = "forge's own folders"  # what a refusal of a project other than the forge session says
-SESSION = "file tools only"  # what the forge session's refusal says (Edit or Write)
+OWN = "plasma's own folders"  # what a refusal of a project other than the plasma session says
+SESSION = "file tools only"  # what the plasma session's refusal says (Edit or Write)
 
 
 def world_rows(w):
@@ -1469,89 +1469,89 @@ def world_rows(w):
         rows.append((project, "Bash", {"command": cmd}, want, why, edit))
 
     # another project: every shell write into the engine, the stack and the machine folder is refused, with no word of Edit
-    for cmd in ("echo x > %s/bin/forge" % e, "cp /tmp/y %s/forge/cli.py" % e, "sed -i s/a/b/ %s/forge/lib.py" % e, "echo x > %s/argparse.py" % e,
-                f"echo x > {ST}/config/forge.json", f"cp x {ST}/skills/y/SKILL.md", "echo x > ~/.forge/state/owned.json",
-                "tee -a ~/.forge/state/owned.json", f"rm {ST}/skills/a/SKILL.md", f"mv x {ST}/skills/b",
-                f"echo x > $HOME/{SN}/config/forge.json", f"echo x > ${{HOME}}/{SN}/config/forge.json", 'echo x > "$HOME/.forge/state/owned.json"',
-                f"echo x > %USERPROFILE%/{SN}/config/forge.json", "echo x > $env:USERPROFILE/.forge/state/owned.json",
-                f"echo x > %s/{SN}/config/forge.json" % FW(w.home), "cat x >> %s" % FW(os.path.join(w.machine, "state", "owned.json")),
-                f"""python3 -c "open('{ST}/config/forge.json','w')" """, """python3 -c "open('%s/forge/cli.py','w')" """ % e,
-                f"git -C {ST} restore config/forge.json", f"git -C {ST} rm skills/y/SKILL.md", "git -C %s checkout -- forge/cli.py" % e):
+    for cmd in ("echo x > %s/bin/plasma" % e, "cp /tmp/y %s/plasma/cli.py" % e, "sed -i s/a/b/ %s/plasma/lib.py" % e, "echo x > %s/argparse.py" % e,
+                f"echo x > {ST}/config/plasma.json", f"cp x {ST}/skills/y/SKILL.md", "echo x > ~/.plasma/state/owned.json",
+                "tee -a ~/.plasma/state/owned.json", f"rm {ST}/skills/a/SKILL.md", f"mv x {ST}/skills/b",
+                f"echo x > $HOME/{SN}/config/plasma.json", f"echo x > ${{HOME}}/{SN}/config/plasma.json", 'echo x > "$HOME/.plasma/state/owned.json"',
+                f"echo x > %USERPROFILE%/{SN}/config/plasma.json", "echo x > $env:USERPROFILE/.plasma/state/owned.json",
+                f"echo x > %s/{SN}/config/plasma.json" % FW(w.home), "cat x >> %s" % FW(os.path.join(w.machine, "state", "owned.json")),
+                f"""python3 -c "open('{ST}/config/plasma.json','w')" """, """python3 -c "open('%s/plasma/cli.py','w')" """ % e,
+                f"git -C {ST} restore config/plasma.json", f"git -C {ST} rm skills/y/SKILL.md", "git -C %s checkout -- plasma/cli.py" % e):
         bash(w.other, cmd, 2, OWN, NOEDIT)
-    for tool_path in (os.path.join(w.engine, "forge", "cli.py"), os.path.join(w.stack, "config", "forge.json"), os.path.join(w.machine, "state", "owned.json")):
+    for tool_path in (os.path.join(w.engine, "plasma", "cli.py"), os.path.join(w.stack, "config", "plasma.json"), os.path.join(w.machine, "state", "owned.json")):
         rows.append((w.other, "apply_patch", {"command": PATCH % ("Update", tool_path)}, 2, OWN, NOEDIT))
-    # reads and runs of forge's own files, and the project's own folder
-    for cmd in (f"cat {ST}/config/forge.json", "python3 %s/bin/forge doctor" % e, "cat %s/forge/cli.py > %s/y.txt" % (e, FW(w.other)),
-                "cp %s/forge/cli.py %s/y.py" % (e, FW(w.other)), "echo x > %s/x.txt" % FW(w.other), f"git -C {ST} status",
+    # reads and runs of plasma's own files, and the project's own folder
+    for cmd in (f"cat {ST}/config/plasma.json", "python3 %s/bin/plasma doctor" % e, "cat %s/plasma/cli.py > %s/y.txt" % (e, FW(w.other)),
+                "cp %s/plasma/cli.py %s/y.py" % (e, FW(w.other)), "echo x > %s/x.txt" % FW(w.other), f"git -C {ST} status",
                 # ln never writes its source: only the link (the last operand, or the -t folder) is a written path. Seen failing before the
                 # change: 'ln -s <stack>/skills/x /tmp/y: wanted rc=0 \'\', got rc=2 BLOCKED - this command writes to a file (<stack>/skills/x)
-                # in forge\'s own folders'.
-                f"ln -s {ST}/skills/x /tmp/y", "ln -s ~/.forge/state/x /tmp/y", f"ln -s -t /tmp/d {ST}/skills/x", "ln -s %s/forge/cli.py /tmp/y" % e):
+                # in plasma\'s own folders'.
+                f"ln -s {ST}/skills/x /tmp/y", "ln -s ~/.plasma/state/x /tmp/y", f"ln -s -t /tmp/d {ST}/skills/x", "ln -s %s/plasma/cli.py /tmp/y" % e):
         bash(w.other, cmd, 0)
-    for cmd in (f"ln -s x {ST}/skills/y", "ln -s x ~/.forge/state/y", f"ln -s -t {ST}/skills x", "ln -s x %s/forge/y" % e):
+    for cmd in (f"ln -s x {ST}/skills/y", "ln -s x ~/.plasma/state/y", f"ln -s -t {ST}/skills x", "ln -s x %s/plasma/y" % e):
         bash(w.other, cmd, 2, OWN, NOEDIT)
     rows.append((w.other, "apply_patch", {"command": PATCH % ("Update", os.path.join(w.other, "a.txt"))}, 0, "", None))
     # the stack's own session writes the stack, not the machine folder or the engine
     bash(w.stack, f"echo x > {ST}/skills/y/SKILL.md", 0)
     bash(w.stack, f"cp x {ST}/skills/y/SKILL.md", 0)
-    bash(w.stack, "echo x > ~/.forge/state/owned.json", 2, OWN, NOEDIT)
-    bash(w.stack, "echo x > %s/forge/cli.py" % e, 2, OWN, NOEDIT)
+    bash(w.stack, "echo x > ~/.plasma/state/owned.json", 2, OWN, NOEDIT)
+    bash(w.stack, "echo x > %s/plasma/cli.py" % e, 2, OWN, NOEDIT)
     bash(w.stack, f"echo x > {ST}/config/guard/fx.json", 2, "harness")  # harness files stay refused everywhere
     # the ancestors: a project at ~/dev (holds the engine) or at HOME (holds both homes) is refused, never exempted
     for ancestor in (dev, w.home):
-        bash(ancestor, "echo x > %s/forge/cli.py" % e, 2, OWN, NOEDIT)
-        bash(ancestor, f"echo x > {ST}/config/forge.json", 2, OWN, NOEDIT)
-        bash(ancestor, "echo x > ~/.forge/state/owned.json", 2, OWN, NOEDIT)
+        bash(ancestor, "echo x > %s/plasma/cli.py" % e, 2, OWN, NOEDIT)
+        bash(ancestor, f"echo x > {ST}/config/plasma.json", 2, OWN, NOEDIT)
+        bash(ancestor, "echo x > ~/.plasma/state/owned.json", 2, OWN, NOEDIT)
         bash(ancestor, "echo x > %s/x.txt" % FW(w.other), 0)
-    # a plugin clone physically under ~/.forge/plugins writes its own folder only
+    # a plugin clone physically under ~/.plasma/plugins writes its own folder only
     bash(w.toy, "echo x > %s/x.txt" % FW(w.toy), 0)
-    bash(w.toy, "echo x > ~/.forge/state/owned.json", 2, OWN, NOEDIT)
+    bash(w.toy, "echo x > ~/.plasma/state/owned.json", 2, OWN, NOEDIT)
     bash(w.toy, "echo x > %s/plugins/other/x.txt" % FW(w.machine), 2, OWN, NOEDIT)
-    bash(w.toy, "echo x > %s/forge/cli.py" % e, 2, OWN, NOEDIT)
-    # the forge session: the engine tree by Bash (a nested repository in it too), the two homes with the file tools only
-    forge_session = w.engine
-    for cmd in ("echo x > %s/forge/x.py" % e, "echo x > %s/plugins/fwx/x" % e, "sed -i s/a/b/ %s/forge/cli.py" % e, "echo x > argparse.py",
-                f"cat {ST}/config/forge.json", "python3 %s/bin/forge sync --apply" % e,
+    bash(w.toy, "echo x > %s/plasma/cli.py" % e, 2, OWN, NOEDIT)
+    # the plasma session: the engine tree by Bash (a nested repository in it too), the two homes with the file tools only
+    plasma_session = w.engine
+    for cmd in ("echo x > %s/plasma/x.py" % e, "echo x > %s/plugins/apex/x" % e, "sed -i s/a/b/ %s/plasma/cli.py" % e, "echo x > argparse.py",
+                f"cat {ST}/config/plasma.json", "python3 %s/bin/plasma sync --apply" % e,
                 "python3 %s/scripts/sync/relink_skills.py --apply" % e, f"git -C {ST} status"):
-        bash(forge_session, cmd, 0)
-    for cmd in (f"echo x > {ST}/config/forge.json", f"sed -i s/a/b/ {ST}/skills/y/SKILL.md", "cp x ~/.forge/state/owned.json",
-                """python3 -c "open('~/.forge/state/owned.json','w')" """, f"git -C {ST} checkout -- config/forge.json",
-                f"echo x > %USERPROFILE%/{SN}/config/forge.json"):
-        bash(forge_session, cmd, 2, SESSION, EDIT)
-    bash(forge_session, "echo x > hooks/x.py", 2, "harness")  # the engine's harness files stay refused to its own session
-    # a linked worktree of the engine is the forge session too: the engine tree by Bash, the homes with the file tools
-    bash(w.wt, "echo x > %s/forge/x.py" % e, 0)
-    bash(w.wt, f"echo x > {ST}/config/forge.json", 2, SESSION, EDIT)
-    bash(forge_session, f"cd {ST} && sed -i s/a/b/ config/forge.json", 0)  # K4 does not model `cd` (KNOWN_GAPS)
-    # the two accepted gaps of KNOWN_GAPS, asserted against a real <stack> and ~/.forge so each passes because of the gap and not because
+        bash(plasma_session, cmd, 0)
+    for cmd in (f"echo x > {ST}/config/plasma.json", f"sed -i s/a/b/ {ST}/skills/y/SKILL.md", "cp x ~/.plasma/state/owned.json",
+                """python3 -c "open('~/.plasma/state/owned.json','w')" """, f"git -C {ST} checkout -- config/plasma.json",
+                f"echo x > %USERPROFILE%/{SN}/config/plasma.json"):
+        bash(plasma_session, cmd, 2, SESSION, EDIT)
+    bash(plasma_session, "echo x > hooks/x.py", 2, "harness")  # the engine's harness files stay refused to its own session
+    # a linked worktree of the engine is the plasma session too: the engine tree by Bash, the homes with the file tools
+    bash(w.wt, "echo x > %s/plasma/x.py" % e, 0)
+    bash(w.wt, f"echo x > {ST}/config/plasma.json", 2, SESSION, EDIT)
+    bash(plasma_session, f"cd {ST} && sed -i s/a/b/ config/plasma.json", 0)  # K4 does not model `cd` (KNOWN_GAPS)
+    # the two accepted gaps of KNOWN_GAPS, asserted against a real <stack> and ~/.plasma so each passes because of the gap and not because
     # the path is nobody's: a git `--work-tree` folder, and the writers outside the verb list
-    for cmd in (c for c in KNOWN_GAPS if ST in c and not c.startswith("cd ") or "~/.forge" in c):
+    for cmd in (c for c in KNOWN_GAPS if ST in c and not c.startswith("cd ") or "~/.plasma" in c):
         bash(w.other, cmd, 0)
     # git into the two homes: the file targets of rm, mv, restore and checkout (a relative operand against -C) are writes, the rest is not
-    # The owner's correction (plan round 8): the forge session's `git rm` and `git mv` into <stack> pass, to give it freedom where the
+    # The owner's correction (plan round 8): the plasma session's `git rm` and `git mv` into <stack> pass, to give it freedom where the
     # worse problems are not (a file git removes is in history). Everything else stays: checkout and restore (they overwrite a worktree
-    # file with no way back), rm and mv into ~/.forge, plain rm/mv/cp/sed -i/redirects, the harness files, and every other project.
+    # file with no way back), rm and mv into ~/.plasma, plain rm/mv/cp/sed -i/redirects, the harness files, and every other project.
     # Seen failing on 726da92d (the guard refused both, rc=2 where the row wants 0): `git -C <stack> rm skills/x/SKILL.md`, `git -C <stack> mv a b`.
     for cmd in (f"git -C {ST} rm skills/x/SKILL.md", f"git -C {ST} rm skills/y/SKILL.md", f"git -C {ST} mv a b", f"git -C {ST} mv skills/a skills/b",
                 f"git -C {ST} rm -r --cached skills/y", "git -C %s rm skills/y/SKILL.md" % FW(w.stack)):
-        bash(forge_session, cmd, 0)
-    for cmd in ("git -C ~/.forge rm state/owned.json", "git -C ~/.forge mv state/owned.json state/b.json", f"git -C {ST} mv skills/a ~/.forge/state/b",
+        bash(plasma_session, cmd, 0)
+    for cmd in ("git -C ~/.plasma rm state/owned.json", "git -C ~/.plasma mv state/owned.json state/b.json", f"git -C {ST} mv skills/a ~/.plasma/state/b",
                 f"git -C {ST} checkout -- skills/y/SKILL.md", f"git -C {ST} restore skills/y/SKILL.md", f"git -C {ST} restore --staged skills/y/SKILL.md",
                 f"rm {ST}/skills/a/SKILL.md", f"mv {ST}/skills/a {ST}/skills/b", f"cp x {ST}/skills/y/SKILL.md", f"echo x > {ST}/skills/y/SKILL.md",
-                f"sed -i s/a/b/ {ST}/skills/y/SKILL.md", "rm ~/.forge/state/owned.json"):
-        bash(forge_session, cmd, 2, SESSION, EDIT)
-    bash(forge_session, f"git -C {ST} rm config/guard/fx.json", 2, "harness")  # a harness file stays refused whatever the verb
-    bash(forge_session, f"git -C {ST} mv config/guard/fx.json config/guard/gx.json", 2, "harness")
+                f"sed -i s/a/b/ {ST}/skills/y/SKILL.md", "rm ~/.plasma/state/owned.json"):
+        bash(plasma_session, cmd, 2, SESSION, EDIT)
+    bash(plasma_session, f"git -C {ST} rm config/guard/fx.json", 2, "harness")  # a harness file stays refused whatever the verb
+    bash(plasma_session, f"git -C {ST} mv config/guard/fx.json config/guard/gx.json", 2, "harness")
     for cmd in (f"git -C {ST} rm skills/x/SKILL.md", f"git -C {ST} mv a b"):  # every other project: nothing changes
         for sess in (w.other, w.toy, w.dev, w.home):
             bash(sess, cmd, 2, OWN, NOEDIT)
-    for sess, why, edit in ((forge_session, SESSION, EDIT), (w.other, OWN, NOEDIT)):
-        for cmd in (f"git -C {ST} checkout -- config/forge.json", f"git -C {ST} restore config/forge.json",
-                    f"git -C {ST} checkout config/forge.json", "git -C ~/.forge restore state/owned.json"):
+    for sess, why, edit in ((plasma_session, SESSION, EDIT), (w.other, OWN, NOEDIT)):
+        for cmd in (f"git -C {ST} checkout -- config/plasma.json", f"git -C {ST} restore config/plasma.json",
+                    f"git -C {ST} checkout config/plasma.json", "git -C ~/.plasma restore state/owned.json"):
             bash(sess, cmd, 2, why, edit)
-    for cmd in (f"git -C {ST} rm skills/y/SKILL.md", f"git -C {ST} mv skills/a skills/b", "git -C ~/.forge rm state/owned.json"):
+    for cmd in (f"git -C {ST} rm skills/y/SKILL.md", f"git -C {ST} mv skills/a skills/b", "git -C ~/.plasma rm state/owned.json"):
         bash(w.other, cmd, 2, OWN, NOEDIT)
-    for sess in (forge_session, w.other):
+    for sess in (plasma_session, w.other):
         for cmd in (f"git -C {ST} status", f"git -C {ST} diff", f"git -C {ST} log", f"git -C {ST} add -A", f"git -C {ST} commit -m x",
                     f"git -C {ST} branch feat/x", f"git -C {ST} switch -c feat/x", f"git -C {ST} fetch", f"git -C {ST} push", f"git -C {ST} pull",
                     f"git -C {ST} checkout feat/x", f"git -C {ST} checkout -b feat/y"):
@@ -1560,49 +1560,49 @@ def world_rows(w):
 
 
 def link_rows(w):
-    """The rows that need a link: `forge plugin add --edit` (design, in the projects folder) and fwx nested in the engine."""
+    """The rows that need a link: `plasma plugin add --edit` (design, in the projects folder) and apex nested in the engine."""
     rows, e = [], FW(w.engine)
-    link_d, link_f = FW(os.path.join(w.machine, "plugins", "design")), FW(os.path.join(w.machine, "plugins", "fwx"))
+    link_d, link_f = FW(os.path.join(w.machine, "plugins", "design")), FW(os.path.join(w.machine, "plugins", "apex"))
     # the clone's own session writes its own folder by the link spelling (the real path is its own subtree); no one else does
     rows += [(w.design, "Bash", {"command": "echo x > %s/x" % link_d}, 0, "", None),
              (w.design, "Bash", {"command": "echo x > %s/x" % FW(w.design)}, 0, "", None),
-             (w.design, "Bash", {"command": "echo x > ~/.forge/state/owned.json"}, 2, OWN, NOEDIT),
+             (w.design, "Bash", {"command": "echo x > ~/.plasma/state/owned.json"}, 2, OWN, NOEDIT),
              (w.other, "Bash", {"command": "echo x > %s/x" % link_d}, 2, OWN, NOEDIT),
              (w.design2, "Bash", {"command": "echo x > %s/x" % link_d}, 2, OWN, NOEDIT),
              (w.dev, "Bash", {"command": "echo x > %s/x" % link_d}, 2, OWN, NOEDIT),  # the ancestor of the clone is no exemption
              (w.home, "Bash", {"command": "echo x > %s/x" % link_d}, 2, OWN, NOEDIT)]
-    # fwx, nested in the engine: its own folder by either spelling; the rest of the engine and the homes refused to it
-    rows += [(w.fwx, "Bash", {"command": "echo x > %s/plugins/fwx/lib/x.py" % e}, 0, "", None),
-             (w.fwx, "Bash", {"command": "echo x > %s/x" % link_f}, 0, "", None),
-             (w.fwx, "Bash", {"command": "echo x > %s/forge/cli.py" % e}, 2, OWN, NOEDIT),
-             (w.fwx, "Bash", {"command": "echo x > ~/.forge/state/owned.json"}, 2, OWN, NOEDIT),
+    # apex, nested in the engine: its own folder by either spelling; the rest of the engine and the homes refused to it
+    rows += [(w.apex, "Bash", {"command": "echo x > %s/plugins/apex/lib/x.py" % e}, 0, "", None),
+             (w.apex, "Bash", {"command": "echo x > %s/x" % link_f}, 0, "", None),
+             (w.apex, "Bash", {"command": "echo x > %s/plasma/cli.py" % e}, 2, OWN, NOEDIT),
+             (w.apex, "Bash", {"command": "echo x > ~/.plasma/state/owned.json"}, 2, OWN, NOEDIT),
              (w.other, "Bash", {"command": "echo x > %s/x" % link_f}, 2, OWN, NOEDIT),
-             (w.engine, "Bash", {"command": "echo x > %s/x" % link_f}, 0, "", None),  # the forge session: judged by its real path, in the engine
-             (w.engine, "Bash", {"command": "echo x > ~/.forge/plugins/fwx/x"}, 0, "", None)]
+             (w.engine, "Bash", {"command": "echo x > %s/x" % link_f}, 0, "", None),  # the plasma session: judged by its real path, in the engine
+             (w.engine, "Bash", {"command": "echo x > ~/.plasma/plugins/apex/x"}, 0, "", None)]
     return rows
 
 
-# The engine in ~/.forge/engine (everyone else's): the forge session writes its own tree and not the machine folder's others, another
+# The engine in ~/.plasma/engine (everyone else's): the plasma session writes its own tree and not the machine folder's others, another
 # project is refused the engine, a plugin clone writes its own folder.
 def linked_home_rows(w):
-    """<stack> and ~/.forge are links: the real folder is written by its own name too, and the stack's session (its folder is the real one)."""
-    return [(w.other, "Bash", {"command": "echo x > %s/config/forge.json" % FW(w.real_stack)}, 2, OWN, NOEDIT),
+    """<stack> and ~/.plasma are links: the real folder is written by its own name too, and the stack's session (its folder is the real one)."""
+    return [(w.other, "Bash", {"command": "echo x > %s/config/plasma.json" % FW(w.real_stack)}, 2, OWN, NOEDIT),
             (w.other, "Bash", {"command": "echo x > %s/state/owned.json" % FW(w.real_machine)}, 2, OWN, NOEDIT),
-            (w.other, "Bash", {"command": f"echo x > {ST}/config/forge.json"}, 2, OWN, NOEDIT),
+            (w.other, "Bash", {"command": f"echo x > {ST}/config/plasma.json"}, 2, OWN, NOEDIT),
             (w.real_stack, "Bash", {"command": f"echo x > {ST}/skills/y/SKILL.md"}, 0, "", None),
             (w.real_stack, "Bash", {"command": "echo x > %s/skills/y/SKILL.md" % FW(w.real_stack)}, 0, "", None),
-            (w.real_stack, "Bash", {"command": "echo x > ~/.forge/state/owned.json"}, 2, OWN, NOEDIT)]
+            (w.real_stack, "Bash", {"command": "echo x > ~/.plasma/state/owned.json"}, 2, OWN, NOEDIT)]
 
 
 def machine_engine_rows(w):
     e = FW(w.engine)
     return [(w.engine, "Bash", {"command": "echo x > %s/x.py" % e}, 0, "", None),
-            (w.engine, "Bash", {"command": "echo x > ~/.forge/engine/forge/y.py"}, 0, "", None),
-            (w.engine, "Bash", {"command": "echo x > ~/.forge/state/owned.json"}, 2, SESSION, EDIT),
-            (w.engine, "Bash", {"command": f"echo x > {ST}/config/forge.json"}, 2, SESSION, EDIT),
-            (w.other, "Bash", {"command": "echo x > ~/.forge/engine/x"}, 2, OWN, NOEDIT),
-            (w.other, "Bash", {"command": "echo x > %s/forge/cli.py" % e}, 2, OWN, NOEDIT),
-            (w.toy, "Bash", {"command": "echo x > ~/.forge/engine/x"}, 2, OWN, NOEDIT),
+            (w.engine, "Bash", {"command": "echo x > ~/.plasma/engine/plasma/y.py"}, 0, "", None),
+            (w.engine, "Bash", {"command": "echo x > ~/.plasma/state/owned.json"}, 2, SESSION, EDIT),
+            (w.engine, "Bash", {"command": f"echo x > {ST}/config/plasma.json"}, 2, SESSION, EDIT),
+            (w.other, "Bash", {"command": "echo x > ~/.plasma/engine/x"}, 2, OWN, NOEDIT),
+            (w.other, "Bash", {"command": "echo x > %s/plasma/cli.py" % e}, 2, OWN, NOEDIT),
+            (w.toy, "Bash", {"command": "echo x > ~/.plasma/engine/x"}, 2, OWN, NOEDIT),
             (w.toy, "Bash", {"command": "echo x > %s/x.txt" % FW(w.toy)}, 0, "", None)]
 
 
@@ -1612,7 +1612,7 @@ if W1.linked:
     WORLD_CASES += [(W1,) + r for r in link_rows(W1)]
 if W3.stack != W3.real_stack:
     WORLD_CASES += [(W3,) + r for r in linked_home_rows(W3)]
-WORLD_NOT_RUN = None if SYMLINKS[0] else "the linked-clone and nested-fwx rows: no symlink can be made here"
+WORLD_NOT_RUN = None if SYMLINKS[0] else "the linked-clone and nested-apex rows: no symlink can be made here"
 
 def agy_world(w, cmd, run_in, workspaces=None, cwd=None):
     """An agy run_command payload in the world `w`: Cwd `run_in`, workspacePaths `workspaces` (default: run_in alone), the payload's own
@@ -1621,50 +1621,50 @@ def agy_world(w, cmd, run_in, workspaces=None, cwd=None):
 
 
 # (command, Cwd, workspacePaths, refused, reason substring, run as Windows' shells read it): an Antigravity call has no CLAUDE_PROJECT_DIR, so its project is
-# read from the folders it names. fwx's call is that project, not the engine's session: `forge_root_of` stops at fwx's own .git, and
-# a workspace naming the engine does not grant it the engine tree (the allowance follows the call's own folder). Cwd <engine>/forge
-# stays the forge session.
+# read from the folders it names. apex's call is that project, not the engine's session: `plasma_root_of` stops at apex's own .git, and
+# a workspace naming the engine does not grant it the engine tree (the allowance follows the call's own folder). Cwd <engine>/plasma
+# stays the plasma session.
 def agy_world_rows(w):
     e = FW(w.engine)
-    return [("echo x > %s/forge/cli.py" % e, w.fwx, None, True, OWN, False),
-            ("echo x > %s/forge/cli.py" % e, w.fwx, [w.engine], True, OWN, False),
-            ("echo x > %s/forge/cli.py" % e, w.fwx, [w.engine, w.fwx], True, OWN, False),
-            ("echo x > ~/.forge/state/owned.json", w.fwx, [w.engine], True, OWN, False),
-            ("echo x > %s/plugins/fwx/lib/y.py" % e, w.fwx, [w.engine], False, "", False),
-            ("echo x > lib/y.py", w.fwx, [w.engine], False, "", False),
-            ("echo x > %s/forge/cli.py" % e, w.other, [w.engine], True, OWN, False),
-            ("echo x > %s/bin/forge" % e, os.path.join(w.engine, "forge"), None, False, "", False),  # control: still the forge session
-            (f"echo x > {ST}/config/forge.json", os.path.join(w.engine, "forge"), None, True, SESSION, False),
-            (f"echo x > {ST}/config/forge.json", w.stack, None, False, "", False),
-            # forge's relative harness rules hold in the forge session only: hooks/x.py is fwx's own file (Windows: the coarse rules read it too)
-            ("echo x > hooks/x.py", w.fwx, None, False, "", True),
-            ("echo x > hooks/x.py", os.path.join(w.engine, "forge"), None, True, "harness", True)] + agy_cwd_rows(w)
+    return [("echo x > %s/plasma/cli.py" % e, w.apex, None, True, OWN, False),
+            ("echo x > %s/plasma/cli.py" % e, w.apex, [w.engine], True, OWN, False),
+            ("echo x > %s/plasma/cli.py" % e, w.apex, [w.engine, w.apex], True, OWN, False),
+            ("echo x > ~/.plasma/state/owned.json", w.apex, [w.engine], True, OWN, False),
+            ("echo x > %s/plugins/apex/lib/y.py" % e, w.apex, [w.engine], False, "", False),
+            ("echo x > lib/y.py", w.apex, [w.engine], False, "", False),
+            ("echo x > %s/plasma/cli.py" % e, w.other, [w.engine], True, OWN, False),
+            ("echo x > %s/bin/plasma" % e, os.path.join(w.engine, "plasma"), None, False, "", False),  # control: still the plasma session
+            (f"echo x > {ST}/config/plasma.json", os.path.join(w.engine, "plasma"), None, True, SESSION, False),
+            (f"echo x > {ST}/config/plasma.json", w.stack, None, False, "", False),
+            # plasma's relative harness rules hold in the plasma session only: hooks/x.py is apex's own file (Windows: the coarse rules read it too)
+            ("echo x > hooks/x.py", w.apex, None, False, "", True),
+            ("echo x > hooks/x.py", os.path.join(w.engine, "plasma"), None, True, "harness", True)] + agy_cwd_rows(w)
 
 
-# The model picks Cwd for each call, the harness sets workspacePaths and cwd: a Cwd outside the workspace grants no folder of forge's.
-# (red on the Cwd-keyed guard: "world agy 'echo x > <stack>/config/forge.json' Cwd <stack>/config workspaces ['<other>']: wanted rc=2 deny
-# 'forge's own folders', got rc=0 '' ")
+# The model picks Cwd for each call, the harness sets workspacePaths and cwd: a Cwd outside the workspace grants no folder of plasma's.
+# (red on the Cwd-keyed guard: "world agy 'echo x > <stack>/config/plasma.json' Cwd <stack>/config workspaces ['<other>']: wanted rc=2 deny
+# 'plasma's own folders', got rc=0 '' ")
 def agy_cwd_rows(w):
-    e, fg = FW(w.engine), os.path.join(w.engine, "forge")
+    e, fg = FW(w.engine), os.path.join(w.engine, "plasma")
     mine = [w.other]
-    return [(f"echo x > {ST}/config/forge.json", os.path.join(w.stack, "config"), mine, True, OWN, False, w.other),
-            ("echo x > %s/config/forge.json" % FW(w.stack), w.machine, mine, True, OWN, False, w.other),
-            ("echo x > ~/.forge/state/owned.json", w.machine, mine, True, OWN, False, w.other),
-            ("rm -rf ~/.forge/state", os.path.join(w.machine, "state"), mine, True, OWN, False, w.other),
+    return [(f"echo x > {ST}/config/plasma.json", os.path.join(w.stack, "config"), mine, True, OWN, False, w.other),
+            ("echo x > %s/config/plasma.json" % FW(w.stack), w.machine, mine, True, OWN, False, w.other),
+            ("echo x > ~/.plasma/state/owned.json", w.machine, mine, True, OWN, False, w.other),
+            ("rm -rf ~/.plasma/state", os.path.join(w.machine, "state"), mine, True, OWN, False, w.other),
             ("echo x > %s/cli.py" % FW(fg), fg, mine, True, OWN, False, w.other),
             (f"git rm {ST}/skills/y/SKILL.md", fg, mine, True, OWN, False, w.other),
             (f"git mv {ST}/skills/y/SKILL.md {ST}/skills/z.md", fg, mine, True, OWN, False, w.other),
             # the harness's own cwd outside the workspace too: nothing names the session's folder, so nothing is granted
-            (f"echo x > {ST}/config/forge.json", os.path.join(w.stack, "config"), mine, True, OWN, False, os.path.join(w.stack, "config")),
+            (f"echo x > {ST}/config/plasma.json", os.path.join(w.stack, "config"), mine, True, OWN, False, os.path.join(w.stack, "config")),
             # a project at HOME holds the stack: a Cwd inside the stack is not that project's folder
-            (f"echo x > {ST}/config/forge.json", os.path.join(w.stack, "config"), [w.home], True, OWN, False, w.home),
+            (f"echo x > {ST}/config/plasma.json", os.path.join(w.stack, "config"), [w.home], True, OWN, False, w.home),
             ("echo x > %s/cli.py" % FW(fg), fg, [w.home], True, OWN, False, w.home),
             (f"git rm {ST}/skills/y/SKILL.md", fg, [w.home], True, OWN, False, w.home),
-            # controls: the forge session (the workspace is the engine or the stack) still writes there
+            # controls: the plasma session (the workspace is the engine or the stack) still writes there
             ("echo x > %s/cli.py" % FW(fg), fg, [w.engine], False, "", False, w.engine),
             (f"git rm {ST}/skills/y/SKILL.md", fg, [w.engine], False, "", False, w.engine),
-            (f"echo x > {ST}/config/forge.json", os.path.join(w.stack, "config"), [w.stack], False, "", False, w.stack),
-            ("echo x > ~/.forge/state/owned.json", os.path.join(w.machine, "state"), [w.machine], False, "", False, w.machine)]
+            (f"echo x > {ST}/config/plasma.json", os.path.join(w.stack, "config"), [w.stack], False, "", False, w.stack),
+            ("echo x > ~/.plasma/state/owned.json", os.path.join(w.machine, "state"), [w.machine], False, "", False, w.machine)]
 
 
 AGY_WORLD_CASES = [(W1,) + r for r in agy_world_rows(W1)]
@@ -1693,7 +1693,7 @@ def as_bytes(raw):
 
 def run_inproc(raw, env_extra=None, guard=GUARD, argv=(), out=None):
     saved_env = dict(os.environ)
-    os.environ.update(FORGE_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO, **LOCALE)
+    os.environ.update(PLASMA_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO, **LOCALE)
     os.environ.update(env_extra or {})
     old_in, old_err, old_out = sys.stdin, sys.stderr, sys.stdout
     sys.stdin, sys.stderr = stdin_of(raw, os.environ["PYTHONIOENCODING"]), io.StringIO()
@@ -1731,15 +1731,15 @@ def run_payload(raw, env_extra=None, guard=GUARD, argv=(), out=None):
     """(exit code, stderr); `out`, a list, gets stdout, where agy reads a hook's decision."""
     if INPROC:
         return run_inproc(raw, env_extra, guard, argv, out)
-    env = dict(os.environ, FORGE_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO, **LOCALE)
+    env = dict(os.environ, PLASMA_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO, **LOCALE)
     env.update(env_extra or {})
     # Claude Code gives the hook 10 s (the project's entry); a guard that runs out of time does
     # not block, so a slow case is a failing case, not a crash of this suite.
     # It starts the hook in the session's folder. Left in this suite's own folder, the engine, a `D:\a\x` whose backslashes bash drops is
     # `D:ax`, which Windows reads from the process's folder on D:. Red with the checkout on another drive than TEMP: "blocked for the wrong
-    # reason (BLOCKED - this command writes to a file (D:aforgeforgeconfiggateway.json) ), wanted 'harness'".
-    # agy (no CLAUDE_PROJECT_DIR) starts it elsewhere: in the guard's own forge, so a guard that keeps that folder as the project fails. Control,
-    # set_project() only for a call in forge: "agy run_command credentials outside forge: wanted rc=0 and no decision, got rc=2".
+    # reason (BLOCKED - this command writes to a file (D:aplasmaplasmaconfiggateway.json) ), wanted 'harness'".
+    # agy (no CLAUDE_PROJECT_DIR) starts it elsewhere: in the guard's own plasma, so a guard that keeps that folder as the project fails. Control,
+    # set_project() only for a call in plasma: "agy run_command credentials outside plasma: wanted rc=0 and no decision, got rc=2".
     start = REPO if env["CLAUDE_PROJECT_DIR"] else os.path.dirname(os.path.dirname(guard))
     try:
         r = subprocess.run([sys.executable, guard] + list(argv), input=as_bytes(raw), capture_output=True,
@@ -1772,7 +1772,7 @@ FAST_CASES = [
 
 def run_timed(cmd):
     """(rc, stderr, CPU seconds) of the real guard on one Bash command, 10 s of wall time at most."""
-    env = dict(os.environ, FORGE_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO)
+    env = dict(os.environ, PLASMA_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO)
     before = resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
     t0 = time.perf_counter()
     try:
@@ -1841,7 +1841,7 @@ def check(case):
             return "in the project %s, wanted rc=%s %r, got rc=%s (%s): %r" % (project, want, why, rc, err.strip()[16:90], cmd)
     elif kind == "file":
         _, tool, ti, cwd, want, why = case
-        # A row run from forge is a call in forge, where its relative store paths count.
+        # A row run from plasma is a call in plasma, where its relative store paths count.
         rc, err = run_tool(tool, ti, {"CLAUDE_PROJECT_DIR": cwd} if cwd == GF() else None, cwd=cwd)
         if rc != want or why.lower() not in err.lower():
             path = ti.get("file_path") or ti.get("path") or ti.get("notebook_path") or ti.get("command")
@@ -1861,7 +1861,7 @@ def check(case):
         project = "" if "toolCall" in payload else payload.get("cwd") or REPO
         env = {"CLAUDE_PROJECT_DIR": project}
         if kind == "windows-shell":
-            env["FORGE_GUARD_WINDOWS"] = "1"  # the rules for cmd and PowerShell, on any system
+            env["PLASMA_GUARD_WINDOWS"] = "1"  # the rules for cmd and PowerShell, on any system
         rc, err = run_payload(json.dumps(payload), env, out=out)
         if "toolCall" in payload:
             try:
@@ -1904,7 +1904,7 @@ def check(case):
             return "well-formed payload %r: wanted rc=0, got rc=%s %s" % (case[1][:40], rc, err.strip()[:90])
     elif kind == "load-crash":
         # A real subprocess even in-process mode: the crash is in the module's own loading.
-        env = dict(os.environ, FORGE_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=BROKEN_PROJECT)
+        env = dict(os.environ, PLASMA_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=BROKEN_PROJECT)
         r = subprocess.run([sys.executable, GUARD], input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})
                            .encode("utf-8"), capture_output=True, env=env, timeout=20)
         err = r.stderr.decode("utf-8", "replace")
@@ -1938,7 +1938,7 @@ def check(case):
     elif kind == "world-agy":
         _, w, cmd, run_in, wss, refused, why, windows, *harness_cwd = case
         out = []
-        env = dict(w.env, CLAUDE_PROJECT_DIR="", FORGE_GUARD_WINDOWS="1" if windows else "")
+        env = dict(w.env, CLAUDE_PROJECT_DIR="", PLASMA_GUARD_WINDOWS="1" if windows else "")
         rc, err = run_payload(json.dumps(agy_world(w, cmd, run_in, wss, *harness_cwd)), env, w.guard, out=out)
         try:
             said = json.loads(out[0]) if out[0].strip() else {}
@@ -1961,14 +1961,14 @@ def check(case):
     elif kind == "log-unwritable":
         # The alert log's dir is a plain file, which an agent can arrange with one command: the refusal stays the
         # store's, not a crash.
-        rc, err = run_tool("Bash", {"command": "cat .env.local"}, {"FORGE_GUARD_LOG_DIR": LOG_AS_FILE})
+        rc, err = run_tool("Bash", {"command": "cat .env.local"}, {"PLASMA_GUARD_LOG_DIR": LOG_AS_FILE})
         if rc != 2 or STORE not in err:
             return "a secret read with an unwritable alert log must still block, rc=%s %s" % (rc, err.strip()[-90:])
     elif kind == "alert-log":
         # The doctor smoke check and security_audit.py read `secret_dump_blocked` and `keyring_dump_blocked`.
         logs = sandbox.mkdtemp("guard-test-alerts-")
         for cmd in ("cat ~/.npmrc", "pass show x", "git status"):
-            run_tool("Bash", {"command": cmd}, {"FORGE_GUARD_LOG_DIR": logs})
+            run_tool("Bash", {"command": cmd}, {"PLASMA_GUARD_LOG_DIR": logs})
         try:
             lines = [json.loads(x) for x in open(os.path.join(logs, "alerts.jsonl"), encoding="utf-8")]
         except OSError:
@@ -2022,7 +2022,7 @@ def main():
     # The timed cases run alone: the pool above would load the machine they measure.
     for case in FAST_CASES:
         found(check_fast(case))
-    parity, n_pats = secret_deny_parity() if forge_hooks else ([], 0)
+    parity, n_pats = secret_deny_parity() if plasma_hooks else ([], 0)
     for f in parity:
         found(f)
     print("bash: %d block, %d allow, %d known gaps asserted open, %d hint rows, %d project rows"
@@ -2030,9 +2030,9 @@ def main():
              len(PROJECT_CASES)))
     print("file tools: %d, malformed: %d, config: %d, crashes: %d, timed: %d (each under %.1f s)"
           % (len(file_cases), len(MALFORMED), len(CONFIG_CASES), len(CRASH_CASES), len(FAST_CASES), FAST_LIMIT))
-    if forge_hooks:
-        print("SECRET_DENY parity: %d guard patterns, %d SECRET_DENY rules" % (n_pats, len(forge_hooks.SECRET_DENY)))
-    if not BASH_BLOCK or not BASH_ALLOW or not FILE_CASES or (forge_hooks and not (n_pats and forge_hooks.SECRET_DENY)):
+    if plasma_hooks:
+        print("SECRET_DENY parity: %d guard patterns, %d SECRET_DENY rules" % (n_pats, len(plasma_hooks.SECRET_DENY)))
+    if not BASH_BLOCK or not BASH_ALLOW or not FILE_CASES or (plasma_hooks and not (n_pats and plasma_hooks.SECRET_DENY)):
         print("zero cases processed")
         return 1
     sandbox.cleanup(fails)

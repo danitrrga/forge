@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""The rows of `forge doctor` and the shape a row can have. Each case builds its own world: nothing here reads or writes the real
+"""The rows of `plasma doctor` and the shape a row can have. Each case builds its own world: nothing here reads or writes the real
 machine's projects, skills or HOME.
 
 1. A CHECKS row that is a Python callable returning a lib.Result, so a check can be a WARN: a
    command row maps exit code to PASS/FAIL only, and hindsight_doctor exits with its failure
    count, argparse with 2.
-2. skill_name_clashes: a project skill named like a global skill (forge's skills/ or ~/.claude/skills) is a WARN.
+2. skill_name_clashes: a project skill named like a global skill (plasma's skills/ or ~/.claude/skills) is a WARN.
 
 Seen failing on the code before the change, as the cases printed it:
   rows (cmd_doctor ran every row as a command): "doctor with a WARN row = (None, 'TypeError: can
   only concatenate list (not "function") to list', ''), want (0, None, 'SUMMARY: 0 passed, 1
   warnings, 0 failures')".
-  clashes: "a clean world = ('raised', 'AttributeError', "module 'forge.cli' has no attribute
+  clashes: "a clean world = ('raised', 'AttributeError', "module 'plasma.cli' has no attribute
   'skill_name_clashes'"), want ('PASS', ...)".
 Global skill only under HOME (clash-home): "a global skill only under HOME = ('WARN', 'skill names',
-'b:gsd-fast'), want ('WARN', 'skill names', 'a:omarchy, b:gsd-fast')"; the check took the global names from forge's skills/ alone.
-The MIT skills (mit-skills), run with skills/fixing-* moved aside: "forge ships the two MIT
+'b:gsd-fast'), want ('WARN', 'skill names', 'a:omarchy, b:gsd-fast')"; the check took the global names from plasma's skills/ alone.
+The MIT skills (mit-skills), run with skills/fixing-* moved aside: "plasma ships the two MIT
 skills = [], want ['fixing-accessibility', 'fixing-motion-performance']"; "a local copy of the MIT skills =
 ('PASS', 'skill names', \"no project skill shares a global skill's name\"), want ('WARN', 'skill names',
 'hero:fixing-accessibility, hero:fixing-motion-performance')". With them present all pass.
@@ -25,7 +25,7 @@ FAIL: "a seeded clash = ('FAIL', ...)". A raising check not caught: "doctor with
 row = (None, 'OSError: unreadable', ...)". The fix text not appended: "the WARN row's line =
 ['WARN', 'w', 'a clash'], want [..., 'a clash -- rename it']".
 
-4. The command guard smoke check (T3 of .fwx/durable/command-guard-design.md). Seen failing on the
+4. The command guard smoke check (T3 of .apex/durable/command-guard-design.md). Seen failing on the
 code before it (20 cases): "no project turns the guard on = (['raised'], 'AttributeError'), want
 (['PASS'], 'command guard')", "the entry removed = (['raised'], False), want (['FAIL'], True)",
 "doctor over a guard with no entry = (0, None, False, False), want (1, None, True, True)". Each mutation
@@ -35,29 +35,29 @@ order = (['FAIL'], 'guard ok'), want (['PASS'], 'guard ok')"; any entry accepted
 ['PASS'], want ['FAIL']"; config never read "a config that does not parse = (['PASS'], False), want
 (['FAIL'], True)"; a list result cut to its first line "doctor prints a line per guarded project".
 
-5. `forge doctor NAME` (the owner): one project's checks, each scoped to it. Seen failing on
-the code before it (17 cases), every doctor case on argparse's "forge: error: unrecognized arguments:
+5. `plasma doctor NAME` (the owner): one project's checks, each scoped to it. Seen failing on
+the code before it (17 cases), every doctor case on argparse's "plasma: error: unrecognized arguments:
 <name>" (exit 2): "doctor of an unknown project = (2, False, False), want (1, True, True)", "a
 never-synced project = (2, '', False), want (1, 'FAIL', True)", "a stale settings.local.json = (2, '',
-False), want (1, 'FAIL', True)", "a frozen project's generated row = None, want ('PASS', 'frozen: forge
+False), want (1, 'FAIL', True)", "a frozen project's generated row = None, want ('PASS', 'frozen: plasma
 writes nothing')"; and "each write line = [None, ...], want [1, ...]" (no cli.pending_writes). Each
 mutation of the new code fails a case: WOULD and DOC_CHANGES never matching "a stale settings.local.json
 = (1, 'PASS', False), want (1, 'FAIL', True)"; SKIP- items counted "lines that write nothing = ['  ~ p
-SKIP-agents-md(non-forge content):AGENTS.md'], want []"; the unreadable project not looked up "doctor of
+SKIP-agents-md(non-plasma content):AGENTS.md'], want []"; the unreadable project not looked up "doctor of
 a project with a wrong type = (1, ['e doctor: unknown proj'], '', False), want (1, ['project'], 'FAIL',
 True)"; skill_name_clashes unfiltered "a healthy project's rows = {... 'skill names': 'WARN' ...}";
 command_guard_smoke unfiltered "{... 'guard guarded': 'FAIL' ...}"; frozen not special-cased in the
-generated row "('PASS', 'the dry-run of forge sync frozen would write nothing'), want ('PASS',
-'frozen: forge writes nothing')"; frozen not said in the project row "a frozen project file row says
+generated row "('PASS', 'the dry-run of plasma sync frozen would write nothing'), want ('PASS',
+'frozen: plasma writes nothing')"; frozen not said in the project row "a frozen project file row says
 frozen = ('PASS', False)"; the hindsight row never shown "a healthy project's hindsight row names its
 bank = False"; the dry-run's exit code ignored "a dry-run that exits 1 with nothing to write = ('PASS',
 False), want ('FAIL', True)". Added after the simplify pass: exit 1 only on a FAIL, red on the code before
 it (the default rows ran) and on cmd_doctor mutated to exit 1 for any NAME: "doctor NAME with only a WARN
 = 1, want 0".
 
-6. The `instruction files` row (research/21-para-forge/07): a block another tool wrote into an
+6. The `instruction files` row (research/21-para-plasma/07): a block another tool wrote into an
 AGENTS.md or CLAUDE.md (turbo, next dev, any `<!-- BEGIN:name -->`) is a WARN; reading none is a FAIL
-(non-negotiable 7). Seen failing on the code before it, every case on "AttributeError: module 'forge.cli'
+(non-negotiable 7). Seen failing on the code before it, every case on "AttributeError: module 'plasma.cli'
 has no attribute 'instruction_file_blocks'": "2 turbo's block in AGENTS.md = [('raised', ...)], want
 [('WARN', 'p:AGENTS.md:5 BEGIN:turborepo-agent-rules: set \"agentGuidance\": false ...')...]", "the row is
 registered = [], want [None]". Control: with the marker pattern disabled the row says PASS for case 2, so
@@ -69,7 +69,7 @@ build dirs walked "8 a block in node_modules, a build dir or a hidden dir does n
 project(s), ...')], want [('FAIL', ...)]". `only` first filtered before the attribution: "only: the outer
 project alone = [('WARN', 'outer:vault/CLAUDE.md:4 ...')...], want [('PASS', 'read 1 ...')]".
 
-7. The `worktree guard` row (W3 of research/21-para-forge/04-guarda-de-worktrees.md): per guarded
+7. The `worktree guard` row (W3 of research/21-para-plasma/04-guarda-de-worktrees.md): per guarded
 project, exactly the canonical group (matcher included) and a toy-worktree probe of the wired command; zero
 guarded projects, unscoped, is a FAIL. Seen failing on the code before it, 22 cases, every smoke case on
 "AttributeError" ("worktree guard: no project turns it on = (['raised'], 'AttributeError', False), want
@@ -89,47 +89,47 @@ fz:gsd-fast'), want ('WARN', 'skill names', 'a:gsd-fast, b:design-taste')", "a f
 skip removed, 4 cases fail ("a frozen clash beside a clean project = ('WARN', 'skill names', 'fz:gsd-fast'), want
 ('PASS', ...)").
 
-9. The `frozen drift` row (a frozen project's audit, ENTREGA-A-FORGE.md): per frozen project, the
-settings.local.json keys that differ from what forge would write there if it were not frozen, computed in
+9. The `frozen drift` row (a frozen project's audit, ENTREGA-A-PLASMA.md): per frozen project, the
+settings.local.json keys that differ from what plasma would write there if it were not frozen, computed in
 memory (skills.write_settings_local with lib.write_json swapped for a recorder), never written. Seen failing on
-the code before it, 15 cases, every one on "('raised', 'AttributeError', \"module 'forge.cli' has no attribute
+the code before it, 15 cases, every one on "('raised', 'AttributeError', \"module 'plasma.cli' has no attribute
 'frozen_drift'\")", e.g. "a frozen file that approves what the project does not = ('raised', ...), want ('WARN',
-'frozen drift', 'p: enabledMcpjsonServers (2 on disk, 0 from forge); compared 1 frozen project(s)')", "a frozen
+'frozen drift', 'p: enabledMcpjsonServers (2 on disk, 0 from plasma); compared 1 frozen project(s)')", "a frozen
 project's doctor rows = False, want True", "a frozen project's frozen drift row = ('', False, False), want
 ('WARN', True, True)". Each mutation of the new code fails a case: the recorder removed so the write happens
 "the drift check writes nothing = False, want True" and "...not even a .bak = ['settings.local.json',
-'settings.local.json.bak'], want ['settings.local.json']"; the deny rows dropped "a deny row forge would add =
-'compared 1 frozen project(s), each settings.local.json is what forge would write', want 'p: permissions ...'";
-keys only on disk ignored "a key forge would remove = ('PASS', 'frozen drift'), want ('WARN', 'frozen drift')";
+'settings.local.json.bak'], want ['settings.local.json']"; the deny rows dropped "a deny row plasma would add =
+'compared 1 frozen project(s), each settings.local.json is what plasma would write', want 'p: permissions ...'";
+keys only on disk ignored "a key plasma would remove = ('PASS', 'frozen drift'), want ('WARN', 'frozen drift')";
 zero compared a pass "a frozen project whose directory is gone = ('WARN', 'frozen drift'), want ('FAIL', ...)";
 unfrozen projects compared "an unfrozen project is not compared = ('WARN', ..., 'fz: ...; live: ...; compared
-2 frozen project(s)')"; the sizes dropped "p: enabledMcpjsonServers (? on disk, ? from forge)"; the recorder not
+2 frozen project(s)')"; the sizes dropped "p: enabledMcpjsonServers (? on disk, ? from plasma)"; the recorder not
 restored "lib.write_json is back after the call = '<lambda>', want 'write_json'".
 
-10. T6 of .fwx/durable/portable-design.md: the doctor reads config/forge.json. Each case below runs on a
-toy forge.json (`settings_world`, `toy_settings`), never the real one. Seen failing on the code before it
+10. T6 of .apex/durable/portable-design.md: the doctor reads config/plasma.json. Each case below runs on a
+toy plasma.json (`settings_world`, `toy_settings`), never the real one. Seen failing on the code before it
 (Sonnet 5.5), as the cases printed it:
   doctor_extra: "a toy doctor_extra row appears = [] ... want ['PASS toy', 'FAIL bad']", "no doctor_extra key adds
   nothing" held, "a malformed doctor_extra row is a FAIL = [], want ['FAIL doctor_extra']";
   CHECKS: "the hindsight and design rows left CHECKS = ['hindsight', 'design'], want []", "the integrations row is
   registered = False, want True";
-  integrations: every case on "AttributeError: module 'forge.cli' has no attribute 'integrations_row'", e.g. "a
+  integrations: every case on "AttributeError: module 'plasma.cli' has no attribute 'integrations_row'", e.g. "a
   user_hooks row naming a missing script = ('raised', ...), want ('FAIL', ...)";
   instruction_files_skip: "a project the config skips = ('WARN', ...), want ('SKIP', ...)";
   session_wait: "session_wait with the key absent = ('raised', ...), want None", "a session in the configured
   project waits = '', want 'memory is starting'", "another project is not special = 'memory is starting', want ''";
-  forge sync: "gsd off: forge sync says NOT RUN = False" and "gsd off: the step did not run = False";
-  forge doctor NAME: "a healthy project's rows = {..., 'hindsight': 'SKIP'}, want {...}" and "a healthy project has
+  plasma sync: "gsd off: plasma sync says NOT RUN = False" and "gsd off: the step did not run = False";
+  plasma doctor NAME: "a healthy project's rows = {..., 'hindsight': 'SKIP'}, want {...}" and "a healthy project has
   no hindsight row = True, want False".
 
 11. The `ponytail` row: per project whose own `hooks` run hooks/ponytail_subagent.py, one entry under each
 of SubagentStart and UserPromptSubmit (red before that rule: "UserPromptSubmit missing = ['PASS'], want
-['FAIL']"), the SubagentStart one giving fwx:reviewer the ruleset and fwx:executor nothing; none wiring it is a SKIP. (The probe moved from
-gsd-executor/gsd-planner to fwx:reviewer/fwx:executor; red on the old probe, 3 cases: "a wired project whose hook answers
+['FAIL']"), the SubagentStart one giving apex:reviewer the ruleset and apex:executor nothing; none wiring it is a SKIP. (The probe moved from
+gsd-executor/gsd-planner to apex:reviewer/apex:executor; red on the old probe, 3 cases: "a wired project whose hook answers
 right = (['FAIL'], 'ponytail ok', True), want (['PASS'], 'ponytail ok', True)", "a hook that answers all = (['FAIL'], False),
 want (['FAIL'], True)" and the same for "none".) Seen
 failing before the row (12 cases): "no project wires the hook = (['raised'], 'AttributeError', False), want
-(['SKIP'], 'ponytail', True)", "the row is in forge doctor = False, want True". Each mutation fails a case:
+(['SKIP'], 'ponytail', True)", "the row is in plasma doctor = False, want True". Each mutation fails a case:
 the planner probe dropped, "a hook that answers all = (['PASS'], True), want (['FAIL'], True)"; the event
 check dropped, "wired under PreToolUse = ['PASS'], want ['FAIL']" and "wired twice = ['PASS'], want ['FAIL']"."""
 import argparse
@@ -144,18 +144,18 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from forge import lib  # noqa: E402
+from plasma import lib  # noqa: E402
 import sandbox  # noqa: E402
 
 CAN_SYMLINK = lib.sysutil.can_symlink()
 UNARMED = []  # the cases a system that refuses symbolic links did not run (Windows without Developer Mode)
 
-FIXTURES = os.path.join(sandbox.FORGE, "tests", "fixtures", "config")
-# The settings the cases outside a `toy_settings` run on: the fixture forge.json, never this machine's
-# config/forge.json (a copy_engine copy has none; red there before, M1: "! config/forge.json missing -- run
-# bin/forge init" at the import of forge.hooks).
-lib.SETTINGS = os.path.join(FIXTURES, "forge.json")
-from forge import cli, hooks, skills, sync  # noqa: E402,F401  (hooks: imported here, under the fixture config, so a toy one is never cached)
+FIXTURES = os.path.join(sandbox.PLASMA, "tests", "fixtures", "config")
+# The settings the cases outside a `toy_settings` run on: the fixture plasma.json, never this machine's
+# config/plasma.json (a copy_engine copy has none; red there before, M1: "! config/plasma.json missing -- run
+# bin/plasma init" at the import of plasma.hooks).
+lib.SETTINGS = os.path.join(FIXTURES, "plasma.json")
+from plasma import cli, hooks, skills, sync  # noqa: E402,F401  (hooks: imported here, under the fixture config, so a toy one is never cached)
 
 failures = []
 
@@ -237,7 +237,7 @@ def row_cases():
          (1, [["PASS", "c0", "all good"], ["FAIL", "c2", "bad -- fix it | doc: docs/agent-guide.md#doctor-c2"]]))
     rows = {name: cmd for name, cmd, _ in cli.CHECKS}
     want("the skill names row", rows.get("skill names"), getattr(cli, "skill_name_clashes", None))
-    # The two rows that came from the code's table now come from config/forge.json's doctor_extra.
+    # The two rows that came from the code's table now come from config/plasma.json's doctor_extra.
     want("the hindsight and design rows left CHECKS", [n for n in ("hindsight", "design") if n in rows], [])
     want("the doctor_extra row is registered", rows.get("doctor_extra") is not None and rows.get("doctor_extra") is getattr(cli, "doctor_extra_row", 0), True)
     want("the integrations row is registered", rows.get("integrations") is not None and rows.get("integrations") is getattr(cli, "integrations_row", 0), True)
@@ -360,21 +360,21 @@ def clash_cases(tmp):
     want("only a frozen project", clashes(onlyfz)[:2], ("FAIL", "skill names"))
 
     # A global skill that exists only in ~/.claude/skills (omarchy, diagnose-crash on this machine:
-    # links into /usr/share/omarchy) is global too. forge's skills/ has no "omarchy".
+    # links into /usr/share/omarchy) is global too. plasma's skills/ has no "omarchy".
     homeonly = clash_world(tmp, "homeonly", {"a": ["omarchy", "mine"], "b": ["gsd-fast"]}, ["gsd-fast"])
     want("a global skill only under HOME", clashes(homeonly, ["omarchy"]),
          ("WARN", "skill names", "a:omarchy, b:gsd-fast"))
 
-    # The two MIT frontend review skills forge ships (mit-skills). The global names are the
-    # real checkout's skills/, so this fails until forge ships them; a project that keeps a local copy
+    # The two MIT frontend review skills plasma ships (mit-skills). The global names are the
+    # real checkout's skills/, so this fails until plasma ships them; a project that keeps a local copy
     # (a frozen project's hero project had one of each, git-ignored) is flagged, and the same project without it is clean.
     mit = ["fixing-accessibility", "fixing-motion-performance"]
-    if os.path.isdir(os.path.join(sandbox.FORGE, "skills")):
-        real = os.listdir(os.path.join(sandbox.FORGE, "skills"))
-        want("forge ships the two MIT skills", [s for s in mit if s in real], mit)
+    if os.path.isdir(os.path.join(sandbox.PLASMA, "skills")):
+        real = os.listdir(os.path.join(sandbox.PLASMA, "skills"))
+        want("plasma ships the two MIT skills", [s for s in mit if s in real], mit)
     else:  # a copy_engine copy has no skills/, so there is nothing that ships them to check
         real = ["gsd-fast", "design-taste", "other"] + mit
-        print("NOT RUN: forge ships the two MIT skills -- no skills/ in this checkout")
+        print("NOT RUN: plasma ships the two MIT skills -- no skills/ in this checkout")
     local = clash_world(tmp, "mit-local", {"hero": mit + ["mine"]}, real)
     want("a local copy of the MIT skills", clashes(local),
          ("WARN", "skill names", "hero:fixing-accessibility, hero:fixing-motion-performance"))
@@ -386,17 +386,17 @@ def clash_cases(tmp):
 DRIFT_REGISTRY = {"servers": {"s": {"deny_tools": ["t"]}}}
 
 
-def drift_world(tmp, name, projects, registry=DRIFT_REGISTRY, forge_deny=True):
+def drift_world(tmp, name, projects, registry=DRIFT_REGISTRY, plasma_deny=True):
     """A toy ROOT with a registry and one project per project in `projects`: {project: (project fields,
     settings.local.json content, or None for no file)}. The project's directory is root/projects/<project>.
-    The ROOT is a git repository, as the generator needs (sync.forge_deny lists what it tracks, or the project
-    is not written), and each file already holds the `deny` rules on forge the generator writes, unless
-    `forge_deny` is false."""
+    The ROOT is a git repository, as the generator needs (sync.plasma_deny lists what it tracks, or the project
+    is not written), and each file already holds the `deny` rules on plasma the generator writes, unless
+    `plasma_deny` is false."""
     root = os.path.join(tmp, name)
     os.makedirs(os.path.join(root, "config", "projects"))
     with open(os.path.join(root, "config", "mcp-registry.json"), "w") as fh:
         json.dump(registry, fh)
-    with open(os.path.join(root, "config", "forge.json"), "w") as fh:  # no skill_keep: the common layers computed at load add nothing to a project here
+    with open(os.path.join(root, "config", "plasma.json"), "w") as fh:  # no skill_keep: the common layers computed at load add nothing to a project here
         json.dump({"integrations": {}}, fh)
     sandbox.git(root, "init", "-q")
     sandbox.git(root, "add", "-A")
@@ -404,13 +404,13 @@ def drift_world(tmp, name, projects, registry=DRIFT_REGISTRY, forge_deny=True):
         os.makedirs(os.path.join(root, "projects", proj, ".claude"))
     # Every project folder is there before any rule is computed: a project lies inside the toy home, so its siblings are
     # denied by name (sync._denied_paths) and a sibling made later would be a rule the file lacks. Seen failing on 710e58c9:
-    # "an unfrozen project is not compared = ('WARN', 'frozen drift', 'fz: enabledMcpjsonServers (1 on disk, 0 from forge),
-    # permissions (1 on disk, 1 from forge); compared 1 frozen project(s)')".
+    # "an unfrozen project is not compared = ('WARN', 'frozen drift', 'fz: enabledMcpjsonServers (1 on disk, 0 from plasma),
+    # permissions (1 on disk, 1 from plasma); compared 1 frozen project(s)')".
     for proj, (extra, settings) in projects.items():
         path = os.path.join(root, "projects", proj)
-        if settings is not None and forge_deny:
+        if settings is not None and plasma_deny:
             with toy(root):
-                rules, _, _ = sync.forge_deny(proj, {"project_path": path})
+                rules, _, _ = sync.plasma_deny(proj, {"project_path": path})
             perms = dict(settings.get("permissions") or {})
             perms["deny"] = (perms.get("deny") or []) + rules + sync.tool_deny()
             settings = dict(settings, permissions=perms)
@@ -425,7 +425,7 @@ def drift(root, only=None):
     """cli.frozen_drift in the toy `root` (a toy HOME beside it) as a tuple of (level, name, detail)."""
     skills.global_skills.cache_clear()
     skills.plugin_universe.cache_clear()
-    real_settings, lib.SETTINGS = lib.SETTINGS, os.path.join(root, "config", "forge.json")
+    real_settings, lib.SETTINGS = lib.SETTINGS, os.path.join(root, "config", "plasma.json")
     lib._settings.cache_clear()
     try:
         with toy(root, os.path.join(root, "home")):
@@ -440,35 +440,35 @@ def drift(root, only=None):
 
 
 def drift_cases(tmp):
-    """The `frozen drift` row (a frozen project's audit, ENTREGA-A-FORGE.md, point 9 and the closing list): what forge would write into a frozen project's settings.local.json, computed in memory,
+    """The `frozen drift` row (a frozen project's audit, ENTREGA-A-PLASMA.md, point 9 and the closing list): what plasma would write into a frozen project's settings.local.json, computed in memory,
     against what is on disk."""
     # A frozen project's real case in miniature: the project approves no .mcp.json server, the file approves two.
     portal = drift_world(tmp, "drift-portal", {
         "p": ({"frozen": True, "mcpjson_approved": []}, {"enabledMcpjsonServers": ["a", "b"], "x": 1})})
     before = sandbox.manifest(portal)
     want("a frozen file that approves what the project does not", drift(portal), (
-        "WARN", "frozen drift", "p: enabledMcpjsonServers (2 on disk, 0 from forge); compared 1 frozen project(s)"))
+        "WARN", "frozen drift", "p: enabledMcpjsonServers (2 on disk, 0 from plasma); compared 1 frozen project(s)"))
     # Nothing is written: not the file, and not the once-ever .bak that write_json(backup=True) makes.
     want("the drift check writes nothing", sandbox.manifest(portal) == before, True)
     want("...not even a .bak", sorted(os.listdir(os.path.join(portal, "projects", "p", ".claude"))),
          ["settings.local.json"])
 
-    # Equal: the file already holds what forge would write (and a key forge has no opinion on).
+    # Equal: the file already holds what plasma would write (and a key plasma has no opinion on).
     same = drift_world(tmp, "drift-same", {
         "p": ({"frozen": True, "mcpjson_approved": ["a"]}, {"enabledMcpjsonServers": ["a"], "x": 1})})
-    want("a frozen file that is what forge would write", drift(same),
-         ("PASS", "frozen drift", "compared 1 frozen project(s), each settings.local.json is what forge would write"))
+    want("a frozen file that is what plasma would write", drift(same),
+         ("PASS", "frozen drift", "compared 1 frozen project(s), each settings.local.json is what plasma would write"))
 
-    # A key forge removes because the project does not declare it (env is generator-owned both ways),
+    # A key plasma removes because the project does not declare it (env is generator-owned both ways),
     # while a permission Claude Code added is merged into, not drift.
     stale = drift_world(tmp, "drift-env", {
         "p": ({"frozen": True}, {"env": {"STALE": "1"}, "permissions": {"allow": ["Bash(ls)"]}})})
-    want("a key forge would remove", drift(stale)[:2], ("WARN", "frozen drift"))
-    want("...named, and the added permission is not", drift(stale)[2].split(";")[0], "p: env (1 on disk, absent from forge)")
+    want("a key plasma would remove", drift(stale)[:2], ("WARN", "frozen drift"))
+    want("...named, and the added permission is not", drift(stale)[2].split(";")[0], "p: env (1 on disk, absent from plasma)")
 
-    # The deny rows a granted server declares (mcp.with_denied_tools) are part of what forge would write.
-    deny = drift_world(tmp, "drift-deny", {"p": ({"frozen": True, "servers": ["s"]}, {})}, forge_deny=False)
-    want("a deny row forge would add", drift(deny)[2].split(";")[0], "p: permissions (absent on disk, 1 from forge)")
+    # The deny rows a granted server declares (mcp.with_denied_tools) are part of what plasma would write.
+    deny = drift_world(tmp, "drift-deny", {"p": ({"frozen": True, "servers": ["s"]}, {})}, plasma_deny=False)
+    want("a deny row plasma would add", drift(deny)[2].split(";")[0], "p: permissions (absent on disk, 1 from plasma)")
     deny_ok = drift_world(tmp, "drift-deny-ok", {
         "p": ({"frozen": True, "servers": ["s"]}, {"permissions": {"deny": ["mcp__s__t"]}})})
     want("a deny row already there", drift(deny_ok)[0], "PASS")
@@ -505,7 +505,7 @@ def drift_cases(tmp):
         "fz": ({"frozen": True, "mcpjson_approved": []}, {"enabledMcpjsonServers": ["a"]}),
         "live": ({"mcpjson_approved": []}, {"enabledMcpjsonServers": ["a"]})})
     want("an unfrozen project is not compared", drift(mixed),
-         ("WARN", "frozen drift", "fz: enabledMcpjsonServers (1 on disk, 0 from forge); compared 1 frozen project(s)"))
+         ("WARN", "frozen drift", "fz: enabledMcpjsonServers (1 on disk, 0 from plasma); compared 1 frozen project(s)"))
 
     # Zero compared is a FAIL only when something is frozen (non-negotiable 7); no frozen project at all is
     # nothing to compare.
@@ -537,8 +537,8 @@ def drift_cases(tmp):
 TURBO = "<!-- BEGIN:turborepo-agent-rules -->\n# This is NOT the Turborepo you know\n<!-- END:turborepo-agent-rules -->\n"
 NEXT = "<!-- BEGIN:nextjs-agent-rules -->\n# This is NOT the Next.js you know\n<!-- END:nextjs-agent-rules -->\n"
 # The markers are the generator's own constants, read from its source: this file names none of them.
-_SYSDOC = open(os.path.join(sandbox.FORGE, "forge", "system_doc.py"), encoding="utf-8").read()
-FORGE_OWN = (re.search(r'^BEGIN = "(.*)"$', _SYSDOC, re.M).group(1) + "\nsee AGENT-SYSTEM.md\n"
+_SYSDOC = open(os.path.join(sandbox.PLASMA, "plasma", "system_doc.py"), encoding="utf-8").read()
+PLASMA_OWN = (re.search(r'^BEGIN = "(.*)"$', _SYSDOC, re.M).group(1) + "\nsee AGENT-SYSTEM.md\n"
              + re.search(r'^END = "(.*)"$', _SYSDOC, re.M).group(1) + "\n<!-- ds-readiness:begin -->\nimport from ui\n<!-- ds-readiness:end -->\n")
 OWN = "# The project's own text\n\nRun the tests before a commit.\n"
 
@@ -610,7 +610,7 @@ def instruction_cases(tmp):
          ("WARN", "p:%s:1 BEGIN:nextjs-agent-rules: " % os.path.join("apps", "web", "AGENTS.md") + nfix))
     want("5 an unknown BEGIN: marker", inst(world({"CLAUDE.md": "<!-- BEGIN:other-tool -->\nx\n"}))[0],
          ("WARN", "p:CLAUDE.md:1 BEGIN:other-tool: a tool wrote this block; remove it and switch that tool's setting off"))
-    want("6 forge's own two markers", inst(world({"CLAUDE.md": FORGE_OWN})),
+    want("6 plasma's own two markers", inst(world({"CLAUDE.md": PLASMA_OWN})),
          [("PASS", "read 1 instruction file(s) in 1 project(s), no tool-managed block")])
     if not CAN_SYMLINK:
         UNARMED.append("7 AGENTS.md linked to a CLAUDE.md with a block")
@@ -672,18 +672,18 @@ def instruction_cases(tmp):
     want("b) an unreadable file is a FAIL for its project, counting one", (res_in[0][0], "1 exist but none could be read" in res_in[0][1]),
          ("FAIL", True))
     want("b) and not the outer project's", res_out[0][0], "SKIP")
-    # "dev" is a name instruction_files_skip lists (this machine's forge.json does; the fixture's list is empty).
+    # "dev" is a name instruction_files_skip lists (this machine's plasma.json does; the fixture's list is empty).
     with toy_settings(settings_world(tmp, "inst-dev-skip", dict(integrations=OFF, instruction_files_skip=["dev"]))):
         want("only: dev is not a project", inst(nested, "dev")[0][0], "SKIP")
-    # Wired as a row, and into forge doctor NAME.
+    # Wired as a row, and into plasma doctor NAME.
     want("the row is registered", [c for n_, c, _ in cli.CHECKS if n_ == "instruction files"], [getattr(cli, "instruction_file_blocks", None)])
     with toy(turbo):
         rows = [n_ for n_, _, _ in cli.project_checks("p", lib.projects()["p"], None)]
-    want("the row is in forge doctor NAME", "instruction files" in rows, True)
+    want("the row is in plasma doctor NAME", "instruction files" in rows, True)
 
 
-# A stand-in for hooks/guard_tool_use.py: forge's real guard does not refuse `cat ~/.npmrc` until T1
-# of .fwx/durable/command-guard-design.md merges, and what is under test is the check, not the guard. It
+# A stand-in for hooks/guard_tool_use.py: plasma's real guard does not refuse `cat ~/.npmrc` until T1
+# of .apex/durable/command-guard-design.md merges, and what is under test is the check, not the guard. It
 # refuses (exit 2) only a Bash command naming ~/.npmrc, and only when CLAUDE_PROJECT_DIR is set, so
 # a check that forgets the variable gets 0 for the canary and fails.
 STUB_GUARD = """import json, os, sys
@@ -784,12 +784,12 @@ def guard_cases(tmp):
     # Control: the matcher Claude Code reads as every tool still passes (the sync would rewrite it to none).
     want("a guard behind matcher *", levels(smoke(guard_world(tmp, "matcher_star", matcher="*"), "command_guard_smoke")), ["PASS"])
     want("two guard entries", levels(smoke(guard_world(tmp, "twice", entry="twice"), "command_guard_smoke")), ["FAIL"])
-    # T4 of 14.4: forge renders the guard `python3 -P ...`; a project still holding the entry before `-P` is not canonical, and the row
-    # says to run forge sync --apply NAME (the sync replaces it). Red before (the entry before `-P` was the canonical one): "a project
+    # T4 of 14.4: plasma renders the guard `python3 -P ...`; a project still holding the entry before `-P` is not canonical, and the row
+    # says to run plasma sync --apply NAME (the sync replaces it). Red before (the entry before `-P` was the canonical one): "a project
     # still holding the pre--P guard entry = (['PASS'], ...), want (['FAIL'], True)".
     rows = smoke(guard_world(tmp, "beforep", entry="before -P"), "command_guard_smoke")
     want("a project still holding the pre--P guard entry", (levels(rows), "want exactly one" in rows[0][2]), (["FAIL"], True))
-    want("the guard row's fix names forge sync --apply NAME", "forge sync --apply NAME" in dict((c[0], c[2]) for c in cli.CHECKS)["command guard"], True)
+    want("the guard row's fix names plasma sync --apply NAME", "plasma sync --apply NAME" in dict((c[0], c[2]) for c in cli.CHECKS)["command guard"], True)
     want("a guard entry with another command", levels(smoke(guard_world(
         tmp, "other", entry="python3 /elsewhere/hooks/guard_tool_use.py"), "command_guard_smoke")), ["FAIL"])
     want("no settings.local.json", levels(smoke(guard_world(tmp, "nofile", entry="missing"), "command_guard_smoke")), ["FAIL"])
@@ -839,13 +839,13 @@ def guard_cases(tmp):
     with toy(root):
         code, lines, err = doctor([r for r in cli.CHECKS if r[0] == "command guard"])
     first = lines[0] if lines else ""
-    want("doctor over a guard with no entry", (code, err, first.startswith("FAIL  guard viadoctor "), "forge sync" in first),
+    want("doctor over a guard with no entry", (code, err, first.startswith("FAIL  guard viadoctor "), "plasma sync" in first),
          (1, None, True, True))
     want("doctor prints a line per guarded project", ([l.split()[:3] for l in lines[:2]], summary(lines)),
          ([["FAIL", "guard", "viadoctor"], ["PASS", "guard", "viadoctor2"]], "SUMMARY: 1 passed, 0 warnings, 1 failures"))
 
 
-# 7. The worktree guard smoke check (W3 of research/21-para-forge/04-guarda-de-worktrees.md). A
+# 7. The worktree guard smoke check (W3 of research/21-para-plasma/04-guarda-de-worktrees.md). A
 # stand-in for hooks/worktree_guard.py, so this does not wait on that hooks/ commit: it refuses
 # (exit 2, the hook's own stderr prefix) a Write outside the payload's cwd, and only when that cwd
 # is a real linked worktree (a `.git` file) and WORKTREE_GUARD_SCRATCH is empty. A check that
@@ -897,7 +897,7 @@ def wtguard_world(tmp, name, entry="canonical", guard=STUB_WT_GUARD, value=True,
 def wtguard_cases(tmp):
     tmp = os.path.join(tmp, "wt")
     # No project asks for it: a stranger's legitimate zero, a SKIP that says NOT RUN, NOT ARMED (T9 of
-    # .fwx/durable/portable-design.md; red before: "(['FAIL'], 'worktree guard', True)"). One that asks for it and is frozen
+    # .apex/durable/portable-design.md; red before: "(['FAIL'], 'worktree guard', True)"). One that asks for it and is frozen
     # is configured and checked by nothing, and stays a FAIL (below, "a frozen project is not checked").
     off = os.path.join(tmp, "off")
     os.makedirs(os.path.join(off, "config", "projects"))
@@ -918,8 +918,8 @@ def wtguard_cases(tmp):
     want("worktree guard: the entry removed", (levels(rows), "settings.local.json" in rows[0][2]), (["FAIL"], True))
     rows = smoke(wtguard_world(tmp, "beforep", entry="before -P"), "worktree_guard_smoke")
     want("worktree guard: a project still holding the pre--P entry", (levels(rows), "want exactly one" in rows[0][2]), (["FAIL"], True))
-    want("worktree guard: the row's fix names forge sync --apply NAME",
-         "forge sync --apply NAME" in dict((c[0], c[2]) for c in cli.CHECKS)["worktree guard"], True)
+    want("worktree guard: the row's fix names plasma sync --apply NAME",
+         "plasma sync --apply NAME" in dict((c[0], c[2]) for c in cli.CHECKS)["worktree guard"], True)
     for label, entry in (("two entries", "twice"), ("no matcher", "nomatcher"), ("matcher Write", "matcher Write"),
                          ("another command", "python3 /elsewhere/hooks/worktree_guard.py"), ("no file", "missing")):
         want("worktree guard: %s" % label, levels(smoke(wtguard_world(tmp, "e" + label.replace(" ", ""), entry=entry), "worktree_guard_smoke")), ["FAIL"])
@@ -958,7 +958,7 @@ def wtguard_cases(tmp):
 
     # A guard the project asked for, in a project lib.projects leaves out for its type (round 10): the
     # unscoped row names it and FAILs. It was silently absent, so with "on": "true" the row PASSed.
-    # (forge doctor NAME already shows the project row for it.) Red before: "worktree guard: an on that is a
+    # (plasma doctor NAME already shows the project row for it.) Red before: "worktree guard: an on that is a
     # string, beside a good one = [('PASS', 'worktree guard w3ok')], want [..., ('FAIL', 'worktree guard
     # w3bad')]", and the same for a guard on with no project; the command guard's twin: "a guard on and no
     # project = [('FAIL', 'guard two_b')], want [('FAIL', 'guard two_np')]".
@@ -982,16 +982,16 @@ def wtguard_cases(tmp):
          ["worktree guard w5"])
 
     # Through cmd_doctor: the FAIL reaches the exit code, with the fix appended; and the row is in
-    # forge doctor and forge doctor NAME.
+    # plasma doctor and plasma doctor NAME.
     with toy(two):
         code, lines, err = doctor([r for r in cli.CHECKS if r[0] == "worktree guard"])
         names = [n_ for n_, _, _ in cli.project_checks("w2a", lib.projects()["w2a"], None)]
-    want("worktree guard: through doctor", (code, err, len(lines) > 1 and "forge sync" in lines[1]), (1, None, True))
-    want("worktree guard: in forge doctor NAME", "worktree guard" in names, True)
+    want("worktree guard: through doctor", (code, err, len(lines) > 1 and "plasma sync" in lines[1]), (1, None, True))
+    want("worktree guard: in plasma doctor NAME", "worktree guard" in names, True)
 
 
-# 5. forge doctor NAME (the owner: "forge doctor <project>" to diagnose one stuck project).
-# A whole toy world, because one of its rows runs `forge sync NAME` as a subprocess:
+# 5. plasma doctor NAME (the owner: "plasma doctor <project>" to diagnose one stuck project).
+# A whole toy world, because one of its rows runs `plasma sync NAME` as a subprocess:
 # this checkout copied without design/ beside a toy HOME and toy projects (the shape lib.may_write
 # lets a toy HOME write), its projects replaced by toy ones, and an empty fake secrets.json.
 # `healthy` is mapped to a Hindsight bank and has an env (so it gets a settings.local.json),
@@ -1008,13 +1008,13 @@ TOY_PROJECTS = {
 
 
 def project_world(tmp):
-    """(forge copy, its env, {project: path}). Nothing is synced yet."""
+    """(plasma copy, its env, {project: path}). Nothing is synced yet."""
     base = os.path.join(tmp, "project-world")
-    root, home = os.path.join(base, "forge"), os.path.join(base, "home")
-    stack, machine = sandbox.stack_of(home), os.path.join(home, ".forge")  # the toy <stack> and ~/.forge
+    root, home = os.path.join(base, "plasma"), os.path.join(base, "home")
+    stack, machine = sandbox.stack_of(home), os.path.join(home, ".plasma")  # the toy <stack> and ~/.plasma
     sandbox.copy_engine(root)
     sandbox.seed(root, stack=stack)
-    # 3.6 U2c: the generator lists the entries git tracks in the checkout (forge/sync.py forge_deny), and a copy has no history
+    # 3.6 U2c: the generator lists the entries git tracks in the checkout (plasma/sync.py plasma_deny), and a copy has no history
     # of its own: without this index every toy project would get the `!` line "tracks no entry to protect" and nothing written.
     sandbox.git(root, "init", "-q")
     sandbox.git(root, "add", "-A")
@@ -1045,22 +1045,22 @@ def project_world(tmp):
 NS = []
 
 
-def forge(root, env, *args):
-    """(exit code, output lines) of the toy checkout's bin/forge, in an empty network namespace
+def plasma(root, env, *args):
+    """(exit code, output lines) of the toy checkout's bin/plasma, in an empty network namespace
     when this machine gives one (sandbox.unshare_ok)."""
     if not NS:
         NS.append(sandbox.UNSHARE if sandbox.unshare_ok()[0] else ())
-    r = subprocess.run(list(NS[0]) + [sys.executable, os.path.join(root, "bin", "forge")] + list(args), cwd=root,
+    r = subprocess.run(list(NS[0]) + [sys.executable, os.path.join(root, "bin", "plasma")] + list(args), cwd=root,
                        env=env, capture_output=True, text=True, timeout=300)
     return r.returncode, (r.stdout + r.stderr).splitlines()
 
 
-# `forge doctor NAME` cut down to its generated row, run by the toy checkout's own forge package. In
+# `plasma doctor NAME` cut down to its generated row, run by the toy checkout's own plasma package. In
 # the toy world the memory row always FAILs (no rendered Hindsight config), so the exit code of the
 # whole doctor says nothing about this row; this driver keeps cmd_doctor's own row handling and exit code.
 GENERATED_ONLY = """import argparse, os, sys
 sys.path.insert(0, %r)
-from forge import cli
+from plasma import cli
 every = cli.project_checks
 cli.project_checks = lambda name, prof, why: [r for r in every(name, prof, why) if r[0] == "generated"]
 sys.exit(cli.cmd_doctor(argparse.Namespace(project=sys.argv[1])))
@@ -1089,7 +1089,7 @@ def row(rows, name):
 
 
 # A stand-in for hooks/ponytail_subagent.py: what is under test is the check, not the hook. It answers
-# fwx:reviewer with a ruleset; MODE "all" answers every agent, "none" answers none, "crash" exits 1.
+# apex:reviewer with a ruleset; MODE "all" answers every agent, "none" answers none, "crash" exits 1.
 STUB_PONYTAIL = """import json, sys
 MODE = %r
 data = json.load(sys.stdin)
@@ -1097,13 +1097,13 @@ event = data.get("hook_event_name")
 agent = data.get("agent_type")
 if event == "SessionStart":  # a worker is told apart by the marker in its worktree's git dir
     try:
-        agent = "fwx:" + json.load(open(data["cwd"] + "/.git/fwx-worker.json"))["role"]
+        agent = "apex:" + json.load(open(data["cwd"] + "/.git/apex-worker.json"))["role"]
     except (OSError, ValueError, KeyError):
         agent = None
 if MODE == "crash":
     print("ponytail_subagent: LookupError: ponytail@ponytail is not installed", file=sys.stderr)
     sys.exit(1)
-if MODE == "all" or (MODE == "ok" and agent == "fwx:reviewer"):
+if MODE == "all" or (MODE == "ok" and agent == "apex:reviewer"):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": "PONYTAIL MODE ACTIVE"}}))
 """
 
@@ -1155,10 +1155,10 @@ def ponytail_cases(tmp):
     want("a wired project whose hook answers right", (levels(rows), rows[0][1], "1 wired" in rows[0][2]),
          (["PASS"], "ponytail ok", True))
     # The negative controls: a hook that gives every agent the ruleset, none, or crashes is a FAIL.
-    for stub, says in (("all", "fwx:executor"), ("none", "fwx:reviewer"), ("crash", "not installed")):
+    for stub, says in (("all", "apex:executor"), ("none", "apex:reviewer"), ("crash", "not installed")):
         rows = smoke(ponytail_world(tmp, stub, stub=stub), "ponytail_row")
         want("a hook that answers %s" % stub, (levels(rows), says in rows[0][2]), (["FAIL"], True))
-    # The workers of `fwx wave run` need SessionStart as well, so a project wires either two events or the three, and the
+    # The workers of `apex wave run` need SessionStart as well, so a project wires either two events or the three, and the
     # SessionStart command is probed with a reviewer and an executor marker. Red before: "wired under the three events =
     # ['FAIL'], want ['PASS']" (the row named [...SessionStart...] against "once under each of [SubagentStart, UserPromptSubmit]").
     three = ("SessionStart", "SubagentStart", "UserPromptSubmit")
@@ -1202,22 +1202,22 @@ def ponytail_cases(tmp):
     want("doctor NAME, the wired project", [r[1] for r in smoke(root, "ponytail_row", "scoped")], ["ponytail scoped"])
     with toy(root):
         names = [n for n, _, _ in cli.project_checks("scoped", lib.projects()["scoped"], None)]
-    want("the row is in forge doctor NAME", "ponytail" in names, True)
-    # framework_ignore_row(only) checks one project, so forge doctor NAME carries it beside `framework fields`.
-    # Red on 444f9ee: "FAIL the framework ignore row is in forge doctor NAME = False, want True".
-    want("the framework ignore row is in forge doctor NAME", "framework ignore" in names, True)
+    want("the row is in plasma doctor NAME", "ponytail" in names, True)
+    # framework_ignore_row(only) checks one project, so plasma doctor NAME carries it beside `framework fields`.
+    # Red on 444f9ee: "FAIL the framework ignore row is in plasma doctor NAME = False, want True".
+    want("the framework ignore row is in plasma doctor NAME", "framework ignore" in names, True)
     # Scoped to a project without the framework, its SKIP names that project, as `framework fields` does. Red before the
     # wording change: "FAIL framework ignore scoped to a project without the framework = ('SKIP', False), want ('SKIP', True)".
     with toy(root):
         r = cli.framework_ignore_row("scoped")
     want("framework ignore scoped to a project without the framework", (r.level, "scoped has framework off" in r.detail), ("SKIP", True))
-    want("the row is in forge doctor", "ponytail" in [n for n, _, _ in cli.CHECKS], True)
+    want("the row is in plasma doctor", "ponytail" in [n for n, _, _ in cli.CHECKS], True)
     # The `gsd isolation guard` row left with GSD's hook rows. Red before the row was removed:
-    # "forge doctor has no gsd isolation guard row = ['gsd isolation guard', 'gsd_isolation_guard_row'], want []".
-    want("forge doctor has no gsd isolation guard row",
+    # "plasma doctor has no gsd isolation guard row = ['gsd isolation guard', 'gsd_isolation_guard_row'], want []".
+    want("plasma doctor has no gsd isolation guard row",
          [n for n, _, _ in cli.CHECKS if n == "gsd isolation guard"] + (["gsd_isolation_guard_row"] if hasattr(cli, "gsd_isolation_guard_row") else []),
          [])
-    # D5: `gsd` is no longer an integration of the engine, so its two rows are out of forge doctor and of a project's doctor.
+    # D5: `gsd` is no longer an integration of the engine, so its two rows are out of plasma doctor and of a project's doctor.
     # Red on 987388c, before the rows were removed: "doctor rows include 'gsd engine' = True, want False" and
     # "doctor rows include 'research expiry' = True, want False".
     with toy(root):
@@ -1238,24 +1238,24 @@ def pending_cases():
               "would chmod 600 ~/.claude.json (it carries resolved secrets)",
               "   codex sees project skills -> ~/p/.agents/skills (2 skill(s), +2)  [dry-run]",
               "  ~ p                    copy:AGENT-SYSTEM.md, SKIP-agents-md(no CLAUDE.md to point at):AGENTS.md",
-              "  ~ p                    SKIP-doc(.claude is a link, which forge does not write through):AGENT-SYSTEM.md, update-pointer:AGENTS.md",
+              "  ~ p                    SKIP-doc(.claude is a link, which plasma does not write through):AGENT-SYSTEM.md, update-pointer:AGENTS.md",
               # A deletion or a registration is a pending change as much as a write. Red on 444f9ee, these four counted 0:
               # "FAIL each write line = [1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0], want [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]".
-              # the old framework module's _drop_stale, forge/ignoreblock.py drop, forge/marketplace.py register, forge/mcp.py's .bak.
+              # the old framework module's _drop_stale, plasma/ignoreblock.py drop, plasma/marketplace.py register, plasma/mcp.py's .bak.
               "   framework -> ~/p/.claude/old.json (would remove)",
-              "   framework -> ~/p/.gitignore FORGE-FWX block (would remove)",
-              "   framework -> would run `claude plugin marketplace add ~/fwx --scope local` in ~/p: the marketplace is not in the machine's registry",
-              "   codex mcp -> ~/p/.codex/config.toml (codex_harness off: no MCP server written; .bak would be removed (the copy forge made, it holds what forge wrote))"]
+              "   framework -> ~/p/.gitignore PLASMA-APEX block (would remove)",
+              "   framework -> would run `claude plugin marketplace add ~/apex --scope local` in ~/p: the marketplace is not in the machine's registry",
+              "   codex mcp -> ~/p/.codex/config.toml (codex_harness off: no MCP server written; .bak would be removed (the copy plasma made, it holds what plasma wrote))"]
     idle = ["MODE: DRY-RUN (no files written; pass --apply to write)",
             "   overrides -> ~/p/.claude/settings.local.json (untrimmed (pass-through only), env 1) (already current)",
             "   codex mcp -> ~/p/.codex/config.toml (0 servers) (already current)",
             "   codex sees project skills -> ~/p/.agents/skills (2 skill(s))",
             "   ~/.claude.json -> already current", "OK.  (dry-run — rerun with --apply after a clean Claude restart)",
             "  = p                    up to date", "  = p                    frozen: nothing written",
-            "  ~ p                    SKIP-agents-md(non-forge content):AGENTS.md", "0 change(s) would apply.",
+            "  ~ p                    SKIP-agents-md(non-plasma content):AGENTS.md", "0 change(s) would apply.",
             # A reason may hold ", " and brackets. Red on b1466d53, which split the line inside it: both counted 1.
-            "  ~ p                    SKIP-agents-md(a symlink, which forge does not write through):AGENTS.md",
-            "  ~ p                    SKIP-doc(.claude is a link, which forge does not write through):AGENT-SYSTEM.md, SKIP-agents-md(git "
+            "  ~ p                    SKIP-agents-md(a symlink, which plasma does not write through):AGENTS.md",
+            "  ~ p                    SKIP-doc(.claude is a link, which plasma does not write through):AGENT-SYSTEM.md, SKIP-agents-md(git "
             "tracks it as a symlink and core.symlinks is false, so a commit would make its text the link's target; to repair it, in its "
             "folder: make sure AGENTS.md holds the document's text (it may be missing, or hold only the old link's target), then run "
             "`git rm --cached -f AGENTS.md` and `git add -f AGENTS.md`):AGENTS.md"]
@@ -1267,14 +1267,14 @@ def pending_cases():
 def project_cases(tmp):
     root, env, paths = project_world(tmp)
     stack = stack_of(root)
-    fix = "-- forge sync --apply healthy"
+    fix = "-- plasma sync --apply healthy"
 
-    code, lines = forge(root, env, "doctor", "nosuch")
+    code, lines = plasma(root, env, "doctor", "nosuch")
     first = (lines or [""])[0]
     want("doctor of an unknown project", (code, first.startswith("! "), "unknown project: nosuch" in first), (1, True, True))
-    # An empty name (forge doctor "$UNSET") is an unknown project too, never the full doctor. Red on
+    # An empty name (plasma doctor "$UNSET") is an unknown project too, never the full doctor. Red on
     # dbc41ed: "FAIL doctor of an empty project name = (1, False, False, 11), want (1, True, True, 1)".
-    code, lines = forge(root, env, "doctor", "")
+    code, lines = plasma(root, env, "doctor", "")
     first = (lines or [""])[0]
     want("doctor of an empty project name", (code, first.startswith("! "), "unknown project: " in first, len(lines)),
          (1, True, True, 1))
@@ -1282,7 +1282,7 @@ def project_cases(tmp):
     bad = os.path.join(stack, "config", "projects", "bad.claude.json")
     with open(bad, "w") as fh:
         json.dump({"project": "bad", "project_path": os.path.join(root, "..", "projects", "bad"), "frozen": "yes"}, fh)
-    code, lines = forge(root, env, "doctor", "bad")
+    code, lines = plasma(root, env, "doctor", "bad")
     os.remove(bad)
     rows = rows_of(lines)
     want("doctor of a project with a wrong type", (code, list(rows), row(rows, "project")[0],
@@ -1295,7 +1295,7 @@ def project_cases(tmp):
     #   FAIL a never-synced project = ('FAIL', True, False), want ('WARN', True, True)
     #   FAIL a never-synced project's doctor exit code and summary = (1, ['SUMMARY: 0 passed, 0 warnings, 1 failures']), want (0, ['SUMMARY: 0 passed, 1 warnings, 0 failures'])
     # and likewise "a stale settings.local.json = ('FAIL', True, False), want ('WARN', True, True)".
-    code, lines = forge(root, env, "doctor", "healthy")
+    code, lines = plasma(root, env, "doctor", "healthy")
     generated = row(rows_of(lines), "generated")
     pending = re.match(r"(\d+) pending write\(s\): a session start in the project writes them -- ", generated[1])
     want("a never-synced project", (generated[0], generated[1].endswith(fix), bool(pending) and int(pending.group(1)) > 0),
@@ -1304,9 +1304,9 @@ def project_cases(tmp):
     want("a never-synced project's doctor exit code and summary",
          (code, [l for l in lines if l.startswith("SUMMARY")]), (0, ["SUMMARY: 0 passed, 1 warnings, 0 failures"]))
 
-    code, lines = forge(root, env, "sync", "--apply", "healthy")
+    code, lines = plasma(root, env, "sync", "--apply", "healthy")
     want("the toy apply of healthy", (code, sandbox.tail("\n".join(lines))), (0, sandbox.tail("\n".join(lines))))
-    code, lines = forge(root, env, "doctor", "healthy")
+    code, lines = plasma(root, env, "doctor", "healthy")
     rows = rows_of(lines)
     levels = {k: v[0] for k, v in rows.items()}
     want("a healthy project's rows", levels, {"project": "PASS", "generated": "PASS", "skill names": "PASS",
@@ -1320,10 +1320,10 @@ def project_cases(tmp):
     want("a healthy project's summary", sum(l.startswith("SUMMARY") for l in lines), 1)
 
     # The other projects' trouble is theirs: the clash and the broken guard show in their own doctor.
-    code, lines = forge(root, env, "doctor", "clash")
+    code, lines = plasma(root, env, "doctor", "clash")
     names = row(rows_of(lines), "skill names")
     want("the clashing project's skill names row", (names[0], names[1].startswith("clash:gsd-fast")), ("WARN", True))
-    code, lines = forge(root, env, "doctor", "guarded")
+    code, lines = plasma(root, env, "doctor", "guarded")
     want("the guarded project's guard row", (code, row(rows_of(lines), "guard guarded")[0]), (1, "FAIL"))
 
     # Nothing to write, but the dry-run exits 1: a server the registry does not have is a '!' line.
@@ -1332,13 +1332,13 @@ def project_cases(tmp):
         clean = fh.read()
     with open(hp, "w", encoding="utf-8") as fh:
         json.dump(dict(json.loads(clean), servers=["not-in-registry"]), fh)
-    code, lines = forge(root, env, "doctor", "healthy")
+    code, lines = plasma(root, env, "doctor", "healthy")
     only_code, only_lines = doctor_generated_only(root, env, "healthy")
     with open(hp, "w", encoding="utf-8") as fh:
         fh.write(clean)
     generated = row(rows_of(lines), "generated")
     want("a dry-run that exits 1 with nothing to write", (generated[0], generated[1].startswith(
-        "the dry-run exits 1 with 1 '!' line(s), which forge sync healthy shows")), ("FAIL", True))
+        "the dry-run exits 1 with 1 '!' line(s), which plasma sync healthy shows")), ("FAIL", True))
     # Control 2: a dry-run that exits non-zero stays a FAIL and the doctor exits 1, with nothing pending
     # (above) and with writes pending too ("a stale file under a dry-run that exits 1", below). The first
     # already held before the change; only the second sees the WARN branch swallow the exit code. Mutant
@@ -1353,7 +1353,7 @@ def project_cases(tmp):
     doc["env"] = {"STALE": "1"}
     with open(slp, "w", encoding="utf-8") as fh:
         json.dump(doc, fh)
-    code, lines = forge(root, env, "doctor", "healthy")
+    code, lines = plasma(root, env, "doctor", "healthy")
     generated = row(rows_of(lines), "generated")
     want("a stale settings.local.json", (generated[0], generated[1].endswith(fix),
                                          generated[1].startswith("1 pending write(s): a session start")), ("WARN", True, True))
@@ -1367,14 +1367,14 @@ def project_cases(tmp):
     want("a stale file under a dry-run that exits 1", (code, generated[0], generated[1].startswith(
         "1 pending write(s); the dry-run exits 1 with 1 '!' line(s)")), (1, "FAIL", True))
 
-    # Frozen: forge writes nothing there, which the row says instead of running the dry-run (whose
+    # Frozen: plasma writes nothing there, which the row says instead of running the dry-run (whose
     # own frozen line would read as zero writes too), and every other row still runs.
     before = sandbox.manifest(paths["frozen"])
-    code, lines = forge(root, env, "doctor", "frozen")
+    code, lines = plasma(root, env, "doctor", "frozen")
     rows = rows_of(lines)
-    want("a frozen project's generated row", rows.get("generated"), ("PASS", "frozen: forge writes nothing"))
+    want("a frozen project's generated row", rows.get("generated"), ("PASS", "frozen: plasma writes nothing"))
     want("a frozen project file row says frozen", (row(rows, "project")[0], row(rows, "project")[1].endswith(
-        "; frozen: forge writes nothing for it")), ("PASS", True))
+        "; frozen: plasma writes nothing for it")), ("PASS", True))
     want("a frozen project's other rows", [k for k in ("skill names", "command guard", "memory", "hindsight") if k in rows],
          ["skill names", "command guard", "memory"])
     want("a frozen project's instruction files row", row(rows, "instruction files")[0], "SKIP")
@@ -1401,10 +1401,10 @@ def project_cases(tmp):
 
 
 def settings_world(tmp, name, doc):
-    """The path of a toy config/forge.json holding `doc`."""
+    """The path of a toy config/plasma.json holding `doc`."""
     d = os.path.join(tmp, "settings-" + name)
     os.makedirs(d, exist_ok=True)
-    path = os.path.join(d, "forge.json")
+    path = os.path.join(d, "plasma.json")
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(doc, fh)
     return path
@@ -1449,7 +1449,7 @@ def secret_store_cases(tmp):
     that is not a JSON object), WARNs while a config/secrets.json beside it is a regular file (a copy nothing reads, that can
     hold old values) and PASSes counting the store's keys, an old link noted as read by nothing. Toy keys only. Red on master,
     where the row did not exist: "the secret store row is registered = None, want 'absent'" and every case "raised
-    AttributeError: module 'forge.cli' has no attribute 'secret_store_row'"."""
+    AttributeError: module 'plasma.cli' has no attribute 'secret_store_row'"."""
     want("the secret store row is registered", {n: c for n, c, _ in cli.CHECKS}.get("secret store"),
          getattr(cli, "secret_store_row", "absent"))
 
@@ -1567,9 +1567,9 @@ def integrations_cases(tmp):
     finally:
         os.environ["PATH"] = machine_path
     want("control: the same row naming a script that exists PASSes", got,
-         [("SKIP", "NOT RUN, NOT ARMED: codex is off in config/forge.json"),
-          ("SKIP", "NOT RUN, NOT ARMED: agy is off in config/forge.json"),
-          ("SKIP", "NOT RUN, NOT ARMED: consent is off in config/forge.json"),
+         [("SKIP", "NOT RUN, NOT ARMED: codex is off in config/plasma.json"),
+          ("SKIP", "NOT RUN, NOT ARMED: agy is off in config/plasma.json"),
+          ("SKIP", "NOT RUN, NOT ARMED: consent is off in config/plasma.json"),
           ("PASS", "user_hooks row here.py (UserPromptSubmit): %s is there" % present),
           ("PASS", "checked 1: 0 integration(s) on, 1 user_hooks script(s)")])
     # C5 of PR 364's review: with node off PATH, sync drops the read-injection-scanner row (a security hook) and the doctor said only
@@ -1590,7 +1590,7 @@ def integrations_cases(tmp):
     got = run("hook-off", OFF, [hook(missing, "gone.py", on=False), hook(present, "here.py")])
     want("a row with \"on\": false is a SKIP, its missing script is not a FAIL",
          ([l for l in got if "gone.py" in l[1]], [l[0] for l in got].count("FAIL")),
-         ([("SKIP", 'NOT RUN, NOT ARMED: user_hooks row gone.py is "on": false in config/forge.json')], 0))
+         ([("SKIP", 'NOT RUN, NOT ARMED: user_hooks row gone.py is "on": false in config/plasma.json')], 0))
     got = run("hook-noscript", OFF, [hook(None, "echo", command="echo hello"), hook(present, "here.py")])
     want("a command that names no script is not a line", [l for l in got if "echo" in l[1]], [])
     got = run("hook-two", OFF, [hook(None, "two.py", command="python3 -u %s --flag %s" % (present, missing))])
@@ -1605,14 +1605,14 @@ def integrations_cases(tmp):
         want("through the doctor: a missing hook script exits 1, with no fix suffix", (code, err, "-- python3" in " ".join(lines),
                                                                                     lines[0].startswith("SKIP")), (1, None, False, True))
     # Nothing configured (everything off, no user_hooks row) is a stranger's legitimate zero: a SKIP (T9 of
-    # .fwx/durable/portable-design.md; red before: "('FAIL', 'checked 0: every integration is off ...')"). Fail at 0
+    # .apex/durable/portable-design.md; red before: "('FAIL', 'checked 0: every integration is off ...')"). Fail at 0
     # (non-negotiable 7) stays where something is configured: a row that names no script, nothing to check it by.
     got = run("zero", OFF, [])
     want("an integrations row with nothing configured is a SKIP", at(got, -1), (
-        "SKIP", "NOT RUN, NOT ARMED: every integration is off in config/forge.json and no user_hooks row is configured, so there is nothing to check"))
+        "SKIP", "NOT RUN, NOT ARMED: every integration is off in config/plasma.json and no user_hooks row is configured, so there is nothing to check"))
     got = run("zero-configured", OFF, [hook(None, "echo", command="echo hello")])
     want("an integrations row that checked nothing, with a user_hooks row configured, FAILs", at(got, -1), (
-        "FAIL", "checked 0: every integration is off in config/forge.json and no user_hooks row names a script, so this row proved nothing"))
+        "FAIL", "checked 0: every integration is off in config/plasma.json and no user_hooks row names a script, so this row proved nothing"))
     # Integrations that are on and what they need.
     real_path = os.environ.get("PATH", "")
     empty = os.path.join(tmp, "integ-empty-path")
@@ -1620,10 +1620,10 @@ def integrations_cases(tmp):
     os.environ["PATH"] = empty
     try:
         got = run("codex-gone", dict(OFF, codex=True), [])
-        want("codex on and not on PATH", at(got, 0), ("FAIL", "codex is on in config/forge.json but not on PATH -- install it or set integrations.codex false"))
-        # D5: a leftover `gsd` key (and `gsd_patches`) in forge.json is ignored: no row names gsd, whether npm and pnpm are
+        want("codex on and not on PATH", at(got, 0), ("FAIL", "codex is on in config/plasma.json but not on PATH -- install it or set integrations.codex false"))
+        # D5: a leftover `gsd` key (and `gsd_patches`) in plasma.json is ignored: no row names gsd, whether npm and pnpm are
         # on PATH or not. Red on 987388c: "a leftover gsd key, nothing on PATH, is ignored = [('FAIL', 'gsd is on in
-        # config/forge.json but npm is not on PATH -- install node or set integrations.gsd false')], want []" and, with npm
+        # config/plasma.json but npm is not on PATH -- install node or set integrations.gsd false')], want []" and, with npm
         # and pnpm on PATH, "a leftover gsd key, npm and pnpm on PATH, is ignored = [('PASS', 'gsd is on, npm found on PATH')], want []".
         got = run("gsd-leftover-gone", dict(OFF, gsd=True), [], gsd_patches=True)
         want("a leftover gsd key, nothing on PATH, is ignored", [l for l in got if "gsd" in l[1]], [])
@@ -1644,20 +1644,20 @@ def integrations_cases(tmp):
     # A hook row that is not an object: the generator exits on it, the doctor says so as a FAIL.
     with toy_settings(settings_world(tmp, "hook-garbage", dict(integrations=OFF, user_hooks=["nope"]))):
         got = call("integrations_row")
-        want("a user_hooks row forge.hooks cannot read is a FAIL, not an exit", [l[0] for l in got if "could not read them" in l[1]], ["FAIL"])
+        want("a user_hooks row plasma.hooks cannot read is a FAIL, not an exit", [l[0] for l in got if "could not read them" in l[1]], ["FAIL"])
 
 
 def codex_hooks_cases(tmp):
-    """The `codex hooks` row. With `codex_harness` false or absent Codex gets no hook from forge, so
-    ~/.codex/hooks.json holding a command forge wrote is a FAIL naming the fix; with it true the file must
-    hold every row forge writes there. Red before: every case on "AttributeError: module 'forge.cli' has no
+    """The `codex hooks` row. With `codex_harness` false or absent Codex gets no hook from plasma, so
+    ~/.codex/hooks.json holding a command plasma wrote is a FAIL naming the fix; with it true the file must
+    hold every row plasma writes there. Red before: every case on "AttributeError: module 'plasma.cli' has no
     attribute 'codex_hooks_row'". Negative control: with the check made to find nothing (the row returning
-    PASS whatever the file holds) "a forge entry in the file" = [('PASS', ...)], want a FAIL."""
+    PASS whatever the file holds) "a plasma entry in the file" = [('PASS', ...)], want a FAIL."""
     target = os.path.join(tmp, "codex-hooks", "hooks.json")
     os.makedirs(os.path.dirname(target), exist_ok=True)
     real = hooks.CODEX_HOOKS
     hooks.CODEX_HOOKS = target
-    forge_cmd = lib.hook_command("node", hooks.HOOK_DIR + "/read-injection-scanner.js")
+    plasma_cmd = lib.hook_command("node", hooks.HOOK_DIR + "/read-injection-scanner.js")
 
     def put(doc):
         with open(target, "w", encoding="utf-8") as fh:
@@ -1672,30 +1672,30 @@ def codex_hooks_cases(tmp):
             if os.path.exists(target):
                 os.remove(target)
             want("no hooks.json: PASS, and says there is none", call("codex_hooks_row"),
-                 [("PASS", "%s is not there, so forge left no hook in it" % lib.short(target))])
+                 [("PASS", "%s is not there, so plasma left no hook in it" % lib.short(target))])
             put({"hooks": {"Stop": [entry("node /opt/herdr/notify.js")]}})
             want("a file with only a foreign entry: PASS, and says how many it looked at", call("codex_hooks_row"),
-                 [("PASS", "1 entry in %s, none is forge's" % lib.short(target))])
-            put({"hooks": {"SessionStart": [entry(forge_cmd)], "Stop": [entry("node /opt/herdr/notify.js")]}})
-            want("a forge entry in the file: FAIL, naming the event and the command", call("codex_hooks_row"),
-                 [("FAIL", "%s still holds 1 hook(s) forge wrote: SessionStart %s" % (lib.short(target), forge_cmd))])
+                 [("PASS", "1 entry in %s, none is plasma's" % lib.short(target))])
+            put({"hooks": {"SessionStart": [entry(plasma_cmd)], "Stop": [entry("node /opt/herdr/notify.js")]}})
+            want("a plasma entry in the file: FAIL, naming the event and the command", call("codex_hooks_row"),
+                 [("FAIL", "%s still holds 1 hook(s) plasma wrote: SessionStart %s" % (lib.short(target), plasma_cmd))])
             put({"hooks": {"SessionStart": [entry("node /elsewhere/read-injection-scanner.js")]}})
-            want("the same script under another path is not forge's: PASS", [l[0] for l in call("codex_hooks_row")], ["PASS"])
+            want("the same script under another path is not plasma's: PASS", [l[0] for l in call("codex_hooks_row")], ["PASS"])
             put("{bad")
             want("a file that does not parse: FAIL", [l[0] for l in call("codex_hooks_row")], ["FAIL"])
             put({"hooks": {"SessionStart": ["x", entry("node /opt/herdr/notify.js")]}})
             want("a file with an entry of the wrong shape: FAIL, never a PASS over what could not be read",
                  [l[0] for l in call("codex_hooks_row")], ["FAIL"])
         with toy_settings(settings_world(tmp, "codex-hooks-off", dict(integrations=OFF))):
-            put({"hooks": {"SessionStart": [entry(forge_cmd)]}})
+            put({"hooks": {"SessionStart": [entry(plasma_cmd)]}})
             want("codex off: a SKIP that did not look", call("codex_hooks_row"),
-                 [("SKIP", "NOT RUN, NOT ARMED: codex is off in config/forge.json")])
-        # codex_harness true: the file must hold every row forge writes there (the writer's own reconcile, run
-        # on a copy, is the judge), so a forge entry in it is no longer a FAIL. Red before (4 of the cases
+                 [("SKIP", "NOT RUN, NOT ARMED: codex is off in config/plasma.json")])
+        # codex_harness true: the file must hold every row plasma writes there (the writer's own reconcile, run
+        # on a copy, is the judge), so a plasma entry in it is no longer a FAIL. Red before (4 of the cases
         # below): "codex_harness true, no hooks.json: FAIL, says it is not there = [('PASS', False)], want
         # [('FAIL', True)]"; "every row written ...: PASS = [('FAIL', '.../hooks.json still holds 9 hook(s)
-        # forge wrote: ...')]"; "one row missing ... = [('FAIL', False)]"; "no row lists codex: a SKIP = [('PASS',
-        # \"1 entry in ..., none is forge's\")]". Negative controls, each put back from a copy: the true branch
+        # plasma wrote: ...')]"; "one row missing ... = [('FAIL', False)]"; "no row lists codex: a SKIP = [('PASS',
+        # \"1 entry in ..., none is plasma's\")]". Negative controls, each put back from a copy: the true branch
         # passing whatever the file holds turns "no hooks.json", "one row missing" and "an entry of the wrong
         # shape" red (3); the switch not read turns four red (the PASS case among them); the false branch
         # never failing turns three red (the old case and the absent and "yes" ones).
@@ -1713,7 +1713,7 @@ def codex_hooks_cases(tmp):
             put(written)
             want("codex_harness true, every row written (and a foreign entry beside them): PASS, says how many rows",
                  call("codex_hooks_row"),
-                 [("PASS", "codex_harness is true, and %s holds all %d row(s) forge writes there" % (lib.short(target), n))])
+                 [("PASS", "codex_harness is true, and %s holds all %d row(s) plasma writes there" % (lib.short(target), n))])
             ev, groups = next((e, g) for e, g in written["hooks"].items() if e != "Stop" and g)
             groups.pop()
             put(written)
@@ -1734,13 +1734,13 @@ def codex_hooks_cases(tmp):
         for label, harness in (("absent", None), ('"yes"', "yes")):
             doc = dict(integrations=on) if harness is None else dict(integrations=on, codex_harness=harness)
             with toy_settings(settings_world(tmp, "codex-hooks-h-" + str(harness), doc)):
-                put({"hooks": {"SessionStart": [entry(forge_cmd)]}})
-                want("codex_harness %s is false: a forge entry in the file is a FAIL" % label,
+                put({"hooks": {"SessionStart": [entry(plasma_cmd)]}})
+                want("codex_harness %s is false: a plasma entry in the file is a FAIL" % label,
                      [l[0] for l in call("codex_hooks_row")], ["FAIL"])
         with toy_settings(settings_world(tmp, "codex-hooks-harness-off", dict(integrations=OFF, codex_harness=True))):
-            put({"hooks": {"SessionStart": [entry(forge_cmd)]}})
+            put({"hooks": {"SessionStart": [entry(plasma_cmd)]}})
             want("codex off, codex_harness true: a SKIP that did not look", call("codex_hooks_row"),
-                 [("SKIP", "NOT RUN, NOT ARMED: codex is off in config/forge.json")])
+                 [("SKIP", "NOT RUN, NOT ARMED: codex is off in config/plasma.json")])
     finally:
         hooks.CODEX_HOOKS = real
 
@@ -1760,7 +1760,7 @@ def skip_cases(tmp):
 def main():
     tmp = sandbox.mkdtemp("doctor-test-")
     if os.name == "nt":
-        # The guard, worktree-guard and ponytail rows run the hook command forge renders, `python3 <script>`; Windows has no
+        # The guard, worktree-guard and ponytail rows run the hook command plasma renders, `python3 <script>`; Windows has no
         # python3 (the Store alias runs nothing) until part 5 renders Windows commands, so the run's own interpreter stands in.
         shim = os.path.join(tmp, "shim")
         os.makedirs(shim)

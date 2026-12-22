@@ -1,0 +1,476 @@
+{
+ "_meta": {
+  "generated_at": "2026-11-26T00:58:47Z",
+  "repo": "forge",
+  "how": "fwx session|phase list|wave list|project state --json run read-only against this checkout; see panel-data.md for each field's source",
+  "caveat": "`now` is real. `running_example` is a reconstruction (no part is running now: all 8 recorded runs are failed/dead/needs-owner or stale-active)"
+ },
+ "now": {
+  "project": {
+   "name": "forge",
+   "branch": "master",
+   "head": "52f14c1 Merge pull request #263 from danitrrga/feat/fwx-orca-workflow",
+   "default_branch_ci": {
+    "branch": "master",
+    "conclusion": "success",
+    "url": "https://github.com/danitrrga/forge/commit/ed76a75aac3aae21c32709f73c34dc8a46b92ec7/checks"
+   },
+   "open_prs": [],
+   "linear_open": {
+    "total": 24,
+    "by_status": {
+     "Backlog": 23,
+     "Duplicate": 1
+    },
+    "waiting_for_owner": 0
+   }
+  },
+  "session": {
+   "project": "forge",
+   "milestone": "v1",
+   "phase_dir": "~/dev/Projects/forge/.apex/milestones/v1/phases/11-fwx-identity",
+   "stage": null,
+   "part": null,
+   "parts": null,
+   "branch": null,
+   "progress": 0.0
+  },
+  "current_milestone": "v1",
+  "milestones": [
+   {
+    "name": "v1",
+    "phases": [
+     {
+      "name": "01-factory",
+      "stage": null,
+      "open": true,
+      "subphases": [],
+      "status": "not started (no stage row)"
+     },
+     {
+      "name": "02-weekly-improvement",
+      "stage": null,
+      "open": true,
+      "subphases": [],
+      "status": "not started (no stage row)"
+     },
+     {
+      "name": "03-project-p-gsd-exit",
+      "stage": null,
+      "open": true,
+      "subphases": [],
+      "status": "not started (no stage row)"
+     },
+     {
+      "name": "04-publication",
+      "stage": null,
+      "open": true,
+      "subphases": [],
+      "status": "not started (no stage row)"
+     },
+     {
+      "name": "05-polish",
+      "stage": null,
+      "open": true,
+      "subphases": [],
+      "status": "not started (no stage row)"
+     },
+     {
+      "name": "06-peer-review-council",
+      "stage": null,
+      "open": true,
+      "subphases": [],
+      "status": "not started (no stage row)"
+     },
+     {
+      "name": "07-framework-discuss-to-fwx",
+      "stage": null,
+      "open": true,
+      "subphases": [],
+      "status": "not started (no stage row)"
+     },
+     {
+      "name": "08-steering",
+      "stage": "closed",
+      "open": false,
+      "subphases": [
+       "08.1-executor",
+       "08.2-agents",
+       "08.3-process",
+       "08.4-decision-record"
+      ],
+      "status": "done"
+     },
+     {
+      "name": "09-trim",
+      "stage": "closed",
+      "open": false,
+      "subphases": [
+       "09.1-dead-code",
+       "09.2-playbooks-tree",
+       "09.3-forge-layer",
+       "09.4-passive-guards",
+       "09.5-wave-commands",
+       "09.6-workflows"
+      ],
+      "status": "done"
+     },
+     {
+      "name": "10-nested-repos",
+      "stage": "phase-review",
+      "open": true,
+      "subphases": [],
+      "status": "phase-review"
+     },
+     {
+      "name": "11-fwx-identity",
+      "stage": null,
+      "open": true,
+      "subphases": [],
+      "status": "not started (no stage row)"
+     }
+    ],
+    "counts": {
+     "phases": 11,
+     "closed": 2,
+     "in_progress": 1,
+     "no_stage_row": 8
+    }
+   }
+  ],
+  "past_milestones": [],
+  "running_parts": [],
+  "stale_run_records": [
+   {
+    "run": "10-nested-repos-f97847b-4",
+    "state": "active",
+    "alive": false,
+    "step": "gate"
+   },
+   {
+    "run": "10-nested-repos-f97847b-5",
+    "state": "needs-owner",
+    "alive": false,
+    "step": "gate"
+   }
+  ]
+ },
+ "running_example": {
+  "_note": "RECONSTRUCTION. Records are real (state.json of run 10-nested-repos-0d2dd89-1 and Orca's own run run_ad2b9cbb1f88); the run died 'failed' at fix-3, so state/alive/open flags/elapsed/events below are set as if sampled 150 s after fix-3 attempt 2 started.",
+  "synthetic_fields": [
+   "run.state=active (real: failed)",
+   "run.alive=true (real: false)",
+   "run.pid (real: 150654, dead)",
+   "worker fix-3/2: state working, released false, elapsed_s (real: succeeded, released, ~16.6 min)",
+   "events (real: empty, the run predates PR 263; text invented in the shape Run.note writes)",
+   "tokens (see panel-data.md: read from Claude's transcript, not from fwx or Orca)"
+  ],
+  "current_phase": {
+   "name": "10-nested-repos",
+   "stage": "executing",
+   "part": 1,
+   "parts": 1,
+   "branch": "fwx/v1-10-nested-repos",
+   "progress": 0.444,
+   "progress_note": "stages.progress('executing', 1, 1) = 4/9; the stage name and progress are what the phase's audit.tsv would have said at that time (its real last row now is phase-review part 1, 0.778)"
+  },
+  "part": {
+   "name": "10-nested-repos",
+   "run": "10-nested-repos-0d2dd89-1",
+   "orca_run": "run_ad2b9cbb1f88",
+   "step": "fix",
+   "plan": {
+    "tasks_total": 6,
+    "waves": [
+     {
+      "n": 1,
+      "tasks": [
+       "T1",
+       "T6"
+      ]
+     },
+     {
+      "n": 2,
+      "tasks": [
+       "T2",
+       "T3"
+      ]
+     },
+     {
+      "n": 3,
+      "tasks": [
+       "T4",
+       "T5"
+      ]
+     }
+    ]
+   },
+   "progress": {
+    "tasks_done": 6,
+    "tasks_total": 6,
+    "fraction": 1.0,
+    "basis": "len(args.done) + task workers that ended `done ...` / len(tasks in args.waves)"
+   },
+   "workers": {
+    "launched": 8,
+    "open": 1,
+    "settled": 7,
+    "cap": 5
+   },
+   "gate": {
+    "planned_checks": [
+     "python3 bin/forge test --jobs 4",
+     "python3 bin/forge test fwx --expect-not-run tests/test_linear_live.py",
+     "python3 bin/forge lint --all"
+    ],
+    "planned_count": 3,
+    "completed_live": null,
+    "note": "no field counts the checks that already ran: only `gate: passed <cmd>` lines in events (last 8 kept)"
+   },
+   "review": {
+    "rounds_used": "see `fwx wave fix`/audit.tsv `round` rows",
+    "reviewer_workers": [
+     "r1/1",
+     "r1/2"
+    ]
+   },
+   "tasks": [
+    {
+     "id": "T1",
+     "wave": 1,
+     "type": "feature",
+     "size": "normal",
+     "model": "sonnet",
+     "files": 3,
+     "state": "done",
+     "how": "already on the phase branch before this run"
+    },
+    {
+     "id": "T6",
+     "wave": 1,
+     "type": "feature",
+     "size": "small",
+     "model": "sonnet",
+     "files": 3,
+     "state": "done",
+     "how": "already on the phase branch before this run"
+    },
+    {
+     "id": "T2",
+     "wave": 2,
+     "type": "feature",
+     "size": "normal",
+     "model": "sonnet",
+     "files": 15,
+     "state": "done",
+     "how": "already on the phase branch before this run"
+    },
+    {
+     "id": "T3",
+     "wave": 2,
+     "type": "feature",
+     "size": "normal",
+     "model": "sonnet",
+     "files": 5,
+     "state": "done",
+     "how": "already on the phase branch before this run"
+    },
+    {
+     "id": "T4",
+     "wave": 3,
+     "type": "feature",
+     "size": "normal",
+     "model": "sonnet",
+     "files": 5,
+     "state": "done",
+     "how": "worker succeeded, merged"
+    },
+    {
+     "id": "T5",
+     "wave": 3,
+     "type": "feature",
+     "size": "normal",
+     "model": "sonnet",
+     "files": 5,
+     "state": "done",
+     "how": "worker succeeded, merged"
+    }
+   ],
+   "workers_list": [
+    {
+     "key": "T4/1",
+     "unit": "T4",
+     "role": "executor",
+     "model": "sonnet",
+     "state": "succeeded",
+     "released": true,
+     "started": "2026-11-25T18:16:18Z",
+     "elapsed_s": null,
+     "last_line": "done ~/dev/Projects/forge/.claude/worktrees/10-nested-repos-0d2dd89-1-T4/.fwx-agent/10-nested-repos-0d2dd89-1/T4/report.json commits=4",
+     "dispatch": "ctx_0c1478183b2e",
+     "real_fields": [
+      "unit",
+      "role",
+      "started",
+      "dispatch",
+      "state",
+      "released",
+      "line"
+     ]
+    },
+    {
+     "key": "T5/1",
+     "unit": "T5",
+     "role": "executor",
+     "model": "sonnet",
+     "state": "succeeded",
+     "released": true,
+     "started": "2026-11-25T18:16:22Z",
+     "elapsed_s": null,
+     "last_line": "done ~/dev/Projects/forge/.claude/worktrees/10-nested-repos-0d2dd89-1-T5/.fwx-agent/10-nested-repos-0d2dd89-1/T5/report.json commits=4",
+     "dispatch": "ctx_2b60a6a54e19",
+     "real_fields": [
+      "unit",
+      "role",
+      "started",
+      "dispatch",
+      "state",
+      "released",
+      "line"
+     ]
+    },
+    {
+     "key": "fix-1/1",
+     "unit": "fix-1",
+     "role": "executor",
+     "model": "sonnet",
+     "state": "succeeded",
+     "released": true,
+     "started": "2026-11-25T18:38:23Z",
+     "elapsed_s": null,
+     "last_line": "done ~/dev/Projects/forge/.claude/worktrees/10-nested-repos-0d2dd89-1-fix-1/.fwx-agent/10-nested-repos-0d2dd89-1/fix-1/report.json commits=1",
+     "dispatch": "ctx_1efd9dfbf753",
+     "real_fields": [
+      "unit",
+      "role",
+      "started",
+      "dispatch",
+      "state",
+      "released",
+      "line"
+     ]
+    },
+    {
+     "key": "r1/1",
+     "unit": "r1",
+     "role": "reviewer",
+     "model": "sonnet",
+     "state": "succeeded",
+     "released": true,
+     "started": "2026-11-25T18:50:24Z",
+     "elapsed_s": null,
+     "last_line": "Re-running the fwx suite once more to see whether the `test_walk` failure repeats.",
+     "dispatch": "ctx_923b2f3a0f50",
+     "real_fields": [
+      "unit",
+      "role",
+      "started",
+      "dispatch",
+      "state",
+      "released",
+      "line"
+     ]
+    },
+    {
+     "key": "r1/2",
+     "unit": "r1",
+     "role": "reviewer",
+     "model": "sonnet",
+     "state": "succeeded",
+     "released": true,
+     "started": "2026-11-25T19:16:02Z",
+     "elapsed_s": null,
+     "last_line": "reviewed ~/dev/Projects/forge/.claude/worktrees/10-nested-repos-0d2dd89-1-r1-2/.fwx-agent/10-nested-repos-0d2dd89-1/r1/report.json looked_at=19 findings=2 criteria_no=0 criteria_unproven=2",
+     "dispatch": "ctx_24419c42e191",
+     "real_fields": [
+      "unit",
+      "role",
+      "started",
+      "dispatch",
+      "state",
+      "released",
+      "line"
+     ]
+    },
+    {
+     "key": "fix-2/1",
+     "unit": "fix-2",
+     "role": "executor",
+     "model": "sonnet",
+     "state": "succeeded",
+     "released": true,
+     "started": "2026-11-25T19:38:08Z",
+     "elapsed_s": null,
+     "last_line": "done ~/dev/Projects/forge/.claude/worktrees/10-nested-repos-0d2dd89-1-fix-2/.fwx-agent/10-nested-repos-0d2dd89-1/fix-2/report.json commits=5",
+     "dispatch": "ctx_80b88f67fa1d",
+     "real_fields": [
+      "unit",
+      "role",
+      "started",
+      "dispatch",
+      "state",
+      "released",
+      "line"
+     ]
+    },
+    {
+     "key": "fix-3/1",
+     "unit": "fix-3",
+     "role": "executor",
+     "model": "sonnet",
+     "state": "succeeded",
+     "released": true,
+     "started": "2026-11-25T19:46:22Z",
+     "elapsed_s": null,
+     "last_line": "Red confirmed. Now apply the O1 fix.",
+     "dispatch": "ctx_ed04481b2fc0",
+     "real_fields": [
+      "unit",
+      "role",
+      "started",
+      "dispatch",
+      "state",
+      "released",
+      "line"
+     ]
+    },
+    {
+     "key": "fix-3/2",
+     "unit": "fix-3",
+     "role": "executor",
+     "model": "sonnet",
+     "state": "working",
+     "released": false,
+     "started": "2026-11-25T19:53:02Z",
+     "elapsed_s": 150,
+     "last_line": null,
+     "dispatch": "ctx_b78bf10bbfe9",
+     "real_fields": [
+      "unit",
+      "role",
+      "started",
+      "dispatch"
+     ]
+    }
+   ],
+   "events": [
+    "worker fix-3 started (executor, sonnet, attempt 2)",
+    "worker fix-3 failed: no reply",
+    "worker r1 done",
+    "review findings: 3 to fix"
+   ],
+   "started": "2026-11-25T18:16:17Z",
+   "elapsed_s": 5954
+  }
+ }
+}

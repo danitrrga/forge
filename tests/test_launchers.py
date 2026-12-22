@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
-"""forge starts where only `python` (or only the `py` launcher) is on PATH: the githooks and bin/forge.cmd.
+"""plasma starts where only `python` (or only the `py` launcher) is on PATH: the githooks and bin/plasma.cmd.
 
-A stock Windows has no `python3` (or only the Store's stub, which runs nothing), so a hook that runs bin/forge through its
-`#!/usr/bin/env python3` line refuses every commit. The githooks run bin/forge through the first of `python3` and `python`
-that runs; bin/forge.cmd, for cmd.exe and PowerShell, through `python` or else `py -3`. Each case puts a stub interpreter
-on a PATH that holds no other Python, in a folder whose path has a space, and reads what the stub was given: bin/forge's
+A stock Windows has no `python3` (or only the Store's stub, which runs nothing), so a hook that runs bin/plasma through its
+`#!/usr/bin/env python3` line refuses every commit. The githooks run bin/plasma through the first of `python3` and `python`
+that runs; bin/plasma.cmd, for cmd.exe and PowerShell, through `python` or else `py -3`. Each case puts a stub interpreter
+on a PATH that holds no other Python, in a folder whose path has a space, and reads what the stub was given: bin/plasma's
 path, then the arguments as they were typed, and the stub's exit code back out of the launcher.
 
-The bin/forge.cmd cases need cmd.exe: elsewhere they print NOT RUN and the githooks cases carry the file.
+The bin/plasma.cmd cases need cmd.exe: elsewhere they print NOT RUN and the githooks cases carry the file.
 
-Red before (githooks/pre-commit ran "$forge" directly), Linux:
-  FAIL pre-commit, python only: the stub's arguments = None, want ['<toy>/bin/forge', 'lint', '--staged']
+Red before (githooks/pre-commit ran "$plasma" directly), Linux:
+  FAIL pre-commit, python only: the stub's arguments = None, want ['<toy>/bin/plasma', 'lint', '--staged']
   (its stderr: /usr/bin/env: 'python3': No such file or directory)
 Red on the hooks before 14.5/T5 (no -P, no --root, the engine from `git rev-parse --show-toplevel`), the same files, run with the new
-expectation: the stub's arguments = ['<toy>/bin/forge', 'lint', '--staged'], want ['-P', '<toy>/bin/forge', 'lint', '--root', '<toy>', '--staged'].
+expectation: the stub's arguments = ['<toy>/bin/plasma', 'lint', '--staged'], want ['-P', '<toy>/bin/plasma', 'lint', '--root', '<toy>', '--staged'].
 Red in CI at 4c6ca956, Windows (the Portable job; sh found in Git\\bin, which holds no cygpath): "FileNotFoundError: [WinError 2] The system cannot
 find the file specified" in native(); reproduced here with Git\\bin first on PATH.
 Red in CI at 04e35830, Windows (the toy folder under /tmp, which a Windows shell spells that way): the stub's arguments =
-['-P', '/tmp/a repo python/bin/forge', 'lint', ...], want ['-P', 'C:/.../a repo python/bin/forge', 'lint', ...]; reproduced here with TMPDIR
+['-P', '/tmp/a repo python/bin/plasma', 'lint', ...], want ['-P', 'C:/.../a repo python/bin/plasma', 'lint', ...]; reproduced here with TMPDIR
 under the Temp folder. Linux and macOS (the toy PATH linked no dirname): 'githooks/pre-commit: 6: dirname: not found', exit code 1.
 Red in CI at 4457291a, Windows (cygpath ran in the runner's environment, not the hook's): "the stub's arguments = ['-P', 'C:/Users/<8.3 short
-name>/AppData/Local/Temp/a repo python/bin/forge', ...], want ['-P', 'C:/Users/<long name>/AppData/Local/Temp/launchers-xxxx/a repo python/bin/forge', ...]".
+name>/AppData/Local/Temp/a repo python/bin/plasma', ...], want ['-P', 'C:/Users/<long name>/AppData/Local/Temp/launchers-xxxx/a repo python/bin/plasma', ...]".
 """
 import json
 import os
@@ -32,7 +32,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sandbox  # noqa: E402
 
-FORGE = sandbox.FORGE
+PLASMA = sandbox.PLASMA
 WINDOWS = os.name == "nt"
 failures = []
 notrun = []
@@ -112,8 +112,8 @@ def githook_cases(tmp):
     for py in ("python", "python3", "py"):
         top = os.path.join(tmp, "a repo %s" % py)
         os.makedirs(os.path.join(top, "bin"))
-        shutil.copy2(os.path.join(FORGE, "bin", "forge"), os.path.join(top, "bin", "forge"))
-        shutil.copytree(os.path.join(FORGE, "githooks"), os.path.join(top, "githooks"))
+        shutil.copy2(os.path.join(PLASMA, "bin", "plasma"), os.path.join(top, "bin", "plasma"))
+        shutil.copytree(os.path.join(PLASMA, "githooks"), os.path.join(top, "githooks"))
         sandbox.git(top, "init", "-q")
         with open(os.path.join(top, "a.txt"), "w") as fh:
             fh.write("a\n")
@@ -123,9 +123,9 @@ def githook_cases(tmp):
         log = os.path.join(tmp, "log-" + py)
         stub(bin_dir, py, log, 0)
         env = sandbox.bare_env(os.path.join(tmp, "home"), tmp, PATH=os.pathsep.join([bin_dir] + dirs))
-        forge = os.path.join(top, "bin", "forge")
+        plasma = os.path.join(top, "bin", "plasma")
         tip = "1" * 40
-        # The hooks run `python -P bin/forge lint ...` (the engine found from the hook's own folder) and name the repository they
+        # The hooks run `python -P bin/plasma lint ...` (the engine found from the hook's own folder) and name the repository they
         # are in with --root; a Windows shell spells the engine's path /c/... or /tmp/..., which a native Python is given converted.
         root = top.replace("\\", "/") if WINDOWS else top
         for hook, args, rest, stdin in (
@@ -139,7 +139,7 @@ def githook_cases(tmp):
                                input=stdin or "", capture_output=True, text=True)
             got = read(log)
             lines = None if got is None else [native(shutil.which("sh"), l, env) for l in got.splitlines()]
-            prefix = (["-3"] if py == "py" else []) + ["-P", forge.replace("\\", "/") if WINDOWS else forge]
+            prefix = (["-3"] if py == "py" else []) + ["-P", plasma.replace("\\", "/") if WINDOWS else plasma]
             want("%s, %s only: the stub's arguments (its stderr: %s)" % (hook, py, r.stderr.strip()[-200:]),
                  lines, prefix + rest)
             want("%s, %s only: exit code" % (hook, py), r.returncode, 0)
@@ -153,21 +153,21 @@ def githook_cases(tmp):
 
 def cmd_cases(tmp):
     if not WINDOWS:
-        notrun.append("bin/forge.cmd cases: no cmd.exe here")
+        notrun.append("bin/plasma.cmd cases: no cmd.exe here")
         return
     system = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32")
-    want("bin/forge.cmd exists", os.path.exists(os.path.join(FORGE, "bin", "forge.cmd")), True)
-    if not os.path.exists(os.path.join(FORGE, "bin", "forge.cmd")):
+    want("bin/plasma.cmd exists", os.path.exists(os.path.join(PLASMA, "bin", "plasma.cmd")), True)
+    if not os.path.exists(os.path.join(PLASMA, "bin", "plasma.cmd")):
         return
     # The interpreter is a real one (a venv's python.exe, a copy of py.exe), since a .cmd stub would itself re-parse what it
-    # is given; bin/forge in the copy writes the argv it received and exits 3.
+    # is given; bin/plasma in the copy writes the argv it received and exits 3.
     copy = os.path.join(tmp, "a checkout", "bin")
     os.makedirs(copy)
-    shutil.copy2(os.path.join(FORGE, "bin", "forge.cmd"), os.path.join(copy, "forge.cmd"))
-    with open(os.path.join(copy, "forge"), "w") as fh:
+    shutil.copy2(os.path.join(PLASMA, "bin", "plasma.cmd"), os.path.join(copy, "plasma.cmd"))
+    with open(os.path.join(copy, "plasma"), "w") as fh:
         fh.write("import json, os, sys\nopen(os.environ['ARGV_LOG'], 'w', encoding='utf-8').write(json.dumps(sys.argv[1:]))\n"
                  "sys.exit(3)\n")
-    launcher = os.path.join(copy, "forge.cmd")
+    launcher = os.path.join(copy, "plasma.cmd")
     interpreters = {}
     venv = os.path.join(tmp, "cmd venv")
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", venv], check=True, capture_output=True)
@@ -177,16 +177,16 @@ def cmd_cases(tmp):
         os.makedirs(interpreters["py"])
         shutil.copy2(shutil.which("py"), os.path.join(interpreters["py"], "py.exe"))
     else:
-        notrun.append("bin/forge.cmd through py: no py launcher here")
+        notrun.append("bin/plasma.cmd through py: no py launcher here")
     # Windows starts a .cmd file as `cmd.exe /c "<file> <arguments>"`, and that line is parsed by cmd.exe before the file runs:
     # %VAR% expands, a bare ^ is eaten, and `"` with & | < > can start a command. No .cmd can undo that (a one-line file that
-    # only forwards %* does the same), so bin/forge.cmd is for a person typing, and a program passing arguments it did not
-    # write runs `python bin/forge`. What bin/forge.cmd itself must hold: plain arguments arrive as typed, it parses the
+    # only forwards %* does the same), so bin/plasma.cmd is for a person typing, and a program passing arguments it did not
+    # write runs `python bin/plasma`. What bin/plasma.cmd itself must hold: plain arguments arrive as typed, it parses the
     # rest no more than that one-line forwarder does (BARE), and a python.bat in the working folder never runs.
     # Red before (`call` on the run lines, no NoDefaultCurrentDirectoryInExePath):
-    #   FAIL bin/forge.cmd, python, spaces and a flag: nothing else ran = ['HIJACKED'], want []
+    #   FAIL bin/plasma.cmd, python, spaces and a flag: nothing else ran = ['HIJACKED'], want []
     # and with the hijack fixed but `call` kept:
-    #   FAIL bin/forge.cmd, python, a quoted caret: the argv bin/forge got (stderr: ) = ['c ^^ d'], want ['c ^ d']
+    #   FAIL bin/plasma.cmd, python, a quoted caret: the argv bin/plasma got (stderr: ) = ['c ^^ d'], want ['c ^ d']
     work = os.path.join(tmp, "cmd work")
     os.makedirs(work)
     hijack = os.path.join(work, "HIJACKED")
@@ -212,21 +212,21 @@ def cmd_cases(tmp):
     for py, bin_dir in sorted(interpreters.items()):
         bare = os.path.join(copy, "bare-%s.cmd" % py)
         with open(bare, "w", newline="\r\n") as fh:
-            fh.write('@%s "%%~dp0forge" %%*\n' % ("py -3" if py == "py" else "python"))
+            fh.write('@%s "%%~dp0plasma" %%*\n' % ("py -3" if py == "py" else "python"))
         for label, args in literal:
             got, code, made, err = launch(launcher, bin_dir, args)
-            want("bin/forge.cmd, %s, %s: the argv bin/forge got (stderr: %s)" % (py, label, err), got, args)
-            want("bin/forge.cmd, %s, %s: its exit code comes back" % (py, label), code, 3)
-            want("bin/forge.cmd, %s, %s: nothing else ran" % (py, label), made, [])
+            want("bin/plasma.cmd, %s, %s: the argv bin/plasma got (stderr: %s)" % (py, label, err), got, args)
+            want("bin/plasma.cmd, %s, %s: its exit code comes back" % (py, label), code, 3)
+            want("bin/plasma.cmd, %s, %s: nothing else ran" % (py, label), made, [])
         for label, args in hostile:
             expected = launch(bare, bin_dir, args, NoDefaultCurrentDirectoryInExePath="1")
             got = launch(launcher, bin_dir, args)
-            want("bin/forge.cmd, %s, %s: the argv bin/forge got, against a one-line forwarder" % (py, label), got[0], expected[0])
-            want("bin/forge.cmd, %s, %s: what ran, against a one-line forwarder" % (py, label), got[2], expected[2])
+            want("bin/plasma.cmd, %s, %s: the argv bin/plasma got, against a one-line forwarder" % (py, label), got[0], expected[0])
+            want("bin/plasma.cmd, %s, %s: what ran, against a one-line forwarder" % (py, label), got[2], expected[2])
     env = sandbox.bare_env(os.path.join(tmp, "home"), tmp, PATH=system, PATHEXT=".COM;.EXE;.BAT;.CMD")
     r = subprocess.run([launcher, "doctor"], env=env, capture_output=True, text=True)
-    want("bin/forge.cmd, no Python: exit code", r.returncode, 1)
-    want("bin/forge.cmd, no Python: it says what to install", "3.11" in r.stderr and "python.org" in r.stderr, True)
+    want("bin/plasma.cmd, no Python: exit code", r.returncode, 1)
+    want("bin/plasma.cmd, no Python: it says what to install", "3.11" in r.stderr and "python.org" in r.stderr, True)
     # Pre-3.11 python first on PATH (accepts -c "", rejects -P) with real py -3 behind it: falls through to py -3.
     if "py" in interpreters:
         old_py = os.path.join(tmp, "cmd old python")
@@ -234,14 +234,14 @@ def cmd_cases(tmp):
         with open(os.path.join(old_py, "python.cmd"), "w", newline="\r\n") as fh:
             fh.write('@echo off\nif "%~1"=="-c" exit /b 0\nexit /b 2\n')
         got, code, made, err = launch(launcher, os.pathsep.join([old_py, interpreters["py"]]), ["doctor"])
-        want("bin/forge.cmd, pre-3.11 python + py: falls through to py -3 (stderr: %s)" % err, (got, code), (["doctor"], 3))
+        want("bin/plasma.cmd, pre-3.11 python + py: falls through to py -3 (stderr: %s)" % err, (got, code), (["doctor"], 3))
 
 
 # Each lookup that is followed by a start, asked for a program by name: {place: whether it had one to start}.
 LOOKUPS = """
 import importlib.util, json, os, sys
 sys.path.insert(0, sys.argv[1])
-from forge import guard, launch, lib, plugins
+from plasma import guard, launch, lib, plugins
 spec = importlib.util.spec_from_file_location("prune_worktrees", os.path.join(sys.argv[1], "scripts", "maintenance", "prune_worktrees.py"))
 prune = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prune)
@@ -254,14 +254,14 @@ def gh():
 def terminal(word):
     lib.settings = lambda: {"profiles": {"terminal": [word]}}
     return launch._terminal()[0] is not None
-print(json.dumps({"plugins": plugins._run(["forge-tool", "rev-parse"], 30)[0] is not None, "guard": gh(),
-                  "prune": prune.run(["forge-tool", "rev-parse"])[0] != 127, "terminal": terminal("forge-tool"),
-                  "terminal, with its extension": terminal("forge-tool.exe"), "terminal, its whole path": terminal(sys.argv[2])}))
+print(json.dumps({"plugins": plugins._run(["plasma-tool", "rev-parse"], 30)[0] is not None, "guard": gh(),
+                  "prune": prune.run(["plasma-tool", "rev-parse"])[0] != 127, "terminal": terminal("plasma-tool"),
+                  "terminal, with its extension": terminal("plasma-tool.exe"), "terminal, its whole path": terminal(sys.argv[2])}))
 """
 
 
 def path_cases(tmp):
-    """forge and its hooks start a program only from the folders of PATH. The program is a venv's python.exe under another name, which
+    """plasma and its hooks start a program only from the folders of PATH. The program is a venv's python.exe under another name, which
     runs the file `rev-parse` it is told to."""
     if not WINDOWS:
         notrun.append("programs from PATH only: these rows are Windows' own")
@@ -270,15 +270,15 @@ def path_cases(tmp):
     for d in (work, held):
         subprocess.run([sys.executable, "-m", "venv", "--without-pip", d], check=True, capture_output=True)
     exe = os.path.join(work, "Scripts", "python.exe")
-    for name in ("forge-tool", "git", "node", "gh"):
+    for name in ("plasma-tool", "git", "node", "gh"):
         shutil.copy2(exe, os.path.join(work, name + ".exe"))
-    whole = os.path.join(held, "forge-tool.exe")
+    whole = os.path.join(held, "plasma-tool.exe")
     shutil.copy2(exe, whole)
     # hooks/ponytail_subagent.py answers a session whose git dir holds the role reviewer: `rev-parse` names such a folder.
     gitdir, cfg = os.path.join(tmp, "path gitdir"), os.path.join(tmp, "path claude")
     os.makedirs(gitdir)
     os.makedirs(os.path.join(cfg, "plugins"))
-    with open(os.path.join(gitdir, "fwx-worker.json"), "w") as fh:
+    with open(os.path.join(gitdir, "apex-worker.json"), "w") as fh:
         json.dump({"role": "reviewer"}, fh)
     with open(os.path.join(work, "rev-parse"), "w") as fh:
         fh.write("print(%r)\n" % gitdir)
@@ -293,28 +293,28 @@ def path_cases(tmp):
         env.pop("NoDefaultCurrentDirectoryInExePath", None)
         return subprocess.run([sys.executable, "-P"] + args, cwd=work, env=env, input=stdin, capture_output=True, text=True, timeout=60)
 
-    # The ways into forge, over a toy engine that starts a program.
+    # The ways into plasma, over a toy engine that starts a program.
     top = os.path.join(tmp, "path checkout")
-    for d in ("bin", "forge", "githooks", os.path.join("scripts", "dev")):
+    for d in ("bin", "plasma", "githooks", os.path.join("scripts", "dev")):
         os.makedirs(os.path.join(top, d))
-    for f in ("bin/forge", "forge/__main__.py", "githooks/pre-commit"):
-        shutil.copy2(os.path.join(FORGE, f), os.path.join(top, f))
-    open(os.path.join(top, "forge", "__init__.py"), "w").close()
-    tool = ("import subprocess\ndef main():\n    try:\n        subprocess.run(['forge-tool', 'rev-parse'], capture_output=True)\n"
+    for f in ("bin/plasma", "plasma/__main__.py", "githooks/pre-commit"):
+        shutil.copy2(os.path.join(PLASMA, f), os.path.join(top, f))
+    open(os.path.join(top, "plasma", "__init__.py"), "w").close()
+    tool = ("import subprocess\ndef main():\n    try:\n        subprocess.run(['plasma-tool', 'rev-parse'], capture_output=True)\n"
             "    except FileNotFoundError:\n        print('not there')\n    else:\n        print('started')\n")
-    with open(os.path.join(top, "forge", "cli.py"), "w") as fh:
+    with open(os.path.join(top, "plasma", "cli.py"), "w") as fh:
         fh.write(tool)
-    for way, args in (("bin/forge", [os.path.join(top, "bin", "forge")]), ("python -m forge", ["-m", "forge"])):
+    for way, args in (("bin/plasma", [os.path.join(top, "bin", "plasma")]), ("python -m plasma", ["-m", "plasma"])):
         for label, path, expected in ((absent, without, "not there"), (control, holding, "started")):
             r = child(args, path, PYTHONPATH=top)
             want("%s: %s (stderr: %s)" % (way, label, r.stderr.strip()[-200:]), r.stdout.strip(), expected)
 
-    # githooks/pre-commit runs two programs of the engine, bin/forge and the POSIX scan, in the folder that is committed.
+    # githooks/pre-commit runs two programs of the engine, bin/plasma and the POSIX scan, in the folder that is committed.
     dirs = tool_path(tmp, ["git", "sh", "tr", "sed", "cat", "dirname"])
     if dirs is not None:
         with open(os.path.join(top, "scripts", "dev", "posix_calls.py"), "w") as fh:
             fh.write(tool + "main()\n")
-        shutil.copy2(exe, os.path.join(top, "forge-tool.exe"))
+        shutil.copy2(exe, os.path.join(top, "plasma-tool.exe"))
         sandbox.git(top, "init", "-q")
         sandbox.git(top, "add", "scripts/dev/posix_calls.py")
         pythons = os.path.join(held, "Scripts")
@@ -325,14 +325,14 @@ def path_cases(tmp):
 
     # The places that look a program up and then start it.
     for label, path, there in ((absent, without, []), (control, holding, ["plugins", "prune", "terminal", "terminal, with its extension"])):
-        r = child(["-c", LOOKUPS, FORGE, whole], path)
+        r = child(["-c", LOOKUPS, PLASMA, whole], path)
         got = sorted(k for k, v in json.loads(r.stdout).items() if v) if r.returncode == 0 else r.stderr.strip()[-300:]
         want("the lookups: %s" % label, got, sorted(there + ["terminal, its whole path"]))
 
-    ponytail = os.path.join(FORGE, "hooks", "ponytail_subagent.py")
+    ponytail = os.path.join(PLASMA, "hooks", "ponytail_subagent.py")
     r = child([ponytail], stdin=json.dumps({"hook_event_name": "SessionStart", "session_id": "s", "cwd": work}))
     want("hooks/ponytail_subagent.py, git: %s" % absent, (r.returncode, r.stdout, r.stderr), (0, "", ""))
-    r = child([ponytail], stdin=json.dumps({"hook_event_name": "SubagentStart", "session_id": "s", "agent_type": "fwx:reviewer"}))
+    r = child([ponytail], stdin=json.dumps({"hook_event_name": "SubagentStart", "session_id": "s", "agent_type": "apex:reviewer"}))
     want("hooks/ponytail_subagent.py, node: %s" % absent, (r.returncode, "FileNotFoundError" in r.stderr), (0, True))
 
 

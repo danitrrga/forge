@@ -22,14 +22,14 @@ written: every run is on a temp copy. Exit 1 when anything above fails.
 `run` plays each task as an arm x trial job: a throwaway git copy of repo/, the arm's config overlays (a dir without a SKILL.md:
 CLAUDE.md, .claude/settings.json, agents, ...) copied over it before the start commit, the arm's skill directories mounted under
 .claude/skills/, `claude -p` in an isolated config dir (no user hooks, skills, CLAUDE.md or credentials file; the login is the long-lived
-token stored as FORGE_MEASURE_OAUTH_TOKEN, see measure_login.py, and a run without a usable key refuses to start; each job has a config
+token stored as PLASMA_MEASURE_OAUTH_TOKEN, see measure_login.py, and a run without a usable key refuses to start; each job has a config
 dir of its own, and the transcript, the stderr and the result records the run stores have the token replaced by a placeholder, while files
 the agent wrote into its work dir are kept as they are) and
 inside bubblewrap when available (home hidden, only the work dir writable), then the task oracle scores the tree and the
 final reply. Jobs are interleaved across arms, resumable (finished jobs are skipped), and a run whose oracle crashes is
 INVALID: counted, never scored as a fail. Only tasks a model can still fail carry signal about a skill, so `calibrate` records the no-skill arm's pass rate per task and
 `--tasks hard` keeps those at or under 0.7; `report` prints how many tasks were saturated (baseline of 0.9 or more).
-Space: runs go to $XDG_DATA_HOME/forge/skill-bench/runs/<timestamp> (durable, not /tmp); each finished run keeps result.json and a
+Space: runs go to $XDG_DATA_HOME/plasma/skill-bench/runs/<timestamp> (durable, not /tmp); each finished run keeps result.json and a
 gzipped transcript and drops its working copy (--keep-work keeps it); report and calibrate read the latest run when --out is absent.
 `report` compares every arm with --base per task (the k trials averaged first):
 paired mean difference, 95% bootstrap CI over tasks, sign-flip permutation p, discordant counts, Wilson intervals per arm,
@@ -64,9 +64,9 @@ KEYS = ("id", "field", "concept", "difficulty", "prompt", "source", "message_req
 
 
 def data_dir():
-    """Durable home of run results: $XDG_DATA_HOME/forge/skill-bench (not the cache and never /tmp, which a reboot empties)."""
+    """Durable home of run results: $XDG_DATA_HOME/plasma/skill-bench (not the cache and never /tmp, which a reboot empties)."""
     base = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
-    return os.path.join(base, "forge", "skill-bench")
+    return os.path.join(base, "plasma", "skill-bench")
 
 
 def latest_run():
@@ -820,7 +820,7 @@ def cmd_report(a):
 
 
 def concepts_path(bench):
-    """A bench's own concepts.json, else forge's: a project's .bench holds tasks only and shares the 27 concepts."""
+    """A bench's own concepts.json, else plasma's: a project's .bench holds tasks only and shares the 27 concepts."""
     own = os.path.join(bench, "concepts.json")
     return own if os.path.isfile(own) else os.path.join(DEFAULT_BENCH, "concepts.json")
 
@@ -874,7 +874,7 @@ def cmd_validate(a):
                 print("  ! %s: %s" % (tid, b))
         else:
             print("  %s: ok (%d checks)" % (tid, n))
-    owns = os.path.isfile(os.path.join(a.bench, "concepts.json"))  # coverage is forge's bench's rule, not a project's
+    owns = os.path.isfile(os.path.join(a.bench, "concepts.json"))  # coverage is plasma's bench's rule, not a project's
     thin = {c: n for c, n in per_concept.items() if owns and n < a.min_per_concept}
     for c, n in sorted(thin.items()):
         problems += 1
@@ -914,7 +914,7 @@ def main():
     r.add_argument("--arm", action="append")
     r.add_argument("--tasks", default="all")
     r.add_argument("--k", type=int, default=3)
-    r.add_argument("--out", help="default: $XDG_DATA_HOME/forge/skill-bench/runs/<timestamp>")
+    r.add_argument("--out", help="default: $XDG_DATA_HOME/plasma/skill-bench/runs/<timestamp>")
     r.add_argument("--keep-work", action="store_true", help="keep each run's working copy (default: dropped once scored, to save space)")
     r.add_argument("--model", default="sonnet")
     r.add_argument("--workers", type=int, default=3)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """scripts/sync/sync_agent_config.py writes ~/.claude.json, ~/.claude/settings.json,
 ~/.codex/hooks.json and, in every project, settings.local.json,
-.codex/ and .agents/. The unify plan was to cut it into forge/ components, and the gate
+.codex/ and .agents/. The unify plan was to cut it into plasma/ components, and the gate
 for every step is that nothing it prints or writes changes. This proves the generator's contract
 on a sandbox and records what it did, so a refactor can be diffed against the code before it.
 
@@ -16,9 +16,9 @@ file manifest (path, type, mode, sha256); --compare DIR fails when any of them d
 Every scope and freeze check first seeds the stale value an in-scope run would rewrite, and each
 has a positive run beside it that does rewrite it, so none can pass by writing nothing anywhere.
 
-bin/forge session-start runs on a sandbox of its own (session_cases): every path its steps change
-must be in the write log forge/lib.py keeps (lib.record), a second run logs and says nothing, and a
-frozen project logs nothing beside an unfrozen run that does. Red before the log existed: "the app session start's note names the settings.local.json it wrote: note 'forge --
+bin/plasma session-start runs on a sandbox of its own (session_cases): every path its steps change
+must be in the write log plasma/lib.py keeps (lib.record), a second run logs and says nothing, and a
+frozen project logs nothing beside an unfrozen run that does. Red before the log existed: "the app session start's note names the settings.local.json it wrote: note 'plasma --
 agent config: ~/.claude.json -> wrote | system doc: ~ app copy:AGENT-SYSTEM.md, gitignore:.gitignore,
 create:CLAUDE.md, agents-md-symlink:AGENTS.md'" -- settings.local.json, .codex/config.toml and the
 .agents link written and not named. Stale links
@@ -26,7 +26,7 @@ are seeded for relink and the codex mirror to remove; with their unlinks raw aga
 start removes the stale links seeded for it, and logs each: kept or unlogged
 ['@S@/projects/app/.agents/skills/gone']", and the same for relink's two.
 
-Only the checkout ~/.claude/settings.json runs may write (forge/lib.py may_write), so the harness
+Only the checkout ~/.claude/settings.json runs may write (plasma/lib.py may_write), so the harness
 checks that its first --apply installs the sandbox copy. With installed_root() returning None
 unconditionally that check failed: "before 'None', after 'None'".
 
@@ -48,13 +48,13 @@ import sandbox  # noqa: E402
 from sandbox import NEVER_COPY, git  # noqa: E402
 
 GEN = os.path.join("scripts", "sync", "sync_agent_config.py")
-FIXTURES = os.path.join(sandbox.FORGE, "tests", "fixtures", "config")
+FIXTURES = os.path.join(sandbox.PLASMA, "tests", "fixtures", "config")
 # The gate's fixture --dump/--compare is the proof that what the generator WRITES for this machine's real
 # projects stays byte-identical, so a checkout that carries the private data
 # builds its world as before T7, a full copy with the real projects. The signal is config/fixture-world.json, a data
 # file of the private history (it names the projects the cases drive); a copy without it (an engine copy) gets the
 # fixture world: the engine files plus tests/fixtures/config.
-WORLD = os.path.join(sandbox.FORGE, "config", "fixture-world.json")
+WORLD = os.path.join(sandbox.PLASMA, "config", "fixture-world.json")
 REAL = os.path.exists(WORLD)
 if REAL:
     # app, dup, memapp, other and frozen: the projects the cases seed, drive and freeze, named by config/fixture-world.json.
@@ -95,27 +95,27 @@ def changed(a, b):
 
 class Sandbox:
     def __init__(self):
-        self.root = sandbox.mkdtemp("forge-s0-")  # removed at exit however the run ends, unless FORGE_TEST_KEEP=1 or --keep
-        self.forge, self.home, self.projects = (os.path.join(self.root, d) for d in ("forge", "home", "projects"))
-        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".forge")  # lib.STACK and lib.MACHINE
+        self.root = sandbox.mkdtemp("plasma-s0-")  # removed at exit however the run ends, unless PLASMA_TEST_KEEP=1 or --keep
+        self.plasma, self.home, self.projects = (os.path.join(self.root, d) for d in ("plasma", "home", "projects"))
+        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".plasma")  # lib.STACK and lib.MACHINE
         self.cjp = os.path.join(self.home, ".claude.json")
         self.settings = os.path.join(self.home, ".claude", "settings.json")
         self.log = os.path.join(self.root, "systemctl.log")
         self.claude_log = os.path.join(self.root, "claude.log")
         self.outputs, self.manifests, self.portal_keys = {}, {}, {}
         self._copy()
-        settings = os.path.join(self.stack, "config", "forge.json")
+        settings = os.path.join(self.stack, "config", "plasma.json")
         doc = read_json(settings)
         # codex_harness: the fixture checks Codex's hook rows and .codex/config.toml. Red before,
-        # with it false in the real config/forge.json: "FileNotFoundError: ... projects/<app>/.codex/config.toml".
+        # with it false in the real config/plasma.json: "FileNotFoundError: ... projects/<app>/.codex/config.toml".
         doc["codex_harness"] = True
         write_json(settings, doc)
         self._registry()
         self._framework()
         self._secrets()
-        git(self.forge, "init", "-q")
-        git(self.forge, "add", "-A")
-        git(self.forge, "commit", "-q", "-m", "sandbox")
+        git(self.plasma, "init", "-q")
+        git(self.plasma, "add", "-A")
+        git(self.plasma, "commit", "-q", "-m", "sandbox")
         self._home()
 
     def pp(self, name):
@@ -123,14 +123,14 @@ class Sandbox:
 
     def _copy(self):
         if REAL:
-            sandbox.copy_checkout(self.forge)
+            sandbox.copy_checkout(self.plasma)
         else:
             self._copy_fixture_world()
 
     def _copy_fixture_world(self):
         # The engine files plus the fixtures, for a copy that has no projects and skills of this machine's.
-        sandbox.copy_engine(self.forge)
-        sandbox.seed(self.forge, stack=self.stack)
+        sandbox.copy_engine(self.plasma)
+        sandbox.seed(self.plasma, stack=self.stack)
         # One toy skill, so relink has something to link and the stale links seeded for it to remove.
         write(os.path.join(self.stack, "skills", "toy-common", "SKILL.md"), "---\nname: toy-common\ndescription: stub\n---\n")
 
@@ -149,24 +149,24 @@ class Sandbox:
             write(os.path.join(self.pp(name), ".claude", "skills", "x", "SKILL.md"), "---\nname: x\ndescription: stub\n---\n")
             git(self.pp(name), "init", "-q")
             if prof.get("writes_tracked_files") is False:
-                # The repo owns its .gitignore (forge never edits it), and a generated file it does
+                # The repo owns its .gitignore (plasma never edits it), and a generated file it does
                 # not cover is not written: a published plugin's repo is one, so seed what it has.
                 write(os.path.join(self.pp(name), ".gitignore"),
                       ".claude/settings.local.json\n.claude/AGENT-SYSTEM.md\n.codex/\n.agents/\n")
             self.registry[name] = prof
 
     def _framework(self):
-        """A project that lists `plugins: ["fwx"]` (config/projects/fwx.claude.json on this machine) needs the plugin in the world's
+        """A project that lists `plugins: ["apex"]` (config/projects/apex.claude.json on this machine) needs the plugin in the world's
         plugins/: the copy of the engine leaves plugins/ out, so the toy world gets a folder of its own (a directory marketplace and a
         manifest that asks for the settings file and the ignore block) and the generator its own `claude` (sandbox.stub_claude), so what
         the machine's projects say about the plugin never decides what this world does."""
-        self.framework = any("fwx" in (prof.get("plugins") or []) for prof in self.registry.values())
+        self.framework = any("apex" in (prof.get("plugins") or []) for prof in self.registry.values())
         if not self.framework:
             return
-        self.plugin_src = os.path.join(self.forge, "plugins", "fwx")
+        self.plugin_src = os.path.join(self.plasma, "plugins", "apex")
         write_json(os.path.join(self.plugin_src, ".claude-plugin", "marketplace.json"),
-                   {"name": "fwx", "plugins": [{"name": "fwx", "source": "./"}]})
-        write_json(os.path.join(self.plugin_src, "forge-plugin.json"), {"harness": ["claude"], "ignore": True, "settings": True, "worktrees": True})
+                   {"name": "apex", "plugins": [{"name": "apex", "source": "./"}]})
+        write_json(os.path.join(self.plugin_src, "plasma-plugin.json"), {"harness": ["claude"], "ignore": True, "settings": True, "worktrees": True})
 
     def _secrets(self):
         names = set()
@@ -204,12 +204,12 @@ class Sandbox:
             if os.path.isdir(os.path.join(self.stack, "skills", s)):
                 os.makedirs(os.path.join(h, ".claude", "skills"), exist_ok=True)
                 os.symlink(os.path.join(self.stack, "skills", s), os.path.join(h, ".claude", "skills", s))
-        # The fixture's forge.json has codex_harness true: --apply repairs this file like Claude's, and the entry
-        # of forge's own (the exact command) stays, written as the row says. With the switch false it would
+        # The fixture's plasma.json has codex_harness true: --apply repairs this file like Claude's, and the entry
+        # of plasma's own (the exact command) stays, written as the row says. With the switch false it would
         # take that entry out and leave the rest (tests/test_codex_harness.py).
         write_json(os.path.join(h, ".codex", "hooks.json"), {"hooks": {"Stop": "not a list", "PostToolUse": [
             "junk", {"hooks": [42, {"type": "command", "command": "node /old/hooks/read-injection-scanner.js", "timeout": 10},
-                               {"type": "command", "command": "node %s/hooks/read-injection-scanner.js" % self.forge,
+                               {"type": "command", "command": "node %s/hooks/read-injection-scanner.js" % self.plasma,
                                 "timeout": 10}]}]}})
         os.makedirs(os.path.join(h, ".vscode", "extensions"))
         sandbox.stub_systemctl(os.path.join(self.root, "bin"), self.log)
@@ -225,7 +225,7 @@ class Sandbox:
         return s.replace(self.root, "@S@")
 
     def run(self, step, args, checkout=None, **extra):
-        checkout = checkout or self.forge
+        checkout = checkout or self.plasma
         r = subprocess.run(["unshare", "-rn", sys.executable, os.path.join(checkout, GEN)] + args, cwd=checkout,
                            env=self.env(**extra), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
         out = self.norm(r.stdout)
@@ -236,13 +236,13 @@ class Sandbox:
 
     def manifest(self):
         """sandbox.manifest of the toy HOME, the projects and the machine folder (data/, state/), the sandbox
-        path masked so two sandboxes compare equal. The ownership record (forge/owned.py) keeps the
-        SHA-256 of each value forge wrote, and a value can hold the sandbox path (a hook's command),
+        path masked so two sandboxes compare equal. The ownership record (plasma/owned.py) keeps the
+        SHA-256 of each value plasma wrote, and a value can hold the sandbox path (a hook's command),
         which no mask reaches inside a hash: its entry is the hash of the record with every "sum"
         dropped, so the files, kinds, `at`s and owners still compare. With the raw hash, two runs of
         the same code differed only in that file (gate diff: "owned.json f 600 <hash>", both ways)."""
         m = sandbox.manifest(self.root, ("home", "projects"), mask=True)
-        rel = os.path.join("home", ".forge", "state", "owned.json")
+        rel = os.path.join("home", ".plasma", "state", "owned.json")
         if rel in m and m[rel][0] == "f":
             doc = read_json(os.path.join(self.root, rel))
             for claims in doc.get("claims", {}).values():
@@ -286,9 +286,9 @@ def exercise(sb, check):
         before, cj0 = sb.manifest(), read_json(cjp)
         code, out = sb.run(step, args, **extra)
         moved = changed(before, sb.manifests[step])
-        # a .bak forge creates is claimed in the ownership record (forge/owned.py claim_backup), so the
+        # a .bak plasma creates is claimed in the ownership record (plasma/owned.py claim_backup), so the
         # first write of ~/.claude.json creates the registry: those two paths are expected, nothing else
-        record = ("home/.forge/state", "home/.forge/state/owned.json")
+        record = ("home/.plasma/state", "home/.plasma/state/owned.json")
         stray = [p for p in moved if not under(p, "projects/" + own) and p != "home/.claude.json" and p not in record]
         return code, out, moved, stray, [sb.norm(k) for k in cj_diff(cj0, read_json(cjp))]
 
@@ -299,8 +299,8 @@ def exercise(sb, check):
     # lib.may_write lets only the checkout ~/.claude/settings.json runs write. The toy HOME names
     # none until the first --apply installs the hook, which must then name the sandbox copy, or
     # every later run here would be refused and the scope checks below would pass by writing nothing.
-    installed = lambda: subprocess.run([sys.executable, "-c", "from forge import lib; print(lib.installed_root())"],
-                                       cwd=sb.forge, env=sb.env(), capture_output=True, text=True).stdout.strip()
+    installed = lambda: subprocess.run([sys.executable, "-c", "from plasma import lib; print(lib.installed_root())"],
+                                       cwd=sb.plasma, env=sb.env(), capture_output=True, text=True).stdout.strip()
     inst0 = installed()
 
     # The first two runs exit 1: the seeded user-scope mcpServers and the dup/ duplicate key are
@@ -316,7 +316,7 @@ def exercise(sb, check):
     check("--apply exits 1 (it repairs two foreign writes)", code == 1, tail(out))
     inst1 = installed()
     check("installed_root() is None before the first --apply and the sandbox copy after it",
-          inst0 == "None" and inst1 == sb.forge, "before %r, after %r" % (inst0, sb.norm(inst1)))
+          inst0 == "None" and inst1 == sb.plasma, "before %r, after %r" % (inst0, sb.norm(inst1)))
     tmp = [k for k in m1 if ".tmp" in os.path.basename(k)]
     check("--apply leaves no *.tmp* file", not tmp, tmp)
     cj = read_json(cjp)
@@ -330,10 +330,10 @@ def exercise(sb, check):
     seeds = {"warded": not any("claude-sessionstart-hook.js" in c for c in cmds),
              "foreign hook kept": "node /opt/herdr/herdr.js" in cmds,
              "model": st.get("model") == "sonnet",
-             "codex hooks.json repaired": all(isinstance(g, dict) for g in cx["hooks"]["PostToolUse"])}  # forge writes no row under Stop: that key stays as it was
+             "codex hooks.json repaired": all(isinstance(g, dict) for g in cx["hooks"]["PostToolUse"])}  # plasma writes no row under Stop: that key stays as it was
     check("--apply repairs the seeded user-scope files", all(seeds.values()), [k for k, v in seeds.items() if not v])
-    dirty = git(sb.forge, "status", "--porcelain")
-    check("--apply writes nothing git would track in the forge copy", not dirty, dirty.strip())
+    dirty = git(sb.plasma, "status", "--porcelain")
+    check("--apply writes nothing git would track in the plasma copy", not dirty, dirty.strip())
 
     code, out = sb.run("apply-again", ["--apply"])
     wrote = [l.strip() for l in out.splitlines() if re.search(r"would write|-> wrote", l)]
@@ -352,7 +352,7 @@ def exercise(sb, check):
           "%s, want %s" % (cc, want_cc))
 
     seed_local(APP)
-    seed_local("forge")
+    seed_local("plasma")
     s = read_json(sb.settings)
     s["model"] = "opus"
     write_json(sb.settings, s)
@@ -371,20 +371,20 @@ def exercise(sb, check):
           and "user-scope files: not this run's scope (project %s)" % MEMAPP in out,
           "exit %d, stray %s, keys %s" % (code, stray, keys))
 
-    # The positive side of the two above: a forge session does repair the user scope and forge's
+    # The positive side of the two above: a plasma session does repair the user scope and plasma's
     # seed, both left stale by the app and memapp runs.
-    code, out, moved, stray, keys = scoped("session-forge", ["--apply"], "forge", CLAUDE_PROJECT_DIR=pp("forge"))
+    code, out, moved, stray, keys = scoped("session-plasma", ["--apply"], "plasma", CLAUDE_PROJECT_DIR=pp("plasma"))
     outside = [p for p in stray if not under(p, "home")]
-    check("a forge session writes forge and the user scope (so the two checks above can fail)",
+    check("a plasma session writes plasma and the user scope (so the two checks above can fail)",
           code == 0 and not outside and "home/.claude/settings.json" in moved
-          and "projects/forge/.claude/settings.local.json" in moved and "projects[@S@/projects/%s]" % OTHER not in keys,
+          and "projects/plasma/.claude/settings.local.json" in moved and "projects[@S@/projects/%s]" % OTHER not in keys,
           "exit %d, outside %s, keys %s" % (code, outside, keys))
 
-    wt = os.path.join(sb.root, "forge-wt")
-    git(sb.forge, "worktree", "add", "-q", wt)
-    for d in NEVER_COPY:  # as in a real forge worktree
-        os.symlink(os.path.join("..", "forge", d), os.path.join(wt, d))
-    # The config is the stack's (<stack>), not the checkout's, so the worktree needs no copy of config/forge.json.
+    wt = os.path.join(sb.root, "plasma-wt")
+    git(sb.plasma, "worktree", "add", "-q", wt)
+    for d in NEVER_COPY:  # as in a real plasma worktree
+        os.symlink(os.path.join("..", "plasma", d), os.path.join(wt, d))
+    # The config is the stack's (<stack>), not the checkout's, so the worktree needs no copy of config/plasma.json.
     d = read_json(cjp)
     write_json(cjp, d, 0o644)
     before, cj0 = sb.manifest(), read_json(cjp)
@@ -392,13 +392,13 @@ def exercise(sb, check):
     moved = changed(before, sb.manifests["worktree"])
     first = (out.splitlines() or [""])[0]
     check("a worktree --apply says so on its first line",
-          first == "forge: @S@/forge-wt is a linked worktree -- nothing written; apply from the main checkout", first)
+          first == "plasma: @S@/plasma-wt is a linked worktree -- nothing written; apply from the main checkout", first)
     # Seeded to be rewritten: the 644 mode. Until a fix main() chmodded the file before looking at the scope, so this failed with
     # "it still writes ~/.claude.json -- mode 644 -> 600".
     check("a worktree --apply writes nothing", not moved, "changed %s" % moved)
 
     touched = [s for s, m in sb.manifests.items() if {k: v for k, v in m.items() if under(k, "projects/" + FROZEN)} != portal0
-               or sb.portal_keys[s] != PORTAL_KEY or "home/.forge/data/memory-lite/" + FROZEN in m]
+               or sb.portal_keys[s] != PORTAL_KEY or "home/.plasma/data/memory-lite/" + FROZEN in m]
     check("the frozen Portal gets not a byte, in any run (dir, ~/.claude.json key, lite store)", not touched, touched)
 
     p = os.path.join(sb.stack, "config", "projects", FROZEN + ".claude.json")
@@ -411,7 +411,7 @@ def exercise(sb, check):
                and sb.portal_keys["unfrozen-control"] != PORTAL_KEY)
     check("control: unfrozen, a frozen project's seeds are rewritten (so the freeze check can fail)", rewrote, tail(out))
 
-    # forge/sync.py agent_config's one exit rule, over every run above: a line whose first
+    # plasma/sync.py agent_config's one exit rule, over every run above: a line whose first
     # non-space character is '!' means exit 1, and no other line does. Red on 0ad2214,
     # before the rule: "dry-run: exit 0, first '!' line \"   ! clearing user-scope (top-level)
     # mcpServers -- leak into ALL projects: ['leaky']\"", the same for apply; "worktree: exit 0, first '!' line '!! config/secrets.json is missing, so no secret
@@ -429,8 +429,8 @@ def exercise(sb, check):
 
 
 def session_start(sb, proj):
-    """bin/forge session-start as the SessionStart hook runs it, for a session in project `proj`,
-    with FORGE_WRITE_LOG naming a file of the test's: (exit code, the systemMessage with the sandbox
+    """bin/plasma session-start as the SessionStart hook runs it, for a session in project `proj`,
+    with PLASMA_WRITE_LOG naming a file of the test's: (exit code, the systemMessage with the sandbox
     masked, the paths logged, the manifest before, the manifest after)."""
     log = os.path.join(sb.root, "writes.log")
     write(log, "")
@@ -439,8 +439,8 @@ def session_start(sb, proj):
     if not os.path.exists(lock):
         write(lock, "")
     before = sb.manifest()
-    r = subprocess.run(["unshare", "-rn", sys.executable, os.path.join(sb.forge, "bin", "forge"), "session-start"],
-                       cwd=sb.forge, env=sb.env(CLAUDE_PROJECT_DIR=sb.pp(proj), FORGE_WRITE_LOG=log),
+    r = subprocess.run(["unshare", "-rn", sys.executable, os.path.join(sb.plasma, "bin", "plasma"), "session-start"],
+                       cwd=sb.plasma, env=sb.env(CLAUDE_PROJECT_DIR=sb.pp(proj), PLASMA_WRITE_LOG=log),
                        capture_output=True, text=True, timeout=600)
     try:
         msg = json.loads(r.stdout).get("systemMessage", "") if r.stdout.strip() else ""
@@ -449,9 +449,9 @@ def session_start(sb, proj):
     logged = [l.split(" ", 1)[1] for l in read(log).splitlines() if " " in l]
     # The machine's notes (the GSD runtime, the toolchain row) are about the machine this runs on, not about the
     # sandbox, and tests/test_skills_split.py owns them: left in, a fresh sandbox HOME always "differs".
-    kept = [n for n in msg.removeprefix("forge -- ").split(" | ")
+    kept = [n for n in msg.removeprefix("plasma -- ").split(" | ")
             if not n.startswith(("gsd runtime:", "GSD runtime differs", "toolchain:"))]
-    msg = "forge -- " + " | ".join(kept) if kept != [""] and kept else ""
+    msg = "plasma -- " + " | ".join(kept) if kept != [""] and kept else ""
     return r.returncode, sb.norm(msg), logged, before, sb.manifest()
 
 
@@ -461,21 +461,21 @@ def unlogged(sb, before, after, logged):
     accounted for by a line at or under it."""
     rels = [os.path.relpath(p, sb.root) for p in logged]
     out = []
-    for rel in changed_by_forge(before, after):
+    for rel in changed_by_plasma(before, after):
         is_dir = (after.get(rel) or before.get(rel))[0] == "d"
         if not any(under(rel, l) or (is_dir and under(l, rel)) for l in rels):
             out.append(rel)
     return out
 
 
-def changed_by_forge(before, after):
+def changed_by_plasma(before, after):
     """changed(), less npm's own debug logs (~/.npm/_logs, from `npm root -g`) and the state and cache (with the folders above them)
-    mise makes on its first run in a fresh HOME (session start's checks run `mise ls` and `mise where`): theirs, not forge's.
-    Also the machine's marketplace registry and its directory: forge's `claude plugin marketplace add` (the framework step)
-    makes them: `claude` writes the file and not forge's write log."""
+    mise makes on its first run in a fresh HOME (session start's checks run `mise ls` and `mise where`): theirs, not plasma's.
+    Also the machine's marketplace registry and its directory: plasma's `claude plugin marketplace add` (the framework step)
+    makes them: `claude` writes the file and not plasma's write log."""
     return [p for p in changed(before, after) if not under(p, "home/.npm") and not under(p, "home/.local/state/mise")
             and not under(p, "home/.cache/mise") and p != "home/.cache"  # the directory mise made for its cache
-            # and the two above its state: forge's own state left ~/.local/state for ~/.forge/state, so no logged path under them
+            # and the two above its state: plasma's own state left ~/.local/state for ~/.plasma/state, so no logged path under them
             # accounts for them any more (red: "unlogged ['home/.local', 'home/.local/state']", mise's state/mise/incomplete-installs inside)
             and p not in ("home/.local", "home/.local/state")
             and p not in ("home/.claude/plugins", "home/.claude/plugins/known_marketplaces.json")]
@@ -483,18 +483,18 @@ def changed_by_forge(before, after):
 
 def session_cases(sb, check):
     """A session start tells the user about every path it wrote: each step's writes are read from
-    forge/lib.py's write log, not guessed from what the step printed. A forge session (the user
+    plasma/lib.py's write log, not guessed from what the step printed. A plasma session (the user
     scope and every step) and a app session each run twice on a fresh sandbox: the first logs every
     path the manifest shows changed and the note names them, the second logs nothing and says
     nothing. A frozen project's session logs nothing, beside the unfrozen run that does."""
     outside = lambda logged: [p for p in logged if not p.startswith(sb.root + os.sep)]
     # Links each step removes: relink's dangling mirror link and the native-memory link it severs,
     # and the codex mirror's link to a project skill that is gone.
-    # (relink's two, which a session start no longer runs: they left for `forge skills`, and
+    # (relink's two, which a session start no longer runs: they left for `plasma skills`, and
     # scripts/sync/test_relink_skills.py owns them.)
-    stale = {"forge": [],
+    stale = {"plasma": [],
              APP: [(os.path.join(sb.pp(APP), ".agents", "skills", "gone"), os.path.join("..", "..", ".claude", "skills", "gone"))]}
-    for proj in ("forge", APP):
+    for proj in ("plasma", APP):
         for link, target in stale[proj]:
             os.makedirs(os.path.dirname(link), exist_ok=True)
             os.symlink(target, link)
@@ -510,17 +510,17 @@ def session_cases(sb, check):
             local = "@S@/projects/%s/.claude/settings.local.json" % APP
             check("the %s session start's note names the settings.local.json it wrote" % APP, local in msg, "note %r" % msg)
         code, msg, logged, before, after = session_start(sb, proj)
-        notes = [n for n in msg[len("forge -- "):].split(" | ") if n] if msg else []
+        notes = [n for n in msg[len("plasma -- "):].split(" | ") if n] if msg else []
         check("a second %s session start logs nothing and says nothing" % proj,
-              code == 0 and not logged and not notes and not changed_by_forge(before, after),
+              code == 0 and not logged and not notes and not changed_by_plasma(before, after),
               "exit %d, logged %s, notes %s" % (code, logged[:8], notes))
 
     # Content current, mode loose: the writes the old pattern caught only by their wording
     # ("chmod 600 ~/.claude.json", "(content current, chmod 600 config.toml)") or not at all
     # ("(content current, mode corrected to 600)").
-    loose = {"forge": [sb.cjp],
+    loose = {"plasma": [sb.cjp],
              APP: [os.path.join(sb.pp(APP), ".codex", "config.toml")]}
-    for proj in ("forge", APP):
+    for proj in ("plasma", APP):
         for p in loose[proj]:
             os.chmod(p, 0o644)
         code, msg, logged, before, after = session_start(sb, proj)
@@ -530,7 +530,7 @@ def session_cases(sb, check):
 
     code, msg, logged, before, after = session_start(sb, FROZEN)
     check("a frozen project's session start logs nothing and writes nothing",
-          code == 0 and not logged and not msg and not changed_by_forge(before, after), "logged %s, note %r" % (logged[:8], msg))
+          code == 0 and not logged and not msg and not changed_by_plasma(before, after), "logged %s, note %r" % (logged[:8], msg))
     p = os.path.join(sb.stack, "config", "projects", FROZEN + ".claude.json")
     prof = read_json(p)
     prof.pop("frozen")
@@ -595,7 +595,7 @@ def main(argv):
     for level, name, detail in results:
         print("%-5s %s%s" % (level, name, (": " + str(detail)) if detail else ""))
     failures = sum(1 for r in results if r[0] == "FAIL")
-    # Every sandbox is gone, passing or failing (~115 MB each, 14 per failing run, in RAM): `--keep` or FORGE_TEST_KEEP=1 names them.
+    # Every sandbox is gone, passing or failing (~115 MB each, 14 per failing run, in RAM): `--keep` or PLASMA_TEST_KEEP=1 names them.
     sandbox.cleanup(failures, "sandbox kept:")
     print("runtime %.1fs" % (time.time() - t0))
     print("%d failure(s) over %d cases (%d expected failure(s))"

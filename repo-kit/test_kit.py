@@ -9,7 +9,7 @@ Render fixture: kit.py render into `git init -b main` and `git init -b master` r
 python (four fixtures). No __DEFAULT_BRANCH__ survives; the branch is lefthook's only.ref and
 ci.yml's push.branches; every Dependabot entry waits 3 days; pnpm's minimumReleaseAge is 4320 or
 uv's exclude-newer "3 days"; "All checks" needs every other job; every file under files/ has an
-ORIGIN entry or is forge-authored. Its controls:
+ORIGIN entry or is plasma-authored. Its controls:
 - `--default-branch main` into a master repo is refused: "--default-branch main, but <dir> is on
   master -- nothing written";
 - a planted token fails: "stray __DEFAULT_BRANCH__ in .github/dependabot.yml";
@@ -19,7 +19,7 @@ ORIGIN entry or is forge-authored. Its controls:
 - an aggregate that leaves a job out fails: "all-checks needs ['gitleaks', 'project'], the other
   jobs are ['gitleaks', 'project', 'workflow-security']";
 - a file under files/ with no ORIGIN entry fails: "common/planted.txt has no ORIGIN entry and is
-  not forge-authored".
+  not plasma-authored".
 Seen failing first, before files/ existed: "render node into main: exit 1: no variant
 node-pnpm in repo-kit/files", for each of the four fixtures.
 
@@ -37,8 +37,8 @@ feature branch with gitleaks' "no leaks found", and refuses a staged random toke
 1"). Seen failing first with the rule hardcoded to main: "lefthook: a commit on master: exit 0,
 want 1 ...: block direct commits to master (skip) by condition", which stays as the control.
 
-init: into a fresh `git init -b main` repo, one commit "chore: initial commit with forge repo kit
-<sha>" holding exactly the kit at forge HEAD (extracted here with git archive, apart from kit.py's
+init: into a fresh `git init -b main` repo, one commit "chore: initial commit with plasma repo kit
+<sha>" holding exactly the kit at plasma HEAD (extracted here with git archive, apart from kit.py's
 own extraction) and the README that was there, no stamp file; then the hook refuses the next commit.
 Controls: a second init is refused ("already has commits"), and so is init into a directory that
 is not a repo or is a subdirectory of one. Seen failing first: "init: exit 2: ... invalid choice:
@@ -67,9 +67,9 @@ checkout. Controls: a clean PR passes ("no leaks found"); a PR that commits a to
 found: 1"); a base that itself allowlists secret.txt still lets a PR commit a token there; and the
 full-history step, which reads the PR's own files on purpose, passes a PR that baselines a finding
 already in the base and fails one that changes a config and baselines nothing.
-An inline `gitleaks:allow` on the token's own line does not clear it: in the kit's ci.yml, in forge's
+An inline `gitleaks:allow` on the token's own line does not clear it: in the kit's ci.yml, in plasma's
 own, in the rendered lefthook hook and in githooks/ci-local. Seen failing first: "ci gitleaks, a PR that
-allows its own token inline: exit 0, want 1 with 'leaks found: 1': ... no leaks found" (and for forge's
+allows its own token inline: exit 0, want 1 with 'leaks found: 1': ... no leaks found" (and for plasma's
 own ci.yml), "lefthook: a staged token with an inline allow: exit 0, want 1".
 A file that git prints as binary is scanned too, in both ci.yml and githooks/ci-local. Seen failing first,
 without --text: "ci gitleaks, a PR that hides its own token with a NUL byte, the kit's ci.yml: exit 0, want 1
@@ -86,7 +86,7 @@ cancelled or was skipped, and passes when all succeeded. Seen failing first: "Al
 that ended in skipped: exit 0, want 1". Control: an env that no longer reads 'failure' is reported.
 
 Add-ons (--with, addons/NAME/): the registry names exactly the directories under addons/; every
-add-on file has an ADDON_ORIGIN entry or is forge-authored (control: a planted file); render --with
+add-on file has an ADDON_ORIGIN entry or is plasma-authored (control: a planted file); render --with
 writes the add-on's files at their own paths and prints what to wire, and without the flag writes
 none; an unknown add-on and a path both the kit and an add-on hold are refused. SKILL.md offers each
 add-on after `--with`, and nothing kit.py lacks: with --with design-tokens swapped for --with nope,
@@ -109,12 +109,12 @@ design-tokens: ci.yml has no design-lint job (jobs: ['all-checks', 'gitleaks', '
 runs no 'eslint'", and a render without the add-on "ci.yml has no design-lint job".
 
 The add-on's test packages (`kit.py deps`, addons/design-tokens/lint-deps/, never published into a
-repo): installed by pnpm at the lockfile's versions into a forge-owned cache keyed by the lockfile's
+repo): installed by pnpm at the lockfile's versions into a plasma-owned cache keyed by the lockfile's
 hash, built beside the entry and renamed in, so a half install is never an entry. Offline (no pnpm,
-or the registry not reachable) is NOT RUN, exit 77, which `forge test` shows as a WARN; a reachable
+or the registry not reachable) is NOT RUN, exit 77, which `plasma test` shows as a WARN; a reachable
 registry with an install that fails is a FAIL. Seen failing first: "render --with design-tokens:
 package.json published into the repo"; "lint-deps/package.json has no ADDON_ORIGIN entry and is not
-forge-authored"; "kit.py deps: exit 2, want 77 with 'NOT RUN'" (invalid choice: 'deps'); and
+plasma-authored"; "kit.py deps: exit 2, want 77 with 'NOT RUN'" (invalid choice: 'deps'); and
 test_design_tokens.py under `unshare -rn` with an empty cache exit 0, because it linked the
 frozen source project's node_modules."""
 import argparse
@@ -136,8 +136,8 @@ except ModuleNotFoundError:  # PyYAML is not part of the standard library: witho
     sys.exit(77)
 
 KIT = os.path.dirname(os.path.realpath(__file__))
-FORGE = os.path.dirname(KIT)
-sys.path.insert(0, os.path.join(FORGE, "tests"))
+PLASMA = os.path.dirname(KIT)
+sys.path.insert(0, os.path.join(PLASMA, "tests"))
 sys.path.insert(0, KIT)
 import sandbox  # noqa: E402
 import kit  # noqa: E402
@@ -220,10 +220,10 @@ def check_origin(files_dir):
         for n in names:
             rel = os.path.relpath(os.path.join(top, n), files_dir)
             seen.add(rel)
-            if (rel in kit.ORIGIN) == (rel in kit.FORGE_AUTHORED):
-                out.append("%s has %s" % (rel, "both an ORIGIN entry and the forge-authored mark"
-                           if rel in kit.ORIGIN else "no ORIGIN entry and is not forge-authored"))
-    for rel in sorted((set(kit.ORIGIN) | kit.FORGE_AUTHORED) - seen):
+            if (rel in kit.ORIGIN) == (rel in kit.PLASMA_AUTHORED):
+                out.append("%s has %s" % (rel, "both an ORIGIN entry and the plasma-authored mark"
+                           if rel in kit.ORIGIN else "no ORIGIN entry and is not plasma-authored"))
+    for rel in sorted((set(kit.ORIGIN) | kit.PLASMA_AUTHORED) - seen):
         out.append("%s is recorded but is not under files/" % rel)
     return out
 
@@ -287,7 +287,7 @@ def test_render():
     files = sandbox.mkdtemp("kit-files-")
     shutil.copytree(kit.FILES, files, dirs_exist_ok=True)
     open(os.path.join(files, "common", "planted.txt"), "w").close()
-    expect("origin", check_origin(files), "common/planted.txt has no ORIGIN entry and is not forge-authored")
+    expect("origin", check_origin(files), "common/planted.txt has no ORIGIN entry and is not plasma-authored")
     return fixtures
 
 
@@ -455,9 +455,9 @@ def run_step(step, d, base, head, bin_dir):
 
 
 def test_paths():
-    """The add-ons are the design plugin's, a folder of the machine (`~/.forge/plugins/design`), and a published path is a `/` path on every system.
+    """The add-ons are the design plugin's, a folder of the machine (`~/.plasma/plugins/design`), and a published path is a `/` path on every system.
     Red (seen, native Windows): "KeyError: '.github/workflows/ci.yml'" in test_ci_gitleaks (the key was `.github\\workflows\\ci.yml`), and
-    kit.ADDONS_DIR was <engine>/plugins/design/addons, a folder no `forge plugin add` fills."""
+    kit.ADDONS_DIR was <engine>/plugins/design/addons, a folder no `plasma plugin add` fills."""
     want = os.path.join(kit.lib.MACHINE, "plugins", "design", "addons")
     if kit.ADDONS_DIR != want:
         failures.append("kit.ADDONS_DIR is %s, want %s" % (kit.ADDONS_DIR, want))
@@ -475,7 +475,7 @@ def test_ci_gitleaks():
         return
     ci = kit.render(kit.FILES, kit.variant("node"), "main")[".github/workflows/ci.yml"]
     new_commits, history = gitleaks_steps(ci)
-    own_new_commits, _ = gitleaks_steps(load(FORGE, ".github/workflows/ci.yml"))
+    own_new_commits, _ = gitleaks_steps(load(PLASMA, ".github/workflows/ci.yml"))
     bin_dir = sandbox.mkdtemp("kit-docker-")
     write(bin_dir, "docker", DOCKER_STUB)
     os.chmod(os.path.join(bin_dir, "docker"), 0o755)
@@ -531,7 +531,7 @@ def test_ci_gitleaks():
     # githooks/ci-local, run whole: every step but the secrets scan does nothing, so its exit code is the scan's.
     local = {"name": "ci-local", "env": {"BASE": ""}, "run": """sh -c 'python3() { :; }
 mise() { case "$*" in *gitleaks*) command mise "$@" ;; esac; }
-. "$0"' '%s' "$BASE" """ % os.path.join(FORGE, "githooks", "ci-local").replace("\\", "/")}
+. "$0"' '%s' "$BASE" """ % os.path.join(PLASMA, "githooks", "ci-local").replace("\\", "/")}
     # The attacks: each PR brings the rule that lets its own token through, and must still fail.
     for label, w in (
             ("a PR that allowlists its own token in .gitleaks.toml", world({}, {".gitleaks.toml": allow, "secret.txt": secret})),
@@ -545,7 +545,7 @@ mise() { case "$*" in *gitleaks*) command mise "$@" ;; esac; }
             ("a PR that hides its own token with a NUL byte", {"settings.txt": "\0\n" + secret}),
             ("a PR that hides its own token with a -diff attribute", {".gitattributes": "settings.txt -diff\n", "settings.txt": secret})):
         w = world({}, files)
-        for where, which in (("the kit's ci.yml", new_commits), ("forge's own ci.yml", own_new_commits), ("githooks/ci-local", local)):
+        for where, which in (("the kit's ci.yml", new_commits), ("plasma's own ci.yml", own_new_commits), ("githooks/ci-local", local)):
             step("%s, %s" % (label, where), which, w, 1, "leaks found: 1")
     # Controls: the scan still works, and what the base itself holds still applies.
     for label, w, want, needle in (
@@ -595,7 +595,7 @@ def check_aggregate(ci_text):
 
 def test_aggregate():
     kits = kit.render(kit.FILES, kit.variant("node"), "main")[".github/workflows/ci.yml"]
-    for label, text in (("the kit's ci.yml", kits), ("forge's own ci.yml", load(FORGE, ".github/workflows/ci.yml"))):
+    for label, text in (("the kit's ci.yml", kits), ("plasma's own ci.yml", load(PLASMA, ".github/workflows/ci.yml"))):
         failures.extend("%s: %s" % (label, m) for m in check_aggregate(text))
     expect("aggregate, failure not read", check_aggregate(kits.replace("'failure'", "'nothing'")), "ended in failure: exit 0, want 1")
 
@@ -605,7 +605,7 @@ def test_tracked():
     Seen failing first, in a checkout whose .gitignore allowlist left repo-kit/ untracked: `repo-kit/files missing from the engine
     tree (git ls-files repo-kit is empty)`. Its control: the same check on a path nothing tracks must fail."""
     def tracked(path):
-        return [f for f in run(["git", "-C", kit.FORGE, "ls-files", path])[1].split() if f]
+        return [f for f in run(["git", "-C", kit.PLASMA, "ls-files", path])[1].split() if f]
     if not tracked("repo-kit/files"):
         failures.append("repo-kit/files missing from the engine tree (git ls-files repo-kit is empty)")
     if tracked("repo-kit/files-that-nothing-tracks"):
@@ -613,9 +613,9 @@ def test_tracked():
 
 
 def test_init():
-    """init into a fresh `git init -b main` repo: one commit holding exactly the kit at forge HEAD
+    """init into a fresh `git init -b main` repo: one commit holding exactly the kit at plasma HEAD
     plus what was already there, then the hook, which refuses the next commit."""
-    sha = run(["git", "-C", kit.FORGE, "rev-parse", "HEAD"])[1].strip()
+    sha = run(["git", "-C", kit.PLASMA, "rev-parse", "HEAD"])[1].strip()
     d = repo("main")
     with open(os.path.join(d, "README.md"), "w") as f:
         f.write("# toy\n")
@@ -625,14 +625,14 @@ def test_init():
         failures.append("init: exit %d: %s" % (rc, out.strip()))
         return
     subjects = run(["git", "-C", d, "log", "--format=%s"])[1].splitlines()
-    if subjects != ["chore: initial commit with forge repo kit %s" % sha[:12]]:
+    if subjects != ["chore: initial commit with plasma repo kit %s" % sha[:12]]:
         failures.append("init: commits %s, want the one first commit naming %s" % (subjects, sha[:12]))
-    # The commit must be exactly the render at forge HEAD, and its subject names that sha: with no
+    # The commit must be exactly the render at plasma HEAD, and its subject names that sha: with no
     # stamp in the repo, the subject is the only record of which kit went in. Extracted here with
     # git archive, apart from kit.py's own extraction.
     want = {"README.md": "# toy\n"}
     tmp = sandbox.mkdtemp("kit-archive-")
-    tar = subprocess.run(["git", "-C", kit.FORGE, "archive", sha, "repo-kit/files"], capture_output=True).stdout
+    tar = subprocess.run(["git", "-C", kit.PLASMA, "archive", sha, "repo-kit/files"], capture_output=True).stdout
     subprocess.run(["tar", "-x", "-C", tmp], input=tar, check=True)
     want.update(kit.render(os.path.join(tmp, "repo-kit", "files"), "python-uv", "main"))
     # What init adds beyond the kit: the minimal project, so the first CI run has something to test.
@@ -696,10 +696,10 @@ def test_scaffold_only():
     """The kit is a scaffold, run once (the owner's decision on what a kit propagates): `pr` and the stamp are gone, and render and init still refuse a path the repo
     already has, naming it, with nothing written. Seen failing first, on the code before the
     removal, from a linked worktree: "pr is still a subcommand: exit 1, want 2 with "invalid
-    choice: 'pr'": forge: ... is a linked worktree -- nothing written" (argparse took `pr` and its
+    choice: 'pr'": plasma: ... is a linked worktree -- nothing written" (argparse took `pr` and its
     write guard answered), "init --runtime python: exit 0, the first commit holds
-    .github/forge-kit.json, the stamp" and "init: the first commit differs from the kit at
-    31c2e8aff481: ['.github/forge-kit.json']"."""
+    .github/plasma-kit.json, the stamp" and "init: the first commit differs from the kit at
+    31c2e8aff481: ['.github/plasma-kit.json']"."""
     rc, out = kit_cli("pr", "--project", "x")
     if rc != 2 or "invalid choice: 'pr'" not in out:
         failures.append("pr is still a subcommand: exit %d, want 2 with \"invalid choice: 'pr'\": %s" % (rc, out.strip()[:200]))
@@ -707,13 +707,13 @@ def test_scaffold_only():
         d = repo("main")
         rc, out = kit_cli("init", "--into", d, "--runtime", rt)
         held = run(["git", "-C", d, "ls-tree", "-r", "--name-only", "HEAD"])[1].split() if rc == 0 else []
-        if rc or ".github/forge-kit.json" in held:
-            failures.append("init --runtime %s: exit %d, the first commit holds .github/forge-kit.json, the stamp: %s"
+        if rc or ".github/plasma-kit.json" in held:
+            failures.append("init --runtime %s: exit %d, the first commit holds .github/plasma-kit.json, the stamp: %s"
                             % (rt, rc, out.strip()[:200]))
         r = repo("main")
         rc, out = kit_cli("render", "--into", r, "--runtime", rt)
-        if rc or os.path.exists(os.path.join(r, ".github", "forge-kit.json")):
-            failures.append("render --runtime %s: exit %d, .github/forge-kit.json written: %s" % (rt, rc, out.strip()[:200]))
+        if rc or os.path.exists(os.path.join(r, ".github", "plasma-kit.json")):
+            failures.append("render --runtime %s: exit %d, .github/plasma-kit.json written: %s" % (rt, rc, out.strip()[:200]))
 
     # render and init refuse a path the repo already has, whatever it is (a file, a dangling
     # symlink, a directory), naming it, and write nothing. The dangling symlink and the directory
@@ -796,7 +796,7 @@ def test_gitignore():
 
 def _skill_path():
     """The owner's new-project skill: a leaf of the stack's skills/ (`~/stack/skills`, in a group or not)."""
-    from forge import skills
+    from plasma import skills
     found, _ = skills.leaves(os.path.join(kit.lib.STACK, "skills"))
     return os.path.join(found["new-project"], "SKILL.md") if "new-project" in found else os.path.join(kit.lib.STACK, "skills", "new-project", "SKILL.md")
 
@@ -866,12 +866,12 @@ def check_addon_origin(addons_dir, name):
     for top, _, names in os.walk(root):
         for n in names:
             rel = os.path.relpath(os.path.join(top, n), root)
-            if rel.split(os.sep)[0] in kit.ADDON_FORGE_ONLY.get(name, ()):
+            if rel.split(os.sep)[0] in kit.ADDON_PLASMA_ONLY.get(name, ()):
                 continue
             seen.add(rel)
             if (rel in origin) == (rel in authored):
-                out.append("%s has %s" % (rel, "both an ADDON_ORIGIN entry and the forge-authored mark"
-                           if rel in origin else "no ADDON_ORIGIN entry and is not forge-authored"))
+                out.append("%s has %s" % (rel, "both an ADDON_ORIGIN entry and the plasma-authored mark"
+                           if rel in origin else "no ADDON_ORIGIN entry and is not plasma-authored"))
     for rel in sorted((set(origin) | authored) - seen):
         out.append("%s is recorded but is not under addons/%s" % (rel, name))
     return out
@@ -886,7 +886,7 @@ def test_addons():
     shutil.copytree(kit.ADDONS_DIR, planted, dirs_exist_ok=True)
     open(os.path.join(planted, "design-tokens", "planted.txt"), "w").close()
     expect("addon origin", check_addon_origin(planted, "design-tokens"),
-           "planted.txt has no ADDON_ORIGIN entry and is not forge-authored")
+           "planted.txt has no ADDON_ORIGIN entry and is not plasma-authored")
 
     want = kit.render_addons(kit.ADDONS_DIR, ["design-tokens"])
     d = repo("main")
@@ -915,7 +915,7 @@ def test_addons():
     rc, out = kit_cli("render", "--into", d, "--runtime", "node", "--with", "nope")
     if rc == 0 or "invalid choice: 'nope'" not in out or os.listdir(d) != [".git"]:
         failures.append("control render --with nope: exit %d, wrote %s: %s" % (rc, os.listdir(d), out.strip()))
-    # init renders the kit at forge HEAD and the add-on from the design plugin's folder (kit.ADDONS_DIR).
+    # init renders the kit at plasma HEAD and the add-on from the design plugin's folder (kit.ADDONS_DIR).
     d = repo("main")
     rc, out = kit_cli("init", "--into", d, "--runtime", "node", "--with", "design-tokens")
     if rc:
@@ -1016,7 +1016,7 @@ def test_design_lint_job():
            "design-lint step uses pnpm/action-setup@v6, not pinned by full sha")
     expect("no eslint", planted(lambda t: t.replace("pnpm exec eslint", "echo")), "design-lint runs no 'eslint'")
 
-    # init renders at forge HEAD, so this part holds once the job is committed.
+    # init renders at plasma HEAD, so this part holds once the job is committed.
     e = repo("main")
     rc, out = kit_cli("init", "--into", e, "--runtime", "node", "--with", "design-tokens")
     if rc:
@@ -1190,7 +1190,7 @@ def test_deps():
         return
     empty = os.path.join(root, "empty-cache")
     off = {k: v for k, v in env().items() if k != "DESIGN_LINT_NODE_MODULES"}
-    off["FORGE_DESIGN_LINT_CACHE"] = empty
+    off["PLASMA_DESIGN_LINT_CACHE"] = empty
     for label, script in (("kit.py deps", ["kit.py", "deps"]), ("test_design_tokens.py", ["test_design_tokens.py"])):
         r = subprocess.run(list(sandbox.UNSHARE) + [sys.executable, os.path.join(KIT, script[0])] + script[1:],
                            env=off, capture_output=True, text=True)
@@ -1202,7 +1202,7 @@ def test_deps():
 
 def test_add_ci_jobs_missing_file():
     """A registered add-on whose ci job file is missing is an exit naming the file. The silent skip
-    served only the removed `pr` path (an add-on directory from a forge commit that predates the
+    served only the removed `pr` path (an add-on directory from a plasma commit that predates the
     job); a render or init now always reads the current tree, so a missing file is a broken add-on
     and a ci.yml without its job would pass for a complete one. Seen failing first, on a3a2777: "add_ci_jobs
     with design-tokens's job file missing: returned a ci.yml without the job, want an exit naming
@@ -1333,7 +1333,7 @@ def test_gitignore_not_a_file():
 def test_init_identity():
     """init checks for a git identity before it writes: without one the first commit fails after the
     kit is staged. Seen failing first (round 10, kit-scaffold): "git commit -q -m chore: initial
-    commit with forge repo kit ...: exit 128: Author identity unknown", the kit staged, HEAD
+    commit with plasma repo kit ...: exit 128: Author identity unknown", the kit staged, HEAD
     unresolved, and every rerun "already has ... -- nothing written". useConfigOnly makes the missing
     identity independent of the machine's hostname; the control, with GIT_AUTHOR_* and
     GIT_COMMITTER_* set, commits."""

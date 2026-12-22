@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""forge/owned.py, the record of what forge wrote (increment I2 of step 10, task T1): ~/.forge/state/
-owned.json holds, per file forge merged into, one claim per value it put there -- kind, JSON path, the
+"""plasma/owned.py, the record of what plasma wrote (increment I2 of step 10, task T1): ~/.plasma/state/
+owned.json holds, per file plasma merged into, one claim per value it put there -- kind, JSON path, the
 SHA-256 of the value and the owner, never the value, since a resolved env holds secrets. The module's core:
 claim, digest, load, previous, stale, removable, record.
 
-HOME is a toy dir set before forge.lib is imported (lib.STATE is computed at import), so the registry
+HOME is a toy dir set before plasma.lib is imported (lib.STATE is computed at import), so the registry
 under test is the toy's. lib.may_write() is stubbed to allow in the cases that write, because this
 checkout may be a linked worktree, which never writes; the refusal case restores the real one and
 arranges a refusal that does not depend on where the suite runs: a settings.json naming another checkout.
 
-Seen failing before forge/owned.py existed (every case red, at the import):
-  ImportError: cannot import name 'owned' from 'forge' (.../forge/__init__.py)
-Negative controls on the finished module, each put back from a copy of forge/owned.py: see the commit
+Seen failing before plasma/owned.py existed (every case red, at the import):
+  ImportError: cannot import name 'owned' from 'plasma' (.../plasma/__init__.py)
+Negative controls on the finished module, each put back from a copy of plasma/owned.py: see the commit
 message that added this file for the messages they produced."""
 import contextlib
 import hashlib
@@ -29,14 +29,14 @@ HOME = os.path.join(top, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)
 os.environ.pop("CLAUDE_PROJECT_DIR", None)
-from forge import lib, owned  # noqa: E402
+from plasma import lib, owned  # noqa: E402
 import privmode  # noqa: E402
 
 failures, n_checks = [], [0]
 FAKE_TOKEN = "fake-owned-token-9c1e-NOT-REAL"
 A = os.path.join(top, "proj-a", ".claude", "settings.local.json")
 B = os.path.join(top, "proj-b", ".claude", "settings.local.json")
-REGISTRY = os.path.join(HOME, ".forge", "state", "owned.json")  # lib.STATE, under the machine folder
+REGISTRY = os.path.join(HOME, ".plasma", "state", "owned.json")  # lib.STATE, under the machine folder
 real_may_write = lib.may_write
 
 
@@ -83,9 +83,9 @@ check("no file: load is empty without a warning", owned.load() == ({}, ""))
 allow(True)
 check("dry-run (apply=False) reports no write", owned.record(A, [perm1], apply=False) is False)
 check("dry-run creates no registry", not os.path.exists(REGISTRY), REGISTRY)
-other = os.path.join(top, "other-forge")
+other = os.path.join(top, "other-plasma")
 os.makedirs(os.path.join(other, "bin"))
-with open(os.path.join(other, "bin", "forge"), "w"):
+with open(os.path.join(other, "bin", "plasma"), "w"):
     pass
 lib.may_write = real_may_write
 sandbox.installed_settings(HOME, other)
@@ -94,7 +94,7 @@ check("arming: the toy HOME refuses this checkout", ok is False and why, "%r %r"
 wrote = owned.record(A, [perm1], apply=True)
 check("a checkout that may not write: record writes nothing",
       wrote is False and not os.path.exists(REGISTRY), "%r, registry exists %s" % (wrote, os.path.exists(REGISTRY)))
-allow(False, "forge: stub refusal")
+allow(False, "plasma: stub refusal")
 check("a stubbed refusal writes nothing either", owned.record(A, [perm1], apply=True) is False and not os.path.exists(REGISTRY))
 
 # round trip
@@ -134,7 +134,7 @@ check("nothing claimed now makes every previous claim stale", owned.stale(prev, 
 check("the same JSON path under another kind is a different identity",
       owned.stale([env], [owned.claim("item", ["env", "TOKEN"], FAKE_TOKEN, "core")]) == [env])
 
-# removable: only a value still what forge wrote
+# removable: only a value still what plasma wrote
 check("removable: an intact value is removable", owned.removable(perm1, "Bash(ls:*)") is True)
 check("removable: an intact object is removable whatever its key order",
       owned.removable(hook, {"command": "x", "type": "command"}) is True)
@@ -144,7 +144,7 @@ check("removable: an edited value is never removable", edited is False,
 check("removable: an edited object is never removable", owned.removable(hook, {"type": "command", "command": "y"}) is False)
 
 # simplify-5 T3: hook_site decodes a hook claim's `at` once, in both layouts. Seen failing on the code before
-# it existed: "AttributeError: module 'forge.owned' has no attribute 'hook_site'". Negative control, its two
+# it existed: "AttributeError: module 'plasma.owned' has no attribute 'hook_site'". Negative control, its two
 # branches swapped (put back from a copy): see the commit message for the FAIL lines.
 check("hook_site: a settings.local.json claim [hooks, event, command] has any matcher",
       owned.hook_site(["hooks", "SessionStart", "cmd"]) == ("SessionStart", owned.ANY, "cmd"), owned.hook_site(["hooks", "SessionStart", "cmd"]))
@@ -168,7 +168,7 @@ for label, body in bad:
     except Exception as e:  # load must never raise
         claims, warn, got, raised = None, None, None, e
     check("%s loads as empty" % label, raised is None and claims == {} and got[0] == [], "raised %r, claims %r" % (raised, claims))
-    check("%s says so in forge's '  ! ' style, naming the file" % label,
+    check("%s says so in plasma's '  ! ' style, naming the file" % label,
           raised is None and warn.startswith("  ! ") and REGISTRY in warn and "\n" not in warn, repr(warn))
     check("%s: nothing is stale (the safe direction)" % label, raised is None and owned.stale(got[0], [perm1]) == [])
 put(json.dumps({"version": 1, "claims": {A: [perm1]}}))
@@ -250,7 +250,7 @@ orig = json.dumps({"env": {"TOKEN": FAKE_TOKEN}})
 with open(cfg, "w", encoding="utf-8") as fh:
     fh.write(orig)
 bak = cfg + ".bak"
-allow(False, "forge: stub refusal")
+allow(False, "plasma: stub refusal")
 lib.write_text(cfg, json.dumps({"env": {}}), mode=0o600, backup=True)
 check("bak: a checkout that may not write claims nothing", os.path.exists(bak) and not os.path.exists(REGISTRY),
       "bak exists %s, registry exists %s" % (os.path.exists(bak), os.path.exists(REGISTRY)))

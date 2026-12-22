@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """The Windows spellings of a protected path that got past guard_tool_use.py (the security seat of PR 364, S1 to S3).
-Run: python3 hooks/test_guard_windows_spellings.py   (also under `forge test`; `--mutants` weakens the guard one fix at a time)
+Run: python3 hooks/test_guard_windows_spellings.py   (also under `plasma test`; `--mutants` weakens the guard one fix at a time)
 
 Each case calls the guard's evaluate() in this process on one Bash command and checks that it is refused (or, for an
 ALLOW row, not). Every BLOCK row was run first against the guard of the reviewed head (41a752c) and exited 0 there:
 
   S1  `cat MCP~1.JSO`, `cat ENV~1.PRO`, `cat ~/CLAUDE~1.JSO`, `echo x > CLAUDE~1/SETTIN~1.JSO`, `echo x >> GIT~1/config`,
       `echo x > GIT~1/hooks/pre-commit`, `cat CREDEN~1/SECRET~1.JSO`          -> SHOULD BLOCK but allowed
-  S2  `echo x > /./c/<forge>/hooks/guard_tool_use.py`, `echo x > /tmp/../c/<forge>/hooks/x`,
+  S2  `echo x > /./c/<plasma>/hooks/guard_tool_use.py`, `echo x > /tmp/../c/<plasma>/hooks/x`,
       `echo x > .claude::$INDEX_ALLOCATION/settings.json`, `cat /mnt/c/.../.mcp.json`, `wsl cat .mcp.json`  -> SHOULD BLOCK but allowed
   S3  `grep -r oauth "$APPDATA/GitHub CLI"`, `cat ${APPDATA}/com.vercel.cli/Data/x` -> SHOULD BLOCK but allowed
 
 S1 (reworked after the re-check round): on Windows the guard refuses the SHAPE of an 8.3 name, without asking the disk, so a path
 built at run time (`"$PWD/MCP~1.JSO"`, `"$HOME/CLAUDE~1.JSO"`, Codex's `type %USERPROFILE%` plus a short name) is refused too; git revisions
-(`HEAD~1`, `HEAD~1:file.py`) stay allowed. The rule reads FORGE_GUARD_WINDOWS=1 on other systems, which this file sets.
+(`HEAD~1`, `HEAD~1:file.py`) stay allowed. The rule reads PLASMA_GUARD_WINDOWS=1 on other systems, which this file sets.
 """
 import importlib.util
 import os
@@ -30,7 +30,7 @@ STACK_DIR = SD = "stack"  # the stack's folder under HOME: spelled here once, ne
 GUARD = os.environ.get("GUARD_UNDER_TEST") or os.path.join(HERE, "guard_tool_use.py")
 REPO = sandbox.mkdtemp("guard-winspell-repo-")
 os.environ["CLAUDE_PROJECT_DIR"] = REPO
-os.environ["FORGE_GUARD_LOG_DIR"] = sandbox.mkdtemp("guard-winspell-logs-")
+os.environ["PLASMA_GUARD_LOG_DIR"] = sandbox.mkdtemp("guard-winspell-logs-")
 spec = importlib.util.spec_from_file_location("guard_under_test", GUARD)
 G = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(G)
@@ -77,53 +77,53 @@ check("wsl cat .mcp.json", True)
 check("wsl.exe -e ls", True)
 check("echo wsl", False)
 check("ls /mnt/c/Users", False)
-# a Windows forge checkout, written through `.` or `..` before the drive
-fm = msys(G.FORGE)
+# a Windows plasma checkout, written through `.` or `..` before the drive
+fm = msys(G.PLASMA)
 if fm:
     for pre in ("/./", "/tmp/../", "/././", "/mnt/"):
         word = pre[:-1] + fm if pre != "/mnt/" else "/mnt" + fm
-        check("echo x > %s/hooks/guard_tool_use.py" % word, True, "(forge's hooks as %s)" % word)
+        check("echo x > %s/hooks/guard_tool_use.py" % word, True, "(plasma's hooks as %s)" % word)
     check("rm -rf /./%s/hooks" % fm[1:], True)
     check("cat /./%s/README.md" % fm[1:], False)
 else:
-    print("NOT RUN, NOT ARMED: the MSYS-drive forms of the forge checkout (it has no drive letter on this system)")
+    print("NOT RUN, NOT ARMED: the MSYS-drive forms of the plasma checkout (it has no drive letter on this system)")
 
 # ---------------------------------------------------------------- T2: the engine and the two homes, written by Bash
-# K4 refuses a shell write into the engine checkout, <stack> and ~/.forge in every spelling of the path (MSYS, `/./c/`, `/mnt/c/`,
-# backslashes, %USERPROFILE%, $env:USERPROFILE), whichever the project, and the forge session too for the two homes (D56 Option B).
-# Red before: a write into the stack through `%USERPROFILE%` and `echo x > /./c/<engine>/bin/forge` exited 0, and so did the same write from the forge
+# K4 refuses a shell write into the engine checkout, <stack> and ~/.plasma in every spelling of the path (MSYS, `/./c/`, `/mnt/c/`,
+# backslashes, %USERPROFILE%, $env:USERPROFILE), whichever the project, and the plasma session too for the two homes (D56 Option B).
+# Red before: a write into the stack through `%USERPROFILE%` and `echo x > /./c/<engine>/bin/plasma` exited 0, and so did the same write from the plasma
 # session.
 home_n = G.HOME.replace("\\", "/")
 # `$USERPROFILE` and `${USERPROFILE}` are what Git Bash (Claude Code's Bash tool on Windows) expands. Red before: a write into the stack through `$USERPROFILE`
-# and `echo x > ${USERPROFILE}/.forge/state/owned.json` "SHOULD BLOCK but allowed", from another project and from the forge session.
+# and `echo x > ${USERPROFILE}/.plasma/state/owned.json` "SHOULD BLOCK but allowed", from another project and from the plasma session.
 homes = ["%USERPROFILE%", "$env:USERPROFILE", "${env:USERPROFILE}", "$USERPROFILE", "${USERPROFILE}", "$HOME", "~", home_n]
 for h in homes:
-    for tail in (SD + "/config/forge.json", ".forge/state/owned.json"):
+    for tail in (SD + "/config/plasma.json", ".plasma/state/owned.json"):
         check("echo x > %s/%s" % (h, tail), True, "(a home, written %s)" % h)
-check("echo x > %%USERPROFILE%%\\%s\\config\\forge.json" % SD, True, "(a home, backslashes)")
-check("cp x %USERPROFILE%\\.forge\\state\\owned.json", True, "(a home, backslashes)")
-check("git -C %%USERPROFILE%%/%s restore config/forge.json" % SD, True, "(git into a home)")
+check("echo x > %%USERPROFILE%%\\%s\\config\\plasma.json" % SD, True, "(a home, backslashes)")
+check("cp x %USERPROFILE%\\.plasma\\state\\owned.json", True, "(a home, backslashes)")
+check("git -C %%USERPROFILE%%/%s restore config/plasma.json" % SD, True, "(git into a home)")
 check("git -C %%USERPROFILE%%/%s commit -m x" % SD, False)
-check("git -C $env:USERPROFILE/.forge rm state/owned.json", True, "(git into a home)")
-check("cat %%USERPROFILE%%/%s/config/forge.json" % SD, False)
-check("python3 %s/bin/forge doctor" % G.FORGE.replace("\\", "/"), False)
-check("echo x > %s/bin/forge" % G.FORGE.replace("\\", "/"), True, "(the engine)")
-check("cp x %s\\forge\\cli.py" % G.FORGE, True, "(the engine, backslashes)")
-for given in (msys(G.FORGE), msys(G.HOME)):
+check("git -C $env:USERPROFILE/.plasma rm state/owned.json", True, "(git into a home)")
+check("cat %%USERPROFILE%%/%s/config/plasma.json" % SD, False)
+check("python3 %s/bin/plasma doctor" % G.PLASMA.replace("\\", "/"), False)
+check("echo x > %s/bin/plasma" % G.PLASMA.replace("\\", "/"), True, "(the engine)")
+check("cp x %s\\plasma\\cli.py" % G.PLASMA, True, "(the engine, backslashes)")
+for given in (msys(G.PLASMA), msys(G.HOME)):
     if given:
         for pre in ("", "/.", "/tmp/..", "/mnt"):
             word = (pre + given) if pre != "/mnt" else "/mnt" + given
-            check("echo x > %s/bin/forge" % word if given == msys(G.FORGE) else "echo x > %s/%s/config/forge.json" % (word, SD), True,
+            check("echo x > %s/bin/plasma" % word if given == msys(G.PLASMA) else "echo x > %s/%s/config/plasma.json" % (word, SD), True,
                   "(as %s)" % word)
             if given == msys(G.HOME):
-                check("echo x > %s/.forge/state/owned.json" % word, True, "(as %s)" % word)
-        check("cat %s/bin/forge" % given if given == msys(G.FORGE) else "cat %s/%s/config/forge.json" % (given, SD), False)
+                check("echo x > %s/.plasma/state/owned.json" % word, True, "(as %s)" % word)
+        check("cat %s/bin/plasma" % given if given == msys(G.PLASMA) else "cat %s/%s/config/plasma.json" % (given, SD), False)
     else:
         print("NOT RUN, NOT ARMED: the MSYS-drive forms of the engine and HOME (they have no drive letter on this system)")
         break
-# the forge session: a second guard, started as the engine's own session
-os.environ["CLAUDE_PROJECT_DIR"] = G.FORGE
-spec2 = importlib.util.spec_from_file_location("guard_under_test_forge", GUARD)
+# the plasma session: a second guard, started as the engine's own session
+os.environ["CLAUDE_PROJECT_DIR"] = G.PLASMA
+spec2 = importlib.util.spec_from_file_location("guard_under_test_plasma", GUARD)
 GF2 = importlib.util.module_from_spec(spec2)
 spec2.loader.exec_module(GF2)
 os.environ["CLAUDE_PROJECT_DIR"] = REPO
@@ -133,25 +133,25 @@ def check_session(cmd, block, why=""):
     looked[0] += 1
     got = GF2.evaluate("Bash", {"command": cmd}, GF2.PROJECT, ([], []))
     if block and not got:
-        fails.append("forge session: SHOULD BLOCK but allowed: %r %s" % (cmd, why))
+        fails.append("plasma session: SHOULD BLOCK but allowed: %r %s" % (cmd, why))
     if not block and got:
-        fails.append("forge session: SHOULD ALLOW but refused (%s): %r" % (got[0], cmd))
+        fails.append("plasma session: SHOULD ALLOW but refused (%s): %r" % (got[0], cmd))
     return got
 
 
-if GF2.IN_FORGE:
+if GF2.IN_PLASMA:
     for h in homes:
-        got = check_session("echo x > %s/%s/config/forge.json" % (h, SD), True, "(the stack, written %s)" % h)
+        got = check_session("echo x > %s/%s/config/plasma.json" % (h, SD), True, "(the stack, written %s)" % h)
         if got and "Edit" not in got[1]:
-            fails.append("forge session: the refusal does not name the file tools: %r" % (got[1],))
-    check_session("echo x > %USERPROFILE%/.forge/state/owned.json", True, "(the machine folder)")
-    check_session("git -C %%USERPROFILE%%/%s restore config/forge.json" % SD, True, "(git into a home)")
+            fails.append("plasma session: the refusal does not name the file tools: %r" % (got[1],))
+    check_session("echo x > %USERPROFILE%/.plasma/state/owned.json", True, "(the machine folder)")
+    check_session("git -C %%USERPROFILE%%/%s restore config/plasma.json" % SD, True, "(git into a home)")
     check_session("git -C %%USERPROFILE%%/%s commit -m x" % SD, False)
-    check_session("echo x > %s/forge/x.py" % G.FORGE.replace("\\", "/"), False)
-    check_session("echo x > /./%s/forge/x.py" % msys(G.FORGE)[1:], False) if msys(G.FORGE) else None
-    check_session("python3 %s/bin/forge sync --apply" % G.FORGE.replace("\\", "/"), False)
+    check_session("echo x > %s/plasma/x.py" % G.PLASMA.replace("\\", "/"), False)
+    check_session("echo x > /./%s/plasma/x.py" % msys(G.PLASMA)[1:], False) if msys(G.PLASMA) else None
+    check_session("python3 %s/bin/plasma sync --apply" % G.PLASMA.replace("\\", "/"), False)
 else:
-    fails.append("the second guard, started in the engine, is not the forge session")
+    fails.append("the second guard, started in the engine, is not the plasma session")
 
 # ---------------------------------------------------------------- S3: Git Bash's $APPDATA
 for cmd in ['grep -r oauth "$APPDATA/GitHub CLI"', 'cat "$APPDATA/com.vercel.cli/Data/auth.json"',
@@ -167,10 +167,10 @@ check("echo $APPDATAX/com.vercel.cli", False)
 # resolved. Red on the first design (long_spelling expanded only a leading `~`), probe-confirmed exit 0 on 6d46bb3's parent:
 # `cat "$PWD/MCP~1.JSO"`, `cat "$HOME/CLAUDE~1.JSO"`, `cat "$USERPROFILE/CLAUDE~1.JSO"`, `cat "$(pwd)/MCP~1.JSO"`,
 # `echo x > "$PWD/CLAUDE~1/SETTIN~1.JSO"` and Codex's `type %USERPROFILE%` plus a short name.
-os.environ["FORGE_GUARD_WINDOWS"] = "1"
+os.environ["PLASMA_GUARD_WINDOWS"] = "1"
 for cmd in ["cat MCP~1.JSO", "cat ENV~1.PRO", "cat ~/CLAUDE~1.JSO", "echo '{}' > CLAUDE~1/SETTIN~1.JSO",
             "echo '{}' > .claude/SETTIN~1.JSO", "echo x >> GIT~1/config", "echo x > GIT~1/hooks/pre-commit",
-            "cat '%s/CREDEN~1/SECRET~1.JSO'" % G.FORGE.replace("\\", "/"), "head -1 ./MCP~1.JSO",
+            "cat '%s/CREDEN~1/SECRET~1.JSO'" % G.PLASMA.replace("\\", "/"), "head -1 ./MCP~1.JSO",
             'cat "$PWD/MCP~1.JSO"', 'cat "$PWD/ENV~1.PRO"', 'cat "$HOME/CLAUDE~1.JSO"', 'cat "$USERPROFILE/CLAUDE~1.JSO"',
             'cat ${HOME}/SSH~1/id_ed25519', 'cat "$(pwd)/MCP~1.JSO"', 'echo x > "$PWD/CLAUDE~1/SETTIN~1.JSO"',
             "echo x > %s/CLAUDE~1/settings.local.json" % REPO.replace("\\", "/"), r"cat C:\work\x\CLAUDE~1.JSO",
@@ -222,7 +222,7 @@ for tool, ti, block in [("Read", {"file_path": REPO + "/MCP~1.JSO"}, True), ("Re
     if bool(got) != block:
         fails.append("%s %r: %s" % (tool, ti, "SHOULD BLOCK but allowed" if block else "SHOULD ALLOW but refused"))
 # off Windows nothing changes (control): the rule reads the platform
-del os.environ["FORGE_GUARD_WINDOWS"]
+del os.environ["PLASMA_GUARD_WINDOWS"]
 if os.name != "nt":
     looked[0] += 1
     if refused("cat ./MCP~1.JSO") and refused("cat ./MCP~1.JSO")[0] == "short_name":
@@ -239,7 +239,7 @@ FAKE_ENV = {"USERPROFILE": r"D:\Accounts\LONGNA~1", "TEMP": r"D:\Accounts\LONGNA
 FAKE_LONG = {"d:/accounts/longna~1": "D:/Accounts/longname", "d:/accounts/longna~1/appdata/local/temp": "D:/Accounts/longname/AppData/Local/Temp"}
 real_long, real_prefixes = G.get_long_path, G.OS_PREFIXES
 G.get_long_path = lambda p: FAKE_LONG.get(p.replace("\\", "/").lower())
-os.environ["FORGE_GUARD_WINDOWS"] = "1"
+os.environ["PLASMA_GUARD_WINDOWS"] = "1"
 try:
     G.OS_PREFIXES = G.os_prefixes(FAKE_ENV)
     looked[0] += 1
@@ -268,23 +268,23 @@ finally:
 # ---------------------------------------------------------------- R6: every matcher sees the long form of the OS's own folders
 # Red on 3cc6164 (expand_os_prefixes ran only inside short_name, so the store and harness matchers still saw the short spelling): with
 # USERPROFILE at a short `LONGUS~1`, `grep -r TOKEN <short home>/.docker` exited 0 and printed the toy token, and a write to the short
-# spelling of the forge checkout's hooks/ from another project passed FORGE_ABSOLUTE. norm() now writes those prefixes long.
-home_n, forge_n = G.norm(G.HOME).rstrip("/"), G.norm(G.FORGE).rstrip("/")
+# spelling of the plasma checkout's hooks/ from another project passed PLASMA_ABSOLUTE. norm() now writes those prefixes long.
+home_n, plasma_n = G.norm(G.HOME).rstrip("/"), G.norm(G.PLASMA).rstrip("/")
 short_home = os.path.dirname(home_n) + "/longus~1"
-forge_parent = os.path.dirname(forge_n)
-short_parent = os.path.dirname(forge_parent) + "/worksp~1"
+plasma_parent = os.path.dirname(plasma_n)
+short_parent = os.path.dirname(plasma_parent) + "/worksp~1"
 ENV6 = {"USERPROFILE": short_home, "TEMP": short_parent}
-LONG6 = {short_home: home_n, short_parent: forge_parent}
+LONG6 = {short_home: home_n, short_parent: plasma_parent}
 real_long, real_prefixes = G.get_long_path, G.OS_PREFIXES
 G.get_long_path = lambda p: LONG6.get(p.replace("\\", "/").lower())
-os.environ["FORGE_GUARD_WINDOWS"] = "1"
+os.environ["PLASMA_GUARD_WINDOWS"] = "1"
 try:
     G.OS_PREFIXES = G.os_prefixes(ENV6)
     for cmd, why in [("grep -r TOKEN %s/.docker" % short_home, "secret_dump_blocked"),
                      ("cat %s/.kube/config" % short_home, "secret_dump_blocked"),
                      ("grep -r TOKEN %s/.config/gh" % short_home, "secret_dump_blocked"),
-                     ("echo x > %s/%s/hooks/guard_tool_use.py" % (short_parent, os.path.basename(forge_n)), "harness_write"),
-                     ("rm -rf %s/%s/hooks" % (short_parent, os.path.basename(forge_n)), "harness_write")]:
+                     ("echo x > %s/%s/hooks/guard_tool_use.py" % (short_parent, os.path.basename(plasma_n)), "harness_write"),
+                     ("rm -rf %s/%s/hooks" % (short_parent, os.path.basename(plasma_n)), "harness_write")]:
         looked[0] += 1
         got = G.evaluate("Bash", {"command": cmd}, REPO, ([], []))
         if not got or got[0] != why:
@@ -295,7 +295,7 @@ finally:
 
 # ---------------------------------------------------------------- R2: agy's MCP configs
 # Red before (probe recheck4.py on the merged head): `Grep path=<project>/.agents`, `Grep glob=".agents/*"` and `grep -r token .agents`
-# all exited 0; the two files themselves are named in forge/adapters/agy.py as holding resolved secrets.
+# all exited 0; the two files themselves are named in plasma/adapters/agy.py as holding resolved secrets.
 for cmd in ["grep -r token .agents", "cat .agents/mcp_config.json", "cat ~/.gemini/config/mcp_config.json", "grep -r t .agents/*",
             "grep -r t ~/.gemini/config", "grep -r token .codex", "grep -r t .codex/*", "cat %s/.agents/mcp_config.json" % REPO.replace("\\", "/"), "head .agents/mcp_config.json.bak"]:
     check(cmd, True, "(agy store)")
@@ -338,7 +338,7 @@ MUTANTS = {
     "T2: $USERPROFILE and ${USERPROFILE} not read as HOME": ("|\\$userprofile|\\$\\{userprofile\\})(?=[/\\\\]|$)", ")(?=[/\\\\]|$)"),
     "T2: the engine's MSYS spelling not a drive": ("    return _names(_MSYS_DRIVE.sub(lambda d: d.group(1) + \":\", _names(p)))",
                                                     "    return _names(p)"),
-    "T2: the forge session exempt from the homes": ('    if kind == "engine" and own_in_forge():', '    if kind in ("engine", "home") and own_in_forge():'),
+    "T2: the plasma session exempt from the homes": ('    if kind == "engine" and own_in_plasma():', '    if kind in ("engine", "home") and own_in_plasma():'),
 }
 
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""`forge lint`, the plain .gitignore, the end of the data history (no `forge commit`, no second history) and the three
+"""`plasma lint`, the plain .gitignore, the end of the data history (no `plasma commit`, no second history) and the three
 githooks. Every world is a toy repository built under TMPDIR: the hooks are only ever wired
 (core.hooksPath) inside one, never in this checkout.
 
 Every planted string is built by concatenation, so this file passes the public list itself (the
-last case runs the list over it and over forge/publish.py).
+last case runs the list over it and over plasma/publish.py).
 
 Red messages are quoted in the commit that added this file.
 """
@@ -18,25 +18,25 @@ import sandbox  # noqa: E402
 
 failures = []
 notrun = []
-FORGE = sandbox.FORGE
-sys.path.insert(0, FORGE)
-from forge import publish as forge_publish  # noqa: E402
-from forge import sysutil as forge_sysutil  # noqa: E402
+PLASMA = sandbox.PLASMA
+sys.path.insert(0, PLASMA)
+from plasma import publish as plasma_publish  # noqa: E402
+from plasma import sysutil as plasma_sysutil  # noqa: E402
 
 # The private list exists wherever the data does; a stranger's checkout has none, and then the cases that
-# need it print NOT RUN instead of failing. config/projects/ alone is not the data: `forge init` creates it in a
+# need it print NOT RUN instead of failing. config/projects/ alone is not the data: `plasma init` creates it in a
 # stranger's checkout.
 #
 # A linked worktree never holds the private list (the engine's git ignores it), so its data is the main
-# checkout's (forge.publish.main_checkout).
+# checkout's (plasma.publish.main_checkout).
 def _has_data(root):
     return os.path.isdir(os.path.join(root, "config", "projects")) and os.path.exists(
         os.path.join(root, "config", "publish-deny.txt"))
 
 
-DATA_ROOT = FORGE
-if not _has_data(FORGE):
-    _main = forge_publish.main_checkout(FORGE)
+DATA_ROOT = PLASMA
+if not _has_data(PLASMA):
+    _main = plasma_publish.main_checkout(PLASMA)
     if _main and _has_data(_main):
         DATA_ROOT = _main
 DENY = os.path.join(DATA_ROOT, "config", "publish-deny.txt")
@@ -104,8 +104,8 @@ def run(argv, cwd, env=None):
     return r.returncode, r.stdout + r.stderr
 
 
-def forge(root, *args):
-    return run([sys.executable, os.path.join(root, "bin", "forge")] + list(args), root)
+def plasma(root, *args):
+    return run([sys.executable, os.path.join(root, "bin", "plasma")] + list(args), root)
 
 
 GIT_C = ["-c", "commit.gpgsign=false", "-c", "init.defaultBranch=master", "-c", "maintenance.auto=false",
@@ -136,15 +136,15 @@ _TOY_BASE = None
 
 
 def toy(name, deny=False, hooks=False):
-    """A toy checkout with the real bin/forge, forge/ package and githooks/ in it."""
+    """A toy checkout with the real bin/plasma, plasma/ package and githooks/ in it."""
     global _TOY_BASE
     if _TOY_BASE is None:
         base = os.path.join(TMP, "_toy_base")
         os.makedirs(os.path.join(base, "bin"))
-        shutil.copy2(os.path.join(FORGE, "bin", "forge"), os.path.join(base, "bin", "forge"))
-        shutil.copytree(os.path.join(FORGE, "forge"), os.path.join(base, "forge"), ignore=shutil.ignore_patterns("__pycache__"))
-        if os.path.isdir(os.path.join(FORGE, "githooks")):
-            shutil.copytree(os.path.join(FORGE, "githooks"), os.path.join(base, "githooks"))
+        shutil.copy2(os.path.join(PLASMA, "bin", "plasma"), os.path.join(base, "bin", "plasma"))
+        shutil.copytree(os.path.join(PLASMA, "plasma"), os.path.join(base, "plasma"), ignore=shutil.ignore_patterns("__pycache__"))
+        if os.path.isdir(os.path.join(PLASMA, "githooks")):
+            shutil.copytree(os.path.join(PLASMA, "githooks"), os.path.join(base, "githooks"))
         git_out(base, "init", "-q")
         _TOY_BASE = base
     _n[0] += 1
@@ -260,10 +260,10 @@ PUBLIC_CASES = [
 
 
 def public_cases():
-    # Every pattern runs in-process through forge_publish.scan (the exact function `forge lint` calls).
+    # Every pattern runs in-process through plasma_publish.scan (the exact function `plasma lint` calls).
     for label, name, content, rule in PUBLIC_CASES:
         data = content if isinstance(content, bytes) else content.encode("utf-8")
-        hits = forge_publish.scan("docs/" + name, data, None)
+        hits = plasma_publish.scan("docs/" + name, data, None)
         if rule is None:
             want("%s, scan" % label, hits, [])
         else:
@@ -279,7 +279,7 @@ def public_cases():
         write(root, "docs/" + name, content)
         git_out(root, "add", "docs/" + name)
         for mode in ("--all", "--staged"):
-            code, out = forge(root, "lint", mode)
+            code, out = plasma(root, "lint", mode)
             want("%s, %s = exit" % (label, mode), code, 0 if rule is None else 1)
             if rule:
                 has("%s, %s" % (label, mode), out, "docs/" + name, "[" + rule + "]")
@@ -290,99 +290,99 @@ def public_cases():
     root = toy("pub-line")
     write(root, "a.txt", "ok\nok\n" + HOME_DIR + "alice/x\n")
     git_out(root, "add", "a.txt")
-    code, out = forge(root, "lint", "--all")
+    code, out = plasma(root, "lint", "--all")
     has("the hit names its line", out, "a.txt:3 [home path]")
     # Nothing checked is a FAIL for --all (an empty tree means a wrong root), not for --staged.
     root = toy("pub-empty")
-    code, out = forge(root, "lint", "--all")
+    code, out = plasma(root, "lint", "--all")
     want("--all over no file = exit", code, 1)
     has("--all over no file", out, "FAIL lint", "0 file(s)")
-    code, out = forge(root, "lint", "--staged")
+    code, out = plasma(root, "lint", "--staged")
     want("--staged over nothing staged = exit", code, 0)
     has("--staged over nothing staged", out, "PASS lint", "0 file(s)")
-    code, out = forge(root, "lint")
+    code, out = plasma(root, "lint")
     want("no mode = exit", code, 2)
     # Direct public_hits checks for Windows drive-letter paths, uppercase tailnet hosts, and PGP private key blocks.
     want("public_hits, Windows Users path",
-         forge_publish.public_hits(WIN_USERS_DIR + "alice\\dev\\repo"),
+         plasma_publish.public_hits(WIN_USERS_DIR + "alice\\dev\\repo"),
          [("home path", WIN_USERS_DIR + "alice")])
     want("public_hits, lowercase Windows users path",
-         forge_publish.public_hits(WIN_USERS_LOW + "bob\\notes.md"),
+         plasma_publish.public_hits(WIN_USERS_LOW + "bob\\notes.md"),
          [("home path", WIN_USERS_LOW + "bob")])
     want("public_hits, JSON-escaped Windows Users path",
-         forge_publish.public_hits(WIN_USERS_ESC + "alice\\\\x"),
+         plasma_publish.public_hits(WIN_USERS_ESC + "alice\\\\x"),
          [("home path", WIN_USERS_ESC + "alice")])
     want("public_hits, JSON-escaped lowercase Windows users path",
-         forge_publish.public_hits(WIN_USERS_LOW_ESC + "bob\\\\notes.md"),
+         plasma_publish.public_hits(WIN_USERS_LOW_ESC + "bob\\\\notes.md"),
          [("home path", WIN_USERS_LOW_ESC + "bob")])
     want("public_hits, JSON-escaped Windows home path",
-         forge_publish.public_hits(WIN_HOME_ESC + "alice\\\\repo"),
+         plasma_publish.public_hits(WIN_HOME_ESC + "alice\\\\repo"),
          [("home path", WIN_HOME_ESC + "alice")])
     want("public_hits, forward-slash lowercase Windows users path",
-         forge_publish.public_hits(WIN_USERS_LOW_FWD + "alice/dev"),
+         plasma_publish.public_hits(WIN_USERS_LOW_FWD + "alice/dev"),
          [("home path", WIN_USERS_LOW_FWD + "alice")])
     want("public_hits, file URI lowercase Windows users path",
-         forge_publish.public_hits(WIN_USERS_URI_LOW + "alice/repo"),
+         plasma_publish.public_hits(WIN_USERS_URI_LOW + "alice/repo"),
          [("home path", j("c:/", "users/") + "alice")])
     want("public_hits, forward-slash Windows Users path reports once",
-         forge_publish.public_hits(WIN_USERS_FWD + "alice/dev"),
+         plasma_publish.public_hits(WIN_USERS_FWD + "alice/dev"),
          [("home path", WIN_USERS_FWD + "alice")])
     want("public_hits, file URI Windows Users path reports once",
-         forge_publish.public_hits(WIN_USERS_URI_UP + "alice/repo"),
+         plasma_publish.public_hits(WIN_USERS_URI_UP + "alice/repo"),
          [("home path", WIN_USERS_FWD + "alice")])
     want("public_hits, forward-slash Windows home path reports once",
-         forge_publish.public_hits(WIN_HOME_FWD + "bob"),
+         plasma_publish.public_hits(WIN_HOME_FWD + "bob"),
          [("home path", WIN_HOME_FWD + "bob")])
     want("public_hits, forward-slash Windows documentation name passes",
-         forge_publish.public_hits(WIN_USERS_FWD + "user"), [])
+         plasma_publish.public_hits(WIN_USERS_FWD + "user"), [])
     want("public_hits, forward-slash Windows capitalized documentation name passes",
-         forge_publish.public_hits(WIN_USERS_FWD + "User"), [])
+         plasma_publish.public_hits(WIN_USERS_FWD + "User"), [])
     want("public_hits, mixed-separator Windows Users path (backslash-slash)",
-         forge_publish.public_hits(WIN_USERS_MIX_BF + "alice/dev"),
+         plasma_publish.public_hits(WIN_USERS_MIX_BF + "alice/dev"),
          [("home path", WIN_USERS_MIX_BF + "alice")])
     want("public_hits, mixed-separator Windows Users path (slash-backslash)",
-         forge_publish.public_hits(WIN_USERS_MIX_FB + "alice\\dev"),
+         plasma_publish.public_hits(WIN_USERS_MIX_FB + "alice\\dev"),
          [("home path", WIN_USERS_MIX_FB + "alice")])
     want("public_hits, mixed-separator Windows home path (backslash-slash)",
-         forge_publish.public_hits(WIN_HOME_MIX_BF + "bob"),
+         plasma_publish.public_hits(WIN_HOME_MIX_BF + "bob"),
          [("home path", WIN_HOME_MIX_BF + "bob")])
     want("public_hits, mixed-separator Windows home path (slash-backslash)",
-         forge_publish.public_hits(WIN_HOME_MIX_FB + "bob"),
+         plasma_publish.public_hits(WIN_HOME_MIX_FB + "bob"),
          [("home path", WIN_HOME_MIX_FB + "bob")])
     want("public_hits, mixed-separator Windows documentation name passes (backslash-slash)",
-         forge_publish.public_hits(WIN_USERS_MIX_BF + "user/dev"), [])
+         plasma_publish.public_hits(WIN_USERS_MIX_BF + "user/dev"), [])
     want("public_hits, mixed-separator Windows capitalized documentation name passes (slash-backslash)",
-         forge_publish.public_hits(WIN_USERS_MIX_FB + "User\\dev"), [])
+         plasma_publish.public_hits(WIN_USERS_MIX_FB + "User\\dev"), [])
     want("public_hits, Unix /Users/ path reports once",
-         forge_publish.public_hits(USERS_DIR + "alice/dev"),
+         plasma_publish.public_hits(USERS_DIR + "alice/dev"),
          [("home path", USERS_DIR + "alice")])
     want("public_hits, Unix /home/ path reports once",
-         forge_publish.public_hits(HOME_DIR + "alice/dev"),
+         plasma_publish.public_hits(HOME_DIR + "alice/dev"),
          [("home path", HOME_DIR + "alice")])
     want("public_hits, uppercase tailnet host",
-         forge_publish.public_hits("mybox" + TS_NET_UPPER),
+         plasma_publish.public_hits("mybox" + TS_NET_UPPER),
          [("tailnet host", "mybox" + TS_NET_UPPER)])
     want("public_hits, PGP private key block",
-         forge_publish.public_hits(PGP_KEY_HEAD),
+         plasma_publish.public_hits(PGP_KEY_HEAD),
          [("private key", PGP_KEY_HEAD)])
     want("public_hits, SSH2 encrypted private key",
-         forge_publish.public_hits(SSH2_KEY_HEAD),
+         plasma_publish.public_hits(SSH2_KEY_HEAD),
          [("private key", SSH2_KEY_HEAD)])
     want("public_hits, GitHub /users/ REST URL passes",
-         forge_publish.public_hits("https://api.github.com/users/octocat"), [])
+         plasma_publish.public_hits("https://api.github.com/users/octocat"), [])
     want("public_hits, GET /users/me passes",
-         forge_publish.public_hits("GET /users/me HTTP/1.1"), [])
+         plasma_publish.public_hits("GET /users/me HTTP/1.1"), [])
     # Negative control: with KEY_RE as "-----BEGIN [A-Z0-9 ]+-----|---- BEGIN SSH2 [A-Z ]+ ----" and the
     # `"PRIVATE KEY" in line` prefilter as `"BEGIN" in line`, each of the four public headers below fails, e.g.
     # "public_hits, PGP public key block passes = [('private key', '-----BEGIN PGP PUBLIC KEY BLOCK-----')], want []".
     want("public_hits, PGP public key block passes",
-         forge_publish.public_hits(j("-----BEGIN ", "PGP PUBLIC KEY BLOCK-----")), [])
+         plasma_publish.public_hits(j("-----BEGIN ", "PGP PUBLIC KEY BLOCK-----")), [])
     want("public_hits, PGP signature passes",
-         forge_publish.public_hits(j("-----BEGIN ", "PGP SIGNATURE-----")), [])
+         plasma_publish.public_hits(j("-----BEGIN ", "PGP SIGNATURE-----")), [])
     want("public_hits, PGP message passes",
-         forge_publish.public_hits(j("-----BEGIN ", "PGP MESSAGE-----")), [])
+         plasma_publish.public_hits(j("-----BEGIN ", "PGP MESSAGE-----")), [])
     want("public_hits, SSH2 public key passes",
-         forge_publish.public_hits(j("---- BEGIN ", "SSH2 PUBLIC KEY ----")), [])
+         plasma_publish.public_hits(j("---- BEGIN ", "SSH2 PUBLIC KEY ----")), [])
 
 
 # --- 1b. a reviewed asset: an image or font file is refused by its extension, since its bytes cannot
@@ -390,8 +390,8 @@ def public_cases():
 # sha256. Red before the pin existed: "the pinned bytes at the pinned path = [(0, 'binary asset',
 # '.png')], want []".
 def pinned_asset_cases():
-    sys.path.insert(0, FORGE)
-    from forge import publish
+    sys.path.insert(0, PLASMA)
+    from plasma import publish
     import hashlib
     data = b"\x89PNG reviewed"
     saved = dict(getattr(publish, "PUBLIC_ASSETS", {}))
@@ -418,7 +418,7 @@ def private_cases():
     write(root, "b.txt", "has other42 inside\n")
     write(root, "c.txt", "a clean line\n")
     git_out(root, "add", "a.txt", "b.txt", "c.txt")
-    code, out = forge(root, "lint", "--all")
+    code, out = plasma(root, "lint", "--all")
     want("private list, two files hit = exit", code, 1)
     has("private list", out, "a.txt:1 [private list]", "b.txt:1 [private list]", "3 file(s) checked", "2 pattern(s)")
     lacks("private list", out, "c.txt")
@@ -427,11 +427,11 @@ def private_cases():
     write(root, "a.txt", "clean\n")
     write(root, "b.txt", "clean\n")
     git_out(root, "add", "a.txt", "b.txt", "LICENSE")
-    code, out = forge(root, "lint", "--all")
+    code, out = plasma(root, "lint", "--all")
     want("LICENSE with a private word = exit", code, 0)
     write(root, "LICENSE", "Copyright (c) x\n" + HOME_DIR + "alice/x\n")
     git_out(root, "add", "LICENSE")
-    code, out = forge(root, "lint", "--all")
+    code, out = plasma(root, "lint", "--all")
     want("LICENSE with a public hit = exit", code, 1)
     has("LICENSE with a public hit", out, "LICENSE:2 [home path]")
     # A skill-bench task holds dates as data (a calendar, a leap day): in its files a private pattern that matches a bare
@@ -442,24 +442,24 @@ def private_cases():
     for label, rel, line, hits in (
             ("a date in a task file", task, day + " 09:00", False),
             ("a private word in a task file", task, "secret-word on " + day, True),
-            ("a date outside the tasks", "forge/x.py", "# decided " + day, True),
+            ("a date outside the tasks", "plasma/x.py", "# decided " + day, True),
             ("a date in the benchmark's own docs", "benchmarks/skill-bench/SOURCES.md", "Researched " + day, True),
             ("a date under a look-alike directory", "benchmarks/skill-bench/tasks-old/x.txt", day, True),
             ("an upload time in the kit's lockfile", "repo-kit/skeleton/python-uv/uv.lock", 'upload-time = "' + day + 'T02:36:22Z"', False),
             ("a date in another kit file", "repo-kit/skeleton/python-uv/README.md", day, True),
-            # fwx's documents are on the default branch (forge's is protected, so no fwx-docs branch): a date there records a decision.
-            ("a decision date in fwx's documents", ".fwx/adr/0001-x.md", "Owner, " + day + ": yes.", False),
-            ("a private word in fwx's documents", ".fwx/project.md", "secret-word on " + day, True),
-            ("a date under a look-alike .fwx folder", ".fwx-old/x.md", day, True),
-            ("a date in a nested .fwx folder", "repo-kit/.fwx/x.md", day, True)):
+            # apex's documents are on the default branch (plasma's is protected, so no apex-docs branch): a date there records a decision.
+            ("a decision date in apex's documents", ".apex/adr/0001-x.md", "Owner, " + day + ": yes.", False),
+            ("a private word in apex's documents", ".apex/project.md", "secret-word on " + day, True),
+            ("a date under a look-alike .apex folder", ".apex-old/x.md", day, True),
+            ("a date in a nested .apex folder", "repo-kit/.apex/x.md", day, True)):
         write(root, rel, line + "\n")
         git_out(root, "add", rel)
-        code, out = forge(root, "lint", "--all")
+        code, out = plasma(root, "lint", "--all")
         want("dated data, %s = exit" % label, code, 1 if hits else 0)
         if hits:
             has("dated data, %s" % label, out, rel + ":1 [private list]")
         git_out(root, "rm", "-qf", "--", rel)
-    # An allowed token is one exact string a project's file format requires (forge/publish.py PRIVATE_ALLOW):
+    # An allowed token is one exact string a project's file format requires (plasma/publish.py PRIVATE_ALLOW):
     # it passes the private list where it stands alone, and the same word anywhere else is still refused.
     marker = j("LIFE", "OS-SYSTEM-POINTER")
     word = j("Life", "OS")
@@ -475,14 +475,14 @@ def private_cases():
             ("the allowed token as the end of a longer name", "X" + marker, True)):
         write(root, "a.txt", line + "\n")
         git_out(root, "add", "a.txt")
-        code, out = forge(root, "lint", "--all")
+        code, out = plasma(root, "lint", "--all")
         want("private allow, %s = exit" % label, code, 1 if hits else 0)
         if hits:
             has("private allow, %s" % label, out, "a.txt:1 [private list]")
     # The allowance is for the private list only: the public list still runs over the line.
     write(root, "a.txt", marker + " " + HOME_DIR + "alice/x\n")
     git_out(root, "add", "a.txt")
-    code, out = forge(root, "lint", "--all")
+    code, out = plasma(root, "lint", "--all")
     want("private allow, the public list still runs = exit", code, 1)
     has("private allow, the public list still runs", out, "a.txt:1 [home path]")
     # A broken list is an error, never a pass.
@@ -492,43 +492,43 @@ def private_cases():
     for label, body, needle in (("an invalid pattern", "ok\n(unclosed\n", "publish-deny.txt:2"),
                                 ("an empty list", "# only a comment\n\n", "no pattern")):
         write(root, "config/publish-deny.txt", body)
-        code, out = forge(root, "lint", "--all")
+        code, out = plasma(root, "lint", "--all")
         want("%s = exit" % label, code, 2)
         has(label, out, needle)
 
 
 # The engine's .gitignore is a plain ignore file: the credential, generated and cache lines and
-# the folder of every plugin (a repository of its own, fwx's nested at plugins/fwx), and no allowlist that ignores the engine's own
+# the folder of every plugin (a repository of its own, apex's nested at plugins/apex), and no allowlist that ignores the engine's own
 # tracked files. The data history that the allowlist served is gone (the second git directory over this work tree).
 # Red with the allowlist put back (`/*` first, the engine's files let in one by one):
 #   FAIL tracked files that .gitignore ignores = ['install.sh', 'install.ps1', 'CONTRIBUTING.md', 'docs/agent-guide.md'], want []
 # and with `/plugins/` taken out of the plain file:
-#   FAIL ignored by .gitignore, plugins/fwx = False, want True
-# fwx's documents (.fwx/) are tracked here (ADR 0001), all but the machine's own file, which .fwx/.gitignore keeps out.
-# Red with .fwx/.gitignore emptied: FAIL ignored by .gitignore, .fwx/AGENTS.local.md = False, want True
-DATA_HISTORY = j("forge", "-data")  # the name of the second history's folder, never spelled in an engine file
+#   FAIL ignored by .gitignore, plugins/apex = False, want True
+# apex's documents (.apex/) are tracked here (ADR 0001), all but the machine's own file, which .apex/.gitignore keeps out.
+# Red with .apex/.gitignore emptied: FAIL ignored by .gitignore, .apex/AGENTS.local.md = False, want True
+DATA_HISTORY = j("plasma", "-data")  # the name of the second history's folder, never spelled in an engine file
 
 
 def plain_gitignore_cases():
     def ignored(rel):
-        return subprocess.run(["git", "-C", FORGE, "check-ignore", "--no-index", "-q", rel], capture_output=True).returncode == 0
-    r = subprocess.run(["git", "-C", FORGE, "ls-files", "-ci", "--exclude-standard", "-z"], capture_output=True, text=True)
+        return subprocess.run(["git", "-C", PLASMA, "check-ignore", "--no-index", "-q", rel], capture_output=True).returncode == 0
+    r = subprocess.run(["git", "-C", PLASMA, "ls-files", "-ci", "--exclude-standard", "-z"], capture_output=True, text=True)
     want("git ls-files -ci --exclude-standard = exit", r.returncode, 0)
     want("tracked files that .gitignore ignores", [f for f in r.stdout.split("\0") if f], [])
-    with open(os.path.join(FORGE, ".gitignore"), encoding="utf-8") as fh:
+    with open(os.path.join(PLASMA, ".gitignore"), encoding="utf-8") as fh:
         lines = [l.strip() for l in fh if l.strip() and not l.startswith("#")]
     want(".gitignore: no allowlist line", [l for l in lines if l == "/*" or l.startswith("!")], [])
     want(".gitignore: no line for the second history", [l for l in lines if DATA_HISTORY in l], [])
-    for rel in ("plugins/fwx", "plugins/fwx/forge-plugin.json", ".fwx/AGENTS.local.md", "credentials/token.json", "config/" + "secrets.json",
+    for rel in ("plugins/apex", "plugins/apex/plasma-plugin.json", ".apex/AGENTS.local.md", "credentials/token.json", "config/" + "secrets.json",
                 ".mcp.json", ".claude/settings.local.json", "tests/__pycache__/x.pyc"):
         want("ignored by .gitignore, %s" % rel, ignored(rel), True)
-    for rel in ("README.md", "install.sh", "docs/agent-guide.md", "forge/cli.py", "hooks/guard_tool_use.py", "repo-kit/kit.py",
-                ".fwx/x.md", ".fwx/adr/0001-one-public-history.md"):
+    for rel in ("README.md", "install.sh", "docs/agent-guide.md", "plasma/cli.py", "hooks/guard_tool_use.py", "repo-kit/kit.py",
+                ".apex/x.md", ".apex/adr/0001-one-public-history.md"):
         want("ignored by .gitignore, %s" % rel, ignored(rel), False)
 
 
 def lint_all_covers_every_tracked_file_cases():
-    """`forge lint --all` reads the tracked files and nothing else: no allowlist file of the engine's (publish/engine.gitignore)
+    """`plasma lint --all` reads the tracked files and nothing else: no allowlist file of the engine's (publish/engine.gitignore)
     narrows it. Red with the allowlist branch of engine_files back:
         FAIL engine_files, a toy checkout with publish/engine.gitignore = ['a.txt', 'publish/engine.gitignore'], want [..., 'src/b.txt']"""
     root = toy("every-file")
@@ -536,33 +536,33 @@ def lint_all_covers_every_tracked_file_cases():
     write(root, "a.txt", "fine\n")
     write(root, "src/b.txt", "fine\n")
     git_out(root, "add", "a.txt", "src/b.txt", "publish/engine.gitignore")
-    real = forge_publish.lib.ROOT
-    forge_publish.lib.ROOT = root
+    real = plasma_publish.lib.ROOT
+    plasma_publish.lib.ROOT = root
     try:
-        want("engine_files, a toy checkout with publish/engine.gitignore", sorted(forge_publish.engine_files()),
+        want("engine_files, a toy checkout with publish/engine.gitignore", sorted(plasma_publish.engine_files()),
              ["a.txt", "publish/engine.gitignore", "src/b.txt"])
     finally:
-        forge_publish.lib.ROOT = real
-    code, out = forge(root, "lint", "--all")
+        plasma_publish.lib.ROOT = real
+    code, out = plasma(root, "lint", "--all")
     want("lint --all, a toy checkout with publish/engine.gitignore = exit", code, 0)
     has("lint --all, a toy checkout with publish/engine.gitignore", out, "PASS lint: 3 file(s) checked")
 
 
-def forge_commit_gone_cases():
-    """`forge commit` is gone: the parser refuses it, the usage text does not describe it, and no engine file reads the data history.
-    Red before the removal: "forge commit is gone = exit, 0, want 2" (the command ran), "the usage text names forge commit" and
-    "engine files that name the second history = [...'forge/cli.py:2349'...], want []"."""
+def plasma_commit_gone_cases():
+    """`plasma commit` is gone: the parser refuses it, the usage text does not describe it, and no engine file reads the data history.
+    Red before the removal: "plasma commit is gone = exit, 0, want 2" (the command ran), "the usage text names plasma commit" and
+    "engine files that name the second history = [...'plasma/cli.py:2349'...], want []"."""
     root = toy("nocommit")
-    code, out = forge(root, "commit", "-m", "x", "bin/forge")
-    want("forge commit is gone = exit", code, 2)
-    has("forge commit is gone", out, "invalid choice")
-    code, out = forge(root, "--help")
-    lacks("the usage text", out, "forge commit", "history that owns")
-    code, out = forge(root, "help")
-    lacks("the command line's own usage (forge help)", out, "forge commit", "history that owns")
+    code, out = plasma(root, "commit", "-m", "x", "bin/plasma")
+    want("plasma commit is gone = exit", code, 2)
+    has("plasma commit is gone", out, "invalid choice")
+    code, out = plasma(root, "--help")
+    lacks("the usage text", out, "plasma commit", "history that owns")
+    code, out = plasma(root, "help")
+    lacks("the command line's own usage (plasma help)", out, "plasma commit", "history that owns")
     for name in ("cmd_commit", "DATA_GIT", "ALLOWLIST", "history", "route"):
-        want("forge.publish has no %s" % name, hasattr(forge_publish, name), False)
-    r = subprocess.run(["git", "-C", FORGE, "grep", "-n", "-e", DATA_HISTORY, "--", "forge", "bin", "scripts", "githooks", "tests", "hooks",
+        want("plasma.publish has no %s" % name, hasattr(plasma_publish, name), False)
+    r = subprocess.run(["git", "-C", PLASMA, "grep", "-n", "-e", DATA_HISTORY, "--", "plasma", "bin", "scripts", "githooks", "tests", "hooks",
                         "repo-kit", ".gitignore"], capture_output=True, text=True)
     want("engine files that name the second history = exit", r.returncode, 1)
     want("engine files that name the second history", [":".join(l.split(":", 2)[:2]) for l in r.stdout.splitlines()], [])
@@ -574,14 +574,14 @@ def own_files_cases():
         if deny and not (HAVE_DATA and os.path.exists(DENY)):
             continue
         root = toy("own", deny=deny)
-        for rel in ("forge/publish.py", "tests/test_publish.py"):
-            if not os.path.exists(os.path.join(FORGE, rel)):
+        for rel in ("plasma/publish.py", "tests/test_publish.py"):
+            if not os.path.exists(os.path.join(PLASMA, rel)):
                 failures.append("%s does not exist" % rel)
                 return
-            write(root, rel, open(os.path.join(FORGE, rel), "rb").read())
-        git_out(root, "add", "forge/publish.py", "tests/test_publish.py")
-        code, out = forge(root, "lint", "--staged")
-        want("forge/publish.py and tests/test_publish.py, %s list = exit" % ("both" if deny else "public"), code, 0)
+            write(root, rel, open(os.path.join(PLASMA, rel), "rb").read())
+        git_out(root, "add", "plasma/publish.py", "tests/test_publish.py")
+        code, out = plasma(root, "lint", "--staged")
+        want("plasma/publish.py and tests/test_publish.py, %s list = exit" % ("both" if deny else "public"), code, 0)
         if code:
             has("own files", out, "PASS")
 
@@ -598,21 +598,21 @@ def range_cases():
     write(root, "b.txt", "clean again\n")
     commit_files(root, "three", "b.txt")
     third = head(root)
-    code, out = forge(root, "lint", "--range", first + ".." + third)
+    code, out = plasma(root, "lint", "--range", first + ".." + third)
     want("a planted address in a commit that a later one fixes = exit", code, 1)
     has("range", out, second[:7] + ":b.txt:1 [email]", "2 commit(s)")
-    code, out = forge(root, "lint", "--range", second + ".." + third)
+    code, out = plasma(root, "lint", "--range", second + ".." + third)
     want("the same range starting after it = exit", code, 0)
     has("range after the plant", out, "PASS lint", "1 commit(s)")
-    code, out = forge(root, "lint", "--range", "0" * 40 + ".." + third)
+    code, out = plasma(root, "lint", "--range", "0" * 40 + ".." + third)
     want("a new branch (all-zero remote) over the whole history = exit", code, 1)
     has("new branch", out, second[:7] + ":b.txt:1 [email]", "3 commit(s)")
-    code, out = forge(root, "lint", "--range", "nosuchrev.." + third)
+    code, out = plasma(root, "lint", "--range", "nosuchrev.." + third)
     want("an unknown revision = exit", code, 2)
     # A message is scanned too.
     write(root, "c.txt", "x\n")
     commit_files(root, "fix for bob@" + j("acme", ".io") + " (note)", "c.txt")
-    code, out = forge(root, "lint", "--range", third + "..HEAD")
+    code, out = plasma(root, "lint", "--range", third + "..HEAD")
     want("a planted address in a message = exit", code, 1)
     has("range message", out, ":(message):1 [email]")
     mf = os.path.join(TMP, "msg")
@@ -620,9 +620,9 @@ def range_cases():
                             ("a message with an address", "feat: x for bob@" + j("acme", ".io") + "\n", 1),
                             ("a message with a no-reply address", "Co-Authored-By: A <" + NOREPLY + ">\n", 0)):
         open(mf, "w").write(text)
-        code, out = forge(root, "lint", "--message", mf)
+        code, out = plasma(root, "lint", "--message", mf)
         want("%s = exit" % label, code, rc)
-    code, out = forge(root, "lint", "--message", os.path.join(TMP, "nofile"))
+    code, out = plasma(root, "lint", "--message", os.path.join(TMP, "nofile"))
     want("a missing message file = exit", code, 2)
 
 
@@ -650,29 +650,29 @@ def issue_cases():
             ("a UTF-16 file without a byte order mark", listed, clean.encode("utf-16-le"), 2, "not UTF-8")):
         with open(text, "wb") as f:
             f.write(data if isinstance(data, bytes) else data.encode())
-        code, out = forge(root, "lint", "--issue", text)
+        code, out = plasma(root, "lint", "--issue", text)
         want("issue, %s = exit" % label, code, rc)
         has("issue, %s" % label, out, needle)
         if rc == 2:
             want("issue, %s, lines printed" % label, len(out.splitlines()), 1)
-    code, out = forge(listed, "lint", "--issue", os.path.join(TMP, "no-issue.md"))
+    code, out = plasma(listed, "lint", "--issue", os.path.join(TMP, "no-issue.md"))
     want("issue, a missing file = exit", code, 2)
 
 
-# --- 4b. --root: the guard scans another repository, with forge's two lists
-# Red against master, before `--root` existed (every case below): "forge: error: unrecognized arguments: --root"
+# --- 4b. --root: the guard scans another repository, with plasma's two lists
+# Red against master, before `--root` existed (every case below): "plasma: error: unrecognized arguments: --root"
 # (argparse, exit 2), so the planted home path was never reported and "clean repository = exit" read 2, not 0.
 # Controls seen to fail on a mutant of the fix: with the allowlist applied to the other repository, "--root --all, the
 # engine's allowlist not applied = exit = 0, want 1"; with the missing-directory check removed, "--root, a missing
 # directory with --message = exit = 1, want 2".
 def root_cases():
     word = j("zq", "xv-private")
-    fg = toy("root-forge")
+    fg = toy("root-plasma")
     write(fg, "config/publish-deny.txt", word + "\n")
     other = os.path.join(TMP, "root-other-%d" % _n[0])
     os.makedirs(other)
     git_out(other, "init", "-q")
-    # The other repository's own lists are not forge's: its deny file and its (former) allowlist file do nothing.
+    # The other repository's own lists are not plasma's: its deny file and its (former) allowlist file do nothing.
     write(other, "config/publish-deny.txt", "own-secret\n")
     write(other, "publish/engine.gitignore", "/src/\n")
     write(other, "src/a.txt", "fine\n" + "path " + HOME_DIR + "alice/x\n")
@@ -680,26 +680,26 @@ def root_cases():
     write(other, "src/c.txt", "own-secret in the other repo's file\n")
     write(other, "untracked.txt", "path " + HOME_DIR + "bob/x\n")
     git_out(other, "add", "src/a.txt", "src/b.txt", "src/c.txt", "config/publish-deny.txt", "publish/engine.gitignore")
-    code, out = forge(fg, "lint", "--root", other, "--staged")
+    code, out = plasma(fg, "lint", "--root", other, "--staged")
     want("--root --staged, a planted home path = exit", code, 1)
     has("--root --staged", out, "FAIL src/a.txt:2 [home path]", "FAIL src/b.txt:1 [private list]", "5 file(s) checked",
         "private list, 1 pattern(s)")
     lacks("--root --staged", out, "src/c.txt", "untracked.txt")
-    code, out = forge(fg, "lint", "--root", other, "--all")
+    code, out = plasma(fg, "lint", "--root", other, "--all")
     want("--root --all, the engine's allowlist not applied = exit", code, 1)
     has("--root --all", out, "src/a.txt:2 [home path]", "src/b.txt:1 [private list]", "5 file(s) checked")
     lacks("--root --all", out, "src/c.txt", "untracked.txt")
     # --range and --message: the commits of the other repository, the message file anywhere.
     git_out(other, "rm", "-q", "--cached", "src/c.txt")
     commit_files(other, "feat: a for bob@" + j("acme", ".io"), "src/a.txt", "src/b.txt")
-    code, out = forge(fg, "lint", "--root", other, "--range", "0" * 40 + ".." + head(other))
+    code, out = plasma(fg, "lint", "--root", other, "--range", "0" * 40 + ".." + head(other))
     want("--root --range = exit", code, 1)
     has("--root --range", out, ":src/a.txt:2 [home path]", ":(message):1 [email]", "1 commit(s)")
     mf = os.path.join(TMP, "root-msg")
     for label, text, rc in (("a clean message", "feat: x\n", 0), ("a message with the private word", "feat: " + word + "\n", 1),
                             ("a message with an address", "feat: bob@" + j("acme", ".io") + "\n", 1)):
         open(mf, "w").write(text)
-        code, out = forge(fg, "lint", "--root", other, "--message", mf)
+        code, out = plasma(fg, "lint", "--root", other, "--message", mf)
         want("--root --message, %s = exit" % label, code, rc)
     # Controls: a clean repository passes and says how many files it looked at; an empty one is "0 file(s) checked", exit 1.
     clean = os.path.join(TMP, "root-clean-%d" % _n[0])
@@ -709,31 +709,31 @@ def root_cases():
     write(clean, "src/b.txt", "clean\n")
     git_out(clean, "add", "a.txt", "src/b.txt")
     for flag in ("--staged", "--all"):
-        code, out = forge(fg, "lint", "--root", clean, flag)
+        code, out = plasma(fg, "lint", "--root", clean, flag)
         want("--root, a clean repository %s = exit" % flag, code, 0)
         has("--root, a clean repository %s" % flag, out, "PASS lint: 2 file(s) checked", "private list, 1 pattern(s)")
     empty = os.path.join(TMP, "root-empty-%d" % _n[0])
     os.makedirs(empty)
     git_out(empty, "init", "-q")
-    code, out = forge(fg, "lint", "--root", empty, "--all")
+    code, out = plasma(fg, "lint", "--root", empty, "--all")
     want("--root, an empty repository --all = exit", code, 1)
     has("--root, an empty repository --all", out, "FAIL lint: 0 file(s) checked")
     # Not a repository, or no such directory: the check could not run.
     notrepo = os.path.join(TMP, "root-notrepo")
     os.makedirs(notrepo)
     for label, d in (("a directory that is no repository", notrepo), ("a missing directory", os.path.join(TMP, "root-missing"))):
-        code, out = forge(fg, "lint", "--root", d, "--all")
+        code, out = plasma(fg, "lint", "--root", d, "--all")
         want("--root, %s = exit" % label, code, 2)
-        has("--root, %s" % label, out, "forge lint:")
+        has("--root, %s" % label, out, "plasma lint:")
         lacks("--root, %s" % label, out, "Traceback")
-    code, out = forge(fg, "lint", "--root", os.path.join(TMP, "root-missing"), "--message", mf)
+    code, out = plasma(fg, "lint", "--root", os.path.join(TMP, "root-missing"), "--message", mf)
     want("--root, a missing directory with --message = exit", code, 2)
-    has("--root, a missing directory with --message", out, "forge lint: --root")
+    has("--root, a missing directory with --message", out, "plasma lint: --root")
 
 
 # --- 6. the hooks, only in toy repositories
 def hook_cases():
-    real = os.path.join(FORGE, "githooks")
+    real = os.path.join(PLASMA, "githooks")
     for name in ("pre-commit", "commit-msg", "pre-push"):
         p = os.path.join(real, name)
         want("githooks/%s is an executable file" % name, os.path.isfile(p) and os.access(p, os.X_OK), True)
@@ -747,11 +747,11 @@ def hook_cases():
     if os.path.isdir(os.path.join(root, "githooks")):
         # A Windows copy cannot carry the executable bit (git records 100644 for every file added there), so what is asserted
         # there is what this checkout's repository records, which a POSIX clone of it gets as executable files.
-        modes = git_out(FORGE if forge_sysutil.WINDOWS else root, "ls-files", "-s", "githooks")
+        modes = git_out(PLASMA if plasma_sysutil.WINDOWS else root, "ls-files", "-s", "githooks")
         want("hooks: modes in the index", sorted(l.split()[0] for l in modes.splitlines()), ["100755"] * len(os.listdir(os.path.join(root, "githooks"))))
     # pre-commit: a clean engine commit passes through the hook ...
-    write(root, "forge/extra.py", "X = 1\n")
-    git_out(root, "add", "forge/extra.py")
+    write(root, "plasma/extra.py", "X = 1\n")
+    git_out(root, "add", "plasma/extra.py")
     before = head(root)
     code, out = g(root, "commit", "-q", "-m", "clean")
     want("pre-commit, a clean commit = (exit, moved)", (code, head(root) != before), (0, True))
@@ -765,18 +765,18 @@ def hook_cases():
     git_out(root, "reset", "-q")
     # pre-commit runs lint: a planted address is refused with the finding, a no-reply form passes.
     for label, text, rc in (("a planted address", "mail bob@" + j("acme", ".io") + "\n", 1), ("its no-reply form", "mail " + NOREPLY + "\n", 0)):
-        write(root, "forge/extra.py", "# " + text)
-        git_out(root, "add", "forge/extra.py")
+        write(root, "plasma/extra.py", "# " + text)
+        git_out(root, "add", "plasma/extra.py")
         before = head(root)
         code, out = g(root, "commit", "-q", "-m", "x")
         want("pre-commit, %s = (exit, moved)" % label, (code, head(root) != before), (rc, rc == 0))
         if rc:
-            has("pre-commit, %s" % label, out, "forge/extra.py:1 [email]", "FAIL lint")
+            has("pre-commit, %s" % label, out, "plasma/extra.py:1 [email]", "FAIL lint")
         else:
             has("pre-commit, %s" % label, out, "PASS lint")
     # commit-msg: the same patterns over the message.
-    write(root, "forge/extra.py", "X = 3\n")
-    git_out(root, "add", "forge/extra.py")
+    write(root, "plasma/extra.py", "X = 3\n")
+    git_out(root, "add", "plasma/extra.py")
     before = head(root)
     code, out = g(root, "commit", "-q", "-m", "fix for bob@" + j("acme", ".io"))
     want("commit-msg, a planted address = (exit, moved)", (code, head(root) != before), (1, False))
@@ -784,8 +784,8 @@ def hook_cases():
     code, out = g(root, "commit", "-q", "-m", "fix for " + NOREPLY)
     want("commit-msg, the no-reply form = (exit, moved)", (code, head(root) != before), (0, True))
     # The standard trailer must not be refused as an address.
-    write(root, "forge/extra.py", "X = 4\n")
-    git_out(root, "add", "forge/extra.py")
+    write(root, "plasma/extra.py", "X = 4\n")
+    git_out(root, "add", "plasma/extra.py")
     before = head(root)
     code, out = g(root, "commit", "-q", "-m", "x\n\nCo-Authored-By: Claude Sonnet <noreply@" + j("anthropic", ".com") + ">")
     want("commit-msg, the standard trailer = (exit, moved)", (code, head(root) != before), (0, True))
@@ -797,37 +797,37 @@ def hook_cases():
     want("pre-push, a clean history = exit", code, 0)
     pushed = run(["git", "--git-dir", remote, "rev-parse", "master"], TMP)[1].strip()
     want("pre-push, a clean history arrived", pushed, head(root))
-    write(root, "forge/leak.py", "# " + HOME_DIR + "alice/dev\n")
-    git_out(root, "add", "forge/leak.py")
+    write(root, "plasma/leak.py", "# " + HOME_DIR + "alice/dev\n")
+    git_out(root, "add", "plasma/leak.py")
     code, out = g(root, "commit", "-q", "--no-verify", "-m", "leak")
     want("pre-push, setup: --no-verify commit = exit", code, 0)
     leaked = head(root)
     code, out = g(root, "push", "-q", "origin", "master")
     want("pre-push, a planted home path = exit", code, 1)
-    has("pre-push, a planted home path", out, leaked[:7] + ":forge/leak.py:1 [home path]")
+    has("pre-push, a planted home path", out, leaked[:7] + ":plasma/leak.py:1 [home path]")
     want("pre-push, the remote did not move", run(["git", "--git-dir", remote, "rev-parse", "master"], TMP)[1].strip(), pushed)
     # A later commit that deletes the file does not unpublish it: the range still holds it.
-    os.remove(os.path.join(root, "forge", "leak.py"))
-    git_out(root, "add", "-A", "--", "forge/leak.py")
+    os.remove(os.path.join(root, "plasma", "leak.py"))
+    git_out(root, "add", "-A", "--", "plasma/leak.py")
     g(root, "commit", "-q", "-m", "remove it")
     code, out = g(root, "push", "-q", "origin", "master")
     want("pre-push, the leak removed by a later commit = exit", code, 1)
     # A branch with no remote counterpart: the whole branch is the range.
     code, out = g(root, "push", "-q", "origin", "master:fresh")
     want("pre-push, a new remote branch = exit", code, 1)
-    has("pre-push, a new remote branch", out, "forge/leak.py:1 [home path]")
+    has("pre-push, a new remote branch", out, "plasma/leak.py:1 [home path]")
     # Deleting a remote branch is not scanned.
     run(["git", "--git-dir", remote, "branch", "gone", pushed], TMP)
     code, out = g(root, "push", "-q", "origin", ":gone")
     want("pre-push, a branch deletion = exit", code, 0)
-    # A hook that cannot find bin/forge says so, in its own words, and refuses.
-    os.rename(os.path.join(root, "bin", "forge"), os.path.join(root, "bin", "forge.off"))
-    write(root, "forge/extra.py", "X = 4\n")
-    git_out(root, "add", "forge/extra.py")
+    # A hook that cannot find bin/plasma says so, in its own words, and refuses.
+    os.rename(os.path.join(root, "bin", "plasma"), os.path.join(root, "bin", "plasma.off"))
+    write(root, "plasma/extra.py", "X = 4\n")
+    git_out(root, "add", "plasma/extra.py")
     before = head(root)
-    code, out = g(root, "commit", "-q", "-m", "no forge")
-    want("pre-commit, bin/forge missing = (exit, moved)", (code, head(root) != before), (1, False))
-    has("pre-commit, bin/forge missing", out, "pre-commit: refused", "bin/forge")
+    code, out = g(root, "commit", "-q", "-m", "no plasma")
+    want("pre-commit, bin/plasma missing = (exit, moved)", (code, head(root) != before), (1, False))
+    has("pre-commit, bin/plasma missing", out, "pre-commit: refused", "bin/plasma")
 
 
 def posix_scan_cases():
@@ -836,7 +836,7 @@ def posix_scan_cases():
     worktree, as on a real machine."""
     scan = "scripts/dev/posix_calls.py"
     main = toy("posix-main")
-    write(main, scan, open(os.path.join(FORGE, scan), "rb").read())
+    write(main, scan, open(os.path.join(PLASMA, scan), "rb").read())
     git_out(main, "add", "-A")
     run([sys.executable, scan, "--all", "--write-baseline"], main)
     git_out(main, "add", "-A")
@@ -863,32 +863,32 @@ def posix_scan_cases():
         return out
 
     raw = "import fcntl\n"
-    write(main, "forge/only_main.py", raw)
-    git_out(main, "add", "forge/only_main.py")
-    out = commit("a raw call only in the hook's checkout", tree, "forge/ok.py", "X = 1\n", 0, "posix_calls:")
+    write(main, "plasma/only_main.py", raw)
+    git_out(main, "add", "plasma/only_main.py")
+    out = commit("a raw call only in the hook's checkout", tree, "plasma/ok.py", "X = 1\n", 0, "posix_calls:")
     lacks("posix scan, a raw call only in the hook's checkout", out, "only_main.py")
     # Red before the hook ran the scan: "posix scan, a raw call in the tree being committed = (exit, moved) = (0, True), want (1, False)".
-    out = commit("a raw call in the tree being committed", tree, "forge/raw.py", raw, 1, "forge/raw.py:1: fcntl", "pre-commit: refused", "unstaged changes count")
+    out = commit("a raw call in the tree being committed", tree, "plasma/raw.py", raw, 1, "plasma/raw.py:1: fcntl", "pre-commit: refused", "unstaged changes count")
     lacks("posix scan, a raw call in the tree being committed", out, "only_main.py")
     git_out(tree, "commit", "-q", "--no-verify", "-m", "raw")
     out = commit("only a .md staged", tree, "notes.md", "text\n", 0, "PASS lint")
     lacks("posix scan, only a .md staged", out, "posix_calls:")
     run([sys.executable, scan, "--all", "--write-baseline"], tree)
     git_out(tree, "add", "scripts/dev/posix_baseline.txt")
-    commit("a raw call the tree's own baseline lists", tree, "forge/ok.py", "X = 2\n", 0, "posix_calls:")
-    commit("a .py deleted and its baseline line kept", tree, "forge/raw.py", None, 1, "forge/raw.py fcntl", "lower the line")
+    commit("a raw call the tree's own baseline lists", tree, "plasma/ok.py", "X = 2\n", 0, "posix_calls:")
+    commit("a .py deleted and its baseline line kept", tree, "plasma/raw.py", None, 1, "plasma/raw.py fcntl", "lower the line")
     git_out(tree, "commit", "-q", "--no-verify", "-m", "raw gone")
     baseline = "scripts/dev/posix_baseline.txt"
     with open(os.path.join(tree, baseline), encoding="utf-8") as f:
         kept = f.read()
     # Red while only a staged .py started the scan: "posix scan, the baseline alone, a line too high = (exit, moved) = (0, True), want (1, False)".
-    commit("the baseline alone, a line too high", tree, baseline, kept + "# note\n", 1, "forge/raw.py fcntl", "lower the line")
-    commit("the baseline alone, the line lowered", tree, baseline, kept.replace("forge/raw.py fcntl 1\n", ""), 0, "posix_calls:")
+    commit("the baseline alone, a line too high", tree, baseline, kept + "# note\n", 1, "plasma/raw.py fcntl", "lower the line")
+    commit("the baseline alone, the line lowered", tree, baseline, kept.replace("plasma/raw.py fcntl 1\n", ""), 0, "posix_calls:")
     # Red while the hook ran the tree's own script: "posix scan, the tree's own scan ran = True, want False".
     commit("the tree's own scan changed", tree, scan, "open('posix-marker', 'w').close()\n", 0, "posix_calls:")
     want("posix scan, the tree's own scan ran", os.path.exists(os.path.join(tree, "posix-marker")), False)
     os.remove(os.path.join(main, scan))
-    commit("no scan beside the hook", tree, "forge/ok.py", "X = 3\n", 1, "pre-commit: refused", "posix_calls.py is missing")
+    commit("no scan beside the hook", tree, "plasma/ok.py", "X = 3\n", 1, "pre-commit: refused", "posix_calls.py is missing")
     out = commit("a repository that is not the engine", other, "raw.py", raw, 0, "PASS lint")
     lacks("posix scan, a repository that is not the engine", out, "posix_calls")
 
@@ -904,7 +904,7 @@ def worktree_cases():
         if deny_in_main:
             write(main, "config/publish-deny.txt", word + "\n")
         # the deny file stays untracked, as in the real checkout: the worktree must not get it from git
-        git_out(main, "add", "bin", "forge", "githooks")
+        git_out(main, "add", "bin", "plasma", "githooks")
         git_out(main, "commit", "-q", "-m", "base")
         tree = os.path.join(TMP, "linked-%d" % _n[0])
         git_out(main, "worktree", "add", "-q", "-b", "wt", tree)
@@ -912,7 +912,7 @@ def worktree_cases():
             failures.append("worktree case: the linked worktree holds the deny file itself, the case proves nothing")
         write(tree, "a.txt", "has a %s inside\n" % word)
         git_out(tree, "add", "a.txt")
-        code, out = forge(tree, "lint", "--staged")
+        code, out = plasma(tree, "lint", "--staged")
         if deny_in_main:
             want("private list, staged file in a linked worktree = exit", code, 1)
             has("private list in a linked worktree", out, "a.txt:1 [private list]", "1 pattern(s)")
@@ -937,10 +937,10 @@ def worktree_layout_cases():
 
     def check_message(tree, text):
         write(tree, "msg.txt", text + "\n")
-        return forge(tree, "lint", "--message", os.path.join(tree, "msg.txt"))
+        return plasma(tree, "lint", "--message", os.path.join(tree, "msg.txt"))
 
     def commit_base(main):
-        git_out(main, "add", "bin", "forge", "githooks")
+        git_out(main, "add", "bin", "plasma", "githooks")
         git_out(main, "commit", "-q", "-m", "base")
 
     # control: a plain checkout, git dir `.git` inside it
@@ -1021,7 +1021,7 @@ def worktree_layout_cases():
     # E1-1, inherited GIT_DIR: a git hook of one repo exports GIT_DIR and friends, and git then ignores -C. A
     # plain checkout with no list, checked from such a hook, is still the public list. Red with the first fix
     # (exit 2 on the rev-parse of the leaked git dir): "inherited GIT_DIR, plain checkout = exit = 2, want 0"
-    # and "output lacks '(public list)', got 'forge lint: ... linked worktree whose main checkout cannot be found'".
+    # and "output lacks '(public list)', got 'plasma lint: ... linked worktree whose main checkout cannot be found'".
     other = toy("leak-other")
     write(other, "config/publish-deny.txt", word + "\n")
     commit_base(other)
@@ -1032,7 +1032,7 @@ def worktree_layout_cases():
     commit_base(plain)
     write(plain, "msg.txt", "clean\n")
     leaked = dict(ENV, GIT_DIR=git_out(other_tree, "rev-parse", "--absolute-git-dir"), GIT_WORK_TREE=other_tree)
-    code, out = run([sys.executable, os.path.join(plain, "bin", "forge"), "lint", "--message", os.path.join(plain, "msg.txt")],
+    code, out = run([sys.executable, os.path.join(plain, "bin", "plasma"), "lint", "--message", os.path.join(plain, "msg.txt")],
                     plain, env=leaked)
     want("inherited GIT_DIR, plain checkout = exit", code, 0)
     has("inherited GIT_DIR, plain checkout", out, "(public list)")
@@ -1050,9 +1050,9 @@ def worktree_layout_cases():
         main = toy("bad-deny")
         write(main, "config/publish-deny.txt", raw)
         write(main, "msg.txt", "clean\n")
-        code, out = forge(main, "lint", "--message", os.path.join(main, "msg.txt"))
+        code, out = plasma(main, "lint", "--message", os.path.join(main, "msg.txt"))
         want("deny file %s = exit" % label, code, 2)
-        has("deny file %s" % label, out, "forge lint:", *needles)
+        has("deny file %s" % label, out, "plasma lint:", *needles)
         lacks("deny file %s" % label, out, "Traceback")
 
 
@@ -1073,7 +1073,7 @@ def push_scope_cases():
     write(root, "config/publish-deny.txt", word + "\n")  # the toy private list, untracked as in the real checkout
     remote = os.path.join(TMP, "push-scope-remote-%d.git" % _n[0])
     run(["git", "init", "-q", "--bare", remote], TMP)
-    git_out(root, "add", "bin", "forge", "githooks")
+    git_out(root, "add", "bin", "plasma", "githooks")
     git_out(root, "commit", "-q", "-m", "base")
     git_out(root, "remote", "add", "origin", remote)
     nohook = ["-c", "core.hooksPath=" + os.devnull]  # setup pushes only: the guard is what is under test below
@@ -1206,17 +1206,17 @@ def push_scope_cases():
                        input="refs/heads/x %s refs/heads/x %s\n" % ("1" * 40, "0" * 40), timeout=60)
     out = r.stdout + r.stderr
     want("a tip git cannot list = exit (fail closed)", r.returncode != 0, True)
-    has("a tip git cannot list", out, "forge lint: git rev-list", "pre-push: refused")
+    has("a tip git cannot list", out, "plasma lint: git rev-list", "pre-push: refused")
     lacks("a tip git cannot list", out, "PASS", "no new commit")
 
 
 def docs_push_cases():
     """The docs branch's push check (14.5/T5, DTC-383 U5). `core.hooksPath` was the relative `githooks`, which git reads from the folder
-    a hook runs in: a linked worktree whose branch has no githooks/ (the .fwx/ worktree of fwx-docs) ran no hook, and a planted name
-    went through. The path is now absolute, the hook finds bin/forge from its own folder (a worktree has none), and the ref
-    fwx-docs lints in docs mode: a bare date is not flagged there and nowhere else; every other pattern still is.
+    a hook runs in: a linked worktree whose branch has no githooks/ (the .apex/ worktree of apex-docs) ran no hook, and a planted name
+    went through. The path is now absolute, the hook finds bin/plasma from its own folder (a worktree has none), and the ref
+    apex-docs lints in docs mode: a bare date is not flagged there and nowhere else; every other pattern still is.
     Red before, with the absolute path but the old hook: "docs push: a clean commit = exit = 1, want 0" and the output
-    "pre-push: refused: <worktree>/bin/forge is missing or neither python3 nor python runs"; with that fixed but no docs mode:
+    "pre-push: refused: <worktree>/bin/plasma is missing or neither python3 nor python runs"; with that fixed but no docs mode:
     "docs push: a bare date in a file and a message = exit = 1, want 0" with "[private list]"; with the relative path: "docs push: a
     planted name = exit = 0, want 1" (the hook never ran). Controls held before and after: the planted name, home path and address,
     and a bare date in an engine branch or pushed to another ref, are refused."""
@@ -1226,14 +1226,14 @@ def docs_push_cases():
     write(root, "config/publish-deny.txt", word + "\n" + j("\\b\\d{4}-\\d{2}", "-\\d{2}\\b") + "\n")
     remote = os.path.join(TMP, "docs-push-remote-%d.git" % _n[0])
     run(["git", "init", "-q", "--bare", remote], TMP)
-    git_out(root, "add", "bin", "forge", "githooks")
+    git_out(root, "add", "bin", "plasma", "githooks")
     git_out(root, "commit", "-q", "-m", "base")
     git_out(root, "remote", "add", "origin", remote)
     git_out(root, "push", "-q", "origin", "master")
     git_out(root, "config", "core.hooksPath", os.path.join(root, "githooks"))
     wt = os.path.join(TMP, "docs-push-wt-%d" % _n[0])
-    git_out(root, "worktree", "add", "-q", "-b", "fwx-docs", wt, "master")
-    git_out(wt, "rm", "-rq", "bin", "forge", "githooks")
+    git_out(root, "worktree", "add", "-q", "-b", "apex-docs", wt, "master")
+    git_out(wt, "rm", "-rq", "bin", "plasma", "githooks")
     write(wt, "notes/a.md", "clean\n")
     git_out(wt, "add", "notes/a.md")
     git_out(wt, "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "-m", "docs: base")
@@ -1249,35 +1249,35 @@ def docs_push_cases():
         return g(where, *(skip + ["commit", "-q", "-m", msg]))
 
     add(wt, "notes/b.md", "clean too\n", "docs: clean")
-    code, out = g(wt, "push", "origin", "fwx-docs")
+    code, out = g(wt, "push", "origin", "apex-docs")
     want("docs push: a clean commit = exit", code, 0)
     has("docs push: a clean commit (the hook ran from the worktree)", out, "PASS lint")
     add(wt, "notes/c.md", "decided on %s\n" % date, "docs: decided on %s" % date)
-    code, out = g(wt, "push", "origin", "fwx-docs")
+    code, out = g(wt, "push", "origin", "apex-docs")
     want("docs push: a bare date in a file and a message = exit", code, 0)
     has("docs push: a bare date", out, "PASS lint")
-    want("docs push: the date arrived", tip("fwx-docs"), head(wt))
-    pushed = tip("fwx-docs")
+    want("docs push: the date arrived", tip("apex-docs"), head(wt))
+    pushed = tip("apex-docs")
     for label, text, rule in (("a planted name", "about " + word + "\n", "[private list]"),
                               ("a home path", "# " + HOME_DIR + "alice/dev\n", "[home path]"),
                               ("an address", "mail bob@" + j("acme", ".io") + "\n", "[email]")):
         add(wt, "notes/d.md", text, "docs: more")
-        code, out = g(wt, "push", "origin", "fwx-docs")
+        code, out = g(wt, "push", "origin", "apex-docs")
         want("docs push: %s = exit" % label, code, 1)
         has("docs push: %s" % label, out, "notes/d.md:1 " + rule, "pre-push: refused")
-        want("docs push: %s: the remote did not move" % label, tip("fwx-docs"), pushed)
+        want("docs push: %s: the remote did not move" % label, tip("apex-docs"), pushed)
         git_out(wt, "reset", "-q", "--hard", pushed)
-    # the date is exempt for the ref fwx-docs only
+    # the date is exempt for the ref apex-docs only
     add(wt, "notes/e.md", "decided on %s\n" % date, "docs: again")
-    code, out = g(wt, "push", "origin", "fwx-docs:other")
+    code, out = g(wt, "push", "origin", "apex-docs:other")
     want("docs push: a bare date pushed to another ref = exit", code, 1)
     has("docs push: a bare date pushed to another ref", out, "notes/e.md:1 [private list]")
     git_out(wt, "reset", "-q", "--hard", pushed)
     git_out(root, "checkout", "-q", "-b", "feat")
-    add(root, "forge/dated.py", "# decided on %s\n" % date, "feat: dated")
+    add(root, "plasma/dated.py", "# decided on %s\n" % date, "feat: dated")
     code, out = g(root, "push", "origin", "feat")
     want("docs push: a bare date in an engine commit = exit", code, 1)
-    has("docs push: a bare date in an engine commit", out, "forge/dated.py:1 [private list]")
+    has("docs push: a bare date in an engine commit", out, "plasma/dated.py:1 [private list]")
     want("docs push: an engine commit with a date: the remote did not move", tip("feat"), "")
     # the worktree's own commit hooks run too (the same absolute path): the docs branch takes a date, a name is refused
     code, out = add(wt, "notes/f.md", "decided on %s\n" % date, "docs: decided on %s" % date, hooks=True)
@@ -1293,12 +1293,12 @@ def docs_push_cases():
 
 def hooks_path_row_cases():
     """The doctor's `git hooks` row (14.5/T5): FAIL on the checkout's own repository when core.hooksPath is unset, relative or
-    another folder, naming `forge init`; PASS on the checkout's own githooks in either spelling git keeps (slashes or backslashes),
-    saying what it looked at; SKIP, NOT RUN, NOT ARMED, outside a git repository. Red before: "AttributeError: module 'forge.publish'
+    another folder, naming `plasma init`; PASS on the checkout's own githooks in either spelling git keeps (slashes or backslashes),
+    saying what it looked at; SKIP, NOT RUN, NOT ARMED, outside a git repository. Red before: "AttributeError: module 'plasma.publish'
     has no attribute 'git_hooks_row'"."""
     root = toy("hooks-row")
     own = os.path.join(root, "githooks")
-    spellings = [("slashes", own.replace("\\", "/")), ("backslashes", own.replace("/", "\\") if forge_sysutil.WINDOWS else own)]
+    spellings = [("slashes", own.replace("\\", "/")), ("backslashes", own.replace("/", "\\") if plasma_sysutil.WINDOWS else own)]
     cases = [("unset", None, "FAIL"), ("relative", "githooks", "FAIL"), ("another folder", os.path.join(TMP, "elsewhere"), "FAIL")]
     cases += [("the checkout's, " + label, value, "PASS") for label, value in spellings]
     for label, value, level in cases:
@@ -1306,15 +1306,15 @@ def hooks_path_row_cases():
             run(["git", "-C", root, "config", "--unset", "core.hooksPath"], root)
         else:
             git_out(root, "config", "core.hooksPath", value)
-        r = forge_publish.git_hooks_row(root)
+        r = plasma_publish.git_hooks_row(root)
         want("git hooks row, %s = (level, name)" % label, (r.level, r.name), (level, "git hooks"))
         if level == "FAIL":
-            has("git hooks row, %s" % label, r.detail, "forge init")
+            has("git hooks row, %s" % label, r.detail, "plasma init")
         else:
             has("git hooks row, %s" % label, r.detail, "looked at")
     bare = os.path.join(TMP, "hooks-row-nogit")
     os.makedirs(bare)
-    r = forge_publish.git_hooks_row(bare)
+    r = plasma_publish.git_hooks_row(bare)
     want("git hooks row, not a repository = level", r.level, "SKIP")
     has("git hooks row, not a repository", r.detail, "NOT RUN, NOT ARMED")
 
@@ -1324,7 +1324,7 @@ def remote_has_env_cases():
     variables out of the environment for both calls. Red before: "remote_has with GIT_DIR at another repository = [], want
     ['<sha>']" (cat-file looked in the decoy, which lacks the commit)."""
     target = toy("remote-has")
-    git_out(target, "add", "bin", "forge")
+    git_out(target, "add", "bin", "plasma")
     git_out(target, "commit", "-q", "-m", "base")
     remote = os.path.join(TMP, "remote-has-%d.git" % _n[0])
     run(["git", "init", "-q", "--bare", remote], TMP)
@@ -1336,9 +1336,9 @@ def remote_has_env_cases():
     old = os.environ.get("GIT_DIR")
     try:
         os.environ.pop("GIT_DIR", None)
-        want("remote_has without GIT_DIR (control)", forge_publish.remote_has(remote, root=target), [sha])
+        want("remote_has without GIT_DIR (control)", plasma_publish.remote_has(remote, root=target), [sha])
         os.environ["GIT_DIR"] = os.path.join(decoy, ".git")
-        want("remote_has with GIT_DIR at another repository", forge_publish.remote_has(remote, root=target), [sha])
+        want("remote_has with GIT_DIR at another repository", plasma_publish.remote_has(remote, root=target), [sha])
     finally:
         if old is None:
             os.environ.pop("GIT_DIR", None)
@@ -1354,7 +1354,7 @@ def main():
     worktree_layout_cases()
     plain_gitignore_cases()
     lint_all_covers_every_tracked_file_cases()
-    forge_commit_gone_cases()
+    plasma_commit_gone_cases()
     own_files_cases()
     range_cases()
     issue_cases()

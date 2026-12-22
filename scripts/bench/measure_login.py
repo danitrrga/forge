@@ -1,13 +1,13 @@
 """The login of a measurement session (scripts/bench/auto_mode.py, scripts/bench/skill_bench.py).
 
-A session runs on the long-lived token of `claude setup-token`, kept in the secret store under FORGE_MEASURE_OAUTH_TOKEN and handed to
+A session runs on the long-lived token of `claude setup-token`, kept in the secret store under PLASMA_MEASURE_OAUTH_TOKEN and handed to
 the child as CLAUDE_CODE_OAUTH_TOKEN. It never shares the machine's `.credentials.json`: Claude Code rewrites that file by temp file plus
 rename, which replaces a symlink with a regular file, so a refresh in the throwaway config dir left the rotated refresh token there and
 logged the real login out for every session on the machine. The token is static: nothing rotates, nothing is written.
 
 Lives next to its two callers, so each reaches it as a sibling import with no path setup and no new dependency. The store is
-`credentials/secrets.json` of the checkout, the file every generator resolves its `${VAR}` from; FORGE_SECRETS_FILE names another file (a
-toy store in tests) and a run says so on stderr. It is read here, not with forge's `lib.read_json`, because that reader turns every
+`credentials/secrets.json` of the checkout, the file every generator resolves its `${VAR}` from; PLASMA_SECRETS_FILE names another file (a
+toy store in tests) and a run says so on stderr. It is read here, not with plasma's `lib.read_json`, because that reader turns every
 failure into an empty store and the error must say which one it was.
 
 What the harness does with the value. It never prints it, logs it, writes it to a result file of its own (run.json, result.json,
@@ -24,8 +24,8 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-KEY = "FORGE_MEASURE_OAUTH_TOKEN"
-STORE_ENV = "FORGE_SECRETS_FILE"
+KEY = "PLASMA_MEASURE_OAUTH_TOKEN"
+STORE_ENV = "PLASMA_SECRETS_FILE"
 PLACEHOLDER = "[REDACTED: measurement token]"
 MIN_LEN, MAX_LEN = 20, 4096
 # Removed from the child's environment, the token variable last set from the store. Each group changes which credential or endpoint the
@@ -65,7 +65,7 @@ def _fail(why, path):
 
 def token(secrets_file=None):
     """The measurement token from the store; LoginError, with the cause and the store path, when there is no usable one. Says on stderr
-    when FORGE_SECRETS_FILE redirected the store."""
+    when PLASMA_SECRETS_FILE redirected the store."""
     redirected = secrets_file is None and os.environ.get(STORE_ENV)
     path = secrets_file or store_path()
     if redirected:

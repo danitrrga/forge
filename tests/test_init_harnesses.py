@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`forge init` harness detection (forge/cli.py `init_preflight`, `init_choices`, `init_write`):
+"""`plasma init` harness detection (plasma/cli.py `init_preflight`, `init_choices`, `init_write`):
 
   codex on PATH      init writes `integrations.codex: true` AND `codex_harness: true` (when not disabled)
   other optional     any optional adapter in `adapters.registry()` whose `detect()` returns PASS on PATH
@@ -23,15 +23,15 @@ TOY = sandbox.mkdtemp("init-harnesses-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME",
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME",
             "MISE_CONFIG_DIR", "MISE_PYTHON_DEFAULT_PACKAGES_FILE"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
-from forge import adapters, cli, lib, system_doc  # noqa: E402
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import adapters, cli, lib, system_doc  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 failures, looked = [], [0]
 
@@ -43,11 +43,11 @@ def check(label, ok, detail=""):
 
 
 def fresh_root(name):
-    """A minimal toy checkout root for `init_write` (examples/ copied, no config/forge.json yet)."""
+    """A minimal toy checkout root for `init_write` (examples/ copied, no config/plasma.json yet)."""
     root = os.path.join(TOY, name)
     os.makedirs(os.path.join(root, "examples"), exist_ok=True)
-    for fn in os.listdir(os.path.join(sandbox.FORGE, "examples")):
-        src = os.path.join(sandbox.FORGE, "examples", fn)
+    for fn in os.listdir(os.path.join(sandbox.PLASMA, "examples")):
+        src = os.path.join(sandbox.PLASMA, "examples", fn)
         if os.path.isfile(src):
             with open(src, "rb") as rf, open(os.path.join(root, "examples", fn), "wb") as wf:
                 wf.write(rf.read())
@@ -56,7 +56,7 @@ def fresh_root(name):
 
 def run_init_flow(name, path_tools, yes=True, with_names=(), without_names=(), extra_adapters=(), direct_integrations=None):
     """Run init_preflight -> init_choices -> init_write (or init_write directly when `direct_integrations` is
-    not None) in a fresh toy root with ONLY `path_tools` on a toy PATH. Returns parsed config/forge.json."""
+    not None) in a fresh toy root with ONLY `path_tools` on a toy PATH. Returns parsed config/plasma.json."""
     root = fresh_root(name)
     bin_dir = os.path.join(TOY, "bin-" + name)
     os.makedirs(bin_dir, exist_ok=True)
@@ -77,8 +77,8 @@ def run_init_flow(name, path_tools, yes=True, with_names=(), without_names=(), e
     try:
         os.environ["PATH"] = bin_dir
         lib.ROOT = root
-        lib.HOME, lib.STACK, lib.MACHINE = home, sandbox.stack_of(home), os.path.join(home, ".forge")
-        lib.SETTINGS = os.path.join(lib.STACK, "config", "forge.json")
+        lib.HOME, lib.STACK, lib.MACHINE = home, sandbox.stack_of(home), os.path.join(home, ".plasma")
+        lib.SETTINGS = os.path.join(lib.STACK, "config", "plasma.json")
         lib.PROJECTS = os.path.join(lib.STACK, "config", "projects")
         cli.EXAMPLES = os.path.join(root, "examples")
         system_doc.CANON = os.path.join(lib.STACK, "config", "AGENT-SYSTEM.md")
@@ -115,7 +115,7 @@ def run_init_flow(name, path_tools, yes=True, with_names=(), without_names=(), e
 
 
 def fake_optional_adapter(name, tool):
-    """A minimal optional adapter matching forge/adapters/base.py, under a name no real adapter has, for detect() testing."""
+    """A minimal optional adapter matching plasma/adapters/base.py, under a name no real adapter has, for detect() testing."""
     import shutil
 
     class StubAdapter:

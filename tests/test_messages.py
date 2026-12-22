@@ -1,43 +1,43 @@
 #!/usr/bin/env python3
-"""`forge switch @B` in a session no `forge start` launched (forge/profiles.py, forge/launch.py) opens a terminal with
-`forge start @B --resume ID --fork-session` instead of only refusing (4.4 U2, and its fix round).
+"""`plasma switch @B` in a session no `plasma start` launched (plasma/profiles.py, plasma/launch.py) opens a terminal with
+`plasma start @B --resume ID --fork-session` instead of only refusing (4.4 U2, and its fix round).
 
 The world is test_profiles' (an engine copy, a toy HOME, the projects `multi`, `none`, `frozen-p`, `errs`) and four directories that
 stand for PATH, each holding only fake programs (ORDERS 10): `full` (python3, git, a fake claude, a fake terminal called
 `xdg-terminal-exec`), `noclaude`, `noterm` and `badclaude` (a claude whose interpreter is not there).
-The fake terminal records its arguments, its working directory, its environment and its process group, then waits for a release file: a `forge switch` that waited for it would be seen waiting. No real
+The fake terminal records its arguments, its working directory, its environment and its process group, then waits for a release file: a `plasma switch` that waited for it would be seen waiting. No real
 terminal can open: the real `xdg-terminal-exec` is on no PATH here.
 
-B. The fork. In a session that no launcher started (a CLAUDE_CODE_SESSION_ID, no FORGE_SESSION), `forge switch @list`:
+B. The fork. In a session that no launcher started (a CLAUDE_CODE_SESSION_ID, no PLASMA_SESSION), `plasma switch @list`:
    exit 0 and one line saying the old session stays open; the terminal started once, with the words of `profiles.terminal` (a custom one
-   too) followed by `forge start @list --resume ID --fork-session`, in the session's working directory, in a process group of its own,
-   with none of the session's own variables, and `forge switch` did not wait for it; a process that stands for the session is alive
+   too) followed by `plasma start @list --resume ID --fork-session`, in the session's working directory, in a process group of its own,
+   with none of the session's own variables, and `plasma switch` did not wait for it; a process that stands for the session is alive
    (nothing is signalled), no request and no record is written. A profile that does not resolve, no session id, an id that is not
    one, a terminal that is not on PATH and a `profiles.terminal` that is no list of words refuse with their next step and open nothing.
-C. `forge start @list --resume ID --fork-session` is a session of ours: forge picks its id and passes `--session-id NEW` (measured with a
+C. `plasma start @list --resume ID --fork-session` is a session of ours: plasma picks its id and passes `--session-id NEW` (measured with a
    real claude: the pair starts and the fork runs under NEW),
-   writes its record under NEW with its profile, and sets FORGE_SESSION to NEW; the original session's record, which may belong to a
+   writes its record under NEW with its profile, and sets PLASMA_SESSION to NEW; the original session's record, which may belong to a
    live launcher, is never touched. A fork that gave its own `--session-id`, or of `-c` or a title, has no id of ours: no record.
-D. A fork `forge start` launched is switched in place: its session asks `forge switch @toy-b`, its launcher restarts claude with
+D. A fork `plasma start` launched is switched in place: its session asks `plasma switch @toy-b`, its launcher restarts claude with
    `--resume NEW` and the new profile (no `--fork-session`, nothing "not carried over", no terminal). With a state file that cannot be
    written while the request is honoured, the launcher's line says so with its next step and claude still comes back.
 E. The new terminal: none of the eleven names that say whose session it is or connect to it reach it, CLAUDE_CONFIG_DIR does; one
    whose program ends at once with an error is a refusal (exit 2, the command to run by hand), one that ends at once with 0 is a success
-   that says forge cannot see the window.
+   that says plasma cannot see the window.
 
-Written first, run against the code of the first commit of this round (d5d6bc1, forge/ unchanged, this file as it is now), among others:
+Written first, run against the code of the first commit of this round (d5d6bc1, plasma/ unchanged, this file as it is now), among others:
   "FAIL fork: none of the session's variables reach the terminal: ['CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS', 'CLAUDE_AGENT_SDK_VERSION', 'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN'], want []"
   "FAIL fork-record: claude gets --resume ID --fork-session and a --session-id of its own (a new uuid): (True, True, 0, False), want (True, True, 1, True)"
   "FAIL inplace: exit 0, two claudes, the switch asked inside the fork was accepted: (0, 1, 2), want (0, 2, 0)"
-  "FAIL fallback: one line, with the next step `forge switch @toy-b`: (1, False), want (1, True)"
-Fix round 2 (CodeRabbit, pull request 187), the register scenario, against forge/profiles.py as it was (6adc2cb), seen failing before the fix:
-  "FAIL register 'My App': the suggested `forge new '.../projects/My App'` registers the folder (exit 0, project file my-app.claude.json): (1, False, None), want (0, True, True)"
+  "FAIL fallback: one line, with the next step `plasma switch @toy-b`: (1, False), want (1, True)"
+Fix round 2 (CodeRabbit, pull request 187), the register scenario, against plasma/profiles.py as it was (6adc2cb), seen failing before the fix:
+  "FAIL register 'My App': the suggested `plasma new '.../projects/My App'` registers the folder (exit 0, project file my-app.claude.json): (1, False, None), want (0, True, True)"
   "FAIL register 'My App': --name only where the folder's name is no project name: False, want True"
-The fake claude of the in-place scenarios defers its end (a SIGTERM handler set before it runs `forge switch`) until it wrote `.switch`. Seen
-with a forced 3 s pause between `forge switch` and that write (not kept): the old fake, ended by the launcher meanwhile, left no `.switch`:
+The fake claude of the in-place scenarios defers its end (a SIGTERM handler set before it runs `plasma switch`) until it wrote `.switch`. Seen
+with a forced 3 s pause between `plasma switch` and that write (not kept): the old fake, ended by the launcher meanwhile, left no `.switch`:
   "FAIL inplace: exit 0, two claudes, the switch asked inside the fork was accepted: (0, 2, None), want (0, 2, 0)"
 and the new one, the same pause, passed.
-(Against 41bd475, the base of the pull request, the first round of this file saw 48 FAIL lines and the refusal of `forge switch` where it
+(Against 41bd475, the base of the pull request, the first round of this file saw 48 FAIL lines and the refusal of `plasma switch` where it
 now opens a terminal.)
 """
 import json
@@ -65,7 +65,7 @@ FAKE_CLAUDE = """#!%s
 import json, os, signal, subprocess, sys, time
 log = os.environ["FAKE_CLAUDE_LOG"]
 with open(log, "a") as fh:
-    fh.write(json.dumps({"argv": sys.argv[1:], "session": os.environ.get("FORGE_SESSION"), "profile": os.environ.get("FORGE_PROFILE")}) + "\\n")
+    fh.write(json.dumps({"argv": sys.argv[1:], "session": os.environ.get("PLASMA_SESSION"), "profile": os.environ.get("PLASMA_PROFILE")}) + "\\n")
 if os.environ.get("FAKE_CLAUDE_SLEEP"):
     time.sleep(float(os.environ["FAKE_CLAUDE_SLEEP"]))
 target = os.environ.get("FAKE_CLAUDE_SWITCH")
@@ -79,7 +79,7 @@ if target and not os.path.exists(log + ".switched"):  # the first claude of a la
         # launcher may end this process the moment it is made)
         os.rename(os.environ["FAKE_BREAK_DIR"], os.environ["FAKE_BREAK_DIR"] + ".aside")
         open(os.environ["FAKE_BREAK_DIR"], "w").close()
-    r = subprocess.run([sys.executable, os.environ["FAKE_FORGE"], "switch", "@" + target], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, os.environ["FAKE_PLASMA"], "switch", "@" + target], capture_output=True, text=True)
     with open(log + ".switch", "w") as fh:
         fh.write(json.dumps([r.returncode, r.stdout, r.stderr]))
     t0 = time.time()
@@ -106,7 +106,7 @@ put({"done": True})
 """
 # What a new terminal must not inherit (the names this test asserts, written out here and not read from the code): whose session it is,
 # and how to reach it. CLAUDE_CONFIG_DIR is not one of them: a fresh claude needs it.
-SESSION_NAMES = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDECODE", "FORGE_SESSION", "FORGE_LAUNCHER_PID", "CLAUDE_CODE_ENTRYPOINT",
+SESSION_NAMES = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDECODE", "PLASMA_SESSION", "PLASMA_LAUNCHER_PID", "CLAUDE_CODE_ENTRYPOINT",
                  "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_MESSAGING_SOCKET",
                  "CLAUDE_CODE_MESSAGING_TOKEN")
 
@@ -122,11 +122,11 @@ class Ctx:
         tp.write_json(os.path.join(w.home, ".claude", "settings.json"), {"enabledPlugins": {"p-def@m": True, "toy-plugin@x": True}})
         tp.write_json(os.path.join(w.home, ".claude.json"), {"projects": {}, "mcpServers": {}})
         if terminal is not None:
-            p = os.path.join(w.stack, "config", "forge.json")
+            p = os.path.join(w.stack, "config", "plasma.json")
             doc = tp.read_json(p)
             doc["profiles"] = {"terminal": terminal}
             tp.write_json(p, doc)
-        self.scratch = sandbox.mkdtemp("forge-msg-")
+        self.scratch = sandbox.mkdtemp("plasma-msg-")
         self.bins = {name: self.bindir(name, claude=None if name == "noclaude" else BAD_CLAUDE if name == "badclaude" else FAKE_CLAUDE,
                                        term=None if name == "noterm" else FAKE_TERMINAL) for name in ("full", "noclaude", "noterm", "badclaude")}
         self.term_log = os.path.join(self.scratch, "terminal.jsonl")
@@ -147,12 +147,12 @@ class Ctx:
                 os.chmod(os.path.join(d, program), 0o755)
         return d
 
-    def forge(self, args, cwd=None, extra=None, path="full", timeout=60):
-        """(exit code, stdout, stderr) of `forge ARGS` in the world, from `cwd` (default: project multi)."""
+    def plasma(self, args, cwd=None, extra=None, path="full", timeout=60):
+        """(exit code, stdout, stderr) of `plasma ARGS` in the world, from `cwd` (default: project multi)."""
         e = sandbox.bare_env(self.w.home, self.w.root, FAKE_TERM_LOG=self.term_log, FAKE_CLAUDE_LOG=self.claude_log,
-                            FAKE_FORGE=os.path.join(self.w.forge, "bin", "forge"), **(extra or {}))
+                            FAKE_PLASMA=os.path.join(self.w.plasma, "bin", "plasma"), **(extra or {}))
         e["PATH"] = self.bins[path]
-        r = subprocess.run([sys.executable, os.path.join(self.w.forge, "bin", "forge")] + list(args), cwd=cwd or self.w.pp("multi"), env=e,
+        r = subprocess.run([sys.executable, os.path.join(self.w.plasma, "bin", "plasma")] + list(args), cwd=cwd or self.w.pp("multi"), env=e,
                            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=timeout)
         return r.returncode, r.stdout, r.stderr
 
@@ -228,17 +228,17 @@ def scenario_fork(c):
     try:
         mine = {k: "1" for k in SESSION_NAMES}  # what a Bash tool call of an Orca session holds, and a launcher's two
         mine.update(CLAUDE_CODE_SESSION_ID=sid, CLAUDE_PID=str(session.pid), CLAUDE_CONFIG_DIR="/srv/claude-config")
-        code, so, se = c.forge(["switch", "@list"], extra=mine, timeout=15)
+        code, so, se = c.plasma(["switch", "@list"], extra=mine, timeout=15)
     except subprocess.TimeoutExpired:
-        out.append("forge switch waited for the terminal: no exit in 15 s")
+        out.append("plasma switch waited for the terminal: no exit in 15 s")
         c.release()
         return out
     secs = time.time() - started
     want("fork: exit, one line on stdout, nothing on stderr", (code, len(so.strip().splitlines()), se), (0, 1, ""))
     want("fork: the line says the old session stays open and names the command",
-         ("stays open" in so, "forge start @list --resume %s --fork-session" % sid in so), (True, True))
+         ("stays open" in so, "plasma start @list --resume %s --fork-session" % sid in so), (True, True))
     deadline = time.time() + 10
-    while not c.terminals()[0] and time.time() < deadline:  # the terminal is detached: it may write its line a moment after forge ended
+    while not c.terminals()[0] and time.time() < deadline:  # the terminal is detached: it may write its line a moment after plasma ended
         time.sleep(0.05)
     runs, _ = c.terminals()
     if len(runs) != 1:
@@ -249,8 +249,8 @@ def scenario_fork(c):
     tail = ["start", "@list", "--resume", sid, "--fork-session"]
     want("fork: terminal arguments end with `start @list --resume ID --fork-session`", t["argv"][-5:], tail)
     head = t["argv"][:-5]
-    want("fork: ... run through this checkout's bin/forge, with an interpreter",
-         (len(head) >= 2 and head[-1].endswith(os.path.join("bin", "forge")), len(head) >= 2 and os.path.isabs(head[-2])), (True, True))
+    want("fork: ... run through this checkout's bin/plasma, with an interpreter",
+         (len(head) >= 2 and head[-1].endswith(os.path.join("bin", "plasma")), len(head) >= 2 and os.path.isabs(head[-2])), (True, True))
     want("fork: the terminal runs in the session's working directory", os.path.realpath(t["cwd"]), multi)
     want("fork: none of the session's variables reach the terminal", [k for k in SESSION_NAMES if k in t["env"]], [])
     want("fork: what a fresh claude needs does (CLAUDE_CONFIG_DIR)", "CLAUDE_CONFIG_DIR" in t["env"], True)
@@ -259,21 +259,21 @@ def scenario_fork(c):
         out.append("killed a session it did not launch: the session's process ended (%s)" % session.returncode)
     after = c.w.files("")
     want("fork: nothing is written (no request, no record)", sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k)), [])
-    want("fork: forge switch did not wait for the terminal", secs < 12, True)
+    want("fork: plasma switch did not wait for the terminal", secs < 12, True)
     c.release()
 
     # a custom terminal: its words come first, whatever they are, and the program is looked up on PATH
-    custom = Ctx(terminal=["fake-term", "--title", "forge switch"])
+    custom = Ctx(terminal=["fake-term", "--title", "plasma switch"])
     try:
-        code, so, se = custom.forge(["switch", "@list"], extra={"CLAUDE_CODE_SESSION_ID": sid})
+        code, so, se = custom.plasma(["switch", "@list"], extra={"CLAUDE_CODE_SESSION_ID": sid})
         deadline = time.time() + 10
         while not custom.terminals()[0] and time.time() < deadline:
             time.sleep(0.05)
         runs, _ = custom.terminals()
         want("fork: profiles.terminal: exit and the words first", (code, runs and runs[0]["argv"][:2], runs and runs[0]["argv"][-5:]),
-             (0, ["--title", "forge switch"], tail))
+             (0, ["--title", "plasma switch"], tail))
         custom.release()
-        fj_path = os.path.join(custom.w.stack, "config", "forge.json")
+        fj_path = os.path.join(custom.w.stack, "config", "plasma.json")
         for label, words in (("a string", "xdg-terminal-exec"), ("an empty list", []), ("a list with a number", ["fake-term", 3]), ("a program that is not there", ["no-such-term"])):
             for p in (custom.term_log, custom.term_log + ".release"):
                 if os.path.exists(p):
@@ -281,16 +281,16 @@ def scenario_fork(c):
             doc = tp.read_json(fj_path)
             doc["profiles"] = {"terminal": words}
             tp.write_json(fj_path, doc)
-            code, so, se = custom.forge(["switch", "@list"], extra={"CLAUDE_CODE_SESSION_ID": sid})
+            code, so, se = custom.plasma(["switch", "@list"], extra={"CLAUDE_CODE_SESSION_ID": sid})
             want("fork: profiles.terminal is %s: exit 2, one line, the next step, no terminal" % label,
-                 (code, len(se.strip().splitlines()), "`forge start @list --resume %s --fork-session`" % sid in se, custom.terminals()[0]), (2, 1, True, []))
-        # a terminal that ends at once, or never opens: the first is refused, the second is a success that says forge cannot see the window
+                 (code, len(se.strip().splitlines()), "`plasma start @list --resume %s --fork-session`" % sid in se, custom.terminals()[0]), (2, 1, True, []))
+        # a terminal that ends at once, or never opens: the first is refused, the second is a success that says plasma cannot see the window
         doc = tp.read_json(fj_path)
         doc.pop("profiles", None)
         tp.write_json(fj_path, doc)
-        for mode, label, expected in (("fail", "ends at once with an error", (2, "`forge start @list --resume %s --fork-session`" % sid)),
+        for mode, label, expected in (("fail", "ends at once with an error", (2, "`plasma start @list --resume %s --fork-session`" % sid)),
                                       ("hand", "hands the window over and ends with 0", (0, "cannot see the window"))):
-            code, so, se = custom.forge(["switch", "@list"], extra={"CLAUDE_CODE_SESSION_ID": sid, "FAKE_TERM_MODE": mode})
+            code, so, se = custom.plasma(["switch", "@list"], extra={"CLAUDE_CODE_SESSION_ID": sid, "FAKE_TERM_MODE": mode})
             text = se if code else so
             want("fork: a terminal that %s: exit, one line, and %s" % (label, expected[1]),
                  (code, expected[1] in text, len(text.strip().splitlines())), (expected[0], True, 1))
@@ -300,11 +300,11 @@ def scenario_fork(c):
         custom.cleanup()
 
     # no session id: a refusal, and the terminal never opened (a control opens one with an id of "none")
-    code, so, se = c.forge(["switch", "@list"])
+    code, so, se = c.plasma(["switch", "@list"])
     if code == 0 or c.terminals()[0]:  # exit 0 is only said once the terminal was started, which may log a moment later
         out.append("a terminal was opened without a session id: exit %d, %s" % (code, c.terminals()[0]))
         c.release()
-    want("fork: no session id: exit 2 and the next step", (code, "`forge start @list`" in se), (2, True))
+    want("fork: no session id: exit 2 and the next step", (code, "`plasma start @list`" in se), (2, True))
     return out
 
 
@@ -316,7 +316,7 @@ def scenario_record(c):
     path = c.record(sid, profile="toy-b", project="multi", launcher_pid=os.getpid(), at=1.0)
     with open(path, "rb") as fh:
         original = fh.read()
-    code, so, se = c.forge(["start", "@list", "--resume", sid, "--fork-session"])
+    code, so, se = c.plasma(["start", "@list", "--resume", sid, "--fork-session"])
     with open(path, "rb") as fh:
         now = fh.read()
     if now != original:
@@ -333,20 +333,20 @@ def scenario_record(c):
         valid = False
     want("fork-record: claude gets --resume ID --fork-session and a --session-id of its own (a new uuid)",
          (argv[argv.index("--resume") + 1] == sid, "--fork-session" in argv, argv.count("--session-id"), valid), (True, True, 1, True))
-    want("fork-record: FORGE_SESSION is the fork's id", last["session"], new_id)
+    want("fork-record: PLASMA_SESSION is the fork's id", last["session"], new_id)
     rec = tp.read_json(os.path.join(c.state, "profile-sessions", "%s.json" % new_id)) if valid and os.path.exists(
         os.path.join(c.state, "profile-sessions", "%s.json" % new_id)) else None
     want("fork-record: the fork has a record under its own id, with its profile and project",
          rec and (rec["profile"], rec["project"], isinstance(rec["launcher_pid"], int)), ("list", "multi", True))
-    code, so, se = c.forge(["start", "@list", "--dry-run", "--resume", str(uuid.uuid4()), "--fork-session"])
+    code, so, se = c.plasma(["start", "@list", "--dry-run", "--resume", str(uuid.uuid4()), "--fork-session"])
     want("fork-record: --dry-run says the fork gets a record under a new id", (code, "no session record" in so, "a new uuid4" in so), (0, False, True))
     # an id of the user's own, or a fork of what has no id of ours (-c, a title): no id of ours is added and nothing is recorded
     for label, extra_args in (("the user's own --session-id", ["--resume", sid, "--fork-session", "--session-id", str(uuid.uuid4())]),
                               ("-c", ["-c", "--fork-session"]), ("a title", ["--resume", "some title", "--fork-session"])):
         before = len(os.listdir(os.path.join(c.state, "profile-sessions")))
-        code, so, se = c.forge(["start", "@list"] + extra_args)
+        code, so, se = c.plasma(["start", "@list"] + extra_args)
         last = [json.loads(x) for x in open(c.claude_log)][-1]
-        want("fork-record: %s: exit 0, the arguments as given, no FORGE_SESSION, no new record" % label,
+        want("fork-record: %s: exit 0, the arguments as given, no PLASMA_SESSION, no new record" % label,
              (code, last["argv"][-len(extra_args):], last["argv"].count("--session-id"), last["session"], len(os.listdir(os.path.join(c.state, "profile-sessions"))) - before),
              (0, extra_args, extra_args.count("--session-id"), None, 0))
     with open(path, "rb") as fh:
@@ -355,15 +355,15 @@ def scenario_record(c):
     return out
 
 
-# ---- D. a fork `forge start` launched is switched in place -----------------------------------------------------------------------------
+# ---- D. a fork `plasma start` launched is switched in place -----------------------------------------------------------------------------
 
 def scenario_inplace(c):
-    """The fork of `forge start @list --resume ID --fork-session` asks `forge switch @toy-b` as its session would: its launcher restarts
+    """The fork of `plasma start @list --resume ID --fork-session` asks `plasma switch @toy-b` as its session would: its launcher restarts
     it with `--resume NEW` and the other profile; no terminal opens. Then the same with a state folder that cannot be written while the
     request is honoured: the line that says so names the next step, and claude still comes back."""
     out = []
     sid = str(uuid.uuid4())
-    code, so, se = c.forge(["start", "@list", "--resume", sid, "--fork-session"], extra={"FAKE_CLAUDE_SWITCH": "toy-b"}, timeout=90)
+    code, so, se = c.plasma(["start", "@list", "--resume", sid, "--fork-session"], extra={"FAKE_CLAUDE_SWITCH": "toy-b"}, timeout=90)
     rows = [json.loads(x) for x in open(c.claude_log)] if os.path.exists(c.claude_log) else []
     switched = json.load(open(c.claude_log + ".switch")) if os.path.exists(c.claude_log + ".switch") else None
     want("inplace: exit 0, two claudes, the switch asked inside the fork was accepted", (code, len(rows), switched and switched[0]), (0, 2, 0))
@@ -379,32 +379,32 @@ def scenario_inplace(c):
     for x in (c.claude_log, c.claude_log + ".switched", c.claude_log + ".switch"):
         if os.path.exists(x):
             os.remove(x)
-    code, so, se = c.forge(["start", "@list"], extra={"FAKE_CLAUDE_SWITCH": "toy-b", "FAKE_BREAK_DIR": os.path.join(c.state, "profile-settings")}, timeout=90)
+    code, so, se = c.plasma(["start", "@list"], extra={"FAKE_CLAUDE_SWITCH": "toy-b", "FAKE_BREAK_DIR": os.path.join(c.state, "profile-settings")}, timeout=90)
     rows = [json.loads(x) for x in open(c.claude_log)] if os.path.exists(c.claude_log) else []
     want("fallback: claude came back (two runs) and the launcher's exit is 0", (code, len(rows)), (0, 2))
     line = [x for x in se.splitlines() if "cannot switch" in x]
-    want("fallback: one line, with the next step `forge switch @toy-b`", (len(line), line and "`forge switch @toy-b`" in line[0]), (1, True))
+    want("fallback: one line, with the next step `plasma switch @toy-b`", (len(line), line and "`plasma switch @toy-b`" in line[0]), (1, True))
     print("fallback: looked at 1 line")
     return out
 
 
 def scenario_register(c):
     """The command a refusal outside a project suggests registers the folder it was run from: for a folder whose name is not a project name
-    (`My App`) as well as for one whose name is. (CodeRabbit, pull request 187: `forge new '/srv/My App'` (now `forge project add`) was refused as not kebab-case.)"""
+    (`My App`) as well as for one whose name is. (CodeRabbit, pull request 187: `plasma new '/srv/My App'` (now `plasma project add`) was refused as not kebab-case.)"""
     out = []
     looked = 0
     for base, label in (("My App", "my-app"), ("plain-app", "plain-app")):
         d = os.path.join(c.w.root, "projects", base)  # inside the toy world: its HOME check refuses projects outside it
         os.makedirs(d)
-        code, so, se = c.forge(["start", "@toy-b"], cwd=d)
-        found = re.search(r"`forge (project add [^`]*)`", se)
-        want("register %r: `forge start` outside a project refuses and suggests `forge project add ...`" % base, (code, bool(found)), (2, True))
+        code, so, se = c.plasma(["start", "@toy-b"], cwd=d)
+        found = re.search(r"`plasma (project add [^`]*)`", se)
+        want("register %r: `plasma start` outside a project refuses and suggests `plasma project add ...`" % base, (code, bool(found)), (2, True))
         if not found:
             continue
         words = shlex.split(found.group(1))
-        code, so, se = c.forge(words, cwd=d)
+        code, so, se = c.plasma(words, cwd=d)
         project = os.path.join(c.w.stack, "config", "projects", label + ".claude.json")
-        want("register %r: the suggested `forge %s` registers the folder (exit 0, project file %s.claude.json)" % (base, found.group(1), label),
+        want("register %r: the suggested `plasma %s` registers the folder (exit 0, project file %s.claude.json)" % (base, found.group(1), label),
              (code, os.path.exists(project), (tp.read_json(project) or {}).get("project_path") == os.path.realpath(d) if os.path.exists(project) else None),
              (0, True, True))
         want("register %r: --name only where the folder's name is no project name" % base, "--name" in words, base == "My App")

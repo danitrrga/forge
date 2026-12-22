@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""forge/mcp.py records what it wrote in ~/.claude.json and in a project's .codex/ (step 10, increment I3,
-tasks T3+T4+T5; forge/owned.py), so a coming `forge uninstall` can take it out without reading a secret.
+"""plasma/mcp.py records what it wrote in ~/.claude.json and in a project's .codex/ (step 10, increment I3,
+tasks T3+T4+T5; plasma/owned.py), so a coming `plasma uninstall` can take it out without reading a secret.
 
-  C7  ~/.claude.json: one `key` claim per server forge writes for a project, at
+  C7  ~/.claude.json: one `key` claim per server plasma writes for a project, at
       ["projects", <project key>, "mcpServers", <server>], the hash of the resolved definition (it holds the
       secret, only its SHA-256 is kept), owner the project, part "mcp:<project key>": the file is shared by
       every project, so one project's run never erases another's claims.
   C10 <project>/.codex/config.toml (codex_harness on): kind `file`, at [], the hash of the text written,
-      owner "codex", part "codex". With codex_harness off, forge takes its own tables out of the file and
+      owner "codex", part "codex". With codex_harness off, plasma takes its own tables out of the file and
       the claim goes with them.
-  C12 the `.codex/` ignore line forge adds, as an item at ["line", <line>] of the file that holds it
-      (.gitignore, or .git/info/exclude for a repo-owned project), part "codex": claimed only when forge
+  C12 the `.codex/` ignore line plasma adds, as an item at ["line", <line>] of the file that holds it
+      (.gitignore, or .git/info/exclude for a repo-owned project), part "codex": claimed only when plasma
       added it and kept on later runs while it is there; a line that was already there is never claimed; a
       claim of the same part for another line (an `.agents/` line) is left as it is.
 
@@ -25,9 +25,9 @@ Seen failing on 78d36ba (mcp.py claims nothing): 24 of 47 checks red, the 23 oth
   FAIL C10: config.toml is claimed as a file, owner codex, part codex -- []
   FAIL C12: the added .codex/ line is claimed on .gitignore -- []
   FAIL C12: the line stays claimed on a second apply -- []
-Negative controls on the finished code, each mutation of forge/mcp.py put back from a copy, checks red: the
+Negative controls on the finished code, each mutation of plasma/mcp.py put back from a copy, checks red: the
 already-current path not recording (2); a dry-run recording (1); one shared part for every project (7); the
-claim kind item (2); record_claims always rewriting (1); a line claimed whether or not forge added it (5); a
+claim kind item (2); record_claims always rewriting (1); a line claimed whether or not plasma added it (5); a
 claim not kept on later runs (4); the claims of other lines of the part erased (2); the ignore line never
 claimed (9); a repo-owned project's line looked for in .gitignore (3); config.toml never claimed (4), claimed
 without its part (2), its claim left when codex_harness goes off (1)."""
@@ -45,16 +45,16 @@ TOY = sandbox.mkdtemp("owned-mcp-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: lib.STATE is computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib, mcp, owned  # noqa: E402
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib, mcp, owned  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
-lib.SETTINGS = os.path.join(TOY, "forge.json")
+lib.SETTINGS = os.path.join(TOY, "plasma.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {"codex": True, "gsd": False},
                "codex_harness": True}, fh)
@@ -204,8 +204,8 @@ check("C7: a project whose secret does not resolve keeps its claims", errs and l
 
 # ---------------------------------------------------------------------------------- a project reached through a link
 # Claude Code files a project's servers under its real path, also when the session starts in the link (measured with 2.1.354), so
-# the key forge writes is the real one. What an earlier sync wrote under the link's key holds resolved secrets and goes: only what
-# the ownership record proves is forge's and unchanged. Red before: "linked: the servers are under the real path -- ['<link>']".
+# the key plasma writes is the real one. What an earlier sync wrote under the link's key holds resolved secrets and goes: only what
+# the ownership record proves is plasma's and unchanged. Red before: "linked: the servers are under the real path -- ['<link>']".
 def link_to(target, link=None):
     link = link or project() + "-link"
     if os.name == "nt":  # a junction needs no Developer Mode
@@ -241,7 +241,7 @@ seed_link_key(link, {"srv": TOKEN_SRV}, ["srv"])
 run_cj(DRY, (prof(link, "toy-l"), ["srv2"]))
 check("linked: a dry-run leaves the link's key", FAKE_TOKEN in json.dumps(cj_doc()["projects"].get(kl)) and claims(CJ, "mcp:" + kl), cj_doc())
 run_cj(APPLY, (prof(link, "toy-l"), ["srv2"]))
-check("linked: what forge wrote under the link's key is gone, the entry and its claims with it",
+check("linked: what plasma wrote under the link's key is gone, the entry and its claims with it",
       kl not in cj_doc()["projects"] and claims(CJ, "mcp:" + kl) == [], (sorted(cj_doc()["projects"]), claims(CJ)))
 
 drop_registry()
@@ -256,15 +256,15 @@ check("linked: a server of the user's, an edited one and Claude Code's own keys 
 drop_registry()
 seed_link_key(link, {"srv": TOKEN_SRV}, [])
 run_cj(APPLY, (prof(link, "toy-l"), ["srv"]))
-check("linked: with no record that forge wrote it, nothing is taken out", "srv" in cj_doc()["projects"][kl]["mcpServers"], cj_doc()["projects"].get(kl))
-# Red with every claim under the key taken, whoever owns it: "linked: what forge wrote there for another project stays, on record -- (None, [])".
+check("linked: with no record that plasma wrote it, nothing is taken out", "srv" in cj_doc()["projects"][kl]["mcpServers"], cj_doc()["projects"].get(kl))
+# Red with every claim under the key taken, whoever owns it: "linked: what plasma wrote there for another project stays, on record -- (None, [])".
 drop_registry()
 seed_link_key(link, {"srv": TOKEN_SRV}, ["srv"], owner="toy-o")
 run_cj(APPLY, (prof(link, "toy-l"), ["srv"]))
-check("linked: what forge wrote there for another project stays, on record",
+check("linked: what plasma wrote there for another project stays, on record",
       cj_doc()["projects"].get(kl) == {"mcpServers": {"srv": TOKEN_SRV}} and [c["owner"] for c in claims(CJ, "mcp:" + kl)] == ["toy-o"],
       (cj_doc()["projects"].get(kl), claims(CJ, "mcp:" + kl)))
-# An earlier forge recorded the owner "" for a project file without a `project` field: under the link's own path (and on Windows its
+# An earlier plasma recorded the owner "" for a project file without a `project` field: under the link's own path (and on Windows its
 # drive-letter twin) those servers are this project's, under any other key nobody's to take. Red with the owner's name alone asked:
 # "linked, older record: its servers go, those under another key stay -- ['<real>', '<real>-elsewhere', '<link>', '<twin>']".
 drop_registry()
@@ -275,15 +275,15 @@ for k in older:
 run_cj(APPLY, (prof(link, "toy-l"), ["srv"]))
 check("linked, older record: its servers go, those under another key stay",
       sorted(cj_doc()["projects"]) == [kr, kr + "-elsewhere"] and sorted(c["owner"] for c in claims(CJ)) == ["", "toy-l"], sorted(cj_doc()["projects"]))
-# Red with an empty entry taken whoever emptied it: "linked: an empty entry forge took nothing from stays -- ['<real>']".
+# Red with an empty entry taken whoever emptied it: "linked: an empty entry plasma took nothing from stays -- ['<real>']".
 drop_registry()
 seed_link_key(link, {}, [])
 run_cj(APPLY, (prof(link, "toy-l"), ["srv"]))
-check("linked: an empty entry forge took nothing from stays", cj_doc()["projects"].get(kl) == {"mcpServers": {}}, sorted(cj_doc()["projects"]))
+check("linked: an empty entry plasma took nothing from stays", cj_doc()["projects"].get(kl) == {"mcpServers": {}}, sorted(cj_doc()["projects"]))
 
-# A project whose folder is another one now (its link retargeted, its project_path changed): the record says under which key forge
+# A project whose folder is another one now (its link retargeted, its project_path changed): the record says under which key plasma
 # wrote before, and what it wrote there goes by the same rule. Red with only the path as written looked at:
-# "moved, link retargeted: what forge wrote under the old key is gone -- {'mcpServers': {'srv': ...".
+# "moved, link retargeted: what plasma wrote under the old key is gone -- {'mcpServers': {'srv': ...".
 def register(name, path):
     """A project file of the toy stack, so that lib.projects() has a project at `path`."""
     lib.write_json(os.path.join(lib.PROJECTS, name + ".claude.json"), {"project": name, "project_path": path})
@@ -310,7 +310,7 @@ for what, linked in (("link retargeted", True), ("project_path changed", False))
     run_cj(DRY, (prof(path, "toy-m"), ["srv"]))
     check("moved, %s: a dry-run leaves the old key" % what, FAKE_TOKEN in json.dumps(cj_doc()["projects"].get(was)), cj_doc())
     run_cj(APPLY, (prof(path, "toy-m"), ["srv"]))
-    check("moved, %s: what forge wrote under the old key is gone, its claims with it" % what,
+    check("moved, %s: what plasma wrote under the old key is gone, its claims with it" % what,
           was not in cj_doc()["projects"] and claims(CJ, "mcp:" + was) == [], cj_doc()["projects"].get(was))
     check("moved, %s: the servers are under the new key" % what, len(claims(CJ)) == 1 and len(cj_doc()["projects"]) == 1, claims(CJ))
 
@@ -327,7 +327,7 @@ check("moved, a secret does not resolve: the old key and its claims stay", errs 
 run_cj(APPLY, (prof(path, "toy-m"), ["srv"]))
 check("moved: and they go once it does", was not in cj_doc()["projects"] and claims(CJ, "mcp:" + was) == [], cj_doc()["projects"].get(was))
 
-# An old key that is no longer in the file leaves no claim behind (the `owned` row of forge doctor would warn for ever). Red with only
+# An old key that is no longer in the file leaves no claim behind (the `owned` row of plasma doctor would warn for ever). Red with only
 # the keys of the file looked at: "moved: the claims of an old key that is gone from the file go too -- [{'kind': 'key', ...".
 path, was = moved_world(False)
 doc = cj_doc()
@@ -394,8 +394,8 @@ if os.name == "nt":
         check("not linked: a short name is the key as written", mcp.project_key(buf.value) == buf.value.replace("\\", "/"), mcp.project_key(buf.value))
     else:
         print("NOT RUN, NOT ARMED: the key of an 8.3 short name (this volume makes none)")
-from forge import cli  # noqa: E402
-check("linked: forge metrics reads the transcripts of the real path", cli.transcript_key(link) == cli.transcript_key(real), cli.transcript_key(link))
+from plasma import cli  # noqa: E402
+check("linked: plasma metrics reads the transcripts of the real path", cli.transcript_key(link) == cli.transcript_key(real), cli.transcript_key(link))
 
 # ------------------------------------------------------------------------------------------ C10
 drop_registry()
@@ -424,7 +424,7 @@ pf = project()
 run_codex(DRY, prof(pf, "toy-f"), ["srv"])
 check("C10: a dry-run records nothing", not os.path.exists(owned.path()) and not os.path.exists(os.path.join(pf, ".codex")), raw())
 
-# codex_harness off: forge takes its tables out, and the claim goes with them
+# codex_harness off: plasma takes its tables out, and the claim goes with them
 drop_registry()
 pg = project()
 run_codex(APPLY, prof(pg, "toy-g"), ["srv"])
@@ -437,7 +437,7 @@ lib.settings.cache_clear()
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
     line = mcp.drop_codex_project_mcp(APPLY, prof(pg, "toy-g"), REGISTRY, [])
-check("control: codex_harness off took forge's tables out", FAKE_TOKEN not in open(cfg_g, encoding="utf-8").read(), line)
+check("control: codex_harness off took plasma's tables out", FAKE_TOKEN not in open(cfg_g, encoding="utf-8").read(), line)
 check("C10: with codex_harness off the file's claim is gone", claims(cfg_g) == [], claims(cfg_g))
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {"codex": True, "gsd": False},
@@ -459,7 +459,7 @@ run_codex(APPLY, prof(ph, "toy-h"), ["srv"])
 check("C12: the line stays claimed on a second apply (nothing was added the second time)",
       [c["at"] for c in claims(gi, "codex")] == [["line", ".codex/"]], claims(gi, "codex"))
 
-# The user takes the line out and writes it back by hand: forge re-adds nothing, claims nothing it did not add.
+# The user takes the line out and writes it back by hand: plasma re-adds nothing, claims nothing it did not add.
 # (A removed line is re-added by the next run and claimed again; what is checked here is the other order.)
 drop_registry()
 pi = project(gitignore="node_modules/\n.codex/\n")
@@ -469,7 +469,7 @@ check("C12: a .codex/ line that was already there is not claimed", claims(gi_i) 
 run_codex(APPLY, prof(pi, "toy-i"), ["srv"])
 check("C12: nor on a second apply", claims(gi_i) == [], claims(gi_i))
 
-# simplify-5 T2: a claimed line the user rewrites to its slash-less form is no longer the line forge wrote: the
+# simplify-5 T2: a claimed line the user rewrites to its slash-less form is no longer the line plasma wrote: the
 # claim goes, as the doctor row and uninstall (owned.current's exact line test) already read it. Seen failing on
 # ebc4601, whose mcp._holds_line took the slash-less form for the line:
 #   FAIL C12: a claimed .codex/ line rewritten as `.codex` loses its claim -- [{'kind': 'item', 'at': ['line', '.codex/'], ...
@@ -489,11 +489,11 @@ pj = project(gitignore=".codex\n")
 run_codex(APPLY, prof(pj, "toy-j"), ["srv"])
 check("C12: `.codex` without the slash counts as already there, not claimed", claims(os.path.join(pj, ".gitignore")) == [], raw())
 
-# No .gitignore at all: forge creates it, and claims the line it put there.
+# No .gitignore at all: plasma creates it, and claims the line it put there.
 drop_registry()
 pk = project()
 run_codex(APPLY, prof(pk, "toy-k"), ["srv"])
-check("C12: a .gitignore forge created holds the claimed line", len(claims(os.path.join(pk, ".gitignore"), "codex")) == 1,
+check("C12: a .gitignore plasma created holds the claimed line", len(claims(os.path.join(pk, ".gitignore"), "codex")) == 1,
       raw())
 
 # A claim of the same part for another line (the .agents/ line, written by another writer) is left as it is,
@@ -509,7 +509,7 @@ run_codex(APPLY, prof(pl, "toy-l"), ["srv"])
 check("C12: and after a second apply", [c["at"] for c in claims(gi_l, "codex")] == [["line", ".agents/"], ["line", ".codex/"]],
       claims(gi_l, "codex"))
 
-# A claimed line that is gone and that forge did not add this time loses its claim: a repo-owned project, its
+# A claimed line that is gone and that plasma did not add this time loses its claim: a repo-owned project, its
 # line in info/exclude claimed, then the user empties the exclude file and the repo's own .gitignore covers it.
 drop_registry()
 pm = project(gitignore="x/\n")

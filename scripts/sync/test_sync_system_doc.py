@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sync_system_doc.py on a toy world: forge/ (lib, the script, the canonical doc, projects), home/
+"""sync_system_doc.py on a toy world: plasma/ (lib, the script, the canonical doc, projects), home/
 and projects/ side by side, each project a git repo.
 
 - A plain project gets the doc copy, the .gitignore line and the CLAUDE.md pointer.
@@ -24,7 +24,7 @@ and projects/ side by side, each project a git repo.
   with a SKIP-claude-md entry, the same in the dry-run and the apply. Seen failing on b6222aa:
   "CLAUDE.md -> AGENTS.md: AGENTS.md a link True, text None, CLAUDE.md -> 'AGENTS.md',
   dry '  ~ toy  copy:AGENT-SYSTEM.md, gitignore:.gitignore, append-pointer:CLAUDE.md,
-  SKIP-agents-md(non-forge content):AGENTS.md', apply '  ~ toy  copy:AGENT-SYSTEM.md,
+  SKIP-agents-md(non-plasma content):AGENTS.md', apply '  ~ toy  copy:AGENT-SYSTEM.md,
   gitignore:.gitignore, append-pointer:CLAUDE.md, agents-md-symlink:AGENTS.md'" -- the pointer
   landed in the real AGENTS.md, which was then replaced by a link to CLAUDE.md, a loop; and
   "hard-linked CLAUDE.md: text '# my rules\\n', one inode False, dry ... apply ..." -- the write
@@ -55,10 +55,10 @@ from sandbox import tail  # noqa: E402
 
 SCRIPT = os.path.join("scripts", "sync", "sync_system_doc.py")
 DOC = os.path.join(".claude", "AGENT-SYSTEM.md")
-BEGIN = re.search(r'^BEGIN = "(.*)"$', open(os.path.join(sandbox.FORGE, "forge", "system_doc.py"), encoding="utf-8").read(), re.M).group(1)
+BEGIN = re.search(r'^BEGIN = "(.*)"$', open(os.path.join(sandbox.PLASMA, "plasma", "system_doc.py"), encoding="utf-8").read(), re.M).group(1)
 NOTE = "IMPORTANT USER NOTE: never commit the staging database.\n"
-# CLAUDE.md files whose BEGIN marker is not forge's block: quoted in prose, or an orphan on a line of its own.
-STRAY = {"stray-prose": "# app\n\nforge puts its block between %s markers.\n\n" % BEGIN + NOTE,
+# CLAUDE.md files whose BEGIN marker is not plasma's block: quoted in prose, or an orphan on a line of its own.
+STRAY = {"stray-prose": "# app\n\nplasma puts its block between %s markers.\n\n" % BEGIN + NOTE,
          "stray-orphan": "# app\n\n%s\n\n" % BEGIN + NOTE}
 VERDICT_CMD = "pnpm verdict <dir>"
 PLUGIN_TEXT = "Use <PLUGIN>/run.py to make the toy, then <PLUGIN:alt>/x.py."
@@ -91,15 +91,15 @@ def write(p, text):
 def world(case):
     t = sandbox.mkdtemp("sysdoc-test-")
     WORLDS[t] = case
-    root, home, projects = (os.path.join(t, d) for d in ("forge", "home", "projects"))
+    root, home, projects = (os.path.join(t, d) for d in ("plasma", "home", "projects"))
     stack = sandbox.stack_of(home)  # config/ is the stack's (lib.STACK), under the toy HOME
-    sandbox.mini_root(root, SCRIPT, os.path.join("forge", "owned.py"), os.path.join("forge", "system_doc.py"), os.path.join("forge", "plugins.py"), stack=stack)  # the script claims what it creates
+    sandbox.mini_root(root, SCRIPT, os.path.join("plasma", "owned.py"), os.path.join("plasma", "system_doc.py"), os.path.join("plasma", "plugins.py"), stack=stack)  # the script claims what it creates
     # The canonical doc is the fixture's, never this checkout's config/AGENT-SYSTEM.md, which a copy_engine copy lacks:
     # red before, on a copy_engine copy in a toy HOME (M1), "FileNotFoundError: [Errno 2] No such
     # file or directory: '.../docs/AGENT-SYSTEM.md'" (its path before it moved to config/) from mini_root's copy. The cases compare copies of it with
     # the doc they wrote, never with its text.
     os.makedirs(os.path.join(stack, "config"), exist_ok=True)
-    shutil.copy(os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "AGENT-SYSTEM.md"), os.path.join(stack, "config", "AGENT-SYSTEM.md"))
+    shutil.copy(os.path.join(sandbox.PLASMA, "tests", "fixtures", "config", "AGENT-SYSTEM.md"), os.path.join(stack, "config", "AGENT-SYSTEM.md"))
     os.makedirs(home, exist_ok=True)
     for name, extra in (("toy", {}), ("portal", {"frozen": True, "writes_tracked_files": False})):
         pp = os.path.join(projects, name)
@@ -123,7 +123,7 @@ def world(case):
         if case == "plugin-ui":
             prof["ui"] = True
         write(os.path.join(stack, "config", "projects", "toy.claude.json"), json.dumps(prof))
-        write(os.path.join(home, ".forge", "plugins", "toy", "forge-plugin.json"), json.dumps({"instructions": PLUGIN_TEXT}))
+        write(os.path.join(home, ".plasma", "plugins", "toy", "plasma-plugin.json"), json.dumps({"instructions": PLUGIN_TEXT}))
         write(os.path.join(root, "scripts", "design", "design.py"), "")
     write(os.path.join(projects, "portal", "AGENTS.md"), "# portal, owned by its repo\n")
     # Its own .gitignore covers the doc, so unfrozen it WOULD get a copy: the freeze check can fail.
@@ -158,7 +158,7 @@ def world(case):
     elif case in STRAY:
         write(os.path.join(projects, "toy", "AGENTS.md"), STRAY[case])
     elif case == "refused":
-        write(os.path.join(t, "other", "bin", "forge"), "")
+        write(os.path.join(t, "other", "bin", "plasma"), "")
         sandbox.installed_settings(home, os.path.join(t, "other"))
     elif case == "shared-path":
         write(os.path.join(stack, "config", "projects", "toy2.claude.json"),
@@ -178,7 +178,7 @@ def text(p):
         return None
 
 
-END_LINE = re.search(r'^END = "(.*)"$', open(os.path.join(sandbox.FORGE, "forge", "system_doc.py"), encoding="utf-8").read(), re.M).group(1)
+END_LINE = re.search(r'^END = "(.*)"$', open(os.path.join(sandbox.PLASMA, "plasma", "system_doc.py"), encoding="utf-8").read(), re.M).group(1)
 
 
 def toy_line(t, out):
@@ -204,12 +204,12 @@ WORLDS = {}  # toy root -> its case name
 
 def run(t, *args):
     """The script over every project, or over the one a --project in `args` names (it wins over --all).
-    Every run is held to forge/sync.py agent_config's exit rule, which this step keeps too: a line
+    Every run is held to plasma/sync.py agent_config's exit rule, which this step keeps too: a line
     whose first non-space character is '!' means exit 1, and no other line does. Red on 0ad2214,
     whose main() always returned None: "exit rule: malformed: exit 0, first '!' line
     '  ! could not read <stack>/config/projects/broken.claude.json: Expecting property name
     enclosed in double quotes: line 1 column 2 (char 1)'", the same for the malformed --apply."""
-    r = subprocess.run([sys.executable, os.path.join(t, "forge", SCRIPT), "--all"] + list(args), cwd=t,
+    r = subprocess.run([sys.executable, os.path.join(t, "plasma", SCRIPT), "--all"] + list(args), cwd=t,
                        env=sandbox.bare_env(os.path.join(t, "home"), t), capture_output=True, text=True, timeout=120)
     out = r.stdout + r.stderr
     bang = BANG.search(out)
@@ -295,7 +295,7 @@ def main():
     # Windows without Developer Mode: AGENTS.md is now a real file (no symlink), so the project gets its
     # real AGENTS.md and exits 0 even when can_symlink() is False.
     t = world("plain")
-    with open(os.path.join(t, "forge", "forge", "sysutil.py"), "a", encoding="utf-8") as fh:
+    with open(os.path.join(t, "plasma", "plasma", "sysutil.py"), "a", encoding="utf-8") as fh:
         fh.write("\n\ndef can_symlink():\n    return False\n\n\ndef symlink(target, link):\n    raise SymlinkError(DEV_MODE)\n")
     toy = os.path.join(projects(t), "toy")
     _, dry = run(t)
@@ -375,12 +375,12 @@ def main():
     if rc or got != "# mine\n\n" + block + "\n" + NOTE:
         failures.append("one complete pair is replaced in place, the text around it kept: exit %d, got %r" % (rc, got))
 
-    # The pointer block was fenced by LIFEOS-SYSTEM-POINTER before it was renamed FORGE-SYSTEM-POINTER. A file that
+    # The pointer block was fenced by LIFEOS-SYSTEM-POINTER before it was renamed PLASMA-SYSTEM-POINTER. A file that
     # still carries the old pair gets it replaced by the new pair on the next sync: one block, the user's text outside
     # untouched, and the sync after that writes nothing. A file with one old and one new block is an error, named,
     # left byte-identical. Red before the migration (old markers unknown, the block appended beside them):
     # "old marker pair migrated: exit 0, got '# mine\n\n<!-- BEGIN LIFEOS-SYSTEM-POINTER ...' (two blocks)".
-    _src = open(os.path.join(sandbox.FORGE, "forge", "system_doc.py"), encoding="utf-8").read()
+    _src = open(os.path.join(sandbox.PLASMA, "plasma", "system_doc.py"), encoding="utf-8").read()
     OLD_B, OLD_E = (re.search(r'^%s = "(.*)"$' % n, _src, re.M).group(1) for n in ("OLD_BEGIN", "OLD_END"))
     t = world("plain")
     toy = os.path.join(projects(t), "toy", "AGENTS.md")
@@ -408,7 +408,7 @@ def main():
     # The verdict paragraph belongs to a project's own `verdict_command` or to a plugin's instructions, never to this checkout's
     # scripts/design/design.py: a `ui` project with neither gets no paragraph even where the checkout has the script, and its block
     # is the plain project's, byte for byte.
-    # Red on the code that read design.py: "a ui project without a plugin gets no paragraph: ... naming <t>/forge/scripts/design/design.py verdict".
+    # Red on the code that read design.py: "a ui project without a plugin gets no paragraph: ... naming <t>/plasma/scripts/design/design.py verdict".
     t = world("plain")
     run(t, "--apply")
     plain_block = (text(os.path.join(projects(t), "toy", "AGENTS.md")) or "").replace(t.replace("\\", "/"), "<T>")
@@ -419,14 +419,14 @@ def main():
         if rc or "verdict page" in got or got.replace(t.replace("\\", "/"), "<T>") != plain_block:
             failures.append("a ui project without a plugin gets no paragraph (%s): exit %d, got %r" % (case, rc, got[-400:]))
 
-    # A listed plugin's `instructions` go in the pointer block, `<PLUGIN>` written as the plugin folder in its home form (~/.forge/plugins/<name>);
+    # A listed plugin's `instructions` go in the pointer block, `<PLUGIN>` written as the plugin folder in its home form (~/.plasma/plugins/<name>);
     # a project that does not list it gets none. Red before the code: "plugin paragraph in the pointer: got ''".
     # `<PLUGIN:alt>` is the machine folder of the other plugin: red (seen) the paragraph said <ROOT>/plugins/alt/x.py.
     for case, want in (("plugin", True), ("plugin-unlisted", False), ("plugin-ui", True)):
         t = world(case)
         rc, out = run(t, "--apply")
         got = text(os.path.join(projects(t), "toy", "AGENTS.md")) or ""
-        para = "\n" + PLUGIN_TEXT.replace("<PLUGIN>", "~/.forge/plugins/toy").replace("<PLUGIN:alt>", "~/.forge/plugins/alt") + "\n"
+        para = "\n" + PLUGIN_TEXT.replace("<PLUGIN>", "~/.plasma/plugins/toy").replace("<PLUGIN:alt>", "~/.plasma/plugins/alt") + "\n"
         has = (para + END_LINE) in got
         if rc or has != want or "<PLUGIN>" in got or "design.py" in got:
             failures.append("%s: plugin paragraph in the pointer present %s (want %s), exit %d: %r" % (case, has, want, rc, got[-400:]))
@@ -435,8 +435,8 @@ def main():
             if rc or "0 change(s) applied." not in out:
                 failures.append("%s: a second --apply is not a no-op: exit %d, %s" % (case, rc, tail(out)))
 
-    # A project's own `verdict_command` is the whole verdict paragraph: it names that command and no forge path, and needs nothing from
-    # this checkout. Red on the paragraph that still said "use it, not forge's `design.py verdict`".
+    # A project's own `verdict_command` is the whole verdict paragraph: it names that command and no plasma path, and needs nothing from
+    # this checkout. Red on the paragraph that still said "use it, not plasma's `design.py verdict`".
     own = ("\n**A UI change that needs a choice from the owner** (variants to compare, review findings to triage, changed "
            "screenshots to accept) goes on a verdict page, never into a chat question. In this project the command is `pnpm verdict <dir>`: "
            "use it; this file describes how it is used. End your message with the `xdg-open` line it prints.\n")
@@ -447,8 +447,8 @@ def main():
         if rc or not got.endswith(own + END_LINE + "\n") or got.count("verdict page") != 1:
             failures.append("%s: ui + verdict_command: exit %d, the block does not end with the project's own paragraph: %r"
                             % (case, rc, got[-700:]))
-        if "scripts/design" in got or "forge/" in got.split("## Shared agent-config system")[-1].split("**A UI change")[-1]:
-            failures.append("%s: the project's own paragraph names a forge path: %r" % (case, got[-700:]))
+        if "scripts/design" in got or "plasma/" in got.split("## Shared agent-config system")[-1].split("**A UI change")[-1]:
+            failures.append("%s: the project's own paragraph names a plasma path: %r" % (case, got[-700:]))
         rc, out = run(t, "--apply")
         if rc or "0 change(s) applied." not in out:
             failures.append("%s: a second --apply is not a no-op: exit %d, %s" % (case, rc, tail(out)))
@@ -460,12 +460,12 @@ def main():
         t = world(case)
         write(os.path.join(sandbox.stack_of(os.path.join(t, "home")), "config", "projects", "toy.claude.json"), json.dumps(
             dict({"project": "toy", "project_path": os.path.join(projects(t), "toy"), "ui": True, "plugins": ["toy"]}, **field)))
-        write(os.path.join(t, "home", ".forge", "plugins", "toy", "forge-plugin.json"),
+        write(os.path.join(t, "home", ".plasma", "plugins", "toy", "plasma-plugin.json"),
               json.dumps({"instructions": generic + "\n\n" + rest}))
         rc, out = run(t, "--apply")
         got = text(os.path.join(projects(t), "toy", "AGENTS.md")) or ""
         want = (own if field else "\n" + generic + "\n") + ("\n" + rest + "\n" if rest else "")
-        want = want.replace("<PLUGIN>", "~/.forge/plugins/toy").replace("<PLUGIN:alt>", "~/.forge/plugins/alt") + END_LINE + "\n"
+        want = want.replace("<PLUGIN>", "~/.plasma/plugins/toy").replace("<PLUGIN:alt>", "~/.plasma/plugins/alt") + END_LINE + "\n"
         if rc or got.count("**A UI change") != 1 or not got.endswith(want):
             failures.append("%s + a plugin's verdict paragraph: exit %d, %d verdict paragraphs (want 1), the block ends %r, want %r"
                             % (case, rc, got.count("**A UI change"), got[-len(want):], want))
@@ -550,7 +550,7 @@ def main():
     t = world("migrate-stale-claim")
     toy = os.path.join(projects(t), "toy")
     agents = os.path.join(toy, "AGENTS.md")
-    stub = "import sys; sys.path.insert(0, %r); from forge import owned; " % os.path.join(t, "forge")
+    stub = "import sys; sys.path.insert(0, %r); from plasma import owned; " % os.path.join(t, "plasma")
     env = sandbox.bare_env(os.path.join(t, "home"), t)
 
     def py(code):

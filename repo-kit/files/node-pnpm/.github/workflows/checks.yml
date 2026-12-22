@@ -1,6 +1,6 @@
 name: Project checks
 
-# The project's own checks, called by ci.yml's `project` job. forge's repo kit wrote this file
+# The project's own checks, called by ci.yml's `project` job. plasma's repo kit wrote this file
 # once, as a starter; it is the project's from the first commit and the kit never updates it.
 # Add jobs here, not in ci.yml: every job in this file is already inside "All checks".
 #

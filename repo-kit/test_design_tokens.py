@@ -3,12 +3,12 @@
 rendered into a toy repo whose token CSS holds two colour tokens, then run with node's own test
 runner against a real ESLint, eslint-plugin-tailwindcss and Tailwind v4.
 
-Those packages are not forge's, and neither is the source project's. The toy's node_modules is a link to
+Those packages are not plasma's, and neither is the source project's. The toy's node_modules is a link to
 the one `kit.py deps` installs: pnpm at the versions of addons/design-tokens/lint-deps/'s lockfile,
-in ~/.cache/forge/design-lint ($FORGE_DESIGN_LINT_CACHE moves it). $DESIGN_LINT_NODE_MODULES, when
+in ~/.cache/plasma/design-lint ($PLASMA_DESIGN_LINT_CACHE moves it). $DESIGN_LINT_NODE_MODULES, when
 set, names a node_modules to use instead, and one that lacks the packages FAILS. Where the packages
 cannot be installed for want of pnpm or the registry, the test prints "NOT RUN: <why>" and exits 77,
-which `forge test` shows as a WARN; an install that fails with the registry reachable is a FAIL.
+which `plasma test` shows as a WARN; an install that fails with the registry reachable is a FAIL.
 Either way it never reads as a pass: a skip could pass without running.
 
 Green: `node --test tools/design-lint/` passes in the toy, and prints how many tokens, source
@@ -31,7 +31,7 @@ Each control breaks one thing in a copy of the toy and the run must fail naming 
   source globs that match nothing        phantom.test.mjs: "no file matches"
   a class the CSS really defines         phantom.test.mjs: "zz-phantom-probe-9z was not reported as a phantom class"
 Seen failing first, before the cache (before the cache existed): under `unshare -rn` with an empty cache the test
-exited 0 with "0 failure(s)", because it had linked the source project's node_modules, which forge must not
+exited 0 with "0 failure(s)", because it had linked the source project's node_modules, which plasma must not
 need; test_kit.py's test_deps holds the offline case now. Before `kit.py --with` existed: "kit.py: error: unrecognized arguments: --with
 design-tokens"; and with the toy's eslint.config not enabling JSX, "Parsing error: Unexpected token <"
 (the probe then reported no rule at all, so phantom.test.mjs now fails on a fatal message too)."""
@@ -42,8 +42,8 @@ import subprocess
 import sys
 
 KIT = os.path.dirname(os.path.realpath(__file__))
-FORGE = os.path.dirname(KIT)
-sys.path.insert(0, os.path.join(FORGE, "tests"))
+PLASMA = os.path.dirname(KIT)
+sys.path.insert(0, os.path.join(PLASMA, "tests"))
 sys.path.insert(0, KIT)
 import kit  # noqa: E402
 import sandbox  # noqa: E402

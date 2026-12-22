@@ -47,7 +47,7 @@ jobs:
           cat "$RUNNER_TEMP/select.txt"
           { echo '### Suite selected'; echo '```'; cat "$RUNNER_TEMP/select.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-  # Always runs, whatever the pull request changes: lint reads every file (the documentation too), then the fresh install and the test of `forge test`.
+  # Always runs, whatever the pull request changes: lint reads every file (the documentation too), then the fresh install and the test of `plasma test`.
   engine:
     name: Tests
     runs-on: ubuntu-latest
@@ -64,18 +64,18 @@ jobs:
         with:
           python-version: "3.12"
       - name: lint
-        run: python3 bin/forge lint --all
+        run: python3 bin/plasma lint --all
       # Each of the next steps runs even when an earlier one fails, so one run reports all of them.
       - name: fresh install
         if: ${{ !cancelled() }}
         run: python3 tests/test_fresh_install.py
-      # The test of the command also runs on its own, not only as one of the files `forge test` starts.
+      # The test of the command also runs on its own, not only as one of the files `plasma test` starts.
       - name: the test command
         if: ${{ !cancelled() }}
         run: python3 tests/test_testgroup_exit.py
 
-  # The engine's own suite, `python3 bin/forge test`: every tracked test_*.py but the on-demand guard mutants, 4 files at once (the runner has 4 CPUs: the CPUs are the limit, more files at once cannot help).
-  # It runs as 4 shards on 4 runners (`--shard I/N`): the slow files (SLOW_FIRST in forge/testgroup.py) are dealt first, one to each shard.
+  # The engine's own suite, `python3 bin/plasma test`: every tracked test_*.py but the on-demand guard mutants, 4 files at once (the runner has 4 CPUs: the CPUs are the limit, more files at once cannot help).
+  # It runs as 4 shards on 4 runners (`--shard I/N`): the slow files (SLOW_FIRST in plasma/testgroup.py) are dealt first, one to each shard.
   # Before this job the suite ran only on the owner's machine, so a pull request that broke tests/test_profiles.py showed green.
   # A test that exits 77 is a WARN `NOT RUN, NOT ARMED`: it does not fail the run, so the list is kept here, and a new
   # one is to be read in the log. Three tests run `unshare -rn` (test_write_guard, test_sync_fixture, test_relink_skills): Ubuntu 24.04
@@ -83,7 +83,7 @@ jobs:
   # The WARN lines left, each a thing this runner lacks (read from the logs of the 4 shards):
   #   tests/test_shim.py, tests/test_discover.py: the fish and zsh cases need those shells; the bash cases run.
   #   tests/test_skeleton.py: uv and pnpm are not on PATH.
-  #   tests/test_design_tokens.py and repo-kit/test_kit.py: the add-on cases need the design plugin's folder (~/.forge/plugins/design), the
+  #   tests/test_design_tokens.py and repo-kit/test_kit.py: the add-on cases need the design plugin's folder (~/.plasma/plugins/design), the
   #   user's own data and not in this tree. test_kit.py does run (PyYAML is installed below) and reports 0 failures; its exit 77 is only
   #   those cases, and the SKILL.md check, which needs the owner's own skill; each says so in a NOT RUN, NOT ARMED line.
   suite:
@@ -115,7 +115,7 @@ jobs:
       - name: PyYAML (pinned by hash)
         run: |
           python3 -m pip install --require-hashes --only-binary :all: -r .github/requirements-ci.txt
-      # The real mise, at the version the plugin pin was measured on: tests/test_plugin_pin_mise.py reads forge's mise config with it
+      # The real mise, at the version the plugin pin was measured on: tests/test_plugin_pin_mise.py reads plasma's mise config with it
       # (a fake cannot render a template); without it that file prints NOT RUN, NOT ARMED and exits 77.
       - name: mise (pinned)
         env:
@@ -127,16 +127,16 @@ jobs:
           echo "$MISE_SHA256  $RUNNER_TEMP/mise.tar.gz" | sha256sum -c -
           tar xzf "$RUNNER_TEMP/mise.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/mise/bin" >> "$GITHUB_PATH"
-      - run: python3 bin/forge test --jobs 4 --shard ${{ matrix.shard }}
+      - run: python3 bin/plasma test --jobs 4 --shard ${{ matrix.shard }}
 
   # Every pull request, on Windows and macOS: the portability suites, run as plain scripts (the whole engine suite runs there on a
   # nightly, full-suites.yml). Each names its own red line in its docstring. A suite added to this list is
   # one that runs on both systems.
   #   tests/test_gitattributes.py: every text file checks out LF with core.autocrlf=true, a .cmd file CRLF; no tracked link.
   #   tests/test_sandbox_env.py: a toy world's home is the toy home for expanduser and Path.home().
-  #   tests/test_launchers.py: the githooks and bin/forge.cmd start forge through `python` or `py` (the .cmd cases on Windows only).
+  #   tests/test_launchers.py: the githooks and bin/plasma.cmd start plasma through `python` or `py` (the .cmd cases on Windows only).
   #   tests/test_install_scripts.py: install.ps1 on Windows (and install.sh's Linux path through Git Bash) in a toy HOME; its mise pin is the one below.
-  #   forge itself (part 4): forge.lib imports and `bin/forge --help` runs; secret files private by ACL; deny rules in the form Claude
+  #   plasma itself (part 4): plasma.lib imports and `bin/plasma --help` runs; secret files private by ACL; deny rules in the form Claude
   #   honours; the account's own profile written on Windows as elsewhere; Linux-only doctor rows SKIP; the node row; Developer Mode; Orca's
   #   rows kept; sysutil.
   portable:
@@ -188,7 +188,7 @@ jobs:
       - name: the launchers
         if: ${{ !cancelled() }}
         run: python tests/test_launchers.py
-      - name: forge itself
+      - name: plasma itself
         if: ${{ !cancelled() }}
         shell: bash
         run: |
@@ -202,11 +202,11 @@ jobs:
           done
           exit $rc
 
-  # A newcomer on macOS and Windows: a checkout with no data, then scripts/dev/newcomer.py: forge init --yes, a secret-free registry
-  # server, forge new, forge sync --apply --all and forge doctor, red on any FAIL; off Linux the Linux-only rows must be SKIPs; its
+  # A newcomer on macOS and Windows: a checkout with no data, then scripts/dev/newcomer.py: plasma init --yes, a secret-free registry
+  # server, plasma new, plasma sync --apply --all and plasma doctor, red on any FAIL; off Linux the Linux-only rows must be SKIPs; its
   # control deletes the generated server entry and wants doctor's `generated` row to stop passing. On macOS in a toy HOME (the project
   # beside the checkout, inside the toy world lib.may_write allows); on Windows in the runner's own fresh profile, which is what the
-  # account's own profile looks like to forge (never the owner's machine), so the probe of the written ~/.claude/settings.json (the
+  # account's own profile looks like to plasma (never the owner's machine), so the probe of the written ~/.claude/settings.json (the
   # credentials deny rule in the //d/ form, the SessionStart hook started from its exec form) runs there.
   newcomer:
     name: Newcomer (${{ matrix.os }})
@@ -227,7 +227,7 @@ jobs:
         if: ${{ runner.os == 'macOS' }}
         shell: bash
         run: |
-          # HOME beside the checkout and the project under HOME: forge project add writes it `~/newcomer-app`, as on a real machine, and
+          # HOME beside the checkout and the project under HOME: plasma project add writes it `~/newcomer-app`, as on a real machine, and
           # both stay inside the toy world lib.may_write allows. A project under the runner's real home but outside the toy HOME
           # was written absolute, and the `portable config` row failed on it.
           HOME="$(dirname "$GITHUB_WORKSPACE")/home"
@@ -242,7 +242,7 @@ jobs:
         shell: pwsh
         run: python scripts/dev/newcomer.py "$env:RUNNER_TEMP\newcomer-app"
 
-  # Linux output cannot change unnoticed: the `forge sync` and `forge skills` dry-runs of the pull request's base and of its merge,
+  # Linux output cannot change unnoticed: the `plasma sync` and `plasma skills` dry-runs of the pull request's base and of its merge,
   # each in the same toy world (scripts/dev/dryrun_cmp.py), compared byte for byte; red on any difference, with the diff in the log.
   # The self-test runs first: HEAD against itself is identical, a one-character change in a generated line is caught, and a body
   # must quote every changed line. A part that changes Linux output on purpose is labelled and quotes them (below). `unshare -rn`
@@ -268,7 +268,7 @@ jobs:
       - name: the comparison can fail
         run: python3 scripts/dev/dryrun_cmp.py --self-test
       # A change on purpose: the pull request carries the label `dryrun-change` and its body quotes each changed line as the
-      # log prints it (`<forge>/...`). The label and body are read from the event, so they must be there before the push
+      # log prints it (`<plasma>/...`). The label and body are read from the event, so they must be there before the push
       # that runs this job (a re-run sees the old ones; push again).
       - name: base against head
         env:
@@ -282,7 +282,7 @@ jobs:
           fi
           python3 scripts/dev/dryrun_cmp.py --base "$BASE" --head HEAD "$@"
 
-  # Verifies the documented Python floor (3.11; forge/mcp.py imports tomllib, stdlib since 3.11): CLI startup,
+  # Verifies the documented Python floor (3.11; plasma/mcp.py imports tomllib, stdlib since 3.11): CLI startup,
   # and the fresh-install suite.
   python_floor:
     name: Python 3.11 floor
@@ -301,7 +301,7 @@ jobs:
       - name: CLI help on Python 3.11
         run: |
           python3 --version
-          python3 bin/forge --help
+          python3 bin/plasma --help
       - name: fresh install on Python 3.11
         if: ${{ !cancelled() }}
         run: python3 tests/test_fresh_install.py

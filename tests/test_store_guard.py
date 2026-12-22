@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """`lib.check_store_write` and the writers that call it: a write into the account's real stores is refused unless this checkout is the installed one.
 
-The stores are `.forge`, `forge`, `.claude`, `.claude.json`, `.gemini`, `.codex`, `.agents`, `.default-python-packages` and `.config/mise`
+The stores are `.plasma`, `plasma`, `.claude`, `.claude.json`, `.gemini`, `.codex`, `.agents`, `.default-python-packages` and `.config/mise`
 under `sysutil.real_home()`, plus the places WRITE_ENV names (MISE_CONFIG_DIR, XDG_CONFIG_HOME, the packages file, CODEX_HOME) when they lie
 under the home and HOME is the account's own (a toy HOME's run names toy places); never the whole home (the temp folder lies inside it
 on Windows). The refusal is a
@@ -40,17 +40,17 @@ sandbox.set_home(HOME)
 for _var in ("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", "MISE_PYTHON_DEFAULT_PACKAGES_FILE", "CODEX_HOME"):
     os.environ.pop(_var, None)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
+sys.path.insert(0, sandbox.PLASMA)
 import ast  # noqa: E402
-from forge import lib, skillpins, stack_io, sysutil  # noqa: E402
+from plasma import lib, skillpins, stack_io, sysutil  # noqa: E402
 
-BASE_SETTINGS = os.path.join(TOY, "forge-base.json")  # forge.json of the toy world: every integration off, as test_forge_write_deny.py has it
+BASE_SETTINGS = os.path.join(TOY, "plasma-base.json")  # plasma.json of the toy world: every integration off, as test_plasma_write_deny.py has it
 with open(BASE_SETTINGS, "w", encoding="utf-8") as fh:
     fh.write('{"integrations": {%s}}' % ", ".join('"%s": false' % k for k in lib.INTEGRATIONS))
 lib.SETTINGS = BASE_SETTINGS
-from forge import uninstall  # noqa: E402
+from plasma import uninstall  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 host_real_home = sysutil.real_home
 sysutil.real_home = lambda: REAL
@@ -59,7 +59,7 @@ sysutil.real_home = lambda: REAL
 def checkout(name, worktree=False):
     root = os.path.join(TOY, name)
     os.makedirs(os.path.join(root, "bin"))
-    with open(os.path.join(root, "bin", "forge"), "w") as fh:
+    with open(os.path.join(root, "bin", "plasma"), "w") as fh:
         fh.write("#!/bin/sh\n")
     if worktree:
         with open(os.path.join(root, ".git"), "w") as fh:  # a linked worktree's .git is a file
@@ -71,8 +71,8 @@ def checkout(name, worktree=False):
 
 MAIN, OTHER, WT = checkout("main"), checkout("other"), checkout("wt", worktree=True)
 SETTINGS = os.path.join(REAL, ".claude", "settings.json")
-STORES = (".forge", "stack", ".claude", ".claude.json", ".gemini", ".codex", ".agents")
-TARGETS = [os.path.join(REAL, ".forge", "state", "x.json"), os.path.join(REAL, "stack", "config", "x.json"),
+STORES = (".plasma", "stack", ".claude", ".claude.json", ".gemini", ".codex", ".agents")
+TARGETS = [os.path.join(REAL, ".plasma", "state", "x.json"), os.path.join(REAL, "stack", "config", "x.json"),
            os.path.join(REAL, ".claude", "x.json"), os.path.join(REAL, ".claude.json"),
            os.path.join(REAL, ".gemini", "x.json"), os.path.join(REAL, ".codex", "x.json"),
            os.path.join(REAL, ".agents", "skills", "x.json"),
@@ -249,18 +249,18 @@ def writer_cases():
     finally:
         clean(dst)
     # uninstall's rmtree of a folder (lib.STATE and its children): the guard is called before it
-    tree = os.path.join(REAL, ".forge", "state", "sessions")
+    tree = os.path.join(REAL, ".plasma", "state", "sessions")
     put(os.path.join(tree, "keep.json"), "keep\n")
     try:
         run = uninstall.Run(True)
         run.delete(tree, tree=True)
         with contextlib.redirect_stdout(io.StringIO()) as said:
             run.commit()
-        check("uninstall rmtree of a folder in ~/.forge: refused (a '!' line names the guard) -- %s" % said.getvalue().strip()[:120],
+        check("uninstall rmtree of a folder in ~/.plasma: refused (a '!' line names the guard) -- %s" % said.getvalue().strip()[:120],
               run.failed and "refusing to write" in said.getvalue(), said.getvalue())
-        check("uninstall rmtree of a folder in ~/.forge: the folder is still there", os.path.exists(os.path.join(tree, "keep.json")), "gone")
+        check("uninstall rmtree of a folder in ~/.plasma: the folder is still there", os.path.exists(os.path.join(tree, "keep.json")), "gone")
     finally:
-        shutil.rmtree(os.path.join(REAL, ".forge"), ignore_errors=True)
+        shutil.rmtree(os.path.join(REAL, ".plasma"), ignore_errors=True)
     # links: symlink() and unlink() and replace_symlink() act on the link's own place
     if can_link("symlink(), unlink() and replace_symlink() cases"):
         aim = os.path.join(outside, "aim")
@@ -348,7 +348,7 @@ def link_cases():
 def spelling_cases():
     install(MAIN)
     refuses("a `..` spelling", WT, [os.path.join(REAL, "work", "..", ".claude", "x.json"),
-                                    os.path.join(REAL, ".forge", "state", "..", "..", ".claude.json")])
+                                    os.path.join(REAL, ".plasma", "state", "..", "..", ".claude.json")])
     here = os.getcwd()
     os.makedirs(os.path.join(REAL, "work"), exist_ok=True)
     os.chdir(os.path.join(REAL, "work"))
@@ -469,16 +469,16 @@ def launch_cases():
                     bad.append(h.lineno)
         return bad
     for name in ("launch.py", "run.py"):
-        with open(os.path.join(sandbox.FORGE, "forge", name), encoding="utf-8") as fh:
+        with open(os.path.join(sandbox.PLASMA, "plasma", name), encoding="utf-8") as fh:
             src = fh.read()
-        check("forge/%s: every state-hint OSError handler has the guard's refusal before it (lines %s)" % (name, catches(src)), not catches(src))
+        check("plasma/%s: every state-hint OSError handler has the guard's refusal before it (lines %s)" % (name, catches(src)), not catches(src))
     sample = "try:\n    pass\nexcept OSError as e:\n    x = profiles.state_hint()\n"
     check("the launch check can fail: a state-hint handler with no guard handler before it is found", catches(sample) == [3], catches(sample))
     check("the refusal is a StoreRefused, a PermissionError", issubclass(lib.StoreRefused, PermissionError), "")
 
 
 def cache_cases():
-    """R5: installed_root's answer is kept on (inode, ctime, mtime, size) of settings.json and dropped when its checkout lost bin/forge."""
+    """R5: installed_root's answer is kept on (inode, ctime, mtime, size) of settings.json and dropped when its checkout lost bin/plasma."""
     A, B = checkout("ckaa"), checkout("ckbb")  # one length: the rewrite below keeps the size
     install(A)
     lib.ROOT = A
@@ -499,19 +499,19 @@ def cache_cases():
     clean(TARGETS[2])
     check("cache: a settings.json of the same size and mtime but another inode is read again (now names B: A is refused)",
           isinstance(e, PermissionError), repr(e))
-    # a cached root whose bin/forge is gone is read again: with no checkout left the machine has no install, and a plain checkout writes
+    # a cached root whose bin/plasma is gone is read again: with no checkout left the machine has no install, and a plain checkout writes
     install(A)
     lib.ROOT = B
     e = attempt(TARGETS[2])
     clean(TARGETS[2])
     check("cache: another checkout than the installed one is refused", isinstance(e, PermissionError), repr(e))
-    os.remove(os.path.join(A, "bin", "forge"))
+    os.remove(os.path.join(A, "bin", "plasma"))
     try:
         e = attempt(TARGETS[2])
         clean(TARGETS[2])
-        check("cache: the cached root lost its bin/forge: read again, nobody is installed, a plain checkout writes", e is None, repr(e))
+        check("cache: the cached root lost its bin/plasma: read again, nobody is installed, a plain checkout writes", e is None, repr(e))
     finally:
-        with open(os.path.join(A, "bin", "forge"), "w") as fh:
+        with open(os.path.join(A, "bin", "plasma"), "w") as fh:
             fh.write("#!/bin/sh\n")
 
 
@@ -593,7 +593,7 @@ def run_world():
     writes("worktree is the installed one: the temp folder and the toy HOME", WT, OUTSIDE)
     install(OTHER)
     writes("toy HOME's own stores when the checkout is a worktree", WT, [os.path.join(HOME, ".claude", "settings.json"),
-                                                                       os.path.join(HOME, ".forge", "x.json")])
+                                                                       os.path.join(HOME, ".plasma", "x.json")])
     # a refusal says which kind of checkout it is
     install()
     lib.ROOT = WT

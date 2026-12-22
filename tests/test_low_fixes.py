@@ -6,8 +6,8 @@
   471 uninstall leftovers                 -> `uninstall._leftovers` did not exist on master; on the PR's first head it named the plugin installs
                                              of mise whenever ~/.local/share/mise/installs existed, with no http-* entry in it
                                              (control: with one it is named)
-  473 forge shim --help                   -> showed the fish line only
-  476 forge --version                     -> printed the usage (exit 2)
+  473 plasma shim --help                   -> showed the fish line only
+  476 plasma --version                     -> printed the usage (exit 2)
 Controls: the version check also demands the commit be the checkout's own, so an empty answer never passes."""
 import json
 import os
@@ -32,20 +32,20 @@ def check(label, ok, detail=""):
         print("FAIL", label, "--", str(detail)[:500])
 
 
-def forge(*args):
-    r = subprocess.run([sys.executable, os.path.join(ROOT, "bin", "forge")] + list(args), capture_output=True, text=True, timeout=120)
+def plasma(*args):
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "bin", "plasma")] + list(args), capture_output=True, text=True, timeout=120)
     return r.returncode, r.stdout + r.stderr
 
 
-code, out = forge("--version")
+code, out = plasma("--version")
 head = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short=8", "HEAD"], capture_output=True, text=True).stdout.strip()
-check("forge --version prints the engine's commit and exits 0", code == 0 and out.startswith("forge ") and head in out and "usage" not in out.lower(), (code, out))
+check("plasma --version prints the engine's commit and exits 0", code == 0 and out.startswith("plasma ") and head in out and "usage" not in out.lower(), (code, out))
 
-code, out = forge("shim", "--help")
-check("forge shim --help gives the bash and zsh lines beside fish", code == 0 and "--shell bash" in out and "--shell zsh" in out and "--shell fish" in out, out)
+code, out = plasma("shim", "--help")
+check("plasma shim --help gives the bash and zsh lines beside fish", code == 0 and "--shell bash" in out and "--shell zsh" in out and "--shell fish" in out, out)
 
 
-engine, stack = os.path.join(TOY, "forge"), sandbox.stack_of(HOME)
+engine, stack = os.path.join(TOY, "plasma"), sandbox.stack_of(HOME)
 sandbox.copy_engine(engine)
 sandbox.seed(engine, stack=stack)
 sandbox.git(engine, "init", "-q")
@@ -66,7 +66,7 @@ env = sandbox.bare_env(HOME, TOY)
 
 
 # 471: the leftovers an uninstall names, asked in the toy engine copy: the plugin installs of mise only when an http-* entry is in that folder.
-LEFT = ("import sys; sys.path.insert(0, sys.argv[1])\nfrom forge import uninstall\n"
+LEFT = ("import sys; sys.path.insert(0, sys.argv[1])\nfrom plasma import uninstall\n"
         "class R:\n    def say(self, t):\n        print(t)\nuninstall._leftovers(R())\n")
 
 

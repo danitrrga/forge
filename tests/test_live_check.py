@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""scripts/dev/live_check.py, forge's own live check of its agy adapter and PreToolUse hook (`--harness agy`; its fwx leg went to fwx's
-repository with fwx), without a live `agy`: the pieces that keep it from touching the real machine, and the leg run against a stand-in
+"""scripts/dev/live_check.py, plasma's own live check of its agy adapter and PreToolUse hook (`--harness agy`; its apex leg went to apex's
+repository with apex), without a live `agy`: the pieces that keep it from touching the real machine, and the leg run against a stand-in
 for the CLI.
 
 Plain script: prints its FAILs and exits 1 on any. Needs git.
-Seen failing first, on 1659d363 where the script was deleted with fwx's leg:
+Seen failing first, on 1659d363 where the script was deleted with apex's leg:
   ModuleNotFoundError: No module named 'live_check'
 Negative controls: the stand-in `agy` that answers like a working one passes leg 1 and the empty one fails it (so the leg can fail), the
-bg-updater list keeps the foreign pid out only because it is asked to, and a legacy `--fwx` flag is refused.
+bg-updater list keeps the foreign pid out only because it is asked to, and a legacy `--apex` flag is refused.
 """
 import contextlib
 import io
@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "scripts", "dev"))
 import sandbox  # noqa: E402,F401
 import live_check  # noqa: E402
-from forge import lib, sysutil  # noqa: E402
+from plasma import lib, sysutil  # noqa: E402
 
 failures = []
 
@@ -50,7 +50,7 @@ check("_agy_env drops CLAUDE_*", "CLAUDE_TEST_LEAK" in env, False)
 check("_agy_env drops the Orca session", "ORCA_TERMINAL_HANDLE" in env, False)
 check("_agy_env turns the auto update off", env["AGY_CLI_DISABLE_AUTO_UPDATE"], "1")
 
-# ---- forge's paths point at the toy and come back
+# ---- plasma's paths point at the toy and come back
 saved = {n: getattr(lib, n) for n in ("HOME", "ROOT", "STACK", "MACHINE", "STATE", "LOCK", "PROJECTS", "SETTINGS", "may_write")}
 restore = live_check.point_lib_at_toy(TOY_HOME, TOY_STACK, TOY_MACHINE)
 try:
@@ -111,17 +111,17 @@ try:
     check("the run's temp dir is named", len(kept), 1)
     if kept:
         toy_home = os.path.join(kept[0], "home")
-        # forge's real adapter wrote into the toy HOME (the registered plugin and the agent translated for it), not the user's
+        # plasma's real adapter wrote into the toy HOME (the registered plugin and the agent translated for it), not the user's
         check("the adapter wrote the toy HOME's agy config", os.path.isdir(os.path.join(toy_home, ".gemini")), True)
         # plugins live in the machine folder only (plugins.folder reads <MACHINE>/plugins): no second copy in the toy checkout
-        check("the toy plugin is in the toy machine folder", os.path.isdir(os.path.join(kept[0], "machine", "plugins", "fwx")), True)
-        check("the toy checkout holds no second copy of the plugin", os.path.exists(os.path.join(kept[0], "forge", "plugins")), False)
+        check("the toy plugin is in the toy machine folder", os.path.isdir(os.path.join(kept[0], "machine", "plugins", "apex")), True)
+        check("the toy checkout holds no second copy of the plugin", os.path.exists(os.path.join(kept[0], "plasma", "plugins")), False)
         check("the toy plugin's role was translated for agy",
               any(n.startswith("researcher") for _, _, fs in os.walk(os.path.join(toy_home, ".gemini")) for n in fs), True)
 finally:
     for d in kept:
         shutil.rmtree(d, ignore_errors=True)
-check("forge's paths are back after the leg", (lib.HOME, lib.ROOT, lib.MACHINE), home_before)
+check("plasma's paths are back after the leg", (lib.HOME, lib.ROOT, lib.MACHINE), home_before)
 
 rc, fails, text, shim = run_leg(skills_answer)
 check("control: an agy that lists the kept skill passes leg 1", any(f.startswith("1. ") for f in fails), False)
@@ -155,7 +155,7 @@ live_check.run_harness_agy = lambda keep=False: calls.append(keep) or (0, [])
 check("main --harness agy", live_check.main(["--harness", "agy"]), 0)
 check("main --harness agy --keep", live_check.main(["--harness", "agy", "--keep"]), 0)
 check("the leg was asked to keep or not", calls, [False, True])
-for argv in ([], ["--fwx"]):
+for argv in ([], ["--apex"]):
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
         try:

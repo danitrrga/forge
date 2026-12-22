@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Step 6 of .fwx/durable/toolchain-design.md: `forge update [NAME... | --all] [--apply]` (forge/update.py) moves the
+"""Step 6 of .apex/durable/toolchain-design.md: `plasma update [NAME... | --all] [--apply]` (plasma/update.py) moves the
 `track: latest` entries of config/toolchain.json, then installs, relinks and relocks.
 
-The world is a toy under /tmp and nothing of this machine is reachable (DTC-57: `forge toolchain --fix` in a toy world
+The world is a toy under /tmp and nothing of this machine is reachable (DTC-57: `plasma toolchain --fix` in a toy world
 once replaced the owner's real mise file through XDG_CONFIG_HOME): HOME, every XDG_* and MISE_* directory and
 MISE_PYTHON_DEFAULT_PACKAGES_FILE point inside it, PATH holds only the toy `bin/` (a fake `mise`, `git` and `python3`,
 each logging its argv and exiting 99 on one it does not expect), PyPI and the archives are a dict behind `update.fetch`,
 and urllib's urlopen raises, so a build that reached the network fails. `world()` refuses to start when a path
-forge would write is outside the toy. `forge skills` is a recorder (its real steps are scripts run from the checkout).
+plasma would write is outside the toy. `plasma skills` is a recorder (its real steps are scripts run from the checkout).
 
-Written first and run against a forge/update.py that did not exist: "forge: error: argument command: invalid choice:
+Written first and run against a plasma/update.py that did not exist: "plasma: error: argument command: invalid choice:
 'update'" (every case). Each behaviour below was then broken once in the finished code and seen failing (14 mutations,
 each put back):
   release-age guard dropped        "every mise latest ran with MISE_MINIMUM_RELEASE_AGE=0 from HOME = {('age=None', ...)}, want {('age=0', ...)}"
@@ -52,7 +52,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from forge import cli, lib, plugins, sysutil, toolchain, update  # noqa: E402
+from plasma import cli, lib, plugins, sysutil, toolchain, update  # noqa: E402
 import sandbox  # noqa: E402
 if sys.platform == "win32":  # it passes on macOS, so it runs there
     sandbox.not_run("toolchain and update stay Linux-only (doctor SKIPs them off Linux): the suite drives a fake mise as shell scripts")
@@ -177,7 +177,7 @@ def doc_base():
         "tools": [
             tool("node", "26.0.0"),
             tool("python", "3.15.2"),
-            tool("npm:frozen-tool", "1.0.0", track="frozen", why="the build that ships a skill, so it moves with that skill and not with forge update"),
+            tool("npm:frozen-tool", "1.0.0", track="frozen", why="the build that ships a skill, so it moves with that skill and not with plasma update"),
             tool("npm:same-tool", "1.0.0"),
             tool("aqua:toy/browser", "0.1.0", when={"integration": "agy"}),
             tool("http:toy-skills", OLD, track="latest", options={"url": TOY_URL, "checksum": OLD_SUM}),
@@ -251,7 +251,7 @@ class World:
         open(self.log, "w").close()
         json.dump([{"name": e["name"], "version": e["version"]} for e in self.doc["tools"] if "when" not in e], open(self.mise_state, "w"))
         json.dump([{"name": e["name"], "version": e["version"]} for e in self.doc["pip"]], open(self.pip_state, "w"))
-        self.mise_file = os.path.join(b, "mise-config", "conf.d", "forge.toml")
+        self.mise_file = os.path.join(b, "mise-config", "conf.d", "plasma.toml")
         self.pip_file = os.path.join(b, "default-python-packages")
         for p, text in ((self.mise_file, toolchain.render_mise([e for e in self.doc["tools"] if "when" not in e and not e.get("plugin")])),
                         (self.pip_file, toolchain.render_pips(self.doc["pip"]))):
@@ -261,9 +261,9 @@ class World:
         os.makedirs(os.path.join(self.home, ".claude", "plugins"))
         with open(os.path.join(self.home, ".claude", "plugins", "installed_plugins.json"), "w") as fh:
             json.dump({"plugins": {"toy@market": [{"version": "1.2.3", "lastUpdated": "t1"}]}}, fh)
-        with open(os.path.join(b, "forge.json"), "w") as fh:
+        with open(os.path.join(b, "plasma.json"), "w") as fh:
             json.dump({"integrations": {"agy": False}}, fh)
-        self.lock_file = os.path.join(self.root, "config", "forge.lock.json")
+        self.lock_file = os.path.join(self.root, "config", "plasma.lock.json")
         self.env = {"HOME": self.home, "PATH": os.path.join(b, "bin"), "XDG_CONFIG_HOME": os.path.join(b, "xdg/config"),
                     "XDG_DATA_HOME": os.path.join(b, "xdg/data"), "XDG_STATE_HOME": os.path.join(b, "xdg/state"),
                     "XDG_CACHE_HOME": os.path.join(b, "xdg/cache"), "MISE_CONFIG_DIR": os.path.join(b, "mise-config"),
@@ -305,7 +305,7 @@ class World:
     engine = None  # the folder lib.ROOT is while a run goes on, when the case holds the engine apart from the stack
 
     def run(self, *argv, may_write=(True, ""), web_pages=None, skills_exit=0, win32=False, **env):
-        """(exit code, output, {"fetched": urls, "skills": [what a `forge skills --apply` saw]}) of cli.main(argv) in this process, in this world."""
+        """(exit code, output, {"fetched": urls, "skills": [what a `plasma skills --apply` saw]}) of cli.main(argv) in this process, in this world."""
         e = dict(self.env, **env)
         saved = {k: os.environ.get(k) for k in e}
         keep = (lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen,
@@ -314,11 +314,11 @@ class World:
         seen = {"fetched": [], "skills": [], "downloads": []}
 
         def fake_download(url, token):
-            """plugins._get: a pin's archive, forge's own download (no mise); FAKE_DOWNLOAD_FAIL makes GitHub answer 500."""
+            """plugins._get: a pin's archive, plasma's own download (no mise); FAKE_DOWNLOAD_FAIL makes GitHub answer 500."""
             seen["downloads"].append((url, token))
             if os.environ.get("FAKE_DOWNLOAD_FAIL"):
                 raise urllib.error.HTTPError(url, 500, "Server Error", {}, None)
-            return archive(url.rsplit("/", 1)[1].split(".")[0], ("forge-plugin.json",))
+            return archive(url.rsplit("/", 1)[1].split(".")[0], ("plasma-plugin.json",))
 
         def host_which(*a, **k):
             """sysutil.which as this host has it: PATH and the stand-ins are the host's under win32 too (as in tests/test_launch.py)."""
@@ -342,8 +342,8 @@ class World:
             raise AssertionError("urlopen reached in a test: %r" % (a,))
 
         # self.root holds config/ (the toolchain manifest, the lock): it is the toy stack, lib.STACK
-        lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, toolchain.MANIFEST = self.engine or self.root, self.home, self.root, os.path.join(self.base, "forge.json"), self.manifest
-        lib.MACHINE = os.path.join(self.home, ".forge")
+        lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, toolchain.MANIFEST = self.engine or self.root, self.home, self.root, os.path.join(self.base, "plasma.json"), self.manifest
+        lib.MACHINE = os.path.join(self.home, ".plasma")
         # Both set, never the host's: left real, every pip case failed on macOS: "FAIL dry-run: a pip library with a wheel moves =
         # ['pip:PyYAML', 'skipped,', 'NOT', 'RUN,'], want ['pip:PyYAML', '6.0.0', '->', '6.0.1']".
         sysutil.LINUX, sysutil.WINDOWS = not win32, win32
@@ -354,7 +354,7 @@ class World:
         os.environ.update(e)
         out = io.StringIO()
         try:
-            # DTC-57: refuse to start when a path forge would write is outside the toy world
+            # DTC-57: refuse to start when a path plasma would write is outside the toy world
             for p in (toolchain.mise_file(), toolchain.pip_file(), toolchain.MANIFEST, lockfile_path()):
                 if not os.path.realpath(p).startswith(os.path.realpath(self.base) + os.sep):
                     raise SystemExit("test world escapes: %s is outside %s" % (p, self.base))
@@ -378,7 +378,7 @@ class World:
 
 
 def lockfile_path():
-    from forge import lockfile
+    from plasma import lockfile
     return lockfile.path()
 
 
@@ -436,7 +436,7 @@ def cases(tmp):
     want("dry-run: git ls-remote asked for the repository's HEAD", [l for l in w.calls() if l.startswith("git")], ["git ls-remote https://github.com/o/toy-skills HEAD"])
     # a git hook's GIT_DIR must not aim the ls-remote at another repository's config.
     # Red on 410d3a76 (WSL): "dry-run: ls-remote ran without the hook's GIT_DIR (two runs, both asked) = ['ls-remote-env GIT_DIR=None', 'ls-remote-env GIT_DIR=<decoy>/.git'], want ['ls-remote-env GIT_DIR=None', 'ls-remote-env GIT_DIR=None']"
-    # (the same GIT_DIR reached git ls-remote of an archive, and of forge plugin add/update, through the caller's environment).
+    # (the same GIT_DIR reached git ls-remote of an archive, and of plasma plugin add/update, through the caller's environment).
     w.run("update", GIT_DIR=os.path.join(w.base, "decoy", ".git"))
     want("dry-run: ls-remote ran without the hook's GIT_DIR (two runs, both asked)",
          [l for l in w.calls() if l.startswith("ls-remote-env")], ["ls-remote-env GIT_DIR=None"] * 2)
@@ -458,7 +458,7 @@ def cases(tmp):
 
     # --apply needs a scope, and may_write: both refuse before anything is asked or written
     for label, argv, kw in (("--apply with no NAME and no --all", ("update", "--apply"), {}),
-                            ("--apply where may_write refuses", ("update", "--all", "--apply"), {"may_write": (False, "forge: toy refusal -- nothing written")})):
+                            ("--apply where may_write refuses", ("update", "--all", "--apply"), {"may_write": (False, "plasma: toy refusal -- nothing written")})):
         w = World(tmp, "refused")
         before = w.read(w.manifest)
         code, out, seen = w.run(*argv, **kw)
@@ -480,12 +480,12 @@ def cases(tmp):
     want("apply: ONE mise install of the three moved tools", installs and [l.split(" | ")[0] for l in installs], ["mise install node@26.1.0 python@3.15.3 http:toy-skills@" + NEW])
     want("apply: the pip library installed at its exact pin, no --upgrade",
          [l for l in w.calls() if l.startswith("python3 -m pip install")], ["python3 -m pip install --disable-pip-version-check PyYAML==6.0.1"])
-    want("apply: the files forge writes follow the new manifest",
+    want("apply: the files plasma writes follow the new manifest",
          (w.read(w.mise_file), w.read(w.pip_file)), (toolchain.render_mise([e for e in want_doc["tools"] if "when" not in e]), toolchain.render_pips(want_doc["pip"])))
     want("apply: skills --apply ran once, after the install and before the lock", seen["skills"], [{"apply": True, "installed": True, "locked": False}])
     want("apply: the lock was written", os.path.exists(w.lock_file) and json.loads(w.read(w.lock_file)).get("plugins"), {"toy@market": {"version": "1.2.3"}})
 
-    # no archive moved: forge skills is not run
+    # no archive moved: plasma skills is not run
     w = World(tmp, "noarchive")
     code, out, seen = w.run("update", "node", "--apply")
     want("apply of a tool only: (exit, skills runs, lock written)", (code, seen["skills"], os.path.exists(w.lock_file)), (0, [], True))
@@ -497,14 +497,14 @@ def cases(tmp):
     want("a failing toolchain --fix: exit 1", code, 1)
     want("a failing toolchain --fix: skills and lock did not run", (seen["skills"], os.path.exists(w.lock_file)), ([], False))
     want("a failing toolchain --fix: says where it stopped and what to run from there",
-         ("stopped at `forge toolchain --fix`" in out, "forge skills --apply; forge lock --apply" in out, "already holds the new pins" in out), (True, True, True))
+         ("stopped at `plasma toolchain --fix`" in out, "plasma skills --apply; plasma lock --apply" in out, "already holds the new pins" in out), (True, True, True))
     want("a failing toolchain --fix: the manifest holds the new pins", json.loads(w.read(w.manifest))["tools"][0]["version"], "26.1.0")
     w = World(tmp, "pipstuck")
     code, out, seen = w.run("update", "pip:PyYAML", "--apply", FAKE_NOOP="1")
     want("a pip install that exits 0 and changes nothing is a failure, not a pass", (code, "stopped at `pip install PyYAML==6.0.1`" in out, os.path.exists(w.lock_file)), (1, True, False))
     w = World(tmp, "skillsfail")
     code, out, seen = w.run("update", "--all", "--apply", skills_exit=1)
-    want("a failing forge skills: exit 1, lock not run, named", (code, os.path.exists(w.lock_file), "stopped at `forge skills --apply`" in out), (1, False, True))
+    want("a failing plasma skills: exit 1, lock not run, named", (code, os.path.exists(w.lock_file), "stopped at `plasma skills --apply`" in out), (1, False, True))
 
     # an entry that cannot be asked is a `!` line and exit 1, the others are still answered
     w = World(tmp, "error")
@@ -655,7 +655,7 @@ def cases(tmp):
     w = World(tmp, "check", doc)
     for argv in (["update", "--check", "--apply"], ["update", "--check", "node"], ["update", "--check", "--all"], ["update", "--md"]):
         code, out, seen = w.run(*argv)
-        want("%s: refused with a `!` line, nothing asked" % " ".join(argv), (code, out.startswith("! forge update"), [c for c in w.calls() if "latest" in c], seen["fetched"]), (1, True, [], []))
+        want("%s: refused with a `!` line, nothing asked" % " ".join(argv), (code, out.startswith("! plasma update"), [c for c in w.calls() if "latest" in c], seen["fetched"]), (1, True, [], []))
 
 
 REAL_GIT = shutil.which("git")
@@ -699,27 +699,27 @@ def push(origin, name, text, subject):
 
 
 def plugin_world(tmp, name, pinned=True, linked=False, pips=False):
-    """A toy stack whose toolchain.json pins plugin fwx at PIN_OLD (or, `linked`, links it to a folder of the person's own), the install
-    of PIN_OLD behind plugins/fwx, the secret store holding KEY, and upstream's newest commit PIN_NEW."""
+    """A toy stack whose toolchain.json pins plugin apex at PIN_OLD (or, `linked`, links it to a folder of the person's own), the install
+    of PIN_OLD behind plugins/apex, the secret store holding KEY, and upstream's newest commit PIN_NEW."""
     d = doc_base() if not pips else {"tools": [], "pip": [tool("PyYAML", "6.0.0")]}
     if pinned:
-        d["tools"].append(plugins.pin_entry("fwx", "o/fwx", PIN_OLD))
+        d["tools"].append(plugins.pin_entry("apex", "o/apex", PIN_OLD))
     w = World(tmp, name, d)
     w.env["FAKE_REAL_GIT"], w.env["FAKE_WORLD"] = REAL_GIT, w.base
-    # the old pin as mise installed it before forge unpacked pins itself (<installs>/http-fwx/<commit>); the new one is where forge unpacks it
-    old, new = os.path.join(w.base, "installs", "http-fwx", PIN_OLD), os.path.join(w.home, ".forge", "data", "plugins", "fwx", PIN_NEW)
+    # the old pin as mise installed it before plasma unpacked pins itself (<installs>/http-apex/<commit>); the new one is where plasma unpacks it
+    old, new = os.path.join(w.base, "installs", "http-apex", PIN_OLD), os.path.join(w.home, ".plasma", "data", "plugins", "apex", PIN_NEW)
     os.makedirs(old)
-    plug = os.path.join(w.home, ".forge", "plugins")
+    plug = os.path.join(w.home, ".plasma", "plugins")
     os.makedirs(plug)
     mine = os.path.join(w.base, "mine")
     os.makedirs(mine)
     if pinned or linked:
-        os.symlink(old if pinned else mine, os.path.join(plug, "fwx"))
-    os.makedirs(os.path.join(w.home, ".forge", "credentials"))
-    with open(os.path.join(w.home, ".forge", "credentials", "secrets.json"), "w") as fh:
+        os.symlink(old if pinned else mine, os.path.join(plug, "apex"))
+    os.makedirs(os.path.join(w.home, ".plasma", "credentials"))
+    with open(os.path.join(w.home, ".plasma", "credentials", "secrets.json"), "w") as fh:
         json.dump({"GITHUB_TOKEN": KEY}, fh)
-    w.link, w.old, w.new, w.mine = os.path.join(plug, "fwx"), old, new, mine
-    w.env["FAKE_LS"] = json.dumps({"https://github.com/o/fwx.git": PIN_NEW})
+    w.link, w.old, w.new, w.mine = os.path.join(plug, "apex"), old, new, mine
+    w.env["FAKE_LS"] = json.dumps({"https://github.com/o/apex.git": PIN_NEW})
     return w
 
 
@@ -728,7 +728,7 @@ def norm(w, out):
 
 
 def pin_version(w):
-    return next(t["version"] for t in json.load(open(w.manifest)).get("tools", []) if t.get("plugin") == "fwx")
+    return next(t["version"] for t in json.load(open(w.manifest)).get("tools", []) if t.get("plugin") == "apex")
 
 
 def fake_git_cases(tmp):
@@ -755,50 +755,50 @@ def fake_git_cases(tmp):
 def plugin_cases(tmp):
     # a pin moves: both spellings run one implementation, so each prints the same lines
     seen = {}
-    for spelling in (("update", "fwx", "--apply"), ("plugin", "update", "fwx", "--apply")):
+    for spelling in (("update", "apex", "--apply"), ("plugin", "update", "apex", "--apply")):
         w = plugin_world(tmp, "pin")
         code, out, fetched = w.run(*spelling)
-        url = "https://github.com/o/fwx/archive/%s.tar.gz" % PIN_NEW
+        url = "https://github.com/o/apex/archive/%s.tar.gz" % PIN_NEW
         seen[spelling[0]] = (code, norm(w, out))
         label = " ".join(spelling)
         want("%s: exit 0" % label, code, 0)
         want("%s: the pin is the upstream's newest commit" % label, pin_version(w), PIN_NEW)
-        want("%s: forge downloaded the new pin itself, the key as its bearer token as at plugin add, and no mise install ran" % label,
+        want("%s: plasma downloaded the new pin itself, the key as its bearer token as at plugin add, and no mise install ran" % label,
              (fetched["downloads"], [l for l in w.calls() if l.startswith("mise install")]), ([(url, KEY)], []))
         want("%s: the link follows the new install" % label, os.path.realpath(w.link), os.path.realpath(w.new))
         want("%s: no toolchain entry was asked and nothing was fetched" % label, ([l for l in w.calls() if l.startswith("mise latest")], fetched["fetched"]), ([], []))
-        want("%s: the line says what moved" % label, "plugin fwx: %s -> %s" % (PIN_OLD[:7], PIN_NEW[:7]) in out, True)
+        want("%s: the line says what moved" % label, "plugin apex: %s -> %s" % (PIN_OLD[:7], PIN_NEW[:7]) in out, True)
         want("%s: the manifest keeps the header and the url (the key is not written)" % label, (KEY in w.read(w.manifest), "{{ env.GITHUB_TOKEN | default(value='') }}" in w.read(w.manifest)), (False, True))
         want("%s: the key is not in what it printed" % label, KEY in out, False)
-    want("update fwx and plugin update fwx print the same lines", seen["update"], seen["plugin"])
+    want("update apex and plugin update apex print the same lines", seen["update"], seen["plugin"])
 
     # a dry-run writes nothing and says what it would do
     w = plugin_world(tmp, "pindry")
     before = w.read(w.manifest)
-    code, out, _ = w.run("update", "fwx")
+    code, out, _ = w.run("update", "apex")
     want("dry-run: (exit, manifest unchanged, no install, link unchanged, says would move)",
          (code, w.read(w.manifest) == before, [l for l in w.calls() if "install" in l] + _["downloads"], os.path.realpath(w.link) == os.path.realpath(w.old), "would move" in out), (0, True, [], True, True))
 
     # the pin is already the newest: nothing installs
     w = plugin_world(tmp, "pinsame")
-    code, out, _ = w.run("update", "fwx", "--apply", FAKE_LS=json.dumps({"https://github.com/o/fwx.git": PIN_OLD}))
-    want("pin at upstream's newest: (exit, up to date, no install)", (code, "plugin fwx: up to date at %s" % PIN_OLD[:7] in out, [l for l in w.calls() if "install" in l]), (0, True, []))
+    code, out, _ = w.run("update", "apex", "--apply", FAKE_LS=json.dumps({"https://github.com/o/apex.git": PIN_OLD}))
+    want("pin at upstream's newest: (exit, up to date, no install)", (code, "plugin apex: up to date at %s" % PIN_OLD[:7] in out, [l for l in w.calls() if "install" in l]), (0, True, []))
 
     # an install that fails leaves the old pin and the old link: nothing half moved
     w = plugin_world(tmp, "pinfail")
     before = w.read(w.manifest)
-    code, out, _ = w.run("update", "fwx", "--apply", FAKE_DOWNLOAD_FAIL="1")
+    code, out, _ = w.run("update", "apex", "--apply", FAKE_DOWNLOAD_FAIL="1")
     want("failed install: (exit, a `!` line, the pin is back, the link is the old one)",
-         (code, errline(out, "plugin fwx"), pin_version(w), os.path.realpath(w.link) == os.path.realpath(w.old)), (1, True, PIN_OLD, True))
+         (code, errline(out, "plugin apex"), pin_version(w), os.path.realpath(w.link) == os.path.realpath(w.old)), (1, True, PIN_OLD, True))
     want("failed install: the key is not in what it printed", KEY in out, False)
 
     # a checkout lib.may_write refuses (a linked worktree, a copy) moves nothing: the pin, the install, the link, the engine and the stack
-    # are the person's real ones. Control (seen): with the may_write check of update.plugin_part removed, "forge update fwx --apply, may_write
-    # refuses: no mise install, ls-remote or pull, nothing fetched = (['git ls-remote https://github.com/o/fwx.git HEAD', 'mise install http:fwx@dddd...',
+    # are the person's real ones. Control (seen): with the may_write check of update.plugin_part removed, "plasma update apex --apply, may_write
+    # refuses: no mise install, ls-remote or pull, nothing fetched = (['git ls-remote https://github.com/o/apex.git HEAD', 'mise install http:apex@dddd...',
     # 'git -C <world>/root pull --ff-only'], []), want ([], [])" (6 failures over the three spellings).
-    for spelling in (("update", "fwx", "--apply"), ("plugin", "update", "fwx", "--apply"), ("update", "forge", "--apply")):
+    for spelling in (("update", "apex", "--apply"), ("plugin", "update", "apex", "--apply"), ("update", "plasma", "--apply")):
         w = plugin_world(tmp, "refused")
-        eng = os.path.join(w.home, ".forge", "engine")
+        eng = os.path.join(w.home, ".plasma", "engine")
         os.makedirs(eng)
         with open(os.path.join(eng, "README"), "w") as fh:
             fh.write("one\n")
@@ -807,43 +807,43 @@ def plugin_cases(tmp):
         push(stack_origin, "note.txt", "new\n", "stack: second")
         w.engine = eng
         before = (w.read(w.manifest), os.path.realpath(w.link), git(eng, "rev-parse", "HEAD"), git(w.root, "rev-parse", "HEAD"))
-        refusal = "forge: toy refusal -- nothing written"
+        refusal = "plasma: toy refusal -- nothing written"
         code, out, seen = w.run(*spelling, may_write=(False, refusal))
         after = (w.read(w.manifest), os.path.realpath(w.link), git(eng, "rev-parse", "HEAD"), git(w.root, "rev-parse", "HEAD"))
-        label = "forge %s, may_write refuses" % " ".join(spelling)
+        label = "plasma %s, may_write refuses" % " ".join(spelling)
         want("%s: (exit, refusal printed, manifest, link and both HEADs unchanged)" % label, (code, refusal in out, after), (1, True, before))
         want("%s: no mise install, ls-remote or pull, nothing fetched" % label,
              ([l for l in w.calls() if "install" in l or "ls-remote" in l or " pull" in l], seen["fetched"] + seen["downloads"]), ([], []))
 
     # a linked (--edit) plugin is left alone with one line
     w = plugin_world(tmp, "linked", pinned=False, linked=True)
-    code, out, _ = w.run("update", "fwx", "--apply")
-    said = [l for l in out.splitlines() if l.startswith("plugin fwx")]
+    code, out, _ = w.run("update", "apex", "--apply")
+    said = [l for l in out.splitlines() if l.startswith("plugin apex")]
     want("linked plugin: (exit, one line naming the link, left alone, no install or ls-remote, link unchanged)",
          (code, len(said), all(x in " ".join(said) for x in ("linked", "left alone", "--edit")), [l for l in w.calls() if "install" in l or "ls-remote" in l],
           os.path.realpath(w.link) == os.path.realpath(w.mine)), (0, 1, True, [], True))
 
-    # the engine is plugin zero: a clone under ~/.forge moves by git; the checkout of a developer (not under ~/.forge) is left alone
+    # the engine is plugin zero: a clone under ~/.plasma moves by git; the checkout of a developer (not under ~/.plasma) is left alone
     w = plugin_world(tmp, "engine")
-    eng = os.path.join(w.home, ".forge", "engine")
+    eng = os.path.join(w.home, ".plasma", "engine")
     os.makedirs(eng)
     with open(os.path.join(eng, "README"), "w") as fh:
         fh.write("one\n")
     origin = tracked(w, eng)
     push(origin, "NEWS", "two\n", "engine: second")
     w.engine = eng
-    code, out, _ = w.run("update", "forge", "--apply")
+    code, out, _ = w.run("update", "plasma", "--apply")
     want("engine clone: (exit, the new file arrived, the line names the commit that came in)",
          (code, os.path.exists(os.path.join(eng, "NEWS")), "engine: pulled 1 commit(s)" in out and "engine: second" in out), (0, True, True))
-    want("engine clone: a second run is up to date", ("engine: up to date" in w.run("update", "forge", "--apply")[1]), True)
+    want("engine clone: a second run is up to date", ("engine: up to date" in w.run("update", "plasma", "--apply")[1]), True)
     w = plugin_world(tmp, "engine-dev")
-    code, out, _ = w.run("update", "forge", "--apply")
-    want("a checkout that is no clone under ~/.forge: (exit, one line saying so, no pull)",
-         (code, len([l for l in out.splitlines() if l.startswith("engine")]), "not a git clone under ~/.forge" in out, [l for l in w.calls() if " pull" in l]), (0, 1, True, []))
+    code, out, _ = w.run("update", "plasma", "--apply")
+    want("a checkout that is no clone under ~/.plasma: (exit, one line saying so, no pull)",
+         (code, len([l for l in out.splitlines() if l.startswith("engine")]), "not a git clone under ~/.plasma" in out, [l for l in w.calls() if " pull" in l]), (0, 1, True, []))
 
     # win32: the engine's git move and the pin moves run, the pip libraries are a SKIP naming Linux wheels only
     w = plugin_world(tmp, "win", pips=True)
-    eng = os.path.join(w.home, ".forge", "engine")
+    eng = os.path.join(w.home, ".plasma", "engine")
     os.makedirs(eng)
     with open(os.path.join(eng, "README"), "w") as fh:
         fh.write("one\n")
@@ -862,17 +862,17 @@ def plugin_cases(tmp):
     origin = tracked(w, w.root)
     push(origin, "skills-note.txt", "new\n", "stack: a skill added elsewhere")
     head = git(w.root, "rev-parse", "HEAD")
-    code, out, _ = w.run("update", "fwx", "--apply")
+    code, out, _ = w.run("update", "apex", "--apply")
     want("stack behind its origin: (exit, the commit arrived, the line says how many and which)",
          (code, git(w.root, "rev-parse", "HEAD") != head, "stack: pulled 1 commit(s)" in out and "stack: a skill added elsewhere" in out), (0, True, True))
     w = plugin_world(tmp, "stackdry")
     origin = tracked(w, w.root)
     push(origin, "skills-note.txt", "new\n", "stack: later")
     head = git(w.root, "rev-parse", "HEAD")
-    code, out, _ = w.run("update", "fwx")
+    code, out, _ = w.run("update", "apex")
     want("dry-run leaves the stack behind", (code, git(w.root, "rev-parse", "HEAD") == head, [l for l in w.calls() if " pull" in l]), (0, True, []))
     w = plugin_world(tmp, "norepo")
-    code, out, _ = w.run("update", "fwx", "--apply")
+    code, out, _ = w.run("update", "apex", "--apply")
     said = [l for l in out.splitlines() if l.startswith("stack")]
     want("the stack is no repository: (exit, one line saying the stack is not tracked)", (code, len(said), "not tracked" in " ".join(said)), (0, 1, True))
     # a git hook's GIT_DIR (or a session started from one) must not aim the pulls at another repository.
@@ -881,7 +881,7 @@ def plugin_cases(tmp):
     for what in ("stack", "engine"):
         w = plugin_world(tmp, what + "-gitdir")
         if what == "engine":
-            repo = os.path.join(w.home, ".forge", "engine")
+            repo = os.path.join(w.home, ".plasma", "engine")
             os.makedirs(repo)
             with open(os.path.join(repo, "README"), "w") as fh:
                 fh.write("one\n")
@@ -898,7 +898,7 @@ def plugin_cases(tmp):
         git(decoy, "add", "-A")
         git(decoy, "commit", "-q", "-m", "decoy")
         head, decoy_head = git(repo, "rev-parse", "HEAD"), git(decoy, "rev-parse", "HEAD")
-        code, out, _ = w.run("update", "forge" if what == "engine" else "fwx", "--apply", GIT_DIR=os.path.join(decoy, ".git"))
+        code, out, _ = w.run("update", "plasma" if what == "engine" else "apex", "--apply", GIT_DIR=os.path.join(decoy, ".git"))
         want("%s pulled under a decoy's GIT_DIR: (exit, %s HEAD moved, decoy HEAD unchanged)" % (what, what),
              (code, git(repo, "rev-parse", "HEAD") != head, git(decoy, "rev-parse", "HEAD") == decoy_head), (0, True, True))
 
@@ -913,7 +913,7 @@ def plugin_cases(tmp):
         if how == "local commit":
             git(w.root, "commit", "-q", "-am", "local")
         head = git(w.root, "rev-parse", "HEAD")
-        code, out, _ = w.run("update", "fwx", "--apply")
+        code, out, _ = w.run("update", "apex", "--apply")
         want("stack with a %s in the way: (exit, HEAD and file as they were, a `!` line saying so and what to run)" % how,
              (code, git(w.root, "rev-parse", "HEAD") == head, w.read(os.path.join(w.root, "config", "note.txt")), errline(out, "stack"), "git -C" in out and "cannot be fast-forwarded" in out),
              (1, True, "mine\n", True, True))

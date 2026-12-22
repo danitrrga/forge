@@ -7,7 +7,7 @@
 //
 // Without a session id it reads the newest session of the project. --repo is the project's
 // directory; --transcript-key names its folder under ~/.claude/projects and is derived once, by
-// `forge metrics` (forge/cli.py transcript_key). Both are required: this script no longer
+// `plasma metrics` (plasma/cli.py transcript_key). Both are required: this script no longer
 // guesses them from where it lives.
 //
 // It counts three things:

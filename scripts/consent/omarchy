@@ -60,7 +60,7 @@ def ask(request_path):
         sys.exit(128 + signum)
     signal.signal(signal.SIGTERM, on_term)
 
-    work = tempfile.mkdtemp(prefix="forge-consent-", dir=os.environ.get("XDG_RUNTIME_DIR") or None)
+    work = tempfile.mkdtemp(prefix="plasma-consent-", dir=os.environ.get("XDG_RUNTIME_DIR") or None)
     launcher = None
     try:
         os.chmod(work, 0o700)

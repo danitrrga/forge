@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""T5 of .fwx/durable/portable-design.md: the call sites outside forge/hooks.py read config/forge.json.
+"""T5 of .apex/durable/portable-design.md: the call sites outside plasma/hooks.py read config/plasma.json.
 Codex off writes no `.codex/`, no `.agents/` links and no ignore line, and relinks no
 $CODEX_HOME/skills; memory_doctor does not check what is off; relink_skills with no `skills/` or with none in it says
 SKIP and links nothing; a repo-owned project with Codex on gets its ignore line in
 .git/info/exclude instead of a refusal and exit 1; MCPORTER_CONFIG in a project's Codex config comes
-from forge.json's skill_keep.common_env, and is not written when the file has none.
+from plasma.json's skill_keep.common_env, and is not written when the file has none.
 
 The generator runs in-process against a toy HOME and a toy config/ (test_sync_agent_config.py's
 way: HOME is swapped before the import, everything that reaches systemd is
 stubbed); relink_skills.py and memory_doctor.py run as scripts from a toy root that carries its own
-config/forge.json. Nothing real is written.
+config/plasma.json. Nothing real is written.
 
 Seen failing on 03e63d8 (every gate absent; this file run as it is), 21 of 34 checks red:
   codex off: no `.codex/` -- ['config.toml'] was written in the project
@@ -42,7 +42,7 @@ Controls that pass on 03e63d8 as well, so the red ones are not an artefact of th
 nothing into exclude); hindsight on calls both functions; relink_skills with codex on links both mirrors;
 memory_doctor with both on runs the codex and hindsight checks and fails on the missing rendered config;
 a project whose .git/info/exclude is a symlink is still refused with `!not-git-ignored` and exit 1; this
-toy forge.json holding the hard-coded MCPORTER_CONFIG path gives it back.
+toy plasma.json holding the hard-coded MCPORTER_CONFIG path gives it back.
 Not here: the byte-identity of the real generated files (gate.py)."""
 import contextlib
 import io
@@ -60,30 +60,30 @@ TOY = sandbox.mkdtemp("integration-sites-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib  # noqa: E402
-# The cases switch consent on and test what forge does with them; off Linux forge does none of it
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib  # noqa: E402
+# The cases switch consent on and test what plasma does with them; off Linux plasma does none of it
 # (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
 lib.LINUX_ONLY_INTEGRATIONS = ()
-# hooks reads the settings file when it is imported, and this checkout's config/forge.json is private
-# data a stranger's copy lacks (red there before, M1: "! config/forge.json missing -- run bin/forge
+# hooks reads the settings file when it is imported, and this checkout's config/plasma.json is private
+# data a stranger's copy lacks (red there before, M1: "! config/plasma.json missing -- run bin/plasma
 # init" at the import). A toy file with every integration off.
-lib.SETTINGS = os.path.join(TOY, "forge-0.json")
+lib.SETTINGS = os.path.join(TOY, "plasma-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import hooks, sync  # noqa: E402
-from forge import sysutil  # noqa: E402
+from plasma import hooks, sync  # noqa: E402
+from plasma import sysutil  # noqa: E402
 
 if not sysutil.can_symlink():  # Windows without Developer Mode: the Codex skill mirror is made of links
     print("NOT RUN, NOT ARMED: this process may not make a symbolic link (Windows needs Developer Mode), and the Codex skill mirror is made of links")
     sandbox.cleanup()
     sys.exit(77)
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 
 failures, n_cases = [], [0]
@@ -110,13 +110,13 @@ stub(hooks, "write_codex_hooks", "   codex hooks (stub)")
 _n = [0]
 
 
-def forge_json(integrations, **top):
-    """A toy config/forge.json, lib pointed at it; returns its path. Codex is what the
+def plasma_json(integrations, **top):
+    """A toy config/plasma.json, lib pointed at it; returns its path. Codex is what the
     tests switch, so a name not given is off. `codex_harness` is true unless `top` says otherwise: this
     suite is about where Codex's files go, and the switch has its own suite (test_codex_harness.py)."""
     _n[0] += 1
     doc = dict({"integrations": dict({k: False for k in lib.INTEGRATIONS}, **integrations)}, **dict({"codex_harness": True}, **top))
-    path = os.path.join(TOY, "forge-%d.json" % _n[0])
+    path = os.path.join(TOY, "plasma-%d.json" % _n[0])
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(doc, fh)
     lib.SETTINGS = path
@@ -189,7 +189,7 @@ def skill(project):
 
 # 1. Codex off: nothing under .codex/ or .agents/, no ignore line, and the run says why. Codex on, the
 # same project, is the control: the same assertions would pass vacuously on a run that wrote nothing.
-forge_json({"codex": False})
+plasma_json({"codex": False})
 code, out, d = generate("codex-off", {}, prepare=lambda p: (repo(p), skill(p)))
 check("codex off: exit 0", code == 0, "exit %r\n%s" % (code, out))
 check("codex off: no `.codex/`", not os.path.lexists(os.path.join(d, ".codex")),
@@ -201,7 +201,7 @@ check("codex off: no ignore line", not os.path.exists(os.path.join(d, ".gitignor
 check("codex off: the run says NOT RUN, NOT ARMED",
       any("NOT RUN, NOT ARMED" in l and "codex" in l for l in out.splitlines()), "output:\n%s" % out)
 
-forge_json({"codex": True})
+plasma_json({"codex": True})
 code, out, d = generate("codex-on", {}, prepare=lambda p: (repo(p), skill(p)))
 check("control, codex on: `.codex/config.toml` and the `.agents/skills/s1` link are written",
       os.path.isfile(os.path.join(d, ".codex", "config.toml")) and os.path.islink(os.path.join(d, ".agents", "skills", "s1")),
@@ -213,7 +213,7 @@ check("control, codex on: not repo-owned, the line goes to .gitignore and not to
 
 # 3. A repo-owned project (writes_tracked_files false) with Codex on: the line goes to
 # .git/info/exclude, the repo's own .gitignore is not touched, and the run exits 0.
-forge_json({"codex": True})
+plasma_json({"codex": True})
 OWN = {"writes_tracked_files": False}
 
 
@@ -297,60 +297,60 @@ check("control, repo-owned with an exclude that is a symlink: still refused, exi
       "exit %r, link target %r\n%s" % (code, read(elsewhere), out))
 
 # 4. MCPORTER_CONFIG in a project's Codex config comes from skill_keep.common_env.
-forge_json({"codex": True}, skill_keep={"common_env": {"MCPORTER_CONFIG": "~/toy/mcporter.json"}})
+plasma_json({"codex": True}, skill_keep={"common_env": {"MCPORTER_CONFIG": "~/toy/mcporter.json"}})
 code, out, d = generate("mcporter-set", {}, prepare=repo)
 text, got = mcporter_of(d)
 check("MCPORTER_CONFIG comes from skill_keep.common_env, `~` expanded",
       os.path.normpath(got or "") == os.path.join(HOME, "toy", "mcporter.json"), "set to %r, config.toml:\n%s" % (got, text))
-forge_json({"codex": True})
+plasma_json({"codex": True})
 code, out, d = generate("mcporter-none", {}, prepare=repo)
 text, got = mcporter_of(d)
-check("no common_env in forge.json: no MCPORTER_CONFIG is written", got is None, "set to %r" % (got,))
+check("no common_env in plasma.json: no MCPORTER_CONFIG is written", got is None, "set to %r" % (got,))
 check("control, no common_env: the config itself is still written", "[shell_environment_policy]" in text,
       "config.toml:\n%s" % text)
 # A file that carries the key the code used to hard-code (this machine's does; the gate compares
 # its output byte for byte): the same value comes out.
-forge_json({"codex": True}, skill_keep={"common_env": {"MCPORTER_CONFIG": "~/.config/mcporter/mcporter.json"}})
+plasma_json({"codex": True}, skill_keep={"common_env": {"MCPORTER_CONFIG": "~/.config/mcporter/mcporter.json"}})
 code, out, d = generate("mcporter-real", {}, prepare=repo)
 text, got = mcporter_of(d)
-check("a forge.json with the path the code hard-coded: MCPORTER_CONFIG is that path",
+check("a plasma.json with the path the code hard-coded: MCPORTER_CONFIG is that path",
       os.path.normpath(got or "") == os.path.join(HOME, ".config", "mcporter", "mcporter.json"), "set to %r" % (got,))
 
-# This checkout's own config/forge.json, where it has one: the same value comes out of it.
-REAL_SETTINGS = os.path.join(sandbox.FORGE, "config", "forge.json")
+# This checkout's own config/plasma.json, where it has one: the same value comes out of it.
+REAL_SETTINGS = os.path.join(sandbox.PLASMA, "config", "plasma.json")
 if os.path.exists(REAL_SETTINGS):
     # A copy with codex_harness true: the value is read from .codex/config.toml, which is not written with
     # the switch off. Red before, with it false in the real file: "set to None".
     doc = json.load(open(REAL_SETTINGS))
     doc["codex_harness"] = True
-    lib.SETTINGS = os.path.join(TOY, "machine-forge.json")
+    lib.SETTINGS = os.path.join(TOY, "machine-plasma.json")
     with open(lib.SETTINGS, "w") as fh:
         json.dump(doc, fh)
     lib.settings.cache_clear()
     code, out, d = generate("mcporter-machine", {}, prepare=repo)
     text, got = mcporter_of(d)
-    check("this machine's forge.json: MCPORTER_CONFIG is the path the code hard-coded",
+    check("this machine's plasma.json: MCPORTER_CONFIG is the path the code hard-coded",
           os.path.normpath(got or "") == os.path.join(HOME, ".config", "mcporter", "mcporter.json"), "set to %r" % (got,))
 else:
-    print("NOT RUN: this machine's forge.json MCPORTER_CONFIG -- no config/forge.json in this checkout")
+    print("NOT RUN: this machine's plasma.json MCPORTER_CONFIG -- no config/plasma.json in this checkout")
 
-# 5. relink_skills.py and memory_doctor.py, run as scripts from a toy root with its own forge.json.
+# 5. relink_skills.py and memory_doctor.py, run as scripts from a toy root with its own plasma.json.
 PY = sys.executable
 RELINK = os.path.join("scripts", "sync", "relink_skills.py")
 DOCTOR = os.path.join("scripts", "sync", "memory_doctor.py")
 
 
 def toy_root(name, integrations, *scripts, skill_keep=None):
-    """A toy checkout with a config/forge.json, next to its own empty HOME; returns (root, home)."""
+    """A toy checkout with a config/plasma.json, next to its own empty HOME; returns (root, home)."""
     base = os.path.join(TOY, name)
-    root, home = os.path.join(base, "forge"), os.path.join(base, "home")
+    root, home = os.path.join(base, "plasma"), os.path.join(base, "home")
     stack = sandbox.stack_of(home)  # lib.STACK of that HOME: config/ and skills/
     os.makedirs(os.path.join(stack, "config", "projects"))
     sandbox.mini_root(root, *scripts, stack=stack)
     doc = {"integrations": dict({k: False for k in lib.INTEGRATIONS}, **integrations)}
     if skill_keep is not None:
         doc["skill_keep"] = skill_keep
-    with open(os.path.join(stack, "config", "forge.json"), "w", encoding="utf-8", newline="\n") as fh:
+    with open(os.path.join(stack, "config", "plasma.json"), "w", encoding="utf-8", newline="\n") as fh:
         json.dump(doc, fh)
     return root, home
 
@@ -392,8 +392,8 @@ code, out = run_script(root, home, RELINK, "--apply")
 check("control, relink_skills with codex on: both mirrors are linked",
       all(os.path.islink(os.path.join(home, m, "skills", "alpha")) for m in (".claude", ".codex")), "exit %r, %r" % (code, out))
 
-MEMORY = (DOCTOR, os.path.join("forge", "memory.py"), os.path.join("forge", "mcp.py"),
-          os.path.join("forge", "owned.py"))  # mcp.py imports it
+MEMORY = (DOCTOR, os.path.join("plasma", "memory.py"), os.path.join("plasma", "mcp.py"),
+          os.path.join("plasma", "owned.py"))  # mcp.py imports it
 for label, integrations in (("both off", {}), ("both on", {"codex": True})):
     root, home = toy_root("doctor-" + label.replace(" ", "-"), integrations, *MEMORY)
     seed(os.path.join(sandbox.stack_of(home), "config", "memory-known-empty.json"), '{"known": {}}')

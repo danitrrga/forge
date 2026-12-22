@@ -3,18 +3,18 @@
 
 Source of truth:  <stack>/skills/    (every global skill is FULLY written here; a folder without a SKILL.md is a
                   group (skills/web/defuddle) and its skills are linked flat, by their own name)
-Mirrors (links):  ~/.claude/skills   (Claude Code — every skill in skills/, then each installed forge
+Mirrors (links):  ~/.claude/skills   (Claude Code — every skill in skills/, then each installed plasma
                   plugin's plugins/<name>/skills/<skill>; skills/ wins a name both hold)
                   $CODEX_HOME/skills (Codex CLI, ~/.codex/skills by default — ONLY
-                  skill_keep.common_skills from config/forge.json; per-project extras
+                  skill_keep.common_skills from config/plasma.json; per-project extras
                   reach Codex via <project>/.agents/skills/)
 Plugin CLIs:      each entry of an installed plugin's bin/ is made reachable from ~/.local/bin (a symlink; on Windows a
-                  <name>.cmd shim), so Antigravity and Codex find a bare `fwx` the way Claude Code does by itself
-                  (forge/plugins.py bin_sync). A file there that forge did not write is left alone.
+                  <name>.cmd shim), so Antigravity and Codex find a bare `apex` the way Claude Code does by itself
+                  (plasma/plugins.py bin_sync). A file there that plasma did not write is left alone.
 
 Non-destructive & idempotent: only CREATES / REPOINTS symlinks and PRUNES
 dangling ones. Never deletes or overwrites real skill content. Safe to run repeatedly: it runs
-from `forge skills`, `forge init` and `forge update`. Run manually after adding a skill:  python relink_skills.py --apply (without --apply it only says what it would do)
+from `plasma skills`, `plasma init` and `plasma update`. Run manually after adding a skill:  python relink_skills.py --apply (without --apply it only says what it would do)
 
 Project-dependent technical skills do NOT live here — they belong in the
 consuming project's .claude/skills (e.g. Tauri skills -> an-app/.claude/skills).
@@ -23,18 +23,18 @@ consuming project's .claude/skills (e.g. Tauri skills -> an-app/.claude/skills).
 """
 import os, sys
 # Run as `python <this file>` the script's own folder is first on sys.path, so a stdlib-named file beside it would run in place of the stdlib's.
-# `forge` is loaded by path from ROOT: neither ROOT nor a `forge` elsewhere on sys.path is ever imported.
+# `plasma` is loaded by path from ROOT: neither ROOT nor a `plasma` elsewhere on sys.path is ever imported.
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 if __name__ == "__main__":
     sys.path[:] = [p for p in sys.path if not (p and os.path.realpath(p) == os.path.dirname(os.path.realpath(__file__)))]
-if "forge" not in sys.modules:
+if "plasma" not in sys.modules:
     import importlib.util
-    _spec = importlib.util.spec_from_file_location("forge", os.path.join(ROOT, "forge", "__init__.py"), submodule_search_locations=[os.path.join(ROOT, "forge")])
-    sys.modules["forge"] = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(sys.modules["forge"])
+    _spec = importlib.util.spec_from_file_location("plasma", os.path.join(ROOT, "plasma", "__init__.py"), submodule_search_locations=[os.path.join(ROOT, "plasma")])
+    sys.modules["plasma"] = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(sys.modules["plasma"])
 import errno  # noqa: E402
 
-from forge import adapters, lib, marketplace, plugins, skills, sysutil  # noqa: E402
+from plasma import adapters, lib, marketplace, plugins, skills, sysutil  # noqa: E402
 HOME = lib.HOME
 SRC = os.path.join(lib.STACK, "skills")
 
@@ -50,7 +50,7 @@ def skill_names():
 
 
 def plugin_skills():
-    """({skill: its folder} over the installed plugins (forge/plugins.py), [one line per name two holders have]). A plugin's skills are
+    """({skill: its folder} over the installed plugins (plasma/plugins.py), [one line per name two holders have]). A plugin's skills are
     the folders of its skills/ (a plugin that plugins.plans() wires into Claude Code has none linked); skills/ of the checkout wins a name, and of two plugins the first by name does."""
     found, clashes = {}, []
     own = set(skill_names()) if os.path.isdir(SRC) else set()
@@ -74,14 +74,14 @@ def plugin_skills():
 
 def common_skills(world=None):
     """The skill names Codex's global dir ($CODEX_HOME/skills) keeps: skill_keep.common_skills
-    from config/forge.json. Non-common skills reach Codex per project via <project>/.agents/skills/."""
+    from config/plasma.json. Non-common skills reach Codex per project via <project>/.agents/skills/."""
     sk = (world.settings() if world else lib.settings()).get("skill_keep") or {}
     vals = sk.get("common_skills") or []
     return set(vals) if isinstance(vals, list) else set()
 
 
 def _points_into_src(p):
-    """Whether symlink `p` points strictly inside forge's skills/ directory (even if dangling)."""
+    """Whether symlink `p` points strictly inside plasma's skills/ directory (even if dangling)."""
     try:
         raw = os.readlink(p)
         target = raw if os.path.isabs(raw) else os.path.join(os.path.dirname(p), raw)
@@ -94,7 +94,7 @@ def main(argv=None, world=None):
     # A dry-run until --apply, like every generator.
     ctx = lib.context(sys.argv[1:] if argv is None else argv)
     if not ctx.globals:
-        return 0  # user-scope files; a SessionStart outside forge leaves them alone
+        return 0  # user-scope files; a SessionStart outside plasma leaves them alone
     dry = not ctx.apply
     bin_lines, bin_failed = plugins.bin_sync(not dry)  # printed after the skill lines; its own SKIP is its silence when no plugin has a bin/
     own, dups = skill_sources() if os.path.isdir(SRC) else ({}, [])
@@ -124,7 +124,7 @@ def main(argv=None, world=None):
 
     skipped_targets = []
     common = None
-    # Each harness's skill folder (forge/adapters/), an optional one's only while it is on (config/forge.json): off, it is not made
+    # Each harness's skill folder (plasma/adapters/), an optional one's only while it is on (config/plasma.json): off, it is not made
     # or pruned. Codex's global dir holds only skill_keep.common_skills; Claude's holds every skill in skills/.
     for agent, t in adapters.skill_dirs().items():
         trim_to_common = agent == "codex"
@@ -141,7 +141,7 @@ def main(argv=None, world=None):
             # contents of (create/repoint/prune symlinks freely). If it's ACTUALLY a symlink
             # -- pointing anywhere, including a perfectly legitimate spot someone set up on
             # purpose -- the prune loop below would delete dangling links living in whatever
-            # directory that symlink resolves to, not in a mirror forge created. Found by
+            # directory that symlink resolves to, not in a mirror plasma created. Found by
             # adversarial testing. Refuse rather than guess.
             skipped_targets.append(t)
             continue
@@ -192,7 +192,7 @@ def main(argv=None, world=None):
         # any other dead link sitting in the mirror (e.g. links from before a repo split into the
         # old skills directory, which no longer exists) — a broken link is never useful
         # regardless of what it used to point to.
-        # For Codex (trimmed to common_skills), also prune stale forge-owned symlinks pointing
+        # For Codex (trimmed to common_skills), also prune stale plasma-owned symlinks pointing
         # into SRC for non-common skills, never touching real dirs/files or foreign symlinks.
         try:
             entries = os.listdir(t)
@@ -219,8 +219,8 @@ def main(argv=None, world=None):
         print("relink_skills: SKIP -- %s, so there is nothing to link" %
               ("skills/ holds no skill" if os.path.isdir(SRC) else "no skills/ directory"))
     if created or pruned or blocked or skipped_targets or failed:
-        # A leading '!' exactly when the run exits 1: forge/sync.py agent_config's exit rule, which
-        # forge/cli.py's CHANGED shows at session start.
+        # A leading '!' exactly when the run exits 1: plasma/sync.py agent_config's exit rule, which
+        # plasma/cli.py's CHANGED shows at session start.
         msg = "%srelink_skills: %d skills | %d %slinked, %d %spruned" % (
             "! " if failed else "", len(names), created, "would be " if dry else "", pruned,
             "would be " if dry else "")

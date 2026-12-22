@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""How the owner learns forge's commands (4.4 U3c): the suggestion for a misspelled name, and
-`forge completion fish|zsh|bash`, which completes live by calling `forge`.
+"""How the owner learns plasma's commands (4.4 U3c): the suggestion for a misspelled name, and
+`plasma completion fish|zsh|bash`, which completes live by calling `plasma`.
 
 Cases:
-  b  an unknown project, profile, skill and server each exit 2 and name the closest one and the list (forge/suggest.py), through
+  b  an unknown project, profile, skill and server each exit 2 and name the closest one and the list (plasma/suggest.py), through
      list, config, start and run; a message with no suggestion is `no suggestion in: <message>`.
-  c  per shell, a fake `forge` on a PATH that holds only the fake directory, the printed script is loaded and asked for candidates
-     after `forge config `, `forge switch @` and `claude @` (and a few more): fish with `complete -C`, bash by calling the function
+  c  per shell, a fake `plasma` on a PATH that holds only the fake directory, the printed script is loaded and asked for candidates
+     after `plasma config `, `plasma switch @` and `claude @` (and a few more): fish with `complete -C`, bash by calling the function
      `complete -p` registered with COMP_WORDS, zsh by calling the function `compdef` was given with `words`, CURRENT and a `compadd`
-     that records. Zero candidates is a failure, `no candidates for: forge config `; the fake logs its argv, so a script that
-     hard-codes names instead of asking `forge` is a failure too. The real `claude`'s own completion is stood in for by a fake and
+     that records. Zero candidates is a failure, `no candidates for: plasma config `; the fake logs its argv, so a script that
+     hard-codes names instead of asking `plasma` is a failure too. The real `claude`'s own completion is stood in for by a fake and
      must still answer for anything that does not start with `@`.
-  d  `forge config --names` (the values of --on and --off: TYPE:NAME, one per line) lists skills, sets, servers and options and
+  d  `plasma config --names` (the values of --on and --off: TYPE:NAME, one per line) lists skills, sets, servers and options and
      writes nothing.
 
 A shell that is not installed prints `NOT RUN, NOT ARMED: <shell> not found`; the test then exits 77, as test_shim.py does, and this
@@ -63,8 +63,8 @@ def case_b(w):
             ("skill", "toy-common", root, ["config", "plain", "--off", "skill:toy-comon"]),
             ("server", "toy-echo", root, ["config", "plain", "--on", "server:toy-ech"])]
     for kind, near, cwd, args in asks:
-        code, out, err = w.forge_cmd(args, cwd=cwd)
-        label = "b: forge %s" % " ".join(args)
+        code, out, err = w.plasma_cmd(args, cwd=cwd)
+        label = "b: plasma %s" % " ".join(args)
         check(label + " exits 2", code == 2, "exit %d, stderr %r" % (code, err))
         # control: a message with no suggestion is `no suggestion in: <message>`
         check(label + " names the closest %s" % kind, "did you mean '%s'" % near in err or "did you mean '@%s'" % near in err,
@@ -76,19 +76,19 @@ def case_b(w):
 
 def case_d(w):
     before = w.tree()
-    code, out, err = w.forge_cmd(["config", "--names"], cwd=w.pp("plain"))
+    code, out, err = w.plasma_cmd(["config", "--names"], cwd=w.pp("plain"))
     got = out.split()
-    check("d: forge config --names is exit 0", code == 0, (code, out, err))
+    check("d: plasma config --names is exit 0", code == 0, (code, out, err))
     for want in ("skill:toy-a", "skill:toy-common", "set:TOYSET", "server:toy-echo", "server:toy-two", "option:ui", "option:command_guard",
                  "option:enableAllProjectMcpServers"):
-        check("d: forge config --names lists %s" % want, want in got, "got %s" % got)
+        check("d: plasma config --names lists %s" % want, want in got, "got %s" % got)
     check("d: every line is TYPE:NAME", got and all(":" in g and g.split(":")[0] in ("skill", "set", "server", "option") for g in got), got)
     check("d: it writes nothing", w.tree() == before, "the world changed")
 
 
 # ------------------------------------------------------------------------------------------------------------ c: the shells
 
-FAKE_FORGE = """#!/bin/sh
+FAKE_PLASMA = """#!/bin/sh
 echo "$*" >> "$FAKE_LOG"
 case "$*" in
     "list --names") printf 'alpha\\nbeta\\n' ;;
@@ -128,14 +128,14 @@ PRE = {"fish": "complete -c claude -l model -x -d 'the real completion'\n",
 
 
 class Shells:
-    """The fake forge, the drivers and one toy HOME for every shell case."""
+    """The fake plasma, the drivers and one toy HOME for every shell case."""
 
     def __init__(self, w, found):
         self.w, self.found = w, found
         self.tmp = sandbox.mkdtemp("discover-")
         self.bin = os.path.join(self.tmp, "fakebin")
         os.makedirs(self.bin)
-        self.write(os.path.join(self.bin, "forge"), FAKE_FORGE, 0o755)
+        self.write(os.path.join(self.bin, "plasma"), FAKE_PLASMA, 0o755)
         self.log = os.path.join(self.tmp, "calls.log")
         self.register = os.path.join(self.tmp, "register.txt")
         self.empty = os.path.join(self.tmp, "empty")
@@ -155,8 +155,8 @@ class Shells:
         return path
 
     def script(self, shell):
-        code, out, err = self.w.forge_cmd(["completion", shell])
-        check("c: forge completion %s is exit 0 and prints a script" % shell, code == 0 and out.strip() and err == "", (code, out[:100], err[:200]))
+        code, out, err = self.w.plasma_cmd(["completion", shell])
+        check("c: plasma completion %s is exit 0 and prints a script" % shell, code == 0 and out.strip() and err == "", (code, out[:100], err[:200]))
         return self.write(os.path.join(self.tmp, "script." + shell), out)
 
     def candidates(self, shell, script, words, cwd=None, pre=False):
@@ -183,16 +183,16 @@ class Shells:
             return fh.read().splitlines()
 
 
-# (words, what the shell must offer, what forge must have been asked); the last word is the one being completed
-CASES = [(["forge", "config", ""], {"alpha", "beta"}, ["list --names"]),
-         (["forge", "switch", "@"], {"@code", "@marketing"}, ["list @ --names"]),
+# (words, what the shell must offer, what plasma must have been asked); the last word is the one being completed
+CASES = [(["plasma", "config", ""], {"alpha", "beta"}, ["list --names"]),
+         (["plasma", "switch", "@"], {"@code", "@marketing"}, ["list @ --names"]),
          (["claude", "@"], {"@code", "@marketing"}, ["list @ --names"]),
-         (["forge", "list", "@m"], {"@marketing"}, ["list @ --names"]),
-         (["forge", "config", "--off", ""], {"skill:grilling", "skill:toy-a", "set:TOYSET", "server:neon", "option:ui"}, ["config --names"]),
-         (["forge", "config", "--on", "s"], {"skill:grilling", "skill:toy-a", "set:TOYSET", "server:neon"}, ["config --names"]),
-         (["forge", "start", "@"], {"@code", "@marketing"}, ["list @ --names"]),
-         (["forge", "run", "@"], {"@code", "@marketing"}, ["list @ --names"]),
-         (["forge", "sync", ""], {"alpha", "beta"}, ["list --names"])]
+         (["plasma", "list", "@m"], {"@marketing"}, ["list @ --names"]),
+         (["plasma", "config", "--off", ""], {"skill:grilling", "skill:toy-a", "set:TOYSET", "server:neon", "option:ui"}, ["config --names"]),
+         (["plasma", "config", "--on", "s"], {"skill:grilling", "skill:toy-a", "set:TOYSET", "server:neon"}, ["config --names"]),
+         (["plasma", "start", "@"], {"@code", "@marketing"}, ["list @ --names"]),
+         (["plasma", "run", "@"], {"@code", "@marketing"}, ["list @ --names"]),
+         (["plasma", "sync", ""], {"alpha", "beta"}, ["list --names"])]
 
 
 def problems(shell, sh, script):
@@ -209,7 +209,7 @@ def problems(shell, sh, script):
         if set(got) != want:
             bad.append("wrong candidates for: %s -- got %s, want %s (exit %s, stderr %r)" % (line, sorted(got), sorted(want), r.returncode, r.stderr[:200]))
         if not all(a in sh.asked() for a in asked):
-            bad.append("did not ask forge %s for: %s (asked %s)" % (asked, line, sh.asked()))
+            bad.append("did not ask plasma %s for: %s (asked %s)" % (asked, line, sh.asked()))
     return bad
 
 
@@ -220,19 +220,19 @@ def shell_cases(w, found):
         script = sh.script(shell)
         for msg in problems(shell, sh, script):
             check("%s: %s" % (shell, msg.split(" -- ")[0]), False, msg)
-        got, r = sh.candidates(shell, script, ["forge", ""])
-        check("%s: forge <tab> offers the commands" % shell, {"config", "list", "start", "completion"} <= set(got), "got %s" % got)
-        got, r = sh.candidates(shell, script, ["forge", "config", "--"])
-        check("%s: forge config -- offers its flags" % shell, {"--on", "--off", "--apply", "--json"} <= set(got), "got %s" % got)
-        got, r = sh.candidates(shell, script, ["forge", "shim", "--shell", ""])
-        check("%s: forge shim --shell offers its choices" % shell, set(got) == set(SHELLS), "got %s" % got)
+        got, r = sh.candidates(shell, script, ["plasma", ""])
+        check("%s: plasma <tab> offers the commands" % shell, {"config", "list", "start", "completion"} <= set(got), "got %s" % got)
+        got, r = sh.candidates(shell, script, ["plasma", "config", "--"])
+        check("%s: plasma config -- offers its flags" % shell, {"--on", "--off", "--apply", "--json"} <= set(got), "got %s" % got)
+        got, r = sh.candidates(shell, script, ["plasma", "shim", "--shell", ""])
+        check("%s: plasma shim --shell offers its choices" % shell, set(got) == set(SHELLS), "got %s" % got)
         # the colon of TYPE:NAME: bash splits the word there, so it is given as readline gives it
         if shell == "bash":
-            got, r = sh.candidates(shell, script, ["forge", "config", "--off", "skill", ":", "g"])
-            check("bash: forge config --off skill:g completes what follows the colon", got == ["grilling"], "got %s" % got)
+            got, r = sh.candidates(shell, script, ["plasma", "config", "--off", "skill", ":", "g"])
+            check("bash: plasma config --off skill:g completes what follows the colon", got == ["grilling"], "got %s" % got)
         else:
-            got, r = sh.candidates(shell, script, ["forge", "config", "--off", "skill:g"])
-            check("%s: forge config --off skill:g completes skill:grilling" % shell, got == ["skill:grilling"], "got %s" % got)
+            got, r = sh.candidates(shell, script, ["plasma", "config", "--off", "skill:g"])
+            check("%s: plasma config --off skill:g completes skill:grilling" % shell, got == ["skill:grilling"], "got %s" % got)
         # the real claude is untouched: its own completion answers for anything that is not an @, and a file is still a file
         got, r = sh.candidates(shell, script, ["claude", "--mo"], pre=True)
         check("%s: claude --mo still gets the real completion" % shell, "--model" in got and not {"@code", "alpha"} & set(got), "got %s" % got)
@@ -246,23 +246,23 @@ def shell_cases(w, found):
                                   capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
                                   env=sandbox.bare_env(w.home, sh.tmp, PATH=sh.bin)).stdout
             check("bash: with no completion of its own, claude keeps readline's file completion (-o default)", "-o default" in spec, spec)
-        # control: a script that completes nothing is `no candidates for: forge config `
+        # control: a script that completes nothing is `no candidates for: plasma config `
         nothing = sh.write(os.path.join(sh.tmp, "nothing." + shell), "# completes nothing\n")
         bad = problems(shell, sh, nothing)
-        check("%s: control: a script that completes nothing is seen failing" % shell, "no candidates for: forge config " in bad, bad[:3])
+        check("%s: control: a script that completes nothing is seen failing" % shell, "no candidates for: plasma config " in bad, bad[:3])
         check("%s: control: and it fails every case, not only the first" % shell, len(bad) >= len(CASES) - 1, bad)
     # control of the "asked live" check: a script that hard-codes the names offers them without asking
     if "fish" in found:
-        hard = sh.write(os.path.join(sh.tmp, "hard.fish"), "complete -c forge -f -a 'alpha beta'\n")
-        got, r = sh.candidates("fish", hard, ["forge", "config", ""])
+        hard = sh.write(os.path.join(sh.tmp, "hard.fish"), "complete -c plasma -f -a 'alpha beta'\n")
+        got, r = sh.candidates("fish", hard, ["plasma", "config", ""])
         check("c: control: the fake's log is what tells a hard-coded script from a live one", set(got) == {"alpha", "beta"} and sh.asked() == [],
               (got, sh.asked()))
 
 
 def completion_cli(w):
-    code, out, err = w.forge_cmd(["completion", "csh"])
-    check("c: forge completion csh is exit 2 and prints no script", code == 2 and out == "", (code, out[:100], err[:200]))
-    from forge import cli, completion
+    code, out, err = w.plasma_cmd(["completion", "csh"])
+    check("c: plasma completion csh is exit 2 and prints no script", code == 2 and out == "", (code, out[:100], err[:200]))
+    from plasma import cli, completion
     subs = subparsers(cli.build_parser())
     for name in completion.PROJECT_COMMANDS + completion.PROFILE_COMMANDS:
         check("c: the completion's command %s is one of the parser's" % name, name in subs, "renamed? %s" % sorted(subs))

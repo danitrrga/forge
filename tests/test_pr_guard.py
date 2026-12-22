@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""15.2 T1: `forge guard`, the setup of the PR guard in each repository whose own settings ask for it (forge/guard.py).
+"""15.2 T1: `plasma guard`, the setup of the PR guard in each repository whose own settings ask for it (plasma/guard.py).
 
 A fake GitHub (Hub) answers the `gh` callable the guard takes, in a world of toy git repositories; nothing real is touched.
 Cases:
@@ -11,15 +11,15 @@ Cases:
            created from the engine's body; one with no pull_request rule is left alone; allow_auto_merge on; stage 2 only after
            a `Review gate` status by github-actions[bot] on a recent PR (closed counts, a bounded page of pulls?state=all);
            All checks only where a check run of that name reported on the default branch's head; a second apply changes nothing.
-  pr       the guard PR on forge/pr-guard through the API, reused while open, no working tree touched; one pin in `uses:` and
+  pr       the guard PR on plasma/pr-guard through the API, reused while open, no working tree touched; one pin in `uses:` and
            in the input, `<provider's slug>/<workflow>@<pin>`; the catalogue (own or the provider's default, plus tracked
-           protected paths no tag holds at critical, plus owner_merges for a production branch); none for forge's own
+           protected paths no tag holds at critical, plus owner_merges for a production branch); none for plasma's own
            repository nor the provider's; actionlint and zizmor when on PATH.
   provider the gate provider is the installed plugin whose manifest has a `gate` section, found by that and never by a name; its
            slug and pin are the plugin's recorded pin (never `git log` of a branch); the gate's file list is the import closure
            of its script inside its tree plus the workflow and the default catalogue; no write from a checkout that is not the
-           installed one; forge sync and the session start call no gh.
-Seen failing first, on the tree before forge/guard.py existed: `ModuleNotFoundError: No module named 'forge.guard'` (the suite
+           installed one; plasma sync and the session start call no gh.
+Seen failing first, on the tree before plasma/guard.py existed: `ModuleNotFoundError: No module named 'plasma.guard'` (the suite
 imports it at the top). The red messages each case names were written from the task's alternatives: a guard reading only
 config/projects is `plugin repository with its own flag not guarded: got ['proj-a'], want [...]`; one keyed by project `one
 repository counted twice`; one rebuilding the checks `required checks after apply: ['Review gate'], want ['All checks', 'Review gate']`.
@@ -38,8 +38,8 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fakebin  # noqa: E402
 import sandbox  # noqa: E402
 
-sys.path.insert(0, sandbox.FORGE)
-from forge import cli, guard, lib, plugins  # noqa: E402
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import cli, guard, lib, plugins  # noqa: E402
 
 # This suite runs from a linked worktree, which lib.may_write refuses; the cases that apply need it open, and case_writes closes it.
 ALLOW = lambda: (True, "")  # noqa: E731
@@ -221,8 +221,8 @@ class Hub:
 
 # ------------------------------------------------------------------------------------------------------------------ the toy engine
 
-def engine(top, origin="https://github.com/eng/forge.git"):
-    """A checkout of forge with origin/main at its tip (forge's own repository runs the provider's gate by a caller of its own, so it holds
+def engine(top, origin="https://github.com/eng/plasma.git"):
+    """A checkout of plasma with origin/main at its tip (plasma's own repository runs the provider's gate by a caller of its own, so it holds
     no gate file): (path, sha of its commit)."""
     e = repo(os.path.join(top, "engine"), origin)
     write(os.path.join(e, "README.md"), "x\n")
@@ -236,7 +236,7 @@ PROVIDER = "gatekeeper"  # a name no code of the engine knows: the provider is f
 PIN = "c" * 40  # the plugin's recorded pin: no commit of any toy repository has this sha
 PROVIDER_SLUG = "prov/gates"
 GATE = {"workflow": ".github/workflows/review-gate.yml", "script": "gate/review_gate.py", "catalogue": "data/tags.default.json", "lib": "lib"}
-TOY_GATE = os.path.join(sandbox.FORGE, "tests", "fixtures", "toy-gate")  # the provider's tree: a workflow with workflow_call, a script, the default catalogue, the catalogue code
+TOY_GATE = os.path.join(sandbox.PLASMA, "tests", "fixtures", "toy-gate")  # the provider's tree: a workflow with workflow_call, a script, the default catalogue, the catalogue code
 GATE_TREE = {rel: rel for rel in (".github/workflows/review-gate.yml", "gate/review_gate.py", "data/tags.default.json", "lib/gatelib/__init__.py",
                                   "lib/gatelib/core/__init__.py", "lib/gatelib/core/tags.py", "lib/gatelib/core/globs.py")}
 PINS = {}
@@ -247,7 +247,7 @@ def provider_plugin(top, name=PROVIDER, gate=None, tree=None):
     home = os.path.join(top, "plugins", name)
     for rel, src in (tree or GATE_TREE).items():
         write(os.path.join(home, rel), open(os.path.join(TOY_GATE, src), encoding="utf-8").read())
-    write(os.path.join(home, "forge-plugin.json"), json.dumps({"harness": ["claude"], "gate": GATE if gate is None else gate}) + "\n")
+    write(os.path.join(home, "plasma-plugin.json"), json.dumps({"harness": ["claude"], "gate": GATE if gate is None else gate}) + "\n")
     return home
 
 
@@ -284,8 +284,8 @@ def run(top, hub, projects, plugins_root=None, eng=None, apply=False, name=None)
 
 
 def toy():
-    """A toy machine: forge's own checkout (top/engine, which still holds its own gate until fwx's repository holds the only one) and
-    an installed plugin that provides the gate, pinned at PIN of PROVIDER_SLUG. Returns (top, forge's checkout, the pin)."""
+    """A toy machine: plasma's own checkout (top/engine, which still holds its own gate until apex's repository holds the only one) and
+    an installed plugin that provides the gate, pinned at PIN of PROVIDER_SLUG. Returns (top, plasma's checkout, the pin)."""
     top = sandbox.mkdtemp("guard-")
     e, _ = engine(top)
     os.makedirs(os.path.join(top, "plugins"))
@@ -315,22 +315,22 @@ def case_find():
     }
     plugins = os.path.join(top, "plugins")
     plug = repo(os.path.join(plugins, "plug"), "ssh://github.com/o/plug.git")
-    write(os.path.join(plug, "forge-plugin.json"), "{}\n")
-    write(os.path.join(plug, ".claude", "forge-project.json"), '{"default_branch_protected": true}\n')
+    write(os.path.join(plug, "plasma-plugin.json"), "{}\n")
+    write(os.path.join(plug, ".claude", "plasma-project.json"), '{"default_branch_protected": true}\n')
     commit(plug)
     unc = repo(os.path.join(plugins, "uncommitted"), "https://github.com/o/unc.git")
-    write(os.path.join(unc, "forge-plugin.json"), "{}\n")
+    write(os.path.join(unc, "plasma-plugin.json"), "{}\n")
     commit(unc)
-    write(os.path.join(unc, ".claude", "forge-project.json"), '{"default_branch_protected": true}\n')
+    write(os.path.join(unc, ".claude", "plasma-project.json"), '{"default_branch_protected": true}\n')
     off = repo(os.path.join(plugins, "flagoff"), "https://github.com/o/flagoff.git")
-    write(os.path.join(off, "forge-plugin.json"), "{}\n")
-    write(os.path.join(off, ".claude", "forge-project.json"), '{"default_branch_protected": false}\n')
+    write(os.path.join(off, "plasma-plugin.json"), "{}\n")
+    write(os.path.join(off, ".claude", "plasma-project.json"), '{"default_branch_protected": false}\n')
     commit(off)
     # a plugin inside its parent's repository: the parent's flag is not the plugin's
     inner = os.path.join(top, "parentplugins")
     repo(inner, "https://github.com/o/parent.git")
-    write(os.path.join(inner, "inside", "forge-plugin.json"), "{}\n")
-    write(os.path.join(inner, "inside", ".claude", "forge-project.json"), '{"default_branch_protected": true}\n')
+    write(os.path.join(inner, "inside", "plasma-plugin.json"), "{}\n")
+    write(os.path.join(inner, "inside", ".claude", "plasma-project.json"), '{"default_branch_protected": true}\n')
     commit(inner)
     found = guard.find(projects, plugins, hub)
     names = sorted(r.name for r in found.repos)
@@ -352,7 +352,7 @@ def case_find():
     check(again == ["plug", "proj-b", "proj-nofw"], "a project with the flag off is guarded: %s" % again)
     # the scope: a NAME runs one repository, an unknown one is an error
     code, out = run(top, hub, projects, name="plug")
-    check(code == 0 and "o/plug" in out and "o/b" not in out, "forge guard NAME did not scope to that repository: %s %s" % (code, out))
+    check(code == 0 and "o/plug" in out and "o/b" not in out, "plasma guard NAME did not scope to that repository: %s %s" % (code, out))
     code, out = run(top, hub, projects, name="nope")
     check(code == 1 and "unknown" in out, "an unknown NAME was not refused: %s %s" % (code, out))
     check(guard.find({}, plugins, hub).repos[0].slug == "o/plug", "a plugin alone is not found")
@@ -477,10 +477,10 @@ def case_pr():
     top, e, sha = toy()
     hub = Hub()
     r = hub.add("o/a")
-    files = {"README.md": "x\n", "infra/firewall/rules.v4": "r\n", ".gitignore": "secret/\n", "docs/a.md": "d\n", ".claude/fwx.json": "{}\n"}
+    files = {"README.md": "x\n", "infra/firewall/rules.v4": "r\n", ".gitignore": "secret/\n", "docs/a.md": "d\n", ".claude/apex.json": "{}\n"}
     p = project_repo(top, "a", "https://github.com/o/a.git", files)
     status_before = git(p, "status", "--porcelain")
-    projects = {"a": prof(p, protected_paths=["infra/firewall/**", "secret/**", "docs/**", ".claude/fwx.json"],
+    projects = {"a": prof(p, protected_paths=["infra/firewall/**", "secret/**", "docs/**", ".claude/apex.json"],
                           production={"branches": ["main"], "commands": []})}
     code, out = run(top, hub, projects, apply=True)
     caller = read_branch(r, ".github/workflows/review-gate.yml")
@@ -493,7 +493,7 @@ def case_pr():
     want_uses = "%s/%s@%s" % (PROVIDER_SLUG, GATE["workflow"], PIN)
     check(caller and caller.count(PIN) == 2 and "uses: " + want_uses in caller and "engine_sha: " + PIN in caller and "engine_repo: " + PROVIDER_SLUG in caller,
           "the caller does not name the provider's workflow `%s` with its recorded pin in uses: and in its input: %s" % (want_uses, caller))
-    check(caller and "eng/forge" not in caller, "the caller names forge's own repository: %s" % caller)
+    check(caller and "eng/plasma" not in caller, "the caller names plasma's own repository: %s" % caller)
     check(caller and "permissions: {}" in caller and "branches: [main]" in caller and caller.count("zizmor: ignore[dangerous-triggers]") == 2,
           "the caller lacks permissions {}, the default-branch filter or the zizmor ignore on both triggers")
     check(git(p, "status", "--porcelain") == status_before and not os.path.exists(os.path.join(p, ".github")),
@@ -505,12 +505,12 @@ def case_pr():
     sev = parcel(cat_json, "secret/key.txt") if cat else None
     check(sev != "critical", "an ignored protected path (never in a PR) was added to the catalogue")
     # red against the mutated guard.py (the `< critical` filter deleted, so every tracked protected path is added): the second check
-    # printed `a path a tag already holds at critical (.claude/fwx.json, area:gate) was added again: ['.claude/fwx.json', 'docs/**', ...]`;
+    # printed `a path a tag already holds at critical (.claude/apex.json, area:gate) was added again: ['.claude/apex.json', 'docs/**', ...]`;
     # the first is unconditional, so a catalogue that never gained docs/** fails it
     sev = parcel(cat_json, "docs/a.md") if cat else None
     check(sev == "critical", "a tracked protected path (docs/**) was not added as critical: docs/a.md classifies %s" % sev)
     added = (cat_json.get("tags", {}).get(guard.PROTECTED_TAG) or {}).get("paths", [])
-    check(".claude/fwx.json" not in added, "a path a tag already holds at critical (.claude/fwx.json, area:gate) was added again: %s" % added)
+    check(".claude/apex.json" not in added, "a path a tag already holds at critical (.claude/apex.json, area:gate) was added again: %s" % added)
     # reused while open: a second apply writes nothing
     n = len(hub.writes())
     code, out = run(top, hub, projects, apply=True)
@@ -520,11 +520,11 @@ def case_pr():
     r["prs"][0]["state"] = "closed"
     code, out = run(top, hub, projects, apply=True)
     check("nothing to change" in out and len(hub.writes()) == n, "after the merge the guard still had something to change: %s" % out)
-    # a changed recorded pin re-pins through the same branch (a newer commit of forge's own checkout moves nothing)
+    # a changed recorded pin re-pins through the same branch (a newer commit of plasma's own checkout moves nothing)
     write(os.path.join(e, "README.md"), "y\n")
     git(e, "update-ref", "refs/remotes/origin/main", commit(e, "gate again"))
     code, out = run(top, hub, projects, apply=True)
-    check(PIN in (read_branch(r, ".github/workflows/review-gate.yml") or ""), "a commit of forge's checkout moved the caller's pin: %s" % out)
+    check(PIN in (read_branch(r, ".github/workflows/review-gate.yml") or ""), "a commit of plasma's checkout moved the caller's pin: %s" % out)
     new = "d" * 40
     PINS[PROVIDER]["version"] = new
     code, out = run(top, hub, projects, apply=True)
@@ -533,7 +533,7 @@ def case_pr():
     check(len([x for x in r["prs"] if x["state"] == "open"]) == 1, "the re-pin did not open one PR: %s" % r["prs"])
     # the guard PR was closed unmerged and the branch lingers (delete_branch_on_merge is off): the branch is reset to the default
     # branch's head and both files are written again, never committed onto the stale history. Red before the fix: with the files
-    # unchanged the plan said `open the guard PR on forge/pr-guard ()` (nothing to write) and a stale extra file stayed on the branch.
+    # unchanged the plan said `open the guard PR on plasma/pr-guard ()` (nothing to write) and a stale extra file stayed on the branch.
     r["files"][guard.BRANCH]["stale.txt"] = "old\n"
     for x in r["prs"]:
         x["state"] = "closed"
@@ -566,9 +566,9 @@ def case_pr():
     run(top, hub3, {"a": prof(p)}, apply=True)
     got = json.loads(read_branch(r3, ".github/tags.json") or "{}")
     check(got.get("unmatched") == "low" and "area:x" in got.get("tags", {}), "the repository's own catalogue was not the base: %s" % got)
-    # only the provider's repository runs the gate itself and gets no caller; forge's own is a caller of the provider's gate like any other
-    # (G2). Red on 1659d363: FAIL eng/forge got no caller: [] (Engine.own() still held forge's slug) and, after a new recorded pin,
-    # FAIL eng/forge's caller was not re-pinned
+    # only the provider's repository runs the gate itself and gets no caller; plasma's own is a caller of the provider's gate like any other
+    # (G2). Red on 1659d363: FAIL eng/plasma got no caller: [] (Engine.own() still held plasma's slug) and, after a new recorded pin,
+    # FAIL eng/plasma's caller was not re-pinned
     hub4 = Hub()
     r4 = hub4.add(PROVIDER_SLUG)
     ep = project_repo(top, "own-provider", "https://github.com/%s.git" % PROVIDER_SLUG)
@@ -576,18 +576,18 @@ def case_pr():
     check(read_branch(r4, ".github/workflows/review-gate.yml") is None and not r4["prs"],
           "%s got a caller: %s" % (PROVIDER_SLUG, list(r4["files"].get(guard.BRANCH, {}))))
     hub7 = Hub()
-    r7 = hub7.add("eng/forge")
-    fp = project_repo(top, "own-forge", "https://github.com/eng/forge.git")
-    forge_proj = {"f": prof(fp)}
-    run(top, hub7, forge_proj, apply=True)
+    r7 = hub7.add("eng/plasma")
+    fp = project_repo(top, "own-plasma", "https://github.com/eng/plasma.git")
+    plasma_proj = {"f": prof(fp)}
+    run(top, hub7, plasma_proj, apply=True)
     now = PINS[PROVIDER]["version"]
     check(now in (read_branch(r7, ".github/workflows/review-gate.yml") or ""),
-          "eng/forge got no caller: %s" % list(r7["files"].get(guard.BRANCH, {})))
+          "eng/plasma got no caller: %s" % list(r7["files"].get(guard.BRANCH, {})))
     r7["files"]["main"].update(r7["files"][guard.BRANCH])
     r7["prs"][0]["state"] = "closed"
     PINS[PROVIDER]["version"] = "b" * 40
-    run(top, hub7, forge_proj, apply=True)
-    check("b" * 40 in (read_branch(r7, ".github/workflows/review-gate.yml") or ""), "eng/forge's caller was not re-pinned by a new recorded pin")
+    run(top, hub7, plasma_proj, apply=True)
+    check("b" * 40 in (read_branch(r7, ".github/workflows/review-gate.yml") or ""), "eng/plasma's caller was not re-pinned by a new recorded pin")
     PINS[PROVIDER]["version"] = now
     # a repository with no catalogue of its own gets the provider's default, read from the provider's tree (a tag only it holds)
     marker = os.path.join(top, "plugins", PROVIDER, GATE["catalogue"])
@@ -656,10 +656,10 @@ def case_provider():
     git(home, "update-ref", "refs/remotes/origin/main", commit(home, "tip"))
     check(guard.Engine().pin() == PIN and guard.Engine().provider().slug == PROVIDER_SLUG,
           "the provider's git history or origin moved the pin or the slug: %s@%s" % (guard.Engine().provider().slug, guard.Engine().pin()))
-    # a plugin named fwx whose manifest has no gate section is not the provider (found by the section, never by the name) ...
-    write(os.path.join(top, "plugins", "fwx", "forge-plugin.json"), "{}\n")
-    PINS["fwx"] = {"name": "http:fwx", "plugin": "fwx", "repo": "dec/oy", "version": "e" * 40}
-    check(guard.Engine().provider().name == PROVIDER, "a plugin named fwx without a gate section was taken for the provider")
+    # a plugin named apex whose manifest has no gate section is not the provider (found by the section, never by the name) ...
+    write(os.path.join(top, "plugins", "apex", "plasma-plugin.json"), "{}\n")
+    PINS["apex"] = {"name": "http:apex", "plugin": "apex", "repo": "dec/oy", "version": "e" * 40}
+    check(guard.Engine().provider().name == PROVIDER, "a plugin named apex without a gate section was taken for the provider")
     # ... and two plugins that do hold one are ambiguous
     provider_plugin(top, name="second")
     PINS["second"] = {"name": "http:second", "plugin": "second", "repo": "sec/ond", "version": "f" * 40}
@@ -671,17 +671,17 @@ def case_provider():
     shutil.rmtree(os.path.join(top, "plugins", "second"))
     # no plugin with the section: a refusal naming the section and the fix
     none, _, _ = toy()
-    os.remove(os.path.join(none, "plugins", PROVIDER, "forge-plugin.json"))
-    write(os.path.join(none, "plugins", PROVIDER, "forge-plugin.json"), "{}\n")
+    os.remove(os.path.join(none, "plugins", PROVIDER, "plasma-plugin.json"))
+    write(os.path.join(none, "plugins", PROVIDER, "plasma-plugin.json"), "{}\n")
     try:
         guard.Engine().provider()
         check(False, "no plugin with a gate section, and the guard found a provider")
     except guard.GuardError as exc:
-        check("gate" in str(exc) and "forge plugin add" in str(exc), "the refusal without a provider does not name the gate section and forge plugin add: %s" % exc)
+        check("gate" in str(exc) and "plasma plugin add" in str(exc), "the refusal without a provider does not name the gate section and plasma plugin add: %s" % exc)
     hub0, _r0, projects0 = stage_world(none)
     code, out = run(none, hub0, projects0, apply=True)
     check(code == 1 and "no installed plugin provides the gate" in out and not hub0.calls,
-          "forge guard with no gate provider: exit %s, want 1 naming it before any GitHub call (%d made): %s" % (code, len(hub0.calls), out))
+          "plasma guard with no gate provider: exit %s, want 1 naming it before any GitHub call (%d made): %s" % (code, len(hub0.calls), out))
     # a provider with no recorded pin (a folder linked with --edit and never pinned) cannot be called: no pin to write into the caller
     nopin, _, _ = toy()
     PINS.clear()
@@ -695,7 +695,7 @@ def case_provider():
         guard.Engine().pin()
         check(False, "a provider with no recorded pin gave a pin")
     except guard.GuardError as exc:
-        check("pin" in str(exc) and "forge plugin add" in str(exc), "the refusal without a recorded pin does not name it and forge plugin add: %s" % exc)
+        check("pin" in str(exc) and "plasma plugin add" in str(exc), "the refusal without a recorded pin does not name it and plasma plugin add: %s" % exc)
     # a gate file the plugin's tree lacks, and a workflow with no workflow_call: a caller of either would fail every run
     for what, mutate, word in (("the default catalogue", lambda h: os.remove(os.path.join(h, "data", "tags.default.json")), "tags.default.json"),
                                ("the gate script", lambda h: os.remove(os.path.join(h, "gate", "review_gate.py")), "review_gate.py"),
@@ -713,11 +713,11 @@ def case_provider():
     for bad in ({"workflow": "../x.yml", "script": "gate/review_gate.py", "catalogue": "data/tags.default.json", "lib": "lib"},
                 {"workflow": GATE["workflow"], "script": GATE["script"], "catalogue": GATE["catalogue"]}, {"workflow": 1}):
         check(plugins.gate_error(bad, os.path.join(top, "plugins", PROVIDER)) is not None, "an invalid gate section was accepted: %s" % bad)
-    # forge's own reader of the manifest holds the same section: valid, it loads; invalid, the whole file is refused
+    # plasma's own reader of the manifest holds the same section: valid, it loads; invalid, the whole file is refused
     lib.MACHINE = top  # the toy machines above each took it over
     spec, why = plugins.load(PROVIDER)
     check(why is None and spec["gate"] == GATE, "plugins.load did not return the gate section of a valid manifest: %s %s" % (spec and spec["gate"], why))
-    write(os.path.join(top, "plugins", PROVIDER, "forge-plugin.json"), json.dumps({"gate": dict(GATE, lib="nope")}) + "\n")
+    write(os.path.join(top, "plugins", PROVIDER, "plasma-plugin.json"), json.dumps({"gate": dict(GATE, lib="nope")}) + "\n")
     spec, why = plugins.load(PROVIDER)
     check(spec is None and "gate.lib" in (why or ""), "plugins.load accepted a gate section whose lib is not a folder: %s %s" % (spec, why))
     # control: the valid one is accepted
@@ -731,7 +731,7 @@ def case_writes():
     hub.ruleset("o/a", "p", ["pull_request"])
     real = ALLOW
     try:
-        guard.lib.may_write = lambda: (False, "forge: not the installed checkout")
+        guard.lib.may_write = lambda: (False, "plasma: not the installed checkout")
         code, out = run(top, hub, projects, apply=True)
         check(not hub.writes() and code != 0 and "not the installed checkout" in out,
               "--apply from a checkout that is not the installed one made writes %s (exit %s): %s" % (hub.writes()[:2], code, out))
@@ -753,19 +753,19 @@ def case_sync_calls():
         env = dict(w.env, PATH=fakebin.path_with(bin_dir, ("python3", "git")))
         # A world a guard step could act in: the checkout has a github.com origin and one project is guarded (a world with neither
         # makes no gh call whatever the sequence holds, so the check below could not fail).
-        git(w.root, "remote", "add", "origin", "https://github.com/eng/forge.git")
+        git(w.root, "remote", "add", "origin", "https://github.com/eng/plasma.git")
         proj = project_repo(w.top, "gp", "https://github.com/o/gp.git")
         write(w.path("config", "projects", "gp.claude.json"),
               json.dumps({"project_path": proj, "default_branch_protected": True}))
-        code, out = w.forge("guard", env=env, raw=True)
+        code, out = w.plasma("guard", env=env, raw=True)
         armed = open(log).read().split("\n")[:-1] if os.path.exists(log) else []
-        check(any("repos/o/gp" in c for c in armed), "control: forge guard in this world made no gh call for the guarded project (exit %s): %s %s" % (code, armed, out))
+        check(any("repos/o/gp" in c for c in armed), "control: plasma guard in this world made no gh call for the guarded project (exit %s): %s %s" % (code, armed, out))
         open(log, "w").close()
         for argv in (["sync"], ["sync", "--all"], ["skills"]):
-            w.forge(*argv, env=env, raw=True)
-        w.forge("session-start", env=env, cwd=proj, raw=True)
+            w.plasma(*argv, env=env, raw=True)
+        w.plasma("session-start", env=env, cwd=proj, raw=True)
         called = open(log).read().split("\n")[:-1] if os.path.exists(log) else []
-        check(not called, "forge sync dry-run called gh: %s" % called)
+        check(not called, "plasma sync dry-run called gh: %s" % called)
         subprocess.run([shutil.which("gh", path=env["PATH"]), "api", "repos/o/r"], env=env, capture_output=True)
         check(os.path.exists(log), "control: the fake gh on PATH logs nothing")
     finally:
@@ -795,9 +795,9 @@ def row(top, hub, projects, only=None, eng=None):
 
 
 def case_row():
-    """The `pr guard` doctor row. Red before cli.pr_guard_row existed: `AttributeError: module 'forge.cli' has no attribute
+    """The `pr guard` doctor row. Red before cli.pr_guard_row existed: `AttributeError: module 'plasma.cli' has no attribute
     'pr_guard_row'`; a row that read only the ruleset would show `FAIL production repository without owner_merges: want FAIL ...
-    forge guard a --apply, got PASS looked at 1` below."""
+    plasma guard a --apply, got PASS looked at 1` below."""
     top, e, _ = toy()
     hub, r, projects = guarded_world(top)
     setup_writes = len(hub.writes())
@@ -817,11 +817,11 @@ def case_row():
         ("a caller whose two pin values differ", lambda: r["files"]["main"].update(
             {".github/workflows/review-gate.yml": caller.replace("engine_sha: " + sha, "engine_sha: " + other)})),
         # G4: the pin pair agrees, but the caller names another repository than the provider's. Red on 1659d363: the row said PASS for each of
-        # these two (it compared only `uses: ...@SHA` with `engine_sha:`), so a repository still calling forge's old gate passed C2
+        # these two (it compared only `uses: ...@SHA` with `engine_sha:`), so a repository still calling plasma's old gate passed C2
         ("a caller of another repository's gate (uses: and engine_repo:)", lambda: r["files"]["main"].update(
-            {".github/workflows/review-gate.yml": caller.replace(PROVIDER_SLUG, "old/forge")})),
+            {".github/workflows/review-gate.yml": caller.replace(PROVIDER_SLUG, "old/plasma")})),
         ("a caller whose uses: and engine_repo: name two repositories", lambda: r["files"]["main"].update(
-            {".github/workflows/review-gate.yml": caller.replace("engine_repo: " + PROVIDER_SLUG, "engine_repo: old/forge")})),
+            {".github/workflows/review-gate.yml": caller.replace("engine_repo: " + PROVIDER_SLUG, "engine_repo: old/plasma")})),
         ("production repository without owner_merges", lambda: r["files"]["main"].update(
             {".github/tags.json": json.dumps({k: v for k, v in cat.items() if k != "owner_merges"})})),
         ("a catalogue lacking an implied protected path", lambda: r["files"]["main"].update(
@@ -832,8 +832,8 @@ def case_row():
         mutate()
         for only in (None, "a"):
             res = row(top, hub, projects, only)
-            check(res.level == "FAIL" and "forge guard a --apply" in res.detail and "Actions minutes" in res.detail,
-                  "%s: want FAIL ... forge guard a --apply (and the Actions minutes), got %s %s" % (what, res.level, res.detail))
+            check(res.level == "FAIL" and "plasma guard a --apply" in res.detail and "Actions minutes" in res.detail,
+                  "%s: want FAIL ... plasma guard a --apply (and the Actions minutes), got %s %s" % (what, res.level, res.detail))
         r["rulesets"] = {int(k): v for k, v in json.loads(saved[0]).items()}
         r["files"]["main"] = dict(saved[1])
         r["allow_auto_merge"] = saved[2]
@@ -850,18 +850,18 @@ def case_row():
     res = row(top2, hub2, projects2)
     check(res.level == "PASS", "a repository with no production branch FAILed for owner_merges: %s %s" % (res.level, res.detail))
     # stage 1 only (the caller is on the default branch, Review gate is not required because no gate status was ever seen): a FAIL naming
-    # the fix, since fwx tags arm skips there. Red before the fix: PASS looked at 1 repository (plan's note was dropped).
+    # the fix, since apex tags arm skips there. Red before the fix: PASS looked at 1 repository (plan's note was dropped).
     top3, _, _ = toy()
     hub3, r3, projects3 = guarded_world(top3)
     r3["statuses"].clear()
     for x in r3["rulesets"].values():
         x["rules"] = [rule for rule in x["rules"] if rule["type"] != "required_status_checks"]
     res = row(top3, hub3, projects3)
-    check(res.level == "FAIL" and "forge guard a --apply" in res.detail and "Review gate" in res.detail and "has not posted" in res.detail,
-          "a repository stuck at stage 1: want FAIL naming Review gate and forge guard a --apply, got %s %s" % (res.level, res.detail))
+    check(res.level == "FAIL" and "plasma guard a --apply" in res.detail and "Review gate" in res.detail and "has not posted" in res.detail,
+          "a repository stuck at stage 1: want FAIL naming Review gate and plasma guard a --apply, got %s %s" % (res.level, res.detail))
     # the row does not depend on the pin: a provider installed with --edit has none, and the row (which only reads) must still run.
     # G1, red on 1659d363 (the old NoPin subclass overrode pin() while PINS stayed filled, so it could not fail): FAIL pr guard: looked at 1
-    # repository: o/a (a): cannot be read: plugin gatekeeper provides the gate but has no recorded pin: `forge plugin add OWNER/REPO` pins it
+    # repository: o/a (a): cannot be read: plugin gatekeeper provides the gate but has no recorded pin: `plasma plugin add OWNER/REPO` pins it
     saved_pins = dict(PINS)
     PINS.clear()
     res = row(top, hub, projects)
@@ -869,21 +869,21 @@ def case_row():
     # negative control: with the pin cleared a mutation is still caught, so the PASS above is not a row that looks at nothing
     r["files"]["main"].pop(".github/workflows/review-gate.yml")
     res = row(top, hub, projects)
-    check(res.level == "FAIL" and "forge guard a --apply" in res.detail, "no pin and no caller: want FAIL naming forge guard a --apply, got %s %s" % (res.level, res.detail))
-    r["files"]["main"][".github/workflows/review-gate.yml"] = caller.replace("engine_repo: " + PROVIDER_SLUG, "engine_repo: old/forge")
+    check(res.level == "FAIL" and "plasma guard a --apply" in res.detail, "no pin and no caller: want FAIL naming plasma guard a --apply, got %s %s" % (res.level, res.detail))
+    r["files"]["main"][".github/workflows/review-gate.yml"] = caller.replace("engine_repo: " + PROVIDER_SLUG, "engine_repo: old/plasma")
     res = row(top, hub, projects)  # no pin and no known slug: the caller's two repositories must still agree with each other
     check(res.level == "FAIL" and "another repository" in res.detail, "no pin, uses: and engine_repo: differ: want FAIL, got %s %s" % (res.level, res.detail))
     r["files"]["main"][".github/workflows/review-gate.yml"] = caller
     PINS.update(saved_pins)
-    # forge's own repository is a caller like any other, so the row looks at its caller too (G2). Red on 1659d363: PASS looked at 1
-    # repository: eng/forge (a) for a forge whose caller is gone, since Engine.own() held forge's slug and the row skipped the check
+    # plasma's own repository is a caller like any other, so the row looks at its caller too (G2). Red on 1659d363: PASS looked at 1
+    # repository: eng/plasma (a) for a plasma whose caller is gone, since Engine.own() held plasma's slug and the row skipped the check
     topf, _, _ = toy()
-    hubf, rf, projectsf = guarded_world(topf, slug="eng/forge")
-    check(row(topf, hubf, projectsf).level == "PASS", "control: forge guarded all the way: %s" % row(topf, hubf, projectsf).detail)
+    hubf, rf, projectsf = guarded_world(topf, slug="eng/plasma")
+    check(row(topf, hubf, projectsf).level == "PASS", "control: plasma guarded all the way: %s" % row(topf, hubf, projectsf).detail)
     rf["files"]["main"].pop(".github/workflows/review-gate.yml")
     res = row(topf, hubf, projectsf)
-    check(res.level == "FAIL" and "forge guard a --apply" in res.detail and "eng/forge" in res.detail,
-          "forge's own repository without its caller: want FAIL naming forge guard a --apply, got %s %s" % (res.level, res.detail))
+    check(res.level == "FAIL" and "plasma guard a --apply" in res.detail and "eng/plasma" in res.detail,
+          "plasma's own repository without its caller: want FAIL naming plasma guard a --apply, got %s %s" % (res.level, res.detail))
     # a checkout not on this machine is named, not counted
     gone = dict(projects, away=prof(os.path.join(top, "projects", "away")))
     res = row(top, hub, gone)
@@ -903,13 +903,13 @@ def case_row():
     # the row is in the doctor, whole and per project
     check(any(x[0] == "pr guard" for x in cli.CHECKS), "pr guard is not in CHECKS")
     names = [x[0] for x in cli.project_checks("a", projects["a"], "")]
-    check("pr guard" in names, "forge doctor NAME has no pr guard row: %s" % names)
+    check("pr guard" in names, "plasma doctor NAME has no pr guard row: %s" % names)
 
 
 def case_unreadable():
-    """r1-F1: a guarded repository GitHub will not show is not a SKIP (only a missing admin right is): `forge guard` exits 1 and the
+    """r1-F1: a guarded repository GitHub will not show is not a SKIP (only a missing admin right is): `plasma guard` exits 1 and the
     row FAILs. Red before the fix: `row with one unreadable guarded repository: want FAIL naming o/gone, got PASS looked at 1
-    repository; not looked at: o/gone (cannot read it: Not Found): o/a (a)` and `forge guard exit 0, want 1`."""
+    repository; not looked at: o/gone (cannot read it: Not Found): o/a (a)` and `plasma guard exit 0, want 1`."""
     top, e, _ = toy()
     hub, r, projects = guarded_world(top)
     hub.add("o/na", admin=False)
@@ -917,19 +917,19 @@ def case_unreadable():
     res = row(top, hub, projects)
     check(res.level == "PASS" and "o/na" in res.detail, "control: a repository without admin is the one allowed SKIP: %s %s" % (res.level, res.detail))
     code, out = run(top, hub, projects)
-    check(code == 0 and "SKIP o/na" in out, "control: forge guard with a non-admin repository: exit %s: %s" % (code, out))
+    check(code == 0 and "SKIP o/na" in out, "control: plasma guard with a non-admin repository: exit %s: %s" % (code, out))
     projects["gone"] = prof(project_repo(top, "gone", "https://github.com/o/gone.git"))
     res = row(top, hub, projects)
     check(res.level == "FAIL" and "o/gone" in res.detail, "row with one unreadable guarded repository: want FAIL naming o/gone, got %s %s" % (res.level, res.detail))
     code, out = run(top, hub, projects)
-    check(code == 1 and "o/gone" in out, "forge guard with an unreadable repository: exit %s, want 1: %s" % (code, out))
-    # r1-F1.x: a gh that is missing or not logged in is not a per-repository read failure: forge guard exits 1 and says NOT RUN, NOT ARMED
-    # (red: the output was `! o/a (cannot read it: gh is not installed)`, not `NOT RUN, NOT ARMED: forge guard: gh is not installed`)
+    check(code == 1 and "o/gone" in out, "plasma guard with an unreadable repository: exit %s, want 1: %s" % (code, out))
+    # r1-F1.x: a gh that is missing or not logged in is not a per-repository read failure: plasma guard exits 1 and says NOT RUN, NOT ARMED
+    # (red: the output was `! o/a (cannot read it: gh is not installed)`, not `NOT RUN, NOT ARMED: plasma guard: gh is not installed`)
     for status, msg in ((0, "gh is not installed"), (401, "HTTP 401: Bad credentials")):
         def dead(*a, **k):
             raise guard.GhError(status, msg)
         code, out = run(top, dead, {"a": projects["a"]})
-        check(code == 1 and "%sforge guard: %s" % (lib.NOT_ARMED, msg) in out, "forge guard with gh answering %r: exit %s, want 1 and NOT RUN, NOT ARMED: %s" % (msg, code, out))
+        check(code == 1 and "%splasma guard: %s" % (lib.NOT_ARMED, msg) in out, "plasma guard with gh answering %r: exit %s, want 1 and NOT RUN, NOT ARMED: %s" % (msg, code, out))
     # one repository answering 500 while another passes: the row FAILs (a 500 is not a missing right)
     def flaky(method, path, body=None):
         if path.startswith("repos/o/gone"):
@@ -941,8 +941,8 @@ def case_unreadable():
 
 def case_stage2_late():
     """r1-F2.x: once Review gate is required, All checks is still judged: a check run of that name on the default branch's head
-    that the ruleset lacks is a step, for forge guard and the row. Red before the fix: `Review gate required, All checks reported:
-    forge guard printed nothing to change` and `row PASS`."""
+    that the ruleset lacks is a step, for plasma guard and the row. Red before the fix: `Review gate required, All checks reported:
+    plasma guard printed nothing to change` and `row PASS`."""
     top, e, _ = toy()
     for reported, want_step in ((["All checks"], True), (["lint"], False)):
         hub, r, projects = stage_world(top)
@@ -951,7 +951,7 @@ def case_stage2_late():
         code, out = run(top, hub, projects, apply=True)
         got = checks_of(r["rulesets"][rs["id"]])
         check(("All checks" in got) == want_step, "Review gate required, check runs %s: required %s, want All checks %s" % (reported, got, "added" if want_step else "left out"))
-        check(not (want_step and "nothing to change" in out), "Review gate required, All checks reported: forge guard printed nothing to change: %s" % out)
+        check(not (want_step and "nothing to change" in out), "Review gate required, All checks reported: plasma guard printed nothing to change: %s" % out)
         check("stage 2 waits" not in out, "a ruleset already requiring Review gate waits for a gate status: %s" % out)
     hub, r, projects = stage_world(top)
     hub.ruleset("o/a", "p", ["pull_request"], checks=[{"context": "Review gate"}])
@@ -1002,8 +1002,8 @@ def case_pin():
     code, out = run(top, hub, projects)
     check("would: update ruleset" in out and says in out and len(hub.writes()) == n, "the dry-run does not say what it binds: %s" % out)
     res = row(top, hub, projects)
-    check(res.level == "FAIL" and says in res.detail and "forge guard a --apply" in res.detail,
-          "the row for an unpinned Review gate: want FAIL naming the source and forge guard a --apply, got %s %s" % (res.level, res.detail))
+    check(res.level == "FAIL" and says in res.detail and "plasma guard a --apply" in res.detail,
+          "the row for an unpinned Review gate: want FAIL naming the source and plasma guard a --apply, got %s %s" % (res.level, res.detail))
     run(top, hub, projects, apply=True)
     got = entries_of(r["rulesets"][rs["id"]])
     check(got == pinned, "an unpinned Review gate was not bound to GitHub Actions in place: %s" % got)
@@ -1014,15 +1014,15 @@ def case_pin():
 
 
 def case_bad_catalogue():
-    """r1-F4: one repository whose own .github/tags.json fails fwx's validation is reported and the others go on, for forge guard
-    and the row. Red before the fix: `TagsError: the catalogue of o/a: schema: is 999, want 1` escaped forge guard and the row."""
+    """r1-F4: one repository whose own .github/tags.json fails apex's validation is reported and the others go on, for plasma guard
+    and the row. Red before the fix: `TagsError: the catalogue of o/a: schema: is 999, want 1` escaped plasma guard and the row."""
     top, e, _ = toy()
     hub, r, projects = guarded_world(top)
     hub.add("o/b")
     projects["b"] = prof(project_repo(top, "b", "https://github.com/o/b.git"))
     r["files"]["main"][".github/tags.json"] = json.dumps({"schema": 999, "unmatched": "medium", "tags": {}})
     code, out = run(top, hub, projects)
-    check(code == 1 and "o/a" in out and "schema" in out and "o/b (b)" in out, "a schema-invalid catalogue: forge guard exit %s, want 1 naming o/a and going on to o/b: %s" % (code, out))
+    check(code == 1 and "o/a" in out and "schema" in out and "o/b (b)" in out, "a schema-invalid catalogue: plasma guard exit %s, want 1 naming o/a and going on to o/b: %s" % (code, out))
     res = row(top, hub, projects)
     check(res.level == "FAIL" and "o/a" in res.detail and "schema" in res.detail, "a schema-invalid catalogue: row want FAIL naming o/a, got %s %s" % (res.level, res.detail))
 
@@ -1118,7 +1118,7 @@ def case_policy():
               "a blocking policy %s: the note does not name the missing event and the fix: %s" % (what, out))
         check(len(r["policies"]) == (2 if allowing else 1) and r["policies"][blocker["id"]]["rules"][0]["parameters"]["allowed_events"] == list(events),
               "a blocking policy %s: the owner's policies were changed or added to: %s" % (what, list(r["policies"].values())))
-        # the doctor: FAIL naming the policy, with its own fix (forge guard cannot do it); control: the blocker removed, PASS or the plain FAIL
+        # the doctor: FAIL naming the policy, with its own fix (plasma guard cannot do it); control: the blocker removed, PASS or the plain FAIL
         topw, _, _ = toy()
         hubw, rw, projectsw = guarded_world(topw)
         rw["policies"].clear()
@@ -1128,7 +1128,7 @@ def case_policy():
         res = row(topw, hubw, projectsw)
         check(res.level == "FAIL" and "policy %d" % bw["id"] in res.detail and "owner's own" in res.detail and all(e in res.detail for e in missing) and "or remove it" in res.detail,
               "the row for a blocking policy %s: want FAIL naming policy %d, got %s %s" % (what, bw["id"], res.level, res.detail))
-        check("forge guard a --apply" not in res.detail, "the row sends a blocking owner's policy to forge guard, which does not edit it: %s" % res.detail)
+        check("plasma guard a --apply" not in res.detail, "the row sends a blocking owner's policy to plasma guard, which does not edit it: %s" % res.detail)
         # the command on that finished repository: a gate that cannot run is a failure, though no step is left
         code, out = run(topw, hubw, projectsw, apply=True)
         check(code == 1 and "policy %d" % bw["id"] in out and "nothing to change" not in out,
@@ -1155,7 +1155,7 @@ def case_policy():
     check(len(r["policies"]) == 1, "control: the apply of guarded_world made %d policies, want 1" % len(r["policies"]))
     r["policies"].clear()  # the policy is gone (or was never made by hand)
     res = row(top, hub, projects)
-    check(res.level == "FAIL" and "Actions policy" in res.detail and "forge guard a --apply" in res.detail,
+    check(res.level == "FAIL" and "Actions policy" in res.detail and "plasma guard a --apply" in res.detail,
           "the pr guard row PASSed a public repository with no Actions policy: %s %s" % (res.level, res.detail))
     hub.policy("o/a")
     res = row(top, hub, projects)
@@ -1166,27 +1166,27 @@ def case_policy():
     check(res.level == "PASS", "a private guarded repository needs no policy: want PASS, got %s %s" % (res.level, res.detail))
 
 
-PROVEN_PIN = "18850bee97d89264ace7d1682c93da9473ac61ae"  # the commit of fwx's repository whose gate posted `Review gate` on a pull request there
+PROVEN_PIN = "18850bee97d89264ace7d1682c93da9473ac61ae"  # the commit of apex's repository whose gate posted `Review gate` on a pull request there
 
 
 def case_own_gate():
-    """forge's own repository calls the gate like every guarded one: its `.github/workflows/review-gate.yml` is a caller of the provider's
-    reusable workflow at the pin a pull request proved (one value in `uses:` and in the input), and forge holds no gate script.
-    Red before 14.3/T5: `forge's own review-gate.yml still runs .github/scripts/review_gate.py`."""
-    wf = os.path.join(sandbox.FORGE, ".github", "workflows", "review-gate.yml")
+    """plasma's own repository calls the gate like every guarded one: its `.github/workflows/review-gate.yml` is a caller of the provider's
+    reusable workflow at the pin a pull request proved (one value in `uses:` and in the input), and plasma holds no gate script.
+    Red before 14.3/T5: `plasma's own review-gate.yml still runs .github/scripts/review_gate.py`."""
+    wf = os.path.join(sandbox.PLASMA, ".github", "workflows", "review-gate.yml")
     text = open(wf, encoding="utf-8").read()
-    check("review_gate.py" not in text, "forge's own review-gate.yml still runs .github/scripts/review_gate.py")
-    check(not os.path.exists(os.path.join(sandbox.FORGE, ".github", "scripts", "review_gate.py")), ".github/scripts/review_gate.py is still in forge")
+    check("review_gate.py" not in text, "plasma's own review-gate.yml still runs .github/scripts/review_gate.py")
+    check(not os.path.exists(os.path.join(sandbox.PLASMA, ".github", "scripts", "review_gate.py")), ".github/scripts/review_gate.py is still in plasma")
     m = re.search(r"uses: ([\w.-]+/[\w.-]+)/\.github/workflows/review-gate\.yml@([0-9a-f]{40})\b", text)
-    check(m is not None and m.group(2) == PROVEN_PIN, "forge's own review-gate.yml does not call the gate at the proven pin %s: %s" % (PROVEN_PIN, m and m.group(0)))
+    check(m is not None and m.group(2) == PROVEN_PIN, "plasma's own review-gate.yml does not call the gate at the proven pin %s: %s" % (PROVEN_PIN, m and m.group(0)))
     if m:
         check("engine_sha: " + PROVEN_PIN in text and "engine_repo: " + m.group(1) in text, "the caller's input does not repeat the provider and the pin")
-    check("workflow_call:" not in text, "forge's own review-gate.yml still declares workflow_call: it is a caller now, not the provider")
-    # G2: forge's own caller is the text `forge guard` writes (so `forge guard forge --apply` finds nothing to change), and it says how its pin moves.
-    # Red on 1659d363: FAIL forge's own review-gate.yml is not the caller forge guard writes: it says "Move the pin with ... (`forge plugin update`)"
+    check("workflow_call:" not in text, "plasma's own review-gate.yml still declares workflow_call: it is a caller now, not the provider")
+    # G2: plasma's own caller is the text `plasma guard` writes (so `plasma guard plasma --apply` finds nothing to change), and it says how its pin moves.
+    # Red on 1659d363: FAIL plasma's own review-gate.yml is not the caller plasma guard writes: it says "Move the pin with ... (`plasma plugin update`)"
     want = guard.CALLER_TEXT % {"branch": "master", "provider": m.group(1) if m else "", "workflow": ".github/workflows/review-gate.yml", "pin": PROVEN_PIN}
-    check(text == want, "forge's own review-gate.yml is not the caller forge guard writes for a repository whose default branch is master")
-    check("forge guard NAME --apply" in text, "forge's own review-gate.yml does not say how its pin moves (forge guard NAME --apply)")
+    check(text == want, "plasma's own review-gate.yml is not the caller plasma guard writes for a repository whose default branch is master")
+    check("plasma guard NAME --apply" in text, "plasma's own review-gate.yml does not say how its pin moves (plasma guard NAME --apply)")
     check(text != want.replace(PROVEN_PIN, "0" * 40), "control: the comparison does not notice a different pin")
     # control: the caller the guard writes for another repository passes the same checks
     top, e, _ = toy()
@@ -1197,7 +1197,7 @@ def case_own_gate():
 CATALOGUE_PROBE = """
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
-from forge import guard
+from plasma import guard
 
 class Provider:
     name = "toy"
@@ -1220,7 +1220,7 @@ print(json.dumps({"on_path": [p for p in sys.path if os.path.realpath(p) == os.p
 def case_catalogue_path():
     """The provider's `lib` folder is never put on sys.path: the catalogue package loads by its own path, so a module planted beside it
     cannot be imported by name afterwards. Run in a fresh process: this suite itself puts the toy gate's lib on sys.path (`parcel`).
-    Red before the change (forge/guard.py appended `path` to sys.path): FAIL <provider>/lib is on sys.path after the catalogue was built
+    Red before the change (plasma/guard.py appended `path` to sys.path): FAIL <provider>/lib is on sys.path after the catalogue was built
     ... and `import planted_mod` succeeded. Control: the same probe against a toy whose `planted_mod` sits on sys.path by hand imports it."""
     top = sandbox.mkdtemp("catalogue-probe-")
     gate = sandbox.toy_gate(os.path.join(top, "gate"))
@@ -1229,7 +1229,7 @@ def case_catalogue_path():
     probe = os.path.join(top, "probe.py")
     write(probe, CATALOGUE_PROBE)
     env = sandbox.bare_env(top, top)
-    r = subprocess.run([sys.executable, probe, sandbox.FORGE, gate], capture_output=True, text=True, env=env, timeout=60)
+    r = subprocess.run([sys.executable, probe, sandbox.PLASMA, gate], capture_output=True, text=True, env=env, timeout=60)
     check(r.returncode == 0, "the catalogue probe failed: %s" % (r.stderr or r.stdout)[-400:])
     if r.returncode == 0:
         got = json.loads(r.stdout.strip().splitlines()[-1])

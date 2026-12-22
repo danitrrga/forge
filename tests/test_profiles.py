@@ -1,44 +1,44 @@
 #!/usr/bin/env python3
-"""Profiles inside a project (forge/profiles.py): a project file may declare `profiles`, forge resolves one into its lists
-without writing, `forge list @` lists a project's profiles and `forge list @NAME` shows one. A project without `profiles`
+"""Profiles inside a project (plasma/profiles.py): a project file may declare `profiles`, plasma resolves one into its lists
+without writing, `plasma list @` lists a project's profiles and `plasma list @NAME` shows one. A project without `profiles`
 behaves as before, byte for byte.
 
 The world is a toy (tests/sandbox.py): an engine copy, a toy HOME holding the skills `toy-common`, `toy-a`, `toy-b`, `toy-c`,
 the project `multi` with two profiles (`toy-b` and `list`, a name that used to be reserved), `errs` with one profile per way
 a resolution fails, `none` without `profiles`, `frozen-p`, and definitions under config/profile-defs/. Every command runs
-the copy's bin/forge from inside a project directory, with only the toy HOME's environment.
+the copy's bin/plasma from inside a project directory, with only the toy HOME's environment.
 
 Cases (the plan's control list of 4.3 U3, `show` read as `list @NAME`):
-  a  the generator ignores `profiles`: the dry-run of `forge sync --all`, the files `forge sync --apply` writes and `forge
+  a  the generator ignores `profiles`: the dry-run of `plasma sync --all`, the files `plasma sync --apply` writes and `plasma
      doctor` are the same for projects with and without the field. (That a project without it is what the branch point gave
      is the cmp of the pull request's description, run once against master; history changes, so no test pins it.)
   b  a definition with an `@SET` and a project row resolves to the expected lists.
   c  an unknown `@SET`, a skill that is not installed, a server kind with no server, a server for a kind the definition does
      not list and a definition that does not exist are each exit 2 naming the profile and the cause.
   d  a malformed `profiles` makes lib.projects() leave the project out and name it.
-  e  a profile called `list` is valid and `forge list @list` shows it; `@x`, `-x`, `Big`, a repeated default are refused with
+  e  a profile called `list` is valid and `plasma list @list` shows it; `@x`, `-x`, `Big`, a repeated default are refused with
      the reason.
-  f  `forge list @`: exit 0 with the profiles, text and --json; no `profiles` is exit 1 saying `no profiles` and `[]`; frozen
+  f  `plasma list @`: exit 0 with the profiles, text and --json; no `profiles` is exit 1 saying `no profiles` and `[]`; frozen
      is exit 1; a linked worktree is its main checkout's project; a folder that is no project is exit 2.
-  g  `forge list @NAME`: the card and its difference with the default (--json says the same); an unknown name is exit 2 with
+  g  `plasma list @NAME`: the card and its difference with the default (--json says the same); an unknown name is exit 2 with
      the closest one and the list.
-  h  `forge list @ --names`: the names, one per line, no `@`.
+  h  `plasma list @ --names`: the names, one per line, no `@`.
   and: none of it writes a file in the world.
 
-Written first, run against the code that had forge/profiles.py and forge/suggest.py but no `list` subcommand and no
-`profiles` row in lib: 47 FAIL, among them "b: toy-b resolves to the expected lists -- got None (usage: forge [-h] ... forge:
+Written first, run against the code that had plasma/profiles.py and plasma/suggest.py but no `list` subcommand and no
+`profiles` row in lib: 47 FAIL, among them "b: toy-b resolves to the expected lists -- got None (usage: plasma [-h] ... plasma:
 error: argument cmd: invalid choice: 'list', maybe you meant 'lint'?", "d: a profiles that is not an object is refused --
 accepted" and "e: profile named '@x' is refused with the reason -- ... accepted"; case a passed, as it should.
 Review round (head 28d90f3), the three cases red before the fix: "FAIL c: perm-str is exit 2 -- exit 0, stderr ''", "FAIL c: perm-int
 is exit 2 -- exit 1, stderr 'Traceback (most recent call last): ...", "FAIL c: err-registry is exit 2 -- exit 0, stderr ''" and
 "FAIL e: an offered name with a trailing newline is refused -- accepted: the pattern's $ matches before a final newline".
 Negative controls, each a mutation made by hand, run once and not kept (the first message each produced):
-  a  the generator's loop (forge/sync.py) adding a key to a project that has `profiles` -> "FAIL a: a project with `profiles`
+  a  the generator's loop (plasma/sync.py) adding a key to a project that has `profiles` -> "FAIL a: a project with `profiles`
      generates the same as one without -- output of doctor differs; projects/app/.claude/settings.local.json differs; ...".
      The case also carries its own control, a world with that mutation in its engine copy, which must differ from the plain one
      ("a: the control ... is seen"); aimed first at lib.projects(), which sync.py bypasses, it turned red with
      "projects/app/.claude/settings.local.json did not differ: the comparison cannot fail ([])".
-  b  resolve() without the `@SET` expansion -> "FAIL b: toy-b resolves to the expected lists -- got None (forge list: profile
+  b  resolve() without the `@SET` expansion -> "FAIL b: toy-b resolves to the expected lists -- got None (plasma list: profile
      'toy-b' of project 'multi': unknown skill '@TOYSET' (no folder of that name in ~/.claude/skills)"
   c  the server-kind check taken out -> "FAIL c: err-kind is exit 2 -- exit 1, stderr 'Traceback (most recent call last): ..."
   d  project_error not asking profiles.shape_error -> "FAIL d: an offered that is a list is refused -- accepted"
@@ -46,7 +46,7 @@ Negative controls, each a mutation made by hand, run once and not kept (the firs
      rejected: profiles.offered: 'list' is reserved"; accepting a name that starts with @ -> "FAIL e: profile named '@x' is
      refused with the reason -- profile named '@x' accepted or the reason is missing: None"
   f  _list() exiting 0 with no rows -> "FAIL f: no profiles is exit 1 -- list @ exits 0 with no profiles"
-  g  suggest.message() without the suggestion -> "FAIL g: @toy- proposes @toy-b -- no suggestion in: forge list: no profile
+  g  suggest.message() without the suggestion -> "FAIL g: @toy- proposes @toy-b -- no suggestion in: plasma list: no profile
      '@toy-' in project 'multi'. There are: @code, @list, @toy-b"
   h  --names printing "@" + name -> "FAIL h: no @ in the --names output -- @ in --names output: '@code, @toy-b, @list, one per line'"
 """
@@ -61,7 +61,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fakebin  # noqa: E402
 import sandbox  # noqa: E402
-from forge import lib, profiles, suggest, sysutil  # noqa: E402
+from plasma import lib, profiles, suggest, sysutil  # noqa: E402
 
 failures = []
 SKILLS = ("toy-common", "toy-a", "toy-b", "toy-c")
@@ -122,14 +122,14 @@ class World:
     replacement (file, old, new) in the copy."""
 
     def __init__(self, names, extra=None, mutate=None, skills=SKILLS):
-        self.root = sandbox.mkdtemp("forge-prof-")
-        self.forge, self.home = os.path.join(self.root, "forge"), os.path.join(self.root, "home")
-        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".forge")
-        sandbox.copy_engine(self.forge)
-        sandbox.seed(self.forge, stack=self.stack)
+        self.root = sandbox.mkdtemp("plasma-prof-")
+        self.plasma, self.home = os.path.join(self.root, "plasma"), os.path.join(self.root, "home")
+        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".plasma")
+        sandbox.copy_engine(self.plasma)
+        sandbox.seed(self.plasma, stack=self.stack)
         if mutate:
             rel, old, new = mutate
-            p = os.path.join(self.forge, rel)
+            p = os.path.join(self.plasma, rel)
             with open(p, encoding="utf-8") as fh:
                 text = fh.read()
             assert text.count(old) == 1, "the control's anchor is not in %s" % rel
@@ -138,12 +138,12 @@ class World:
         for s in skills:
             sandbox.make_skill(os.path.join(self.home, ".claude", "skills"), s)
         cfg = os.path.join(self.stack, "config")
-        doc = read_json(os.path.join(cfg, "forge.json"))
+        doc = read_json(os.path.join(cfg, "plasma.json"))
         doc["integrations"] = {}
         doc.pop("codex_harness", None)
         for n in ("toy-a", "toy-b"):  # a set is a group folder of skills/
             sandbox.make_skill(os.path.join(self.stack, "skills", "TOYSET"), n)
-        write_json(os.path.join(cfg, "forge.json"), doc)
+        write_json(os.path.join(cfg, "plasma.json"), doc)
         for f in os.listdir(os.path.join(cfg, "projects")):
             os.remove(os.path.join(cfg, "projects", f))
         for name in names:
@@ -157,22 +157,22 @@ class World:
         fakebin.script(self.bin, "claude", "print('%d.%d.%d (Claude Code)')\n" % profiles.INSTRUCTIONS_FLOOR)
         os.makedirs(os.path.join(self.machine, "credentials"))
         write_json(os.path.join(self.machine, "credentials", "secrets.json"), {})
-        sandbox.git(self.forge, "init", "-q")
-        sandbox.git(self.forge, "add", "-A")
-        sandbox.git(self.forge, "commit", "-q", "-m", "sandbox")
+        sandbox.git(self.plasma, "init", "-q")
+        sandbox.git(self.plasma, "add", "-A")
+        sandbox.git(self.plasma, "commit", "-q", "-m", "sandbox")
 
     def pp(self, name):
         return os.path.join(self.root, "projects", name)
 
-    def forge_cmd(self, args, cwd=None):
-        """(exit code, stdout, stderr) of bin/forge `args` run from `cwd` (default: the forge copy)."""
-        r = subprocess.run([sys.executable, os.path.join(self.forge, "bin", "forge")] + list(args), cwd=cwd or self.forge,
+    def plasma_cmd(self, args, cwd=None):
+        """(exit code, stdout, stderr) of bin/plasma `args` run from `cwd` (default: the plasma copy)."""
+        r = subprocess.run([sys.executable, os.path.join(self.plasma, "bin", "plasma")] + list(args), cwd=cwd or self.plasma,
                            env=sandbox.bare_env(self.home, self.root, self.bin), capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=120)
         return r.returncode, self.mask(r.stdout), self.mask(r.stderr)
 
     def mask(self, text):
-        """`text` with this world's root named @S@ in every spelling forge gives it: native, slashes, JSON-escaped, and the rule form of
+        """`text` with this world's root named @S@ in every spelling plasma gives it: native, slashes, JSON-escaped, and the rule form of
         a deny rule (`//c/...` on Windows)."""
         for spelling in (json.dumps(self.root)[1:-1], self.root, self.root.replace(os.sep, "/"), sysutil.rule_path(self.root)):
             text = text.replace(spelling, "@S@")
@@ -200,9 +200,9 @@ def case_a():
     loader = "        if 'profiles' in prof:\n            prof.setdefault('env', {})['PROFILES_LOADED'] = '1'\n"
     out, rows, paragraph = {}, {}, {}
     for label, kw in (("plain", {}), ("profiles", {"extra": with_profiles}),
-                      ("mutated", {"extra": with_profiles, "mutate": ("forge/sync.py", anchor, loader + anchor)})):
+                      ("mutated", {"extra": with_profiles, "mutate": ("plasma/sync.py", anchor, loader + anchor)})):
         w = World(["app", "plain"], **kw)
-        doc = w.forge_cmd(["doctor"])
+        doc = w.plasma_cmd(["doctor"])
         # The doctor's `profiles` row is rightly different (SKIP without the field, PASS with it, tests/test_doctor_profiles.py), and so
         # is the summary count it moves: both are asserted below and left out of the comparison, so that nothing else may differ.
         # Control, a second row made to differ on purpose when a project declares profiles, run once and restored: "FAIL a: a project
@@ -212,7 +212,7 @@ def case_a():
         # in the home, that is every world's own project_path, a name that differs from world to world. It is not compared.
         portable = [l for l in doc[1].splitlines() if re.match(r"(PASS|FAIL|SKIP|WARN)\s+portable config\s", l)]
         kept = "\n".join(l for l in doc[1].splitlines() if l not in rows[label] + portable and not l.startswith("SUMMARY"))
-        out[label] = {"sync --all (dry-run)": w.forge_cmd(["sync", "--all"]), "sync --apply app": w.forge_cmd(["sync", "--apply", "app"]),
+        out[label] = {"sync --all (dry-run)": w.plasma_cmd(["sync", "--all"]), "sync --apply app": w.plasma_cmd(["sync", "--apply", "app"]),
                       "doctor": (doc[0], kept, doc[2]), **w.files("projects")}
         # The one thing a project that declares `profiles` is meant to get that another does not: the paragraph of its AGENTS.md block
         # that says how to hand a task to another profile (scripts/sync/sync_system_doc.py, 4.3 U11; tests/test_system_doc.py checks
@@ -246,7 +246,7 @@ def case_a():
 
 
 def lists_of(w, profile, project="multi"):
-    code, out, err = w.forge_cmd(["list", "@" + profile, "--json"], cwd=w.pp(project))
+    code, out, err = w.plasma_cmd(["list", "@" + profile, "--json"], cwd=w.pp(project))
     return code, (json.loads(out) if code == 0 else None), err
 
 
@@ -286,7 +286,7 @@ def main():
     # b: instructions (review of PR 419). Joined lines; a `~/` that starts a word (after a space, a comma, `*`) is the home, one inside
     # a word or `~user/` is not; they are a field of the difference with the default; the default's JSON has the key too.
     code, got, err = lists_of(w, "ins-only", "insp")
-    h = "@S@" + os.sep + "home"  # forge_cmd names the world's root @S@ in its output; the home under it is spelled natively (the `/t` after it is the text's)
+    h = "@S@" + os.sep + "home"  # plasma_cmd names the world's root @S@ in its output; the home under it is spelled natively (the `/t` after it is the text's)
     ins = "- a rule\nTools: %s/t,%s/u, **%s/v**, x~/y, ~user/z" % (h, h, h)
     check("b: ins-only: the instructions, joined, `~/` at a word start as the home",
           bool(got) and got.get("instructions") == ins, "got %r, want %r (%s)" % (got and got.get("instructions"), ins, err))
@@ -295,7 +295,7 @@ def main():
           bool(got) and got["differs_from_default"].get("instructions") == diff, "got %r, want %r" % (got and got["differs_from_default"], diff))
     code, got, err = lists_of(w, "code", "insp")
     check("b: the default's JSON has instructions too, empty", bool(got) and got.get("instructions") == "", "got %r (%s)" % (got, err))
-    code, out, err = w.forge_cmd(["list", "@ins-only"], cwd=w.pp("insp"))
+    code, out, err = w.plasma_cmd(["list", "@ins-only"], cwd=w.pp("insp"))
     check("b: ins-only: the card shows the instructions and their difference", code == 0 and "instructions  - a rule" in out
           and "+- a rule" in out, "exit %d %r" % (code, out))
 
@@ -314,7 +314,7 @@ def main():
                            ("ins-str", "instructions is not a list"),
                            ("ins-mixed", "instructions is not a list of strings"),
                            ("err-registry", "server 'no-such-server' (kind 'analytics') is not in config/mcp-registry.json")):
-        code, out, err = w.forge_cmd(["list", "@" + profile], cwd=w.pp("errs"))
+        code, out, err = w.plasma_cmd(["list", "@" + profile], cwd=w.pp("errs"))
         check("c: %s is exit 2" % profile, code == 2, "exit %d, stderr %r" % (code, err))
         check("c: %s names the profile and the cause" % profile, ("profile '%s' of project 'errs'" % profile) in err and cause in err.replace("\\", "/"),
               "stderr %r, want it to name the profile and %r" % (err, cause))
@@ -328,13 +328,13 @@ def main():
 
     # A skill the common layer adds is checked too. Red on 720a93d: "FAIL c: a common skill that is not installed is exit 2 -- exit 0".
     w2 = World(["multi"], skills=("toy-a", "toy-b", "toy-c"))
-    code, out, err = w2.forge_cmd(["list", "@list"], cwd=w2.pp("multi"))
+    code, out, err = w2.plasma_cmd(["list", "@list"], cwd=w2.pp("multi"))
     check("c: a common skill that is not installed is exit 2", code == 2, "exit %d, stdout %r" % (code, out))
     check("c: and names the profile and the skill", "profile 'list' of project 'multi'" in err and "unknown skill 'toy-common'" in err, err)
 
     # d: a malformed `profiles` leaves the project out of lib.projects() and names it.
-    r = subprocess.run([sys.executable, "-c", "import json; from forge import lib; s = []; p = lib.projects(s); print(json.dumps([sorted(p), s]))"],
-                       cwd=w.forge, env=sandbox.bare_env(w.home, w.root), capture_output=True, text=True, timeout=60)
+    r = subprocess.run([sys.executable, "-c", "import json; from plasma import lib; s = []; p = lib.projects(s); print(json.dumps([sorted(p), s]))"],
+                       cwd=w.plasma, env=sandbox.bare_env(w.home, w.root), capture_output=True, text=True, timeout=60)
     names, skipped = json.loads(r.stdout) if r.returncode == 0 else (None, None)
     check("d: the project with `profiles: 5` is left out", names is not None and "bad" not in names and "multi" in names, (names, r.stderr))
     check("d: and named, with the field", skipped == [["bad.claude.json", "profiles is not a JSON object"]], skipped)
@@ -360,67 +360,67 @@ def main():
               "accepted: the pattern's $ matches before a final newline")
     why = lib.project_error({"profiles": {"default": "@d", "offered": {}}})
     check("e: a default label is a name too", why is not None and "starts with @" in why, why)
-    code, out, err = w.forge_cmd(["list", "@list"], cwd=w.pp("multi"))
-    check("e: forge list @list shows its card", code == 0 and "profile list of project multi" in out and "named like the command" in out,
+    code, out, err = w.plasma_cmd(["list", "@list"], cwd=w.pp("multi"))
+    check("e: plasma list @list shows its card", code == 0 and "profile list of project multi" in out and "named like the command" in out,
           "exit %d, %r, %r" % (code, out, err))
     for arg in ("@@x", "@-x", "@Big"):
-        code, out, err = w.forge_cmd(["list", arg], cwd=w.pp("multi"))
-        check("e: forge list %s is exit 2 with the reason" % arg, code == 2 and out == "" and "forge list:" in err and "@" in err, (code, out, err))
+        code, out, err = w.plasma_cmd(["list", arg], cwd=w.pp("multi"))
+        check("e: plasma list %s is exit 2 with the reason" % arg, code == 2 and out == "" and "plasma list:" in err and "@" in err, (code, out, err))
 
-    # f: forge list @.
-    code, out, err = w.forge_cmd(["list", "@"], cwd=w.pp("multi"))
+    # f: plasma list @.
+    code, out, err = w.plasma_cmd(["list", "@"], cwd=w.pp("multi"))
     check("f: list @ exits 0", code == 0, "list @ exits %d with profiles: %r" % (code, err))
     check("f: the text has both profiles and the default", all(x in out for x in ("toy-b", "list", "code", "toy B", "red")), out)
-    code, out, err = w.forge_cmd(["list", "@", "--json"], cwd=w.pp("multi"))
+    code, out, err = w.plasma_cmd(["list", "@", "--json"], cwd=w.pp("multi"))
     rows = json.loads(out) if code == 0 else None
     check("f: --json has the default and both profiles", rows is not None and [r["name"] for r in rows] == ["code", "toy-b", "list"]
           and rows[1] == {"name": "toy-b", "default": False, "description": "toy B", "color": "red"}, (code, out, err))
-    code, out, err = w.forge_cmd(["list", "@"], cwd=w.pp("none"))
+    code, out, err = w.plasma_cmd(["list", "@"], cwd=w.pp("none"))
     check("f: no profiles is exit 1", code == 1, "list @ exits %d with no profiles" % code)
     check("f: and says no profiles", "no profiles" in out + err, (out, err))
-    code, out, err = w.forge_cmd(["list", "@", "--json"], cwd=w.pp("none"))
+    code, out, err = w.plasma_cmd(["list", "@", "--json"], cwd=w.pp("none"))
     check("f: --json with no profiles is the empty list", (code, json.loads(out) if out.strip() else None) == (1, []), (code, out, err))
-    code, out, err = w.forge_cmd(["list", "@"], cwd=w.pp("frozen-p"))
+    code, out, err = w.plasma_cmd(["list", "@"], cwd=w.pp("frozen-p"))
     check("f: a frozen project is exit 1 and says so", code == 1 and "frozen" in out and "no profiles" in out, (code, out, err))
-    code, out, err = w.forge_cmd(["list", "@"], cwd=w.home)
+    code, out, err = w.plasma_cmd(["list", "@"], cwd=w.home)
     check("f: a folder that is no project is exit 2", code == 2 and "not inside a project" in err, (code, out, err))
-    code, out, err = w.forge_cmd(["list", "@", "--names"], cwd=tree)
+    code, out, err = w.plasma_cmd(["list", "@", "--names"], cwd=tree)
     check("f: a linked worktree is its main checkout's project", code == 0 and out.split() == ["code", "toy-b", "list"], (code, out, err))
-    # `forge list` and `forge list NAME` print the project cards since the first half of 4.4 U3b (tests/test_configure.py has the
+    # `plasma list` and `plasma list NAME` print the project cards since the first half of 4.4 U3b (tests/test_configure.py has the
     # cards); here only that they are not the profile forms: exit 0, a card for each project, the `@` forms untouched above.
-    # Control (a deliberately wrong expectation, run once): `code == 2` in the first check gives "FAIL f: forge list prints a card per
+    # Control (a deliberately wrong expectation, run once): `code == 2` in the first check gives "FAIL f: plasma list prints a card per
     # project, exit 0 -- (0, 'errs  @S@/projects/errs ...".
-    code, out, err = w.forge_cmd(["list"], cwd=w.pp("multi"))
+    code, out, err = w.plasma_cmd(["list"], cwd=w.pp("multi"))
     names = ("multi", "errs", "none", "frozen-p")
-    check("f: forge list prints a card per project, exit 0", code == 0 and all("%s  " % n in out for n in names), (code, out, err))
-    code, out, err = w.forge_cmd(["list", "multi"], cwd=w.pp("none"))
-    check("f: forge list multi prints that project's card, whatever the folder, exit 0",
+    check("f: plasma list prints a card per project, exit 0", code == 0 and all("%s  " % n in out for n in names), (code, out, err))
+    code, out, err = w.plasma_cmd(["list", "multi"], cwd=w.pp("none"))
+    check("f: plasma list multi prints that project's card, whatever the folder, exit 0",
           code == 0 and out.startswith("multi  ") and "profiles   code (default), toy-b, list" in out, (code, out, err))
 
-    # g: forge list @NAME.
-    code, out, err = w.forge_cmd(["list", "@toy-b"], cwd=w.pp("multi"))
+    # g: plasma list @NAME.
+    code, out, err = w.plasma_cmd(["list", "@toy-b"], cwd=w.pp("multi"))
     check("g: the card is printed", code == 0 and all(x in out for x in (
         "profile toy-b of project multi", "toy B", "red", "toy-a, toy-b, toy-c, toy-common", "p-def@m, toy-plugin@x", "toy-echo",
         "differs from the default", "skills_keep", "+toy-b +toy-c", "-TOY=1")), (code, out, err))
     code, js, err = lists_of(w, "toy-b")
-    code, text, err = w.forge_cmd(["list", "@toy-b"], cwd=w.pp("multi"))
+    code, text, err = w.plasma_cmd(["list", "@toy-b"], cwd=w.pp("multi"))
     strings = [x for k in ("skills_keep", "plugins_keep", "servers") for x in js[k]] + [js["description"], js["color"]] if js else []
     check("g: --json says what the text says", strings and all(s in text for s in strings), (strings, text))
-    code, out, err = w.forge_cmd(["list", "@toy-c"], cwd=w.pp("multi"))
+    code, out, err = w.plasma_cmd(["list", "@toy-c"], cwd=w.pp("multi"))
     check("g: an unknown profile is exit 2 naming the closest", code == 2 and "toy-b" in err, (code, out, err))
-    code, out, err = w.forge_cmd(["list", "@toy-"], cwd=w.pp("multi"))
+    code, out, err = w.plasma_cmd(["list", "@toy-"], cwd=w.pp("multi"))
     check("g: @toy- proposes @toy-b", code == 2 and "did you mean '@toy-b'" in err, "no suggestion in: %s" % err.strip())
-    code, out, err = w.forge_cmd(["list", "@code"], cwd=w.pp("multi"))
+    code, out, err = w.plasma_cmd(["list", "@code"], cwd=w.pp("multi"))
     check("g: the default's card is the project file as it is", code == 0 and "the default" in out and "toy-common, toy-a" in out
           and "differs" not in out, (code, out, err))
     check("g: suggest.closest finds a typo and not a stranger", suggest.closest("marketng", ["marketing", "code"]) == "marketing"
           and suggest.closest("zzzz", ["marketing", "code"]) is None, "closest")
 
     # h: --names.
-    code, out, err = w.forge_cmd(["list", "@", "--names"], cwd=w.pp("multi"))
+    code, out, err = w.plasma_cmd(["list", "@", "--names"], cwd=w.pp("multi"))
     check("h: --names is the names, one per line", code == 0 and out.split("\n") == ["code", "toy-b", "list", ""], (code, out, err))
     check("h: no @ in the --names output", "@" not in out, "@ in --names output: %r" % out)
-    code, out, err = w.forge_cmd(["list", "@toy-b", "--names"], cwd=w.pp("multi"))
+    code, out, err = w.plasma_cmd(["list", "@toy-b", "--names"], cwd=w.pp("multi"))
     check("h: --names with a profile is exit 2", code == 2, (code, out, err))
 
     check("no command above wrote a file in the world", w.files("") == world_before,

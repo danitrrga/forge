@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """hooks.write_user_settings claims more of ~/.claude/settings.json (step 10, increment I3, task T2), so a
-coming `forge uninstall` can take out everything forge wrote there. Beyond the hook claims of
-test_owned_user_hooks.py, a run now also claims (forge/owned.py), owner "core", in the same record call:
-  kind key   [k] for each plain key of config/forge.json's `user_settings` it writes, and ["env", k] for each
+coming `plasma uninstall` can take out everything plasma wrote there. Beyond the hook claims of
+test_owned_user_hooks.py, a run now also claims (plasma/owned.py), owner "core", in the same record call:
+  kind key   [k] for each plain key of config/plasma.json's `user_settings` it writes, and ["env", k] for each
              key of its `env`, over the value written;
   kind item  ["permissions", "deny", rule] for each SECRET_DENY rule it left in the deny list.
 Only what the run wrote is claimed: an `env` or `permissions.deny` of the wrong shape is left alone with a "!"
 line and claims nothing, and a key of the file that `user_settings` does not name is the user's. The claim
 keeps only the digest of the value; a dry-run records nothing; a value edited by hand is not removable.
 
-Runs in-process against a toy HOME and a toy config/forge.json; lib.may_write() is stubbed to allow, because
+Runs in-process against a toy HOME and a toy config/plasma.json; lib.may_write() is stubbed to allow, because
 this checkout may be a linked worktree, which never writes.
 
-Seen failing on 78d36ba (this file against that commit's forge/hooks.py), 33 of 51 checks red; the first:
+Seen failing on 78d36ba (this file against that commit's plasma/hooks.py), 33 of 51 checks red; the first:
   FAIL missing claim key ['model'] -- present: ['hook ...' only]
   FAIL missing claim key ['env', 'FOO']
   FAIL missing claim item ['permissions', 'deny', 'Read(//**/.mcp.json)'] (one per SECRET_DENY rule)
@@ -20,7 +20,7 @@ and the checks that read them after: owner core, the digest of the value, remova
 edited value, the claims kept on a second apply, none for a wrong-shaped env or deny.
 The controls that pass there on purpose: the hook claims stay, a dry-run records nothing, a key the user's
 file holds and `user_settings` does not name is not claimed.
-Negative controls on the finished code (107 checks), each mutation put back from a copy of forge/hooks.py, each
+Negative controls on the finished code (107 checks), each mutation put back from a copy of plasma/hooks.py, each
 seen red: the plain-key claims dropped (6); the env-key claims dropped (4); env claimed though it is not an object
 (1); the deny claims dropped (24, one per rule); deny claimed despite its "!" line (1); the claims not passed to
 record (33); record called as an apply in a dry-run (2)."""
@@ -36,20 +36,20 @@ TOY = sandbox.mkdtemp("owned-user-settings-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib, owned  # noqa: E402
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib, owned  # noqa: E402
 import privmode  # noqa: E402
 
-lib.SETTINGS = os.path.join(TOY, "forge-0.json")
+lib.SETTINGS = os.path.join(TOY, "plasma-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import hooks  # noqa: E402
+from plasma import hooks  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 SETTINGS = os.path.join(HOME, ".claude", "settings.json")
@@ -73,9 +73,9 @@ _n = [0]
 
 
 def world(user_settings=WANTED, seed=None, keep=False):
-    """A toy forge.json with `user_settings`, hooks reloaded over it, and none of the files a run leaves."""
+    """A toy plasma.json with `user_settings`, hooks reloaded over it, and none of the files a run leaves."""
     _n[0] += 1
-    lib.SETTINGS = os.path.join(TOY, "forge-%d.json" % _n[0])
+    lib.SETTINGS = os.path.join(TOY, "plasma-%d.json" % _n[0])
     with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
         json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}, "user_settings": user_settings,
                    "codex_harness": False, "user_hooks": [ROW]}, fh)
@@ -175,7 +175,7 @@ check("a key user_settings does not name is not claimed", ("key", ("theme",)) no
 check("a deny rule the user wrote is not claimed", ("item", ("permissions", "deny", "Bash(rm:*)")) not in now, sorted(now))
 check("and it stays", "Bash(rm:*)" in doc()["permissions"]["deny"] and doc()["env"]["MINE"] == "1", doc())
 
-# 7. A shape forge leaves alone claims nothing for it: env not an object, permissions.deny not a list.
+# 7. A shape plasma leaves alone claims nothing for it: env not an object, permissions.deny not a list.
 h = world(seed={"env": ["not", "an", "object"]})
 line = run(h)
 now = claimed()
@@ -190,12 +190,12 @@ check("deny not a list: left alone", doc()["permissions"]["deny"] == "Bash(rm:*)
 check("deny not a list: no deny claim", not any(k[0] == "item" for k in now), sorted(now))
 
 # 8. A key that already holds the wanted value is claimed too (a first run after the claims were introduced:
-# the value is current, forge's config still names it, and a later uninstall must find the claim).
+# the value is current, plasma's config still names it, and a later uninstall must find the claim).
 h = world(seed={"model": "sonnet"})
 run(h)
 want("key", ["model"], "sonnet")
 
-# 9. The mode of a file the user kept 0600 survives forge's rewrite, and so does the .bak's: hooks._commit wrote at
+# 9. The mode of a file the user kept 0600 survives plasma's rewrite, and so does the .bak's: hooks._commit wrote at
 # the umask default (0644), widening a settings.json that can hold an env token, and its once-ever .bak with it.
 # Red on 34c191b: "FAIL a 0600 settings.json stays 0600 -- (644, 644)" and "FAIL its .bak is no wider than it -- ...".
 # Controls: a file the user kept 0644 stays 0644 (the mode is kept, not forced), and the .bak of a 0600 file made
@@ -220,8 +220,8 @@ privmode.loosen(SETTINGS + ".bak")
 run(h)
 check("a .bak left at 0644 beside a 0600 settings.json is narrowed", modes() == (True, True), modes())
 
-# 10. A deny rule forge claimed and stopped declaring (dropped from SECRET_DENY) is taken out while it is still what
-# forge wrote, as a hook row is; the user's own rules, and a rule forge never claimed, stay. Red on 34c191b: after the
+# 10. A deny rule plasma claimed and stopped declaring (dropped from SECRET_DENY) is taken out while it is still what
+# plasma wrote, as a hook row is; the user's own rules, and a rule plasma never claimed, stay. Red on 34c191b: after the
 # second run the deny list was ['Bash(rm:*)', 'Read(/a/**)', 'Read(/b/**)'] and its claims held only Read(/a/**),
 # so the rule was neither pruned nor claimed: "FAIL a dropped SECRET_DENY rule is taken out -- ...".
 h = world(seed={"permissions": {"deny": ["Bash(rm:*)"]}})
@@ -238,10 +238,10 @@ check("its claim is gone and the declared one stays", ("item", ("permissions", "
 check("the user's own rule stays", "Bash(rm:*)" in deny, deny)
 line = run(h)
 check("a third run is already current", "already current" in line, line)
-h = world(seed={"permissions": {"deny": ["Read(/b/**)"]}})  # a rule forge never claimed, though SECRET_DENY once had it
+h = world(seed={"permissions": {"deny": ["Read(/b/**)"]}})  # a rule plasma never claimed, though SECRET_DENY once had it
 h.SECRET_DENY = ["Read(/a/**)"]
 run(h)
-check("a rule forge never claimed stays", "Read(/b/**)" in doc()["permissions"]["deny"], doc())
+check("a rule plasma never claimed stays", "Read(/b/**)" in doc()["permissions"]["deny"], doc())
 h = world()
 h.SECRET_DENY = ["Read(/a/**)", "Read(/b/**)"]
 run(h)

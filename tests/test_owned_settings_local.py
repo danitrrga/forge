@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """skills.write_settings_local prunes from <project>/.claude/settings.local.json what the project no
 longer declares (step 10, increment I2, task T2). It records, per file, each permissions allow/deny/ask
-rule, each additionalDirectories entry and each project hook entry it wrote (forge/owned.py), so the next
+rule, each additionalDirectories entry and each project hook entry it wrote (plasma/owned.py), so the next
 run can tell its own leftovers from the user's in-session approvals and take out only the former. An
-element forge never claimed is never touched; with no previous record nothing is pruned; a hook entry
+element plasma never claimed is never touched; with no previous record nothing is pruned; a hook entry
 edited by hand after it was written stays and is named on a '  ! ' line; a dry-run prunes nothing on
 disk, does not write the registry, and says ', pruned N' in the pending ('would write') line.
 
@@ -16,7 +16,7 @@ Seen failing on bcab228 (write_settings_local only adds), 19 of 37 checks red; t
   FAIL allow rule removed from the project: X is gone -- X still in the file: ['Bash(x:*)', 'Bash(z:*)', 'Bash(y:*)']
 and likewise: additionalDirectories entry stays, hook entry stays, no ', pruned 1' in the line, the
 dry-run's 'would write' line has no ', pruned 1', no claim recorded, the registry never written.
-Negative controls on the finished code, each put back from a copy of forge/skills.py: see the commit
+Negative controls on the finished code, each put back from a copy of plasma/skills.py: see the commit
 message that added this file."""
 import contextlib
 import io
@@ -32,13 +32,13 @@ TOY = sandbox.mkdtemp("owned-settings-local-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: lib.STATE is computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
-from forge import cli, lib, owned, skills  # noqa: E402
+from plasma import cli, lib, owned, skills  # noqa: E402
 import privmode  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 
@@ -188,7 +188,7 @@ check("no registry: nothing is pruned", doc(p)["permissions"]["allow"] == ["Bash
       and "pruned" not in line, (doc(p), line))
 check("no registry: the run records its claims", os.path.exists(REGISTRY) and bool(claimed(p)), claimed(p))
 
-# 8. A rule forge never claimed is never touched, through two runs.
+# 8. A rule plasma never claimed is never touched, through two runs.
 drop_registry()
 p = project({"permissions": {"allow": ["Bash(mine:*)"]}})
 run(p, **perms(allow=["Bash(x:*)"]))
@@ -204,7 +204,7 @@ line, _ = run(p, DRY, **perms(allow=["Bash(z:*)"]))
 check("dry-run: the file is untouched", open(slp(p), "rb").read() == before_file)
 check("dry-run: the registry is untouched", slurp(REGISTRY) == before_reg and before_reg != b"", "registry missing or changed")
 check("dry-run: 'would write' with ', pruned 1'", line.lstrip().startswith("would write") and ", pruned 1)" in line, line)
-check("dry-run: forge doctor's pending-write detection sees it", cli.pending_writes([line]) == 1, line)
+check("dry-run: plasma doctor's pending-write detection sees it", cli.pending_writes([line]) == 1, line)
 drop_registry()
 run(project(), DRY, **perms(allow=["Bash(x:*)"]))
 check("dry-run on a first run: no registry written", not os.path.exists(REGISTRY), REGISTRY)
@@ -235,13 +235,13 @@ p = project()
 check("nothing declared, no record: None",
       skills.write_settings_local(APPLY, {"project": "toy", "project_path": p}, {}, []) is None)
 
-# 13. cli.settings_forge_would_write (the frozen drift row) computes the document in memory, through the
+# 13. cli.settings_plasma_would_write (the frozen drift row) computes the document in memory, through the
 # generator's own steps as a dry-run: the registry is not written, and the document it returns is the settings
-# file's, not the registry's (its `deny` rules on forge, sync.forge_deny, beside the project's `allow`).
-lib.SETTINGS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "fixtures", "config", "forge.json")
+# file's, not the registry's (its `deny` rules on plasma, sync.plasma_deny, beside the project's `allow`).
+lib.SETTINGS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "fixtures", "config", "plasma.json")
 drop_registry()
 p = project()
-doc_in_memory = cli.settings_forge_would_write(
+doc_in_memory = cli.settings_plasma_would_write(
     "toy", {"project": "toy", "project_path": p, "permissions": {"allow": ["Bash(x:*)"]}}, {})
 check("in-memory computation: the document is the settings file's",
       isinstance(doc_in_memory, dict) and doc_in_memory.get("permissions", {}).get("allow") == ["Bash(x:*)"]

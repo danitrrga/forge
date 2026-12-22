@@ -1,4 +1,4 @@
-forge
+plasma
 Copyright 2026 danitrrga, Apache License 2.0 (see LICENSE). This covers the whole repository.
 
 This product includes software from other projects, under their own licences.
@@ -35,9 +35,9 @@ get-shit-done-cc (GSD, the package GSD Core continues)
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
-fwx (its own repository)
+apex (its own repository)
   The agentic-workflow framework, once part of this repository and now a repository of its own (Apache License 2.0). Its files that
-  carry a `copied-from:` header were taken from the projects below. fwx's own NOTICE lists, file by file, what each one copied or read.
+  carry a `copied-from:` header were taken from the projects below. apex's own NOTICE lists, file by file, what each one copied or read.
 
   - marshal-factory, https://github.com/ski043/marshal-factory, commit 999ad209598517a4c826073b5a0edc2a4097a4fa, used with
     the author's permission.

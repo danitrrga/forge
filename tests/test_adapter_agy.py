@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Antigravity (`agy`) adapter (forge/adapters/agy.py):
+"""Antigravity (`agy`) adapter (plasma/adapters/agy.py):
 
   registry    registered in ADAPTERS with OPTIONAL = True; detect() checks `agy` on PATH (PASS/SKIP)
-  skills      ~/.gemini/config/skills.json merges forge's skills/ entry with `include_only` from
-              skill_keep.common_skills, preserving foreign entries; removes only forge's entry when off/uninstalled
-  hooks       ~/.gemini/config/hooks.json renders forge's PreToolUse guard hook with quoted interpreter and
-              script path (safe with spaces), preserving foreign hooks; removes only forge's hook when off/uninstalled
+  skills      ~/.gemini/config/skills.json merges plasma's skills/ entry with `include_only` from
+              skill_keep.common_skills, preserving foreign entries; removes only plasma's entry when off/uninstalled
+  hooks       ~/.gemini/config/hooks.json renders plasma's PreToolUse guard hook with quoted interpreter and
+              script path (safe with spaces), preserving foreign hooks; removes only plasma's hook when off/uninstalled
   mcp         <project>/.agents/mcp_config.json resolves `${VAR}` fail-closed from credentials/secrets.json
               (env, headers, and args), merges by exact server key preserving foreign keys (Orca coexistence),
               enforces git-ignore-first, realpath-check against symlinks/junctions, and user-only permissions;
-              removes only forge-owned keys when off/uninstalled
+              removes only plasma-owned keys when off/uninstalled
   deny        ~/.gemini/antigravity-cli/settings.json writes `permissions.deny` `read_file(<path>)` rules with
               NO trailing `/**` and WITH native drive letter on Windows (never drive-stripped `/Users/...`),
-              merging without clobbering user settings; removes only forge-owned rules when off/uninstalled
+              merging without clobbering user settings; removes only plasma-owned rules when off/uninstalled
   doctor      `agy hooks` (actually executes the rendered hook command with a benign allow payload and FAILS on
               missing interpreter / non-zero exit / invalid JSON) and `agy deny` (FAILS when rules are removed);
               both SKIP when agy is off
@@ -37,25 +37,25 @@ import sandbox  # noqa: E402
 TOY = sandbox.mkdtemp("adapter-agy-test-")
 HOME = os.path.join(TOY, "my home")
 os.makedirs(HOME)
-sandbox.set_home(HOME)  # before forge import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME",
+sandbox.set_home(HOME)  # before plasma import: HOME-derived constants are computed there
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME",
             "MISE_CONFIG_DIR", "MISE_PYTHON_DEFAULT_PACKAGES_FILE"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib, sysutil  # noqa: E402
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib, sysutil  # noqa: E402
 
-lib.SETTINGS = os.path.join(TOY, "forge-0.json")
+lib.SETTINGS = os.path.join(TOY, "plasma-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
 
-from forge import adapters, owned, uninstall  # noqa: E402
+from plasma import adapters, owned, uninstall  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
-lib.STATE = os.path.join(HOME, ".local", "state", "forge")
+lib.STATE = os.path.join(HOME, ".local", "state", "plasma")
 lib.LOCK = os.path.join(lib.STATE, "sync.lock")
 lib.PROJECTS = os.path.join(TOY, "config", "projects")
 os.makedirs(lib.PROJECTS, exist_ok=True)
@@ -70,7 +70,7 @@ def check(label, ok, detail=""):
         failures.append("%s -- %s" % (label, str(detail)[:700]))
 
 
-def set_forge_json(agy_on=True, common_skills=None, **extra):
+def set_plasma_json(agy_on=True, common_skills=None, **extra):
     _cfg_n[0] += 1
     ints = {k: False for k in lib.INTEGRATIONS}
     ints["agy"] = agy_on
@@ -85,7 +85,7 @@ def set_forge_json(agy_on=True, common_skills=None, **extra):
         "user_hooks": [],
     }
     doc.update(extra)
-    path = os.path.join(TOY, "forge-%d.json" % _cfg_n[0])
+    path = os.path.join(TOY, "plasma-%d.json" % _cfg_n[0])
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(doc, fh)
     lib.SETTINGS = path
@@ -146,7 +146,7 @@ def test_registry_and_detect():
 # --------------------------------------------------------------------------------------------- 2. Off-state control
 def test_off_state_control(agy):
     """When agy is off in a clean world, off_project and off_user write nothing and emit no lines."""
-    set_forge_json(agy_on=False)
+    set_plasma_json(agy_on=False)
     proj = os.path.join(TOY, "proj-off")
     git_repo(proj)
     prof = {"project": "proj-off", "project_path": proj, "servers": ["srv-a"]}
@@ -164,8 +164,8 @@ def test_off_state_control(agy):
 
 # --------------------------------------------------------------------------------------------- 3. Skills JSON
 def test_skills_json(agy):
-    """~/.gemini/config/skills.json writes forge's skills/ with include_only from common_skills, preserves
-    foreign entries, and removes only forge's entry when off."""
+    """~/.gemini/config/skills.json writes plasma's skills/ with include_only from common_skills, preserves
+    foreign entries, and removes only plasma's entry when off."""
     skills_path = os.path.join(HOME, ".gemini", "config", "skills.json")
     foreign_entry = {"path": "/foreign/team/skills", "exclude": ["wip-.*"]}
     seed(skills_path, json.dumps({"entries": [foreign_entry], "inherits": [{"path": "/other/skills.json"}]}, indent=2) + "\n")
@@ -174,14 +174,14 @@ def test_skills_json(agy):
     # entry's path, so Antigravity loaded nothing; the grouped skill must be named by its relative path, a flat or missing one stays bare.
     seed(os.path.join(lib.STACK, "skills", "grp", "alpha-skill", "SKILL.md"), "alpha\n")
     seed(os.path.join(lib.STACK, "skills", "beta-skill", "SKILL.md"), "beta\n")
-    set_forge_json(agy_on=True, common_skills=["alpha-skill", "beta-skill", "missing-skill"])
+    set_plasma_json(agy_on=True, common_skills=["alpha-skill", "beta-skill", "missing-skill"])
     lines = agy.sync_user(lib.Ctx(True, None, True))
     doc = json.loads(read(skills_path))
     entries = doc.get("entries", [])
-    forge_skills = os.path.realpath(os.path.join(lib.STACK, "skills")).replace("\\", "/")
-    mine = [e for e in entries if isinstance(e, dict) and e.get("path", "").replace("\\", "/").lower() == forge_skills.lower()]
+    plasma_skills = os.path.realpath(os.path.join(lib.STACK, "skills")).replace("\\", "/")
+    mine = [e for e in entries if isinstance(e, dict) and e.get("path", "").replace("\\", "/").lower() == plasma_skills.lower()]
 
-    check("skills.json: forge entry written with include_only from common_skills",
+    check("skills.json: plasma entry written with include_only from common_skills",
           len(mine) == 1 and mine[0].get("include_only") == ["grp/alpha-skill", "beta-skill", "missing-skill"], (entries, lines))
     check("skills.json: foreign entry and inherits preserved",
           foreign_entry in entries and doc.get("inherits") == [{"path": "/other/skills.json"}], doc)
@@ -192,49 +192,49 @@ def test_skills_json(agy):
     check("skills.json: second sync is idempotent and byte-identical",
           open(skills_path, "rb").read() == before and any("already current" in l for l in lines2), lines2)
 
-    # Off removes only forge's entry
-    set_forge_json(agy_on=False)
+    # Off removes only plasma's entry
+    set_plasma_json(agy_on=False)
     agy.off_user(lib.Ctx(True, None, True))
     doc_off = json.loads(read(skills_path))
-    check("skills.json (off): forge entry removed, foreign entry and inherits preserved",
+    check("skills.json (off): plasma entry removed, foreign entry and inherits preserved",
           doc_off.get("entries") == [foreign_entry] and doc_off.get("inherits") == [{"path": "/other/skills.json"}], doc_off)
 
 
 # --------------------------------------------------------------------------------------------- 4. Hooks JSON
 def test_hooks_json(agy):
-    """~/.gemini/config/hooks.json renders forge's PreToolUse guard hook with quoted interpreter and script
-    path (safe with spaces), preserves foreign hooks, and removes only forge's hook when off."""
+    """~/.gemini/config/hooks.json renders plasma's PreToolUse guard hook with quoted interpreter and script
+    path (safe with spaces), preserves foreign hooks, and removes only plasma's hook when off."""
     hooks_path = os.path.join(HOME, ".gemini", "config", "hooks.json")
     foreign_hook = {
         "PostToolUse": [{"matcher": "run_command", "hooks": [{"type": "command", "command": "./lint.sh", "timeout": 10}]}]
     }
     seed(hooks_path, json.dumps({"foreign-lint": foreign_hook}, indent=2) + "\n")
 
-    spaced_root = os.path.join(TOY, "my forge checkout")
-    os.makedirs(os.path.join(spaced_root, "forge", "adapters"), exist_ok=True)
+    spaced_root = os.path.join(TOY, "my plasma checkout")
+    os.makedirs(os.path.join(spaced_root, "plasma", "adapters"), exist_ok=True)
     os.makedirs(os.path.join(spaced_root, "hooks"), exist_ok=True)
     saved_root = lib.ROOT
     try:
         lib.ROOT = spaced_root
-        set_forge_json(agy_on=True)
+        set_plasma_json(agy_on=True)
         agy.sync_user(lib.Ctx(True, None, True))
         doc = json.loads(read(hooks_path))
-        fg = doc.get("forge-guard")
+        fg = doc.get("plasma-guard")
         pre = fg.get("PreToolUse") if isinstance(fg, dict) else None
         cmd = pre[0]["hooks"][0]["command"] if (isinstance(pre, list) and pre and pre[0].get("hooks")) else ""
-        check("hooks.json: forge-guard PreToolUse hook written",
+        check("hooks.json: plasma-guard PreToolUse hook written",
               isinstance(fg, dict) and isinstance(pre, list) and bool(cmd), doc)
         check("hooks.json: interpreter and spaced script path are quoted cleanly",
               cmd.startswith('"') and ('"%s/' % spaced_root.replace("\\", "/")) in cmd and '""' not in cmd, cmd)
         check("hooks.json: foreign hook preserved untouched",
               doc.get("foreign-lint") == foreign_hook, doc)
 
-        # Off removes only forge-guard
-        set_forge_json(agy_on=False)
+        # Off removes only plasma-guard
+        set_plasma_json(agy_on=False)
         agy.off_user(lib.Ctx(True, None, True))
         doc_off = json.loads(read(hooks_path))
-        check("hooks.json (off): forge-guard removed, foreign hook preserved",
-              "forge-guard" not in doc_off and doc_off.get("foreign-lint") == foreign_hook, doc_off)
+        check("hooks.json (off): plasma-guard removed, foreign hook preserved",
+              "plasma-guard" not in doc_off and doc_off.get("foreign-lint") == foreign_hook, doc_off)
     finally:
         lib.ROOT = saved_root
 
@@ -263,7 +263,7 @@ def test_mcp_config(agy):
     secrets = {"ARG_SECRET": "resolved-arg-1", "ENV_SECRET": "resolved-env-2", "AUTH_HDR": "Bearer tok-3"}
     prof = {"project": "proj-mcp", "project_path": proj, "servers": ["toy-a", "toy-missing", "toy-http"]}
 
-    set_forge_json(agy_on=True)
+    set_plasma_json(agy_on=True)
     errors = []
     p_obj = adapters.base.Project(lib.Ctx(True, None, True), "proj-mcp",
                                   os.path.join(lib.PROJECTS, "proj-mcp.claude.json"),
@@ -289,14 +289,14 @@ def test_mcp_config(agy):
     check("mcp: file written with private user-only permissions",
           sysutil.is_private(mcp_path), mcp_path)
 
-    # Off removes only forge-owned keys, keeping foreign key
-    set_forge_json(agy_on=False)
+    # Off removes only plasma-owned keys, keeping foreign key
+    set_plasma_json(agy_on=False)
     p_off = adapters.base.Project(lib.Ctx(True, None, True), "proj-mcp",
                                   os.path.join(lib.PROJECTS, "proj-mcp.claude.json"),
                                   prof, ["toy-a", "toy-http"], registry, secrets, [])
     agy.off_project(p_off)
     doc_off = json.loads(read(mcp_path))
-    check("mcp (off): forge keys removed, foreign server (orca-todo) preserved",
+    check("mcp (off): plasma keys removed, foreign server (orca-todo) preserved",
           doc_off.get("mcpServers") == {"orca-todo": foreign_srv}, doc_off)
 
     # Security invariant: git-ignore-first refusal (symlinked .gitignore -> refuses to write!)
@@ -305,7 +305,7 @@ def test_mcp_config(agy):
     gi_path = os.path.join(proj_gi, ".gitignore")
     # Use writes_tracked_files=False + non-writable or simulate ensure_ignored returning False
     prof_gi = {"project": "proj-gi-block", "project_path": proj_gi, "servers": ["toy-a"], "writes_tracked_files": False}
-    set_forge_json(agy_on=True)
+    set_plasma_json(agy_on=True)
     saved_ensure = lib.ensure_ignored
     try:
         lib.ensure_ignored = lambda apply, ppath, entry, repo_owned: (False, " !not-git-ignored(test)")
@@ -343,20 +343,20 @@ def test_mcp_config(agy):
 # --------------------------------------------------------------------------------------------- 6. Native Deny Rules
 def test_native_deny(agy):
     """~/.gemini/antigravity-cli/settings.json: read_file(<path>) with NO trailing /** and WITH native Windows
-    drive letter (never /Users/...); merges without clobbering user settings; removes only forge's rules when off."""
+    drive letter (never /Users/...); merges without clobbering user settings; removes only plasma's rules when off."""
     # Pure format tests for BOTH Windows and POSIX
-    win_rules = agy.secret_deny_rules(root="C:\\src\\toy\\forge", home="C:\\src\\toy", windows=True)
-    posix_rules = agy.secret_deny_rules(root="/srv/toy/forge", home="/srv/toy", windows=False)
+    win_rules = agy.secret_deny_rules(root="C:\\src\\toy\\plasma", home="C:\\src\\toy", windows=True)
+    posix_rules = agy.secret_deny_rules(root="/srv/toy/plasma", home="/srv/toy", windows=False)
 
     check("deny format (Windows): every rule is read_file(...), NO trailing /** or * globs",
           bool(win_rules) and all(r.startswith("read_file(") and r.endswith(")") and "*" not in r for r in win_rules),
           win_rules[:10])
     check("deny format (Windows): includes native drive letter C:/.../credentials, NEVER drive-stripped /src/...",
-          "read_file(C:/src/toy/forge/credentials)" in win_rules
+          "read_file(C:/src/toy/plasma/credentials)" in win_rules
           and not any(r.startswith("read_file(/src/") or r.startswith("read_file(//c/") for r in win_rules),
           win_rules[:10])
-    check("deny format (POSIX): includes /srv/toy/forge/credentials with NO trailing /**",
-          "read_file(/srv/toy/forge/credentials)" in posix_rules
+    check("deny format (POSIX): includes /srv/toy/plasma/credentials with NO trailing /**",
+          "read_file(/srv/toy/plasma/credentials)" in posix_rules
           and all("*" not in r for r in posix_rules),
           posix_rules[:10])
 
@@ -368,7 +368,7 @@ def test_native_deny(agy):
         "permissions": {"allow": ["command(git status)"], "deny": [user_rule]},
     }, indent=2) + "\n")
 
-    set_forge_json(agy_on=True)
+    set_plasma_json(agy_on=True)
     agy.sync_user(lib.Ctx(True, None, True))
     doc = json.loads(read(settings_path))
     deny = doc.get("permissions", {}).get("deny", [])
@@ -382,11 +382,11 @@ def test_native_deny(agy):
           and doc.get("permissions", {}).get("allow") == ["command(git status)"]
           and user_rule in deny, doc)
 
-    # Off removes only forge-owned deny rules
-    set_forge_json(agy_on=False)
+    # Off removes only plasma-owned deny rules
+    set_plasma_json(agy_on=False)
     agy.off_user(lib.Ctx(True, None, True))
     doc_off = json.loads(read(settings_path))
-    check("deny (off): forge rules removed, user theme/allow/deny preserved",
+    check("deny (off): plasma rules removed, user theme/allow/deny preserved",
           doc_off.get("theme") == "dark"
           and doc_off.get("permissions", {}).get("allow") == ["command(git status)"]
           and doc_off.get("permissions", {}).get("deny") == [user_rule], doc_off)
@@ -403,14 +403,14 @@ def test_doctor_rows(agy):
         return
 
     # Off -> SKIP
-    set_forge_json(agy_on=False)
+    set_plasma_json(agy_on=False)
     rh_off = rows["agy hooks"]()
     rd_off = rows["agy deny"]()
     check("doctor (off): agy hooks SKIP", rh_off.level == "SKIP" and "NOT RUN, NOT ARMED" in rh_off.detail, rh_off)
     check("doctor (off): agy deny SKIP", rd_off.level == "SKIP" and "NOT RUN, NOT ARMED" in rd_off.detail, rd_off)
 
     # On + synced -> PASS
-    set_forge_json(agy_on=True)
+    set_plasma_json(agy_on=True)
     agy.sync_user(lib.Ctx(True, None, True))
     rh_ok = rows["agy hooks"]()
     rd_ok = rows["agy deny"]()
@@ -422,7 +422,7 @@ def test_doctor_rows(agy):
     # Tamper hooks.json with missing interpreter -> FAIL!
     hooks_path = os.path.join(HOME, ".gemini", "config", "hooks.json")
     seed(hooks_path, json.dumps({
-        "forge-guard": {
+        "plasma-guard": {
             "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": '"/nonexistent/no-python-999" "guard.py"', "timeout": 10}]}]
         }
     }, indent=2) + "\n")
@@ -433,14 +433,14 @@ def test_doctor_rows(agy):
     bad_script = os.path.join(TOY, "bad_hook.py")
     seed(bad_script, 'print("not valid json")\n')
     seed(hooks_path, json.dumps({
-        "forge-guard": {
+        "plasma-guard": {
             "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": '"%s" "%s"' % (sys.executable.replace("\\", "/"), bad_script.replace("\\", "/")), "timeout": 10}]}]
         }
     }, indent=2) + "\n")
     rh_bad = rows["agy hooks"]()
     check("doctor (invalid JSON output): agy hooks FAIL", rh_bad.level == "FAIL", rh_bad)
 
-    # Remove a forge deny rule from ~/.gemini/antigravity-cli/settings.json -> FAIL!
+    # Remove a plasma deny rule from ~/.gemini/antigravity-cli/settings.json -> FAIL!
     settings_path = os.path.join(HOME, ".gemini", "antigravity-cli", "settings.json")
     doc = json.loads(read(settings_path))
     drop_rule = agy.secret_deny_rules()[0]
@@ -452,19 +452,19 @@ def test_doctor_rows(agy):
 
 # --------------------------------------------------------------------------------------------- 7b. Canary rows (DTC-298)
 def test_doctor_canaries(agy):
-    """`agy hooks` also sends the hook a read of a secrets path and wants a deny, and wants forge's matcher and command;
-    `agy deny` names the secret rules agy cannot render. Red before (this file at 560c2838): an always-allow hook at forge's
+    """`agy hooks` also sends the hook a read of a secrets path and wants a deny, and wants plasma's matcher and command;
+    `agy deny` names the secret rules agy cannot render. Red before (this file at 560c2838): an always-allow hook at plasma's
     own rendered command left `agy hooks` PASS (no deny probe); a hooks.json entry with the matcher `run_command` and
-    forge's command left it PASS; `agy.secret_deny_gaps` did not exist (AttributeError) and a globbed secret rule added
+    plasma's command left it PASS; `agy.secret_deny_gaps` did not exist (AttributeError) and a globbed secret rule added
     to hooks.secret_deny left `agy deny` PASS with the rule silently unrendered."""
-    from forge import hooks
-    set_forge_json(agy_on=True)
+    from plasma import hooks
+    set_plasma_json(agy_on=True)
     hooks_path = os.path.join(HOME, ".gemini", "config", "hooks.json")
 
-    # -- hooks: an always-allow hook at forge's rendered command (a toy checkout whose guard shim says allow to everything)
+    # -- hooks: an always-allow hook at plasma's rendered command (a toy checkout whose guard shim says allow to everything)
     allow_root = os.path.join(TOY, "allow-all checkout")
-    os.makedirs(os.path.join(allow_root, "forge", "adapters"), exist_ok=True)
-    seed(os.path.join(allow_root, "forge", "adapters", "agy.py"),
+    os.makedirs(os.path.join(allow_root, "plasma", "adapters"), exist_ok=True)
+    seed(os.path.join(allow_root, "plasma", "adapters", "agy.py"),
          'import sys\nsys.stdin.read()\nprint(\'{"decision": "allow"}\')\n')
     saved_root = lib.ROOT
     try:
@@ -472,28 +472,28 @@ def test_doctor_canaries(agy):
         agy.sync_user(lib.Ctx(True, None, True))
         r = agy.hooks_row()
         check("canary (always-allow hook): agy hooks FAIL, naming the secrets read it let through",
-              r.level == "FAIL" and "secret" in r.detail and "forge sync --apply" in r.detail, r)
+              r.level == "FAIL" and "secret" in r.detail and "plasma sync --apply" in r.detail, r)
     finally:
         lib.ROOT = saved_root
 
-    # -- hooks: forge's real hook still PASSes (the control of the deny probe), saying it denied the canary
+    # -- hooks: plasma's real hook still PASSes (the control of the deny probe), saying it denied the canary
     agy.sync_user(lib.Ctx(True, None, True))
     r = agy.hooks_row()
-    check("canary control (forge's real hook): agy hooks PASS, both probes named",
+    check("canary control (plasma's real hook): agy hooks PASS, both probes named",
           r.level == "PASS" and "denied the secrets canary" in r.detail and "allowed a benign" in r.detail, r)
 
-    # -- hooks: a wrong matcher with forge's own command, a wrong command with forge's matcher, and an extra group
+    # -- hooks: a wrong matcher with plasma's own command, a wrong command with plasma's matcher, and an extra group
     doc = json.loads(read(hooks_path))
     # Round 1 of PR 441 (red before: each of the last four left the row at PASS, both probes passing): a changed timeout (agy kills
     # a slow hook and lets the call through), a changed type, another event and another hook under the key, and an extra group.
     for label, mutate in (
-        ("matcher run_command", lambda d: d["forge-guard"]["PreToolUse"][0].update(matcher="run_command")),
-        ("command differs", lambda d: d["forge-guard"]["PreToolUse"][0]["hooks"][0].update(
-            command=d["forge-guard"]["PreToolUse"][0]["hooks"][0]["command"] + " --extra")),
-        ("timeout 1", lambda d: d["forge-guard"]["PreToolUse"][0]["hooks"][0].update(timeout=1)),
-        ("type changed", lambda d: d["forge-guard"]["PreToolUse"][0]["hooks"][0].update(type="prompt")),
-        ("another event under the key", lambda d: d["forge-guard"].update(PostToolUse=[{"matcher": "*", "hooks": []}])),
-        ("extra group", lambda d: d["forge-guard"]["PreToolUse"].append(
+        ("matcher run_command", lambda d: d["plasma-guard"]["PreToolUse"][0].update(matcher="run_command")),
+        ("command differs", lambda d: d["plasma-guard"]["PreToolUse"][0]["hooks"][0].update(
+            command=d["plasma-guard"]["PreToolUse"][0]["hooks"][0]["command"] + " --extra")),
+        ("timeout 1", lambda d: d["plasma-guard"]["PreToolUse"][0]["hooks"][0].update(timeout=1)),
+        ("type changed", lambda d: d["plasma-guard"]["PreToolUse"][0]["hooks"][0].update(type="prompt")),
+        ("another event under the key", lambda d: d["plasma-guard"].update(PostToolUse=[{"matcher": "*", "hooks": []}])),
+        ("extra group", lambda d: d["plasma-guard"]["PreToolUse"].append(
             {"matcher": "run_command", "hooks": [{"type": "command", "command": "./x.sh", "timeout": 5}]})),
     ):
         tampered = json.loads(json.dumps(doc))
@@ -501,17 +501,17 @@ def test_doctor_canaries(agy):
         seed(hooks_path, json.dumps(tampered, indent=2) + "\n")
         r = agy.hooks_row()
         check("canary (%s): agy hooks FAIL naming the fix" % label,
-              r.level == "FAIL" and "forge sync --apply" in r.detail, r)
+              r.level == "FAIL" and "plasma sync --apply" in r.detail, r)
         if label == "command differs":
             check("canary (command differs): the FAIL says the interpreter or the checkout root is what differs",
                   "interpreter" in r.detail and "checkout" in r.detail, r)
     seed(hooks_path, json.dumps(doc, indent=2) + "\n")
-    check("canary control (forge's entry restored): agy hooks PASS again", agy.hooks_row().level == "PASS", agy.hooks_row())
+    check("canary control (plasma's entry restored): agy hooks PASS again", agy.hooks_row().level == "PASS", agy.hooks_row())
 
     # -- deny: a globbed secret rule agy has no syntax for is listed, one that a rendered rule is an instance of is not
     real_secret_deny = hooks.secret_deny
-    kw = dict(root="/srv/toy/forge", home="/srv/toy", windows=False)
-    check("gaps (control): forge's own list has none (the `//**/` ones render workspace-relative, `~/.claude.json*` and"
+    kw = dict(root="/srv/toy/plasma", home="/srv/toy", windows=False)
+    check("gaps (control): plasma's own list has none (the `//**/` ones render workspace-relative, `~/.claude.json*` and"
           " `config/secrets*` have their file rendered)",
           agy.secret_deny_gaps(**kw) == [], agy.secret_deny_gaps(**kw))
     try:
@@ -563,8 +563,8 @@ def test_doctor_canaries(agy):
     # -- round 1 F3: the probe's own branches, driven by toy checkouts whose guard shim exits 1, prints non-JSON, denies everything
     def toy_hook(name, body):
         root = os.path.join(TOY, name)
-        os.makedirs(os.path.join(root, "forge", "adapters"), exist_ok=True)
-        seed(os.path.join(root, "forge", "adapters", "agy.py"), "import sys\nsys.stdin.read()\n" + body)
+        os.makedirs(os.path.join(root, "plasma", "adapters"), exist_ok=True)
+        seed(os.path.join(root, "plasma", "adapters", "agy.py"), "import sys\nsys.stdin.read()\n" + body)
         return root
     saved_root = lib.ROOT
     try:
@@ -585,9 +585,9 @@ def test_doctor_canaries(agy):
 
 # --------------------------------------------------------------------------------------------- 8. Capabilities & Uninstall
 def test_capabilities_and_uninstall(agy):
-    set_forge_json(agy_on=True)
+    set_plasma_json(agy_on=True)
 
-    # Uninstall by construction removes forge entries while keeping foreign entries
+    # Uninstall by construction removes plasma entries while keeping foreign entries
     agy.sync_user(lib.Ctx(True, None, True))
     proj = os.path.join(TOY, "proj-uninst")
     git_repo(proj)
@@ -599,7 +599,7 @@ def test_capabilities_and_uninstall(agy):
                                   {"project": "proj-uninst", "project_path": proj, "servers": ["toy-u"]},
                                   ["toy-u"], reg, {}, [])
     agy.sync_project(p_obj)
-    set_forge_json(agy_on=False)
+    set_plasma_json(agy_on=False)
     fake_scope = type("Scope", (), {
         "has": lambda self, *what: "agy" in what or "whole" in what,
         "ppaths": [proj],
@@ -607,7 +607,7 @@ def test_capabilities_and_uninstall(agy):
     run = uninstall.Run(apply=True)
     n = agy.uninstall(run, fake_scope)
     run.commit()
-    check("uninstall: agy.uninstall removes forge entries cleanly", n >= 1, n)
+    check("uninstall: agy.uninstall removes plasma entries cleanly", n >= 1, n)
     if os.path.exists(mcp_path):
         check("uninstall: foreign MCP server preserved",
               "foreign-x" in json.loads(read(mcp_path)).get("mcpServers", {})
@@ -617,56 +617,56 @@ def test_capabilities_and_uninstall(agy):
 # --------------------------------------------------------------------------------------------- 7c. -P (no script-folder or cwd import)
 def test_guard_hook_runs_under_P(agy):
     """The hook entry is `"<python>" -P "<script>" --guard-hook`, and the guard the shim starts runs under -P too, so a file planted beside
-    either (`hooks/json.py`, a `forge` package on PYTHONPATH) is not imported. An entry written before -P is replaced by one apply, the doctor
+    either (`hooks/json.py`, a `plasma` package on PYTHONPATH) is not imported. An entry written before -P is replaced by one apply, the doctor
     row FAILs on it and PASSes after, and off removes it whatever its spelling.
-    Red before the change (forge/adapters/agy.py at 11e610c2), as the checks print them:
-      "hooks.json: guard_hook_command is `"<python>" -P "<script>" --guard-hook` -- "<python>" "<ROOT>/forge/adapters/agy.py" --guard-hook",
+    Red before the change (plasma/adapters/agy.py at 11e610c2), as the checks print them:
+      "hooks.json: guard_hook_command is `"<python>" -P "<script>" --guard-hook` -- "<python>" "<ROOT>/plasma/adapters/agy.py" --guard-hook",
       "doctor: the pre--P entry is a FAIL naming the fix -- Result(level='PASS', ...)" (the entry it seeds is what the old code rendered),
       "hooks.json: one apply replaces the pre--P entry with the -P one",
-      "shim under -P: a forge package on PYTHONPATH was imported" (ImportError: cannot import name 'lib' from 'forge' (<planted>/forge/__init__.py)),
+      "shim under -P: a plasma package on PYTHONPATH was imported" (ImportError: cannot import name 'lib' from 'plasma' (<planted>/plasma/__init__.py)),
       and, with only the guard call left without -P: "shim: the planted hooks/json.py ran when the shim started the guard".
     Controls: the same planted files do run when the guard is started without -P (a copy of the shim's old call), and the old-spelling entry
     is a FAIL of the doctor row, not a PASS."""
     hooks_path = os.path.join(HOME, ".gemini", "config", "hooks.json")
     py = sysutil.interpreter().replace("\\", "/")
-    script = os.path.join(lib.ROOT, "forge", "adapters", "agy.py").replace("\\", "/")
+    script = os.path.join(lib.ROOT, "plasma", "adapters", "agy.py").replace("\\", "/")
     want = '"%s" -P "%s" --guard-hook' % (py, script)
     check("hooks.json: guard_hook_command is `\"<python>\" -P \"<script>\" --guard-hook` -- %s" % agy.guard_hook_command(), agy.guard_hook_command() == want,
           (agy.guard_hook_command(), want))
     old = '"%s" "%s" --guard-hook' % (py, script)
-    seed(hooks_path, json.dumps({"forge-guard": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": old, "timeout": 20}]}]},
+    seed(hooks_path, json.dumps({"plasma-guard": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": old, "timeout": 20}]}]},
                                  "foreign": {"x": 1}}, indent=2) + "\n")
-    set_forge_json(agy_on=True)
+    set_plasma_json(agy_on=True)
     rows = {name: fn for name, fn, _ in agy.doctor_rows()}
     r = rows["agy hooks"]()
     check("doctor: the pre--P entry is a FAIL naming the fix -- %s" % (r,),
-          r.level == "FAIL" and "is not the entry forge renders" in r.detail and "forge sync --apply --all" in r.detail, r)
+          r.level == "FAIL" and "is not the entry plasma renders" in r.detail and "plasma sync --apply --all" in r.detail, r)
     agy.sync_user(lib.Ctx(True, None, True))
     doc = json.loads(read(hooks_path))
-    cmd = doc["forge-guard"]["PreToolUse"][0]["hooks"][0]["command"]
+    cmd = doc["plasma-guard"]["PreToolUse"][0]["hooks"][0]["command"]
     check("hooks.json: one apply replaces the pre--P entry with the -P one -- %s" % cmd,
-          cmd == want and len(doc["forge-guard"]["PreToolUse"]) == 1 and doc.get("foreign") == {"x": 1}, doc)
+          cmd == want and len(doc["plasma-guard"]["PreToolUse"]) == 1 and doc.get("foreign") == {"x": 1}, doc)
     r = rows["agy hooks"]()
     check("doctor: the entry after one apply is a PASS -- %s" % (r,), r.level == "PASS", r)
-    seed(hooks_path, json.dumps({"forge-guard": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": old, "timeout": 20}]}]},
+    seed(hooks_path, json.dumps({"plasma-guard": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": old, "timeout": 20}]}]},
                                  "foreign": {"x": 1}}, indent=2) + "\n")
-    set_forge_json(agy_on=False)
+    set_plasma_json(agy_on=False)
     agy.off_user(lib.Ctx(True, None, True))
     doc = json.loads(read(hooks_path))
     check("hooks.json (off): the pre--P entry is removed, a foreign one kept -- %s" % doc, doc == {"foreign": {"x": 1}}, doc)
 
-    # the shim under -P imports no forge, and the guard it starts runs under -P
+    # the shim under -P imports no plasma, and the guard it starts runs under -P
     marker = os.path.join(TOY, "marker-shim")
-    forge_marker = os.path.join(TOY, "marker-forge")
+    plasma_marker = os.path.join(TOY, "marker-plasma")
     shim = _toy_shim("shim-P", "import json\nimport sys\nsys.stdout.write(json.dumps({}))\n")
     root = os.path.dirname(os.path.dirname(os.path.dirname(shim)))
     seed(os.path.join(root, "hooks", "json.py"), "open(%r, 'w').close()\n" % marker)
     planted = os.path.join(TOY, "pythonpath")
-    seed(os.path.join(planted, "forge", "__init__.py"), "open(%r, 'w').close()\n" % forge_marker)
+    seed(os.path.join(planted, "plasma", "__init__.py"), "open(%r, 'w').close()\n" % plasma_marker)
     env = dict(os.environ, PYTHONPATH=planted)
     r = subprocess.run([sys.executable, "-P", shim, "--guard-hook"], input=b"{}", capture_output=True, timeout=60, env=env)
     check("shim: the planted hooks/json.py ran when the shim started the guard -- %s" % r.stderr[-200:], not os.path.exists(marker), r)
-    check("shim under -P: a forge package on PYTHONPATH was imported", not os.path.exists(forge_marker), r)
+    check("shim under -P: a plasma package on PYTHONPATH was imported", not os.path.exists(plasma_marker), r)
     check("shim under -P: it still answers -- %r" % r.stdout[:120], r.returncode == 0 and b"decision" in r.stdout, (r.returncode, r.stdout, r.stderr[-200:]))
     # control: started without -P, the same plant runs (the check can see it)
     guard = os.path.join(root, "hooks", "guard_tool_use.py")
@@ -678,9 +678,9 @@ def test_guard_hook_runs_under_P(agy):
 def _toy_shim(name, guard_body, hook_timeout=6):
     """A toy checkout holding a copy of agy.py (its HOOK_TIMEOUT shortened) and a stand-in guard."""
     root = os.path.join(TOY, name)
-    src = read(os.path.join(sandbox.FORGE, "forge", "adapters", "agy.py"))
+    src = read(os.path.join(sandbox.PLASMA, "plasma", "adapters", "agy.py"))
     assert "HOOK_TIMEOUT = 20" in src, "agy.py no longer says HOOK_TIMEOUT = 20"
-    shim = os.path.join(root, "forge", "adapters", "agy.py")
+    shim = os.path.join(root, "plasma", "adapters", "agy.py")
     seed(shim, src.replace("HOOK_TIMEOUT = 20", "HOOK_TIMEOUT = %d" % hook_timeout))
     seed(os.path.join(root, "hooks", "guard_tool_use.py"), guard_body)
     return shim
@@ -778,21 +778,21 @@ def test_mcp_bak_and_secret_rules(agy):
     def project(secret, errors=None):
         return adapters.base.Project(lib.Ctx(True, None, True), "proj-bak", os.path.join(lib.PROJECTS, "proj-bak.claude.json"),
                                      prof, ["toy-a"], registry, {"ENV_SECRET": secret}, errors if errors is not None else [])
-    set_forge_json(agy_on=True)
+    set_plasma_json(agy_on=True)
     agy.sync_project(project("first-secret-value"))
     agy.sync_project(project("second-secret-value"))
     baks = [n for n in os.listdir(os.path.dirname(mcp_path)) if n.endswith(".bak")]
     check("mcp: an update leaves no .bak of a file that holds resolved secrets -- %s" % baks, not baks, baks)
     check("mcp: the update itself landed", "second-secret-value" in read(mcp_path), read(mcp_path))
     seed(mcp_path + ".bak", '{"mcpServers": {"toy-a": {"env": {"TOKEN": "left-over-secret"}}}}\n')
-    set_forge_json(agy_on=False)
+    set_plasma_json(agy_on=False)
     agy.off_project(adapters.base.Project(lib.Ctx(True, None, True), "proj-bak", os.path.join(lib.PROJECTS, "proj-bak.claude.json"),
                                           prof, ["toy-a"], registry, {}, []))
     check("mcp (off): a stale .bak holding a secret is removed -- %s" % ("still there" if os.path.exists(mcp_path + ".bak") else "gone"),
           not os.path.exists(mcp_path + ".bak"), os.listdir(os.path.dirname(mcp_path)))
 
-    rules = agy.secret_deny_rules(root="/srv/toy/forge", home="/srv/toy", windows=False)
-    win = agy.secret_deny_rules(root="C:\\src\\toy\\forge", home="C:\\src\\toy", windows=True)
+    rules = agy.secret_deny_rules(root="/srv/toy/plasma", home="/srv/toy", windows=False)
+    win = agy.secret_deny_rules(root="C:\\src\\toy\\plasma", home="C:\\src\\toy", windows=True)
     need = ["read_file(.mcp.json)", "read_file(.codex/config.toml)", "read_file(.agents/mcp_config.json)",
             "read_file(/srv/toy/.gemini/config/mcp_config.json)"]
     check("deny rules name .mcp.json, .codex/config.toml, .agents/mcp_config.json and the global mcp_config.json -- missing %s"
@@ -805,7 +805,7 @@ def test_mcp_bak_and_secret_rules(agy):
 def test_realpath_and_uninstall_deny(agy):
     """SF3 of the Part 7 security council. Red before the fix:
       "_realpath_safe refuses a junction at .agents -- True" (the check asked only os.path.islink, which a junction fails) and
-      "uninstall: a deny rule forge recorded and no longer renders is removed -- still there"."""
+      "uninstall: a deny rule plasma recorded and no longer renders is removed -- still there"."""
     proj = os.path.join(TOY, "proj-junction")
     os.makedirs(os.path.join(proj, ".agents"), exist_ok=True)
     mcp_path = os.path.join(proj, ".agents", "mcp_config.json")
@@ -829,25 +829,25 @@ def test_realpath_and_uninstall_deny(agy):
     real_rules = agy.secret_deny_rules
     agy.secret_deny_rules = lambda *a, **k: ["read_file(/old/rendered/rule)"]
     try:
-        set_forge_json(agy_on=True)
+        set_plasma_json(agy_on=True)
         agy.sync_deny(lib.Ctx(True, None, True))
     finally:
         agy.secret_deny_rules = real_rules
     check("uninstall setup: the old rule is in settings.json", "read_file(/old/rendered/rule)" in read(settings_path), read(settings_path))
-    set_forge_json(agy_on=False)
+    set_plasma_json(agy_on=False)
     scope = type("Scope", (), {"has": lambda self, *what: "agy" in what or "whole" in what, "ppaths": []})()
     run = uninstall.Run(apply=True)
     agy.uninstall(run, scope)
     run.commit()
     left = json.loads(read(settings_path)).get("permissions", {}).get("deny", [])
-    check("uninstall: a deny rule forge recorded and no longer renders is removed -- %s" % ("still there" if "read_file(/old/rendered/rule)" in left else "gone"),
+    check("uninstall: a deny rule plasma recorded and no longer renders is removed -- %s" % ("still there" if "read_file(/old/rendered/rule)" in left else "gone"),
           "read_file(/old/rendered/rule)" not in left and user_rule in left, left)
 
 
 def test_uninstall_keeps_edited_entries(agy):
-    """B2 of the Part 7 correctness council: the claims step of `forge uninstall --integration agy` leaves an edited hooks.json entry and an
+    """B2 of the Part 7 correctness council: the claims step of `plasma uninstall --integration agy` leaves an edited hooks.json entry and an
     edited MCP server ('was edited, left in place'); the by-construction step then removed both. Red before the fix:
-      "uninstall: an edited forge-guard survives --integration agy -- gone", "uninstall: an edited MCP server survives -- gone"."""
+      "uninstall: an edited plasma-guard survives --integration agy -- gone", "uninstall: an edited MCP server survives -- gone"."""
     gem = os.path.join(HOME, ".gemini")
     if os.path.isdir(gem):
         shutil.rmtree(gem)
@@ -861,20 +861,20 @@ def test_uninstall_keeps_edited_entries(agy):
     seed(os.path.join(lib.PROJECTS, "proj-edit.claude.json"),
          json.dumps({"project": "proj-edit", "project_path": proj, "servers": ["toy-e"]}) + "\n")
     registry = {"toy-e": {"command": "node", "args": ["e.js"]}, "toy-f": {"command": "node", "args": ["f.js"]}}
-    set_forge_json(agy_on=True)
+    set_plasma_json(agy_on=True)
     agy.sync_user(lib.Ctx(True, None, True))
     agy.sync_project(adapters.base.Project(lib.Ctx(True, None, True), "proj-edit", os.path.join(lib.PROJECTS, "proj-edit.claude.json"),
                                            {"project": "proj-edit", "project_path": proj, "servers": ["toy-e", "toy-f"]},
                                            ["toy-e", "toy-f"], registry, {}, []))
     hp = os.path.join(HOME, ".gemini", "config", "hooks.json")
     hdoc = json.loads(read(hp))
-    hdoc["forge-guard"]["PreToolUse"][0]["hooks"][0]["timeout"] = 99
+    hdoc["plasma-guard"]["PreToolUse"][0]["hooks"][0]["timeout"] = 99
     seed(hp, json.dumps(hdoc, indent=2) + "\n")
     mp = os.path.join(proj, ".agents", "mcp_config.json")
     mdoc = json.loads(read(mp))
     mdoc["mcpServers"]["toy-e"]["args"] = ["mine.js"]
     seed(mp, json.dumps(mdoc, indent=2) + "\n")
-    set_forge_json(agy_on=False)
+    set_plasma_json(agy_on=False)
     import argparse
     import contextlib
     import io
@@ -884,9 +884,9 @@ def test_uninstall_keeps_edited_entries(agy):
     out = buf.getvalue()
     after_h = json.loads(read(hp)) if os.path.exists(hp) else {}
     after_m = json.loads(read(mp)) if os.path.exists(mp) else {}
-    check("uninstall: an edited forge-guard survives --integration agy -- %s" % ("kept" if "forge-guard" in after_h else "gone"),
-          after_h.get("forge-guard", {}).get("PreToolUse", [{}])[0].get("hooks", [{}])[0].get("timeout") == 99, out)
-    check("uninstall: the hooks.json edit is named on a '!' line", "forge-guard" in out and "was edited, left in place" in out, out)
+    check("uninstall: an edited plasma-guard survives --integration agy -- %s" % ("kept" if "plasma-guard" in after_h else "gone"),
+          after_h.get("plasma-guard", {}).get("PreToolUse", [{}])[0].get("hooks", [{}])[0].get("timeout") == 99, out)
+    check("uninstall: the hooks.json edit is named on a '!' line", "plasma-guard" in out and "was edited, left in place" in out, out)
     check("uninstall: an edited MCP server survives -- %s" % ("kept" if "toy-e" in after_m.get("mcpServers", {}) else "gone"),
           after_m.get("mcpServers", {}).get("toy-e", {}).get("args") == ["mine.js"], out)
     check("uninstall: the unedited MCP server went", "toy-f" not in after_m.get("mcpServers", {}), after_m)
@@ -908,7 +908,7 @@ def test_agy_only_skills_and_gap_row(agy):
     git_repo(proj)
     seed(os.path.join(proj, ".claude", "skills", "own-skill", "SKILL.md"), "---\nname: own-skill\ndescription: x\n---\nbody\n")
     prof = {"project": "proj-skills", "project_path": proj, "servers": []}
-    set_forge_json(agy_on=True)
+    set_plasma_json(agy_on=True)
 
     def project():
         return adapters.base.Project(lib.Ctx(True, None, True), "proj-skills", os.path.join(lib.PROJECTS, "proj-skills.claude.json"),
@@ -918,7 +918,7 @@ def test_agy_only_skills_and_gap_row(agy):
         links = sorted(os.listdir(os.path.join(proj, ".agents", "skills"))) if os.path.isdir(os.path.join(proj, ".agents", "skills")) else []
         check("agy only: the project's own skill is linked into .agents/skills -- %s" % links, links == ["own-skill"], lines)
         # Both on: Codex's own step links, agy adds no second line.
-        set_forge_json(agy_on=True, **{})
+        set_plasma_json(agy_on=True, **{})
         doc = json.load(open(lib.SETTINGS))
         doc["integrations"]["codex"] = True
         with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as fh:
@@ -932,13 +932,13 @@ def test_agy_only_skills_and_gap_row(agy):
     rows = {name: fn for name, fn, _ in agy.doctor_rows()}
     check("doctor: agy.doctor_rows() registers 'agy skill gaps'", "agy skill gaps" in rows, list(rows))
     if "agy skill gaps" in rows:
-        set_forge_json(agy_on=False)
+        set_plasma_json(agy_on=False)
         r = rows["agy skill gaps"]()
         check("doctor (off): agy skill gaps SKIP, not armed", r.level == "SKIP" and "NOT RUN, NOT ARMED" in r.detail, r)
-        set_forge_json(agy_on=True)
+        set_plasma_json(agy_on=True)
         r = rows["agy skill gaps"]()
         check("doctor (on, no gap): agy skill gaps PASS", r.level == "PASS", r)
-        set_forge_json(agy_on=True, skill_keep={"common_skills": ["toy-common"], "common_opt_out": {"p.claude.json": ["toy-common"]},
+        set_plasma_json(agy_on=True, skill_keep={"common_skills": ["toy-common"], "common_opt_out": {"p.claude.json": ["toy-common"]},
                                                 "common_exclude": []})
         r = rows["agy skill gaps"]()
         check("doctor (on, common_opt_out on a common skill): agy skill gaps SKIP naming the file",

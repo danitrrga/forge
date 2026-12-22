@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""docs/agent-guide.md (14.5/T3): forge's agent guide has a section for every command and every doctor row, every
-`forge doctor` FAIL line points at its section, and the guide states the write-deny boundary honestly.
+"""docs/agent-guide.md (14.5/T3): plasma's agent guide has a section for every command and every doctor row, every
+`plasma doctor` FAIL line points at its section, and the guide states the write-deny boundary honestly.
 
 Checks:
-  1. Parity (a count above zero each side, AGENTS.md rule 4): every subcommand of `cli.build_parser()` has a `### forge <cmd>`
-     section and every row `forge doctor` can print (CHECKS, the adapters' rows, the rows `forge doctor NAME` adds) a
+  1. Parity (a count above zero each side, AGENTS.md rule 4): every subcommand of `cli.build_parser()` has a `### plasma <cmd>`
+     section and every row `plasma doctor` can print (CHECKS, the adapters' rows, the rows `plasma doctor NAME` adds) a
      `### doctor: <row>` one; no heading names a command or row that is gone; no section is empty.
   2. The write-deny section says what 14.4-hardening shipped: `Edit` covers the built-in file tools only, K4 covers Bash while
      `command_guard` is on (default for new projects, `--no-command-guard` opts out), a shell needs an OS sandbox, which Claude Code
-     runs on Linux and macOS and not on native Windows, and a session of the forge project writes `~/stack` and `~/.forge` with
+     runs on Linux and macOS and not on native Windows, and a session of the plasma project writes `~/stack` and `~/.plasma` with
      the file tools only (D56).
   3. A real `cmd_doctor` over a toy world: each FAIL line ends `| doc: docs/agent-guide.md#doctor-<slug>`, the slug (the GFM anchor of
      the heading, computed here on its own) names a heading of the guide and the row's section; a PASS, SKIP or WARN line carries none.
@@ -17,7 +17,7 @@ Checks:
 
 Each check below has a negative control that proves it can fail, and it was seen failing first, on the base of 14.5/T3:
   no guide: "FAIL: docs/agent-guide.md is not there"; the guide with `### doctor: pr guard` deleted: "FAIL: doctor row pr guard has no
-  section"; the guide without the D56 sentence: "FAIL: the write-deny section does not say how the forge project writes the two homes";
+  section"; the guide without the D56 sentence: "FAIL: the write-deny section does not say how the plasma project writes the two homes";
   today's doctor: "FAIL: the FAIL line has no | doc: pointer: FAIL  skill names ..."; and `git check-ignore --no-index -v docs/agent-guide.md`
   prints `.gitignore:80:/docs/*`.
 """
@@ -36,16 +36,16 @@ TOY = sandbox.mkdtemp("agent-guide-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME", "CODEX_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME", "CODEX_HOME"):
     os.environ.pop(var, None)
 
-sys.path.insert(0, sandbox.FORGE)
-from forge import adapters, cli, lib  # noqa: E402
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import adapters, cli, lib  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 
-GUIDE = os.path.join(sandbox.FORGE, "docs", "agent-guide.md")
+GUIDE = os.path.join(sandbox.PLASMA, "docs", "agent-guide.md")
 failures, n_checks = [], [0]
 
 
@@ -97,7 +97,7 @@ def parser_commands():
 
 
 def doctor_rows():
-    """Every row name `forge doctor` and `forge doctor NAME` can print: the full set's, the adapters' and the project set's."""
+    """Every row name `plasma doctor` and `plasma doctor NAME` can print: the full set's, the adapters' and the project set's."""
     names = [n for n, _, _ in cli.CHECKS] + [n for n, _, _ in adapters.doctor_rows()]
     names += [n for n, _, _ in cli.project_checks("x", {"project_path": TOY}, None)]
     names += [n for n, _, _ in cli.project_checks("x", None, "why")]
@@ -109,7 +109,7 @@ def parity_problems(text, commands, rows):
     """What is wrong with the guide `text` against the commands and rows: a missing, stale, repeated or empty section."""
     found, problems = {}, []
     for _, title, body in sections(text):
-        for kind, prefix in (("command", "forge "), ("doctor row", "doctor: ")):
+        for kind, prefix in (("command", "plasma "), ("doctor row", "doctor: ")):
             if title.startswith(prefix):
                 key = (kind, title[len(prefix):])
                 if key in found:
@@ -133,7 +133,7 @@ DENY_STATEMENTS = (
      r"default for new projects.{0,80}`--no-command-guard`"),
     ("does not say full shell containment needs an OS sandbox that runs on Linux and macOS and not on native Windows",
      r"OS sandbox.{0,200}Linux and macOS.{0,60}native Windows"),
-    ("does not say how the forge project writes the two homes", r"forge project.{0,200}`~/stack`.{0,60}`~/\.forge`.{0,100}file tools only"),
+    ("does not say how the plasma project writes the two homes", r"plasma project.{0,200}`~/stack`.{0,60}`~/\.plasma`.{0,100}file tools only"),
 )
 
 
@@ -177,7 +177,7 @@ def run_doctor():
 
 def git_ignored(path):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    return subprocess.run(["git", "check-ignore", "--no-index", "-q", path], cwd=sandbox.FORGE, env=env).returncode == 0
+    return subprocess.run(["git", "check-ignore", "--no-index", "-q", path], cwd=sandbox.PLASMA, env=env).returncode == 0
 
 
 def main():
@@ -195,14 +195,14 @@ def main():
         check(problem, False)
 
     # Controls of the parity check: it names each defect of a doctored copy of a good guide.
-    good = "".join("### forge %s\n%s\n\n" % (c, "text of the section " * 3) for c in ("sync", "project add")) + \
+    good = "".join("### plasma %s\n%s\n\n" % (c, "text of the section " * 3) for c in ("sync", "project add")) + \
            "".join("### doctor: %s\n%s\n\n" % (r, "text of the section " * 3) for r in ("pr guard", "stale engine path"))
     cmds, rws = ["sync", "project add"], ["pr guard", "stale engine path"]
     check("control: a good guide has no problem", parity_problems(good, cmds, rws) == [], parity_problems(good, cmds, rws))
     cut = good.replace("### doctor: pr guard", "### note: pr guard")
     check("control: a deleted doctor section is named", parity_problems(cut, cmds, rws) == ["doctor row pr guard has no section"],
           parity_problems(cut, cmds, rws))
-    cut = good.replace("### forge project add", "### forge project")
+    cut = good.replace("### plasma project add", "### plasma project")
     check("control: a missing command and a stale heading are named",
           parity_problems(cut, cmds, rws) == ["command project add has no section", "a section is headed for command project, which is gone"],
           parity_problems(cut, cmds, rws))
@@ -219,7 +219,7 @@ def main():
             "K4 of `hooks/guard_tool_use.py` covers Bash while `command_guard` is on.",
             "It is the default for new projects, and `--no-command-guard` opts out.",
             "Full shell containment needs an OS sandbox, which Claude Code runs on Linux and macOS and not on native Windows.",
-            "A session of the forge project writes `~/stack` and `~/.forge` with the file tools only.")) + "\n## 7. Next\nx\n"
+            "A session of the plasma project writes `~/stack` and `~/.plasma` with the file tools only.")) + "\n## 7. Next\nx\n"
     check("control: a complete write-deny section has no problem", deny_problems(deny) == [], deny_problems(deny))
     for i, (msg, _) in enumerate(DENY_STATEMENTS):
         lines = deny.splitlines()
@@ -257,11 +257,11 @@ def main():
 
     # The links, and git.
     for rel in ("AGENTS.md", "examples/AGENT-SYSTEM.md"):
-        check("%s links docs/agent-guide.md" % rel, "docs/agent-guide.md" in read(os.path.join(sandbox.FORGE, rel)))
-    # `forge init` copies the example to every new user, and `forge new` makes only profiles: any other form of it exits 2. Seen failing:
-    # "FAIL: examples/AGENT-SYSTEM.md names no `forge new` that exits 2 -- ['forge new <path>`,']".
-    gone = re.findall(r"forge new (?!@)\S+", read(os.path.join(sandbox.FORGE, "examples", "AGENT-SYSTEM.md")))
-    check("examples/AGENT-SYSTEM.md names no `forge new` that exits 2", not gone, gone)
+        check("%s links docs/agent-guide.md" % rel, "docs/agent-guide.md" in read(os.path.join(sandbox.PLASMA, rel)))
+    # `plasma init` copies the example to every new user, and `plasma new` makes only profiles: any other form of it exits 2. Seen failing:
+    # "FAIL: examples/AGENT-SYSTEM.md names no `plasma new` that exits 2 -- ['plasma new <path>`,']".
+    gone = re.findall(r"plasma new (?!@)\S+", read(os.path.join(sandbox.PLASMA, "examples", "AGENT-SYSTEM.md")))
+    check("examples/AGENT-SYSTEM.md names no `plasma new` that exits 2", not gone, gone)
     check("git does not ignore docs/agent-guide.md", not git_ignored("docs/agent-guide.md"))
     check("control: git ignores credentials/token.json (git_ignored can say yes)", git_ignored("credentials/token.json"))
 

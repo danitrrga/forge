@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
-"""`forge project add` (forge/new.py): a project set up to the whole system, new or already there, in a toy world of tests/sandbox.py:
-W/forge (an engine copy with its own config/forge.json, an origin and a toy plugin), W/home, W/projects (the `projects_dir` of that
-forge.json) and W/cwd (an empty directory every command runs from). GitHub is a fake `gh` on PATH that logs each call and answers
+"""`plasma project add` (plasma/new.py): a project set up to the whole system, new or already there, in a toy world of tests/sandbox.py:
+W/plasma (an engine copy with its own config/plasma.json, an origin and a toy plugin), W/home, W/projects (the `projects_dir` of that
+plasma.json) and W/cwd (an empty directory every command runs from). GitHub is a fake `gh` on PATH that logs each call and answers
 the repository alice/myapp; the programs and people have neutral names (AGENTS.md rule 5).
 
-Cases, each seen failing first on the tree before `forge project add` existed (every `project add` run died with the usage line,
-`invalid choice: 'project'`; the old-command case passed there for `forge new` of a path only and failed for a name):
-  - the plan prints the sections project file, instructions, plugins, .fwx/, hooks and guards, repository, plugin setup, missing,
+Cases, each seen failing first on the tree before `plasma project add` existed (every `project add` run died with the usage line,
+`invalid choice: 'project'`; the old-command case passed there for `plasma new` of a path only and failed for a name):
+  - the plan prints the sections project file, instructions, plugins, .apex/, hooks and guards, repository, plugin setup, missing,
     doctor
     in that order and leaves the world's fingerprint as it was; the fake GitHub is asked reads only.
-  - `forge project add myapp --template python --apply` makes the folder (.gitignore, README.md, git init), registers the project,
+  - `plasma project add myapp --template python --apply` makes the folder (.gitignore, README.md, git init), registers the project,
     syncs it and renders the repo kit; the repository is not on GitHub yet, and `missing` says so.
-  - `forge project add DIR` adopts a folder that exists; the folder's own files are kept; a second add is refused.
+  - `plasma project add DIR` adopts a folder that exists; the folder's own files are kept; a second add is refused.
   - `--team --plugin toyplug` writes `team: true`, the plugins and the guard flag in the checkout's shared file, none of them in the
-    project file, the .fwx/ folder, and runs the plugin's setup command with the project's name (the plugin setup step).
+    project file, the .apex/ folder, and runs the plugin's setup command with the project's name (the plugin setup step).
   - with the guard, GitHub is asked for allow_auto_merge, the ruleset, the Actions policy of a public repository and the review gate's caller.
   - `--no-guard --no-guard-reason WHY`: no `default_branch_protected` anywhere, GitHub is not called, and `missing` names the review
     gate with WHY.
   - a GitHub that answers 403 to every write: each guard step is listed under missing with GitHub's words, the plugin setup
     step still runs, the exit is 1. Control: the team case, the same run against the answering GitHub, lists no 403.
-  - `forge new NAME`, `forge new PATH` and `forge new ... --stack` exit 2 naming `forge project add` (and `--template`), writing nothing.
+  - `plasma new NAME`, `plasma new PATH` and `plasma new ... --stack` exit 2 naming `plasma project add` (and `--template`), writing nothing.
   - the safety of the run, each case with a control that breaks one line of the engine copy and must see the case fail ("control NAME"):
     a folder that is not empty, a link as the folder, GIT_DIR in the caller's environment, a failed step rolled back, STATE/new.lock held
     by another run, a name that is no project name, a --path inside the checkout. (The catalogue copy, .github/tags.json, is the guard's
@@ -29,7 +29,7 @@ Cases, each seen failing first on the tree before `forge project add` existed (e
 Mutant of the 403 case (Report.step not catching GitHub's errors, so a guard error stops the run): FAIL refused: the words -- missing: ;
 FAIL refused: the run goes on -- setup.log [], sections ['project file', ..., 'repository (repo kit, ruleset and review gate)'] (no
 plugin setup).
-The driver replaces guard.gh_api in the world's own forge: a fake `gh` on PATH is a .cmd on Windows, where cmd.exe reads the `&` of a
+The driver replaces guard.gh_api in the world's own plasma: a fake `gh` on PATH is a .cmd on Windows, where cmd.exe reads the `&` of a
 query. The world's doctor has no gh, so its pr guard row is a SKIP."""
 import json
 import os
@@ -41,19 +41,19 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-from forge import plugins, sysutil  # noqa: E402
+from plasma import plugins, sysutil  # noqa: E402
 
-SECTIONS = ["project file", "instructions", "plugins", ".fwx/", "hooks and guards", "repository (repo kit, ruleset and review gate)",
+SECTIONS = ["project file", "instructions", "plugins", ".apex/", "hooks and guards", "repository (repo kit, ruleset and review gate)",
             "plugin setup", "missing", "doctor"]
 failures, n_checks, NOT_RUN = [], [0], []
 
-# The driver every command runs through: the world's own forge with `guard.gh_api` (the `gh api` call) replaced by a fake GitHub that
+# The driver every command runs through: the world's own plasma with `guard.gh_api` (the `gh api` call) replaced by a fake GitHub that
 # knows one repository, alice/myapp, an admin of it, with no rulesets and no pull requests. It logs each call. In the mode `refuse` every
 # write is answered 403 with the words gh prints. (A fake `gh` on PATH would be a .cmd file on Windows, where cmd.exe reads the `&` of a
-# query as its own.) forge's other processes (the sync, the doctor) have no fake: with no gh on PATH the doctor's pr guard row is a SKIP.
+# query as its own.) plasma's other processes (the sync, the doctor) have no fake: with no gh on PATH the doctor's pr guard row is a SKIP.
 DRIVER = r'''import json, os, sys
 sys.path.insert(0, %(root)r)
-from forge import cli, guard
+from plasma import cli, guard
 
 def hub(method, path, body=None):
     open(%(log)r, "a").write("%%s %%s\n" %% (method, path))
@@ -82,7 +82,7 @@ def hub(method, path, body=None):
 
 guard.gh_api = hub
 if os.environ.get("TOY_LOCK_TIMEOUT"):  # the creation lock waits 60 s for another run: a test that holds it must not
-    from forge import new
+    from plasma import new
     _lock = new.creation_lock
     new.creation_lock = lambda timeout=int(os.environ["TOY_LOCK_TIMEOUT"]): _lock(timeout)
 sys.exit(cli.main(sys.argv[1:]))
@@ -134,7 +134,7 @@ class World:
     def __init__(self, tag, origin=True, mutate=()):
         """`origin`: the engine copy has a github.com origin and a fetched default branch, as the checkout a gate caller is pinned to has."""
         self.top = sandbox.mkdtemp("new-%s-" % tag)
-        self.root, self.home = os.path.join(self.top, "forge"), os.path.join(self.top, "home")
+        self.root, self.home = os.path.join(self.top, "plasma"), os.path.join(self.top, "home")
         self.projects, self.cwd = os.path.join(self.top, "projects"), os.path.join(self.top, "cwd")
         self.tmp, self.logs = os.path.join(self.top, "tmp"), os.path.join(self.top, "log")
         for d in (self.home, os.path.join(self.home, ".claude"), self.projects, self.cwd, self.tmp, self.logs):
@@ -150,26 +150,26 @@ class World:
             with open(p, "w", encoding="utf-8") as fh:
                 fh.write(text.replace(old, new))
         if origin:
-            sandbox.git(self.root, "remote", "add", "origin", "https://github.com/example-org/forge.git")
+            sandbox.git(self.root, "remote", "add", "origin", "https://github.com/example-org/plasma.git")
             sandbox.git(self.root, "update-ref", "refs/remotes/origin/master", "HEAD")
-        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".forge")
+        self.stack, self.machine = sandbox.stack_of(self.home), os.path.join(self.home, ".plasma")
         cfg = os.path.join(self.stack, "config")
         os.makedirs(os.path.join(cfg, "projects"))
-        doc = read_json(os.path.join(self.root, "examples", "forge.json"))
+        doc = read_json(os.path.join(self.root, "examples", "plasma.json"))
         doc["projects_dir"] = self.projects
-        write(os.path.join(cfg, "forge.json"), json.dumps(doc, indent=2) + "\n")
+        write(os.path.join(cfg, "plasma.json"), json.dumps(doc, indent=2) + "\n")
         for name in ("mcp-registry.json", "gateway.json"):
             shutil.copy(os.path.join(self.root, "examples", name), os.path.join(cfg, name))
         os.makedirs(os.path.join(self.machine, "credentials"), mode=0o700)
         write(os.path.join(self.machine, "credentials", "secrets.json"), "{}\n")
         shutil.copy(os.path.join(self.root, "examples", "AGENT-SYSTEM.md"), os.path.join(cfg, "AGENT-SYSTEM.md"))
-        # the toy plugin: a settings-less plugin that keeps documents in .fwx/ (an ignore block) and has one setup command
+        # the toy plugin: a settings-less plugin that keeps documents in .apex/ (an ignore block) and has one setup command
         self.plugin = os.path.join(self.machine, "plugins", "toyplug")
-        write(os.path.join(self.plugin, "forge-plugin.json"), json.dumps({"ignore": True, "setup": ["python3 <PLUGIN>/setup.py <PROJECT>"]}) + "\n")
+        write(os.path.join(self.plugin, "plasma-plugin.json"), json.dumps({"ignore": True, "setup": ["python3 <PLUGIN>/setup.py <PROJECT>"]}) + "\n")
         write(os.path.join(self.plugin, "setup.py"), SETUP)
         # a plugin whose setup needs a secret of credentials/secrets.json in its environment
         self.envplug = os.path.join(self.machine, "plugins", "envplug")
-        write(os.path.join(self.envplug, "forge-plugin.json"), json.dumps({"env": {"TOY_SETUP_KEY": "toy_key"}, "setup": ["python3 <PLUGIN>/setup.py"]}) + "\n")
+        write(os.path.join(self.envplug, "plasma-plugin.json"), json.dumps({"env": {"TOY_SETUP_KEY": "toy_key"}, "setup": ["python3 <PLUGIN>/setup.py"]}) + "\n")
         write(os.path.join(self.envplug, "setup.py"), ENVSETUP)
         # the gate provider the guard needs: an installed plugin whose manifest has a `gate` section, pinned at a recorded commit; it holds
         # the gate files of a toy provider (the workflow, the script, the default catalogue and the code the catalogue is read with)
@@ -178,7 +178,7 @@ class World:
         self.gh_log, self.gh_mode = os.path.join(self.logs, "gh.log"), os.path.join(self.logs, "gh.mode")
         self.driver = os.path.join(self.top, "driver.py")
         write(self.driver, DRIVER % {"root": self.root, "log": self.gh_log, "mode": self.gh_mode})
-        self.env = sandbox.bare_env(self.home, self.tmp, None, FORGE_WRITE_LOG=os.path.join(self.logs, "writes.log"),
+        self.env = sandbox.bare_env(self.home, self.tmp, None, PLASMA_WRITE_LOG=os.path.join(self.logs, "writes.log"),
                                     GIT_AUTHOR_NAME="alice", GIT_AUTHOR_EMAIL="alice@example.com",
                                     GIT_COMMITTER_NAME="alice", GIT_COMMITTER_EMAIL="alice@example.com")
 
@@ -187,9 +187,9 @@ class World:
         if self.top in sandbox._made:
             sandbox._made.remove(self.top)
 
-    def forge(self, *args, env=None, cwd=None, raw=False):
-        """(exit code, output) of forge through the driver (a fake GitHub), or with `raw` of bin/forge itself."""
-        entry = os.path.join(self.root, "bin", "forge") if raw else self.driver
+    def plasma(self, *args, env=None, cwd=None, raw=False):
+        """(exit code, output) of plasma through the driver (a fake GitHub), or with `raw` of bin/plasma itself."""
+        entry = os.path.join(self.root, "bin", "plasma") if raw else self.driver
         r = subprocess.run([sys.executable, entry] + list(args), cwd=cwd or self.cwd, env=env or self.env,
                            capture_output=True, text=True, encoding="utf-8", timeout=300, stdin=subprocess.DEVNULL)
         return r.returncode, r.stdout + r.stderr
@@ -206,7 +206,7 @@ class World:
 
     def path(self, *parts):
         """A path of the world: config/ and skills/ are in the stack `<stack>`, credentials/, data/ and plugins/ in the machine folder
-        `~/.forge`, anything else in the engine copy."""
+        `~/.plasma`, anything else in the engine copy."""
         home = self.stack if parts[:1] in (("config",), ("skills",)) else self.machine if parts[:1] in (("credentials",), ("data",), ("plugins",)) else self.root
         return os.path.join(home, *parts)
 
@@ -214,7 +214,7 @@ class World:
         """Every file of the world by kind, mode and content (not mtime), the write log left out; .git directories are not walked
         by sandbox.manifest, so their paths are added."""
         snap = {k: v[:3] for k, v in sandbox.manifest(self.top).items() if k != "log" and not k.startswith("log" + os.sep)
-                and not k.startswith("home" + os.sep + ".local") and not k.startswith("home" + os.sep + ".forge" + os.sep + "state")}
+                and not k.startswith("home" + os.sep + ".local") and not k.startswith("home" + os.sep + ".plasma" + os.sep + "state")}
         for d, dirs, _ in os.walk(self.top):
             if ".git" in dirs:
                 snap[os.path.relpath(os.path.join(d, ".git"), self.top) + "/"] = ("dir-git",)
@@ -279,21 +279,21 @@ def section(out, title):
 
 def a_old_command(w):
     before = w.fingerprint()
-    for args, want in ((("new", "myapp"), ["forge project add"]), (("new", "myapp", "--stack", "generic", "--apply"), ["forge project add", "--template"]),
-                       (("new", w.project()), ["forge project add"])):
-        code, out = w.forge(*args)
-        check("forge %s" % " ".join(args[:2]), code == 2 and all(x in out for x in want), "exit %d, want 2 naming %s: %s" % (code, want, tail(out)))
-    check("forge new wrote", w.fingerprint() == before, "the world changed")
-    # A profile has two questions, skills and servers. Seen failing: "forge new --help promises a memory question: ... profiles, skills
+    for args, want in ((("new", "myapp"), ["plasma project add"]), (("new", "myapp", "--stack", "generic", "--apply"), ["plasma project add", "--template"]),
+                       (("new", w.project()), ["plasma project add"])):
+        code, out = w.plasma(*args)
+        check("plasma %s" % " ".join(args[:2]), code == 2 and all(x in out for x in want), "exit %d, want 2 naming %s: %s" % (code, want, tail(out)))
+    check("plasma new wrote", w.fingerprint() == before, "the world changed")
+    # A profile has two questions, skills and servers. Seen failing: "plasma new --help promises a memory question: ... profiles, skills
     # (groups, then the final list), servers, memory. ...".
-    code, out = w.forge("new", "--help")
-    check("forge new --help", code == 0 and "servers" in out and "memory" not in out, "promises a memory question: %s" % out[:900])
+    code, out = w.plasma("new", "--help")
+    check("plasma new --help", code == 0 and "servers" in out and "memory" not in out, "promises a memory question: %s" % out[:900])
 
 
 def a_plan(w):
     w.existing()
     before = w.fingerprint()
-    code, out = w.forge("project", "add", w.project(), "--team", "--plugin", "toyplug")
+    code, out = w.plasma("project", "add", w.project(), "--team", "--plugin", "toyplug")
     check("plan exit", code == 0, "exit %d: %s" % (code, tail(out)))
     check("plan sections", sections_of(out) == SECTIONS, "sections %s, want %s" % (sections_of(out), SECTIONS))
     check("plan writes nothing", w.fingerprint() == before, "the dry-run changed the world")
@@ -305,9 +305,9 @@ def a_plan(w):
 
 
 def a_make(w):
-    code, out = w.forge("project", "add", "myapp", "--template", "python", "--apply")
+    code, out = w.plasma("project", "add", "myapp", "--template", "python", "--apply")
     d = w.project()
-    check("make exit", code == (1 if "forge doctor myapp fails:" in out else 0), "exit %d: %s" % (code, tail(out)))
+    check("make exit", code == (1 if "plasma doctor myapp fails:" in out else 0), "exit %d: %s" % (code, tail(out)))
     for f in (".gitignore", "README.md", ".git"):
         check("made %s" % f, os.path.lexists(os.path.join(d, f)), "no %s in %s: %s" % (f, d, tail(out)))
     doc = w.project_file()
@@ -321,24 +321,24 @@ def a_make(w):
 
 def a_adopt(w):
     d = w.existing()
-    code, out = w.forge("project", "add", d, "--apply")
+    code, out = w.plasma("project", "add", d, "--apply")
     doc = w.project_file()
     check("adopt registers", doc is not None and doc["project"] == "myapp" and doc.get("default_branch_protected") is True,
           "exit %d, project file %s: %s" % (code, doc, tail(out)))
     check("adopt keeps the folder", open(os.path.join(d, "README.md"), encoding="utf-8").read() == "myapp, mine\n", "README.md changed")
-    check("adopt a second time", w.forge("project", "add", d, "--apply")[0] == 1, "a registered folder was added again")
+    check("adopt a second time", w.plasma("project", "add", d, "--apply")[0] == 1, "a registered folder was added again")
 
 
 def a_team(w):
     d = w.existing()
-    code, out = w.forge("project", "add", d, "--team", "--plugin", "toyplug", "--apply")
-    shared = read_json(os.path.join(d, ".claude", "forge-project.json"))
+    code, out = w.plasma("project", "add", d, "--team", "--plugin", "toyplug", "--apply")
+    shared = read_json(os.path.join(d, ".claude", "plasma-project.json"))
     check("team shared file", shared == {"team": True, "plugins": ["toyplug"], "default_branch_protected": True},
           "shared file %s: %s" % (shared, tail(out)))
     doc = w.project_file()
-    check("team project file", doc is not None and doc.get("shared") == ".claude/forge-project.json"
+    check("team project file", doc is not None and doc.get("shared") == ".claude/plasma-project.json"
           and not any(k in doc for k in ("team", "plugins", "default_branch_protected")), "project file %s" % doc)
-    check("team .fwx", os.path.isfile(os.path.join(d, ".fwx", "README.md")), "no .fwx/README.md: %s" % tail(section(out, ".fwx/")))
+    check("team .apex", os.path.isfile(os.path.join(d, ".apex", "README.md")), "no .apex/README.md: %s" % tail(section(out, ".apex/")))
     check("team runs setup", w.setup_log() == ["myapp"], "setup.log %s: %s" % (w.setup_log(), tail(section(out, "plugin setup"))))
     calls = w.gh_calls()
     for want in ("PATCH repos/alice/myapp", "POST repos/alice/myapp/rulesets", "PUT repos/alice/myapp/contents/.github/workflows/review-gate.yml",
@@ -357,7 +357,7 @@ def a_setup_env(w):
     d = w.existing()
     shell = dict(w.env)
     assert "TOY_SETUP_KEY" not in shell, "the caller's shell must not hold the secret"
-    code, out = w.forge("project", "add", d, "--plugin", "envplug", "--no-guard", "--no-guard-reason", "toy", "--apply", env=shell)
+    code, out = w.plasma("project", "add", d, "--plugin", "envplug", "--no-guard", "--no-guard-reason", "toy", "--apply", env=shell)
     log = os.path.join(w.envplug, "env.log")
     got = open(log, encoding="utf-8").read().split() if os.path.exists(log) else []
     check("setup gets the secret of the store", got == ["fake-secret-two"], "env.log %s: %s" % (got, tail(section(out, "plugin setup"))))
@@ -366,7 +366,7 @@ def a_setup_env(w):
 
 def a_no_guard(w):
     d = w.existing()
-    code, out = w.forge("project", "add", d, "--no-guard", "--no-guard-reason", "waits for the runner", "--apply")
+    code, out = w.plasma("project", "add", d, "--no-guard", "--no-guard-reason", "waits for the runner", "--apply")
     doc = w.project_file()
     check("no-guard project file", doc is not None and "default_branch_protected" not in doc, "project file %s: %s" % (doc, tail(out)))
     check("no-guard calls nothing", not w.gh_calls(), "calls %s" % w.gh_calls())
@@ -375,23 +375,23 @@ def a_no_guard(w):
 
 
 def guard_hooks(w, folder):
-    """(the PreToolUse hook entries of the project's settings.local.json that run hooks/guard_tool_use.py, the entry forge writes for
+    """(the PreToolUse hook entries of the project's settings.local.json that run hooks/guard_tool_use.py, the entry plasma writes for
     `myapp` as the world's own engine builds it): compared with skills.guard_command, never a literal line."""
     sl = read_json(os.path.join(folder, ".claude", "settings.local.json")) or {}
     found = [h for g in (sl.get("hooks") or {}).get("PreToolUse") or [] for h in g.get("hooks") or [] if "guard_tool_use.py" in json.dumps(h)]
-    r = subprocess.run([sys.executable, "-c", "import json; from forge import skills; print(json.dumps(skills.canonical_hook(skills.guard_command('myapp'))))"],
+    r = subprocess.run([sys.executable, "-c", "import json; from plasma import skills; print(json.dumps(skills.canonical_hook(skills.guard_command('myapp'))))"],
                        cwd=w.root, env=w.env, capture_output=True, text=True, encoding="utf-8", timeout=60)
     return found, json.loads(r.stdout) if r.returncode == 0 else r.stderr
 
 
 def a_command_guard(w):
     """A new project asks for the command guard: its file says so, the add output names it and sync wires one PreToolUse entry.
-    Red (seen, before forge/new.py wrote it): "command_guard on: project file" -- project file had no command_guard; the entry
+    Red (seen, before plasma/new.py wrote it): "command_guard on: project file" -- project file had no command_guard; the entry
     check found no guard hook.
     Control: `--no-guard` alone (the review gate) still writes command_guard, and the flag `--no-command-guard` alone leaves
     default_branch_protected as it was."""
     d = w.existing()
-    code, out = w.forge("project", "add", d, "--apply")
+    code, out = w.plasma("project", "add", d, "--apply")
     doc = w.project_file() or {}
     check("command_guard on: project file", doc.get("command_guard") is True, "project file %s: %s" % (doc, tail(out)))
     check("command_guard on: the output names it", "guards       command_guard" in out, tail(section(out, "hooks and guards")))
@@ -402,9 +402,9 @@ def a_command_guard(w):
 def a_command_guard_team(w):
     """The same for --team: command_guard is not a shared field, so it is in the project file and not in the shared file."""
     d = w.existing()
-    code, out = w.forge("project", "add", d, "--team", "--apply")
+    code, out = w.plasma("project", "add", d, "--team", "--apply")
     doc = w.project_file() or {}
-    shared = read_json(os.path.join(d, ".claude", "forge-project.json")) or {}
+    shared = read_json(os.path.join(d, ".claude", "plasma-project.json")) or {}
     check("command_guard team: in the project file only", doc.get("command_guard") is True and "command_guard" not in shared,
           "project file %s, shared %s: %s" % (doc, shared, tail(out)))
     found, want = guard_hooks(w, d)
@@ -414,10 +414,10 @@ def a_command_guard_team(w):
 def a_command_guard_shared(w):
     """A checkout that already holds the shared file: the member's project file gets command_guard all the same."""
     d = w.existing()
-    write_json(os.path.join(d, ".claude", "forge-project.json"), {"team": True, "default_branch_protected": True})
+    write_json(os.path.join(d, ".claude", "plasma-project.json"), {"team": True, "default_branch_protected": True})
     sandbox.git(d, "add", "-A")
     sandbox.git(d, "commit", "-q", "-m", "shared")
-    code, out = w.forge("project", "add", d, "--apply")
+    code, out = w.plasma("project", "add", d, "--apply")
     doc = w.project_file() or {}
     check("command_guard shared checkout: project file", doc.get("command_guard") is True, "exit %d, project file %s: %s" % (code, doc, tail(out)))
     found, want = guard_hooks(w, d)
@@ -428,7 +428,7 @@ def a_no_command_guard(w):
     """`--no-command-guard` leaves the guard out and the review gate as it was; `--no-guard` leaves the review gate out and keeps the guard.
     Red (seen): "no-command-guard exits 0" -- exit 2, unrecognized arguments: --no-command-guard."""
     d = w.existing()
-    code, out = w.forge("project", "add", d, "--no-command-guard", "--apply")
+    code, out = w.plasma("project", "add", d, "--no-command-guard", "--apply")
     doc = w.project_file() or {}
     check("no-command-guard exits 0", code in (0, 1) and doc, "exit %d: %s" % (code, tail(out)))
     check("no-command-guard: no field", "command_guard" not in doc and doc.get("default_branch_protected") is True, "project file %s" % doc)
@@ -438,7 +438,7 @@ def a_no_command_guard(w):
 
 def a_no_guard_keeps_command_guard(w):
     d = w.existing()
-    code, out = w.forge("project", "add", d, "--no-guard", "--no-guard-reason", "toy", "--apply")
+    code, out = w.plasma("project", "add", d, "--no-guard", "--no-guard-reason", "toy", "--apply")
     doc = w.project_file() or {}
     check("no-guard alone: command_guard stays", doc.get("command_guard") is True and "default_branch_protected" not in doc, "project file %s: %s" % (doc, tail(out)))
     found, want = guard_hooks(w, d)
@@ -448,7 +448,7 @@ def a_no_guard_keeps_command_guard(w):
 def a_refused(w):
     d = w.existing()
     w.refuse_writes()
-    code, out = w.forge("project", "add", d, "--plugin", "toyplug", "--apply")
+    code, out = w.plasma("project", "add", d, "--plugin", "toyplug", "--apply")
     missing = section(out, "missing")
     check("refused: the words", missing.count("HTTP 403") >= 2 and "Resource not accessible by integration" in missing, "missing: %s" % tail(missing))
     check("refused: exit", code == 1, "exit %d" % code)
@@ -459,7 +459,7 @@ def a_refused(w):
 def a_blocked_policy(w):
     d = w.existing()
     write(w.gh_mode, "policy\n")
-    code, out = w.forge("project", "add", d, "--apply")
+    code, out = w.plasma("project", "add", d, "--apply")
     missing = section(out, "missing")
     check("blocked policy: missing", "actions policy" in missing and "policy 7" in missing and "workflow_call" in missing, "missing: %s" % tail(missing))
     check("blocked policy: exit", code == 1, "exit %d" % code)
@@ -472,7 +472,7 @@ def a_not_empty(w):
     target = w.project()
     write(os.path.join(target, "keep.txt"), "mine\n")
     before = w.fingerprint()
-    code, out = w.forge("project", "add", "myapp", "--template", "python", "--apply")
+    code, out = w.plasma("project", "add", "myapp", "--template", "python", "--apply")
     check("not empty: refused", code == 1 and "not empty" in out, "exit %d: %s" % (code, tail(out)))
     check("not empty: nothing written", w.fingerprint() == before and w.project_file() is None, "changed: %s" % left_behind(before, w.fingerprint()))
 
@@ -486,7 +486,7 @@ def a_link(w):
     except (OSError, NotImplementedError) as e:
         NOT_RUN.append("a link as the project's folder (this account cannot make a link: %s)" % e)
         return
-    code, out = w.forge("project", "add", "myapp", "--template", "python", "--apply")
+    code, out = w.plasma("project", "add", "myapp", "--template", "python", "--apply")
     check("link: refused", code == 1 and "is a link" in out, "exit %d: %s" % (code, tail(out)))
     check("link: nothing written through it", os.listdir(elsewhere) == [] and w.project_file() is None,
           "elsewhere holds %s, project file %s" % (os.listdir(elsewhere), w.project_file()))
@@ -495,7 +495,7 @@ def a_link(w):
 def a_git_dir(w):
     """GIT_DIR in the caller's environment must not send `git init` of the new project somewhere else."""
     stray = os.path.join(w.top, "stray.git")
-    w.forge("project", "add", "myapp", "--template", "python", "--apply", env=dict(w.env, GIT_DIR=stray))
+    w.plasma("project", "add", "myapp", "--template", "python", "--apply", env=dict(w.env, GIT_DIR=stray))
     check("GIT_DIR: the repository is in the project", os.path.isdir(os.path.join(w.project(), ".git")), "no .git in %s" % w.project())
     check("GIT_DIR: nothing made where the variable points", not os.path.exists(stray), "%s was made" % stray)
 
@@ -503,7 +503,7 @@ def a_git_dir(w):
 def a_rollback(w):
     """A step that fails after the folder exists takes out what the run made: here git init, refused by an invalid init.defaultBranch."""
     env = dict(w.env, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="a..b")
-    code, out = w.forge("project", "add", "myapp", "--template", "python", "--apply", env=env)
+    code, out = w.plasma("project", "add", "myapp", "--template", "python", "--apply", env=env)
     check("rollback: the run fails with git's words", code == 1 and "git init failed" in out, "exit %d: %s" % (code, tail(out)))
     check("rollback: it says what it removed", "what this run made was removed" in out, tail(out))
     check("rollback: the folder and the registration are gone", not os.path.lexists(w.project()) and w.project_file() is None,
@@ -516,37 +516,37 @@ def a_lock(w):
     before = w.fingerprint()
     env = dict(w.env, TOY_LOCK_TIMEOUT="1")
     with sysutil.lock(os.path.join(w.machine, "state", "new.lock"), 5):
-        code, out = w.forge("project", "add", "myapp", "--template", "python", "--apply", env=env)
-    check("lock: the second run stops", code == 2 and "another forge new still holds" in out, "exit %d: %s" % (code, tail(out)))
+        code, out = w.plasma("project", "add", "myapp", "--template", "python", "--apply", env=env)
+    check("lock: the second run stops", code == 2 and "another plasma new still holds" in out, "exit %d: %s" % (code, tail(out)))
     check("lock: it wrote nothing", not os.path.lexists(w.project()) and w.project_file() is None, "folder %s" % os.path.lexists(w.project()))
-    code, out = w.forge("project", "add", "myapp", "--template", "python", "--apply", env=env)
+    code, out = w.plasma("project", "add", "myapp", "--template", "python", "--apply", env=env)
     check("lock: free again, the run goes", w.project_file() is not None, "exit %d: %s" % (code, tail(out)))
 
 
 def a_names(w):
-    """A name that is no project name, a folder named so without --name, and a --path inside the forge checkout: exit 2, nothing written."""
+    """A name that is no project name, a folder named so without --name, and a --path inside the plasma checkout: exit 2, nothing written."""
     before = w.fingerprint()
     for args, want in ((("project", "add", "My_App", "--template", "python", "--apply"), "not a project name"),
-                       (("project", "add", "myapp", "--template", "python", "--path", w.root, "--apply"), "inside the forge checkout")):
-        code, out = w.forge(*args)
+                       (("project", "add", "myapp", "--template", "python", "--path", w.root, "--apply"), "inside the plasma checkout")):
+        code, out = w.plasma(*args)
         check("names: %s" % want, code == 2 and want in out, "exit %d: %s" % (code, tail(out)))
     odd = os.path.join(w.top, "Odd_Name")
     write(os.path.join(odd, "README.md"), "x\n")
     before = w.fingerprint()
-    code, out = w.forge("project", "add", odd, "--apply")
+    code, out = w.plasma("project", "add", odd, "--apply")
     check("names: an adopted folder with no valid name", code == 2 and "--name" in out, "exit %d: %s" % (code, tail(out)))
     check("names: nothing written", w.fingerprint() == before, "changed: %s" % left_behind(before, w.fingerprint()))
 
 
-# Each control breaks one line of the world's engine copy (forge/new.py) and the case must then fail: a check that cannot fail proves nothing.
+# Each control breaks one line of the world's engine copy (plasma/new.py) and the case must then fail: a check that cannot fail proves nothing.
 CONTROLS = [
-    ("not empty", a_not_empty, ("forge/new.py", "        if os.listdir(target):", "        if False:")),
-    ("link", a_link, ("forge/new.py", "    if os.path.islink(target):", "    if False:")),
-    ("GIT_DIR", a_git_dir, ("forge/new.py", "capture_output=True, text=True, env=lib.git_env())\n    except FileNotFoundError:",
+    ("not empty", a_not_empty, ("plasma/new.py", "        if os.listdir(target):", "        if False:")),
+    ("link", a_link, ("plasma/new.py", "    if os.path.islink(target):", "    if False:")),
+    ("GIT_DIR", a_git_dir, ("plasma/new.py", "capture_output=True, text=True, env=lib.git_env())\n    except FileNotFoundError:",
                            "capture_output=True, text=True)\n    except FileNotFoundError:")),
-    ("rollback", a_rollback, ("forge/new.py", "                    complete = rollback(undo)\n                    raise", "                    complete = True\n                    raise")),
-    ("lock", a_lock, ("forge/new.py", "            held.enter_context(sysutil.lock(path, timeout))", "            pass")),
-    ("name", a_names, ("forge/new.py", "    if not KEBAB.match(name):", "    if False:")),
+    ("rollback", a_rollback, ("plasma/new.py", "                    complete = rollback(undo)\n                    raise", "                    complete = True\n                    raise")),
+    ("lock", a_lock, ("plasma/new.py", "            held.enter_context(sysutil.lock(path, timeout))", "            pass")),
+    ("name", a_names, ("plasma/new.py", "    if not KEBAB.match(name):", "    if False:")),
 ]
 
 
@@ -556,17 +556,17 @@ def a_setup_failures(w):
     command that fails is a failure -- exit 1" with an empty `plugin setup` section; red with `except OSError` alone for the second: a
     ValueError traceback."""
     folder = os.path.join(w.machine, "plugins", "failplug")
-    write(os.path.join(folder, "forge-plugin.json"), json.dumps({"setup": ["python3 <PLUGIN>/setup.py"]}) + "\n")
+    write(os.path.join(folder, "plasma-plugin.json"), json.dumps({"setup": ["python3 <PLUGIN>/setup.py"]}) + "\n")
     write(os.path.join(folder, "setup.py"), "import sys\nsys.stderr.write('disk on fire\\n')\nsys.exit(1)\n")
-    code, out = w.forge("project", "add", w.existing(), "--plugin", "failplug", "--no-guard", "--no-guard-reason", "toy", "--apply")
+    code, out = w.plasma("project", "add", w.existing(), "--plugin", "failplug", "--no-guard", "--no-guard-reason", "toy", "--apply")
     check("a setup command that fails is a failure",
           code == 1 and "failed:" in section(out, "plugin setup") and "disk on fire" in section(out, "missing"),
           "exit %d: %s" % (code, tail(out, 14)))
     w2 = World("w2")
     try:
         folder = os.path.join(w2.machine, "plugins", "quoteplug")
-        write(os.path.join(folder, "forge-plugin.json"), json.dumps({"setup": ["python3 'unclosed"]}) + "\n")
-        code, out = w2.forge("project", "add", w2.existing(), "--plugin", "quoteplug", "--no-guard", "--no-guard-reason", "toy", "--apply")
+        write(os.path.join(folder, "plasma-plugin.json"), json.dumps({"setup": ["python3 'unclosed"]}) + "\n")
+        code, out = w2.plasma("project", "add", w2.existing(), "--plugin", "quoteplug", "--no-guard", "--no-guard-reason", "toy", "--apply")
         check("a setup command shlex cannot split is a failure line, not a traceback",
               code == 1 and "failed:" in out and "Traceback" not in out, "exit %d: %s" % (code, tail(out, 14)))
     finally:

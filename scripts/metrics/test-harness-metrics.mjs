@@ -62,7 +62,7 @@ const preSession = (() => {
   if (r.status !== 0) throw new Error(`git commit: ${r.stderr}`);
   return git("rev-parse", "--short=8", "HEAD");
 })();
-// A hash that exists in no repo here, standing in for a forge commit.
+// A hash that exists in no repo here, standing in for a plasma commit.
 let foreign = randomBytes(4).toString("hex");
 while (h.includes(foreign)) foreign = randomBytes(4).toString("hex");
 
@@ -133,7 +133,7 @@ const cases = [
       s1: {
         main: [
           userTurn(at(0)),
-          ...commitTurn(at(1), `cd ~/dev/Projects/forge && ${quiet}`, `${foreign} feat(app): the app leaves a plugin`),
+          ...commitTurn(at(1), `cd ~/dev/Projects/plasma && ${quiet}`, `${foreign} feat(app): the app leaves a plugin`),
         ],
       },
     },
@@ -221,7 +221,7 @@ const cases = [
     sessions: {
       s1: {
         main: [userTurn(at(0)), ...commitTurn(at(1), "git commit -m x", `[main ${h[0]}] feat: one`)],
-        subagents: { "agent-forge": [userTurn(at(2)), ...commitTurn(at(3), `cd ~/dev/Projects/forge && ${quiet}`, `${foreign} feat: forge`)] },
+        subagents: { "agent-plasma": [userTurn(at(2)), ...commitTurn(at(3), `cd ~/dev/Projects/plasma && ${quiet}`, `${foreign} feat: plasma`)] },
       },
     },
     expect: 1,
@@ -261,7 +261,7 @@ const cases = [
           ...commitTurn(at(1), "git commit -m x", `[main ${h[0]}] x`, { secs: 10 }),
           ...commitTurn(at(5), "git commit -n -m y", `[main ${h[1]}] y`, { secs: 1 }),
           ...commitTurn(at(7), "git commit --no-verify -m v", `[main ${h[3]}] v`, { secs: 2 }),
-          ...commitTurn(at(10), `cd ~/dev/Projects/forge && git commit -m z`, `[main ${foreign}] z`, { secs: 40 }),
+          ...commitTurn(at(10), `cd ~/dev/Projects/plasma && git commit -m z`, `[main ${foreign}] z`, { secs: 40 }),
         ],
         subagents: { "agent-committer": [userTurn(at(20)), ...commitTurn(at(21), "git commit -m w", `[main ${h[2]}] w`, { secs: 50 })] },
       },

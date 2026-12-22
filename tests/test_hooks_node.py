@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """The read scanner's hook row (`node .../hooks/read-injection-scanner.js`) is written only when `node` is on PATH: a stock Windows
 or macOS has none, and a hook command that cannot start is a hook that never runs. Without `node` the row is among the rows
-reconcile() takes out by exact command, and `forge doctor`'s integrations row names it in a SKIP; with `node` it is written as
-before (control), so a Linux machine with `node` writes exactly what it did. `forge init`'s preflight prints a `node` and an `agy`
+reconcile() takes out by exact command, and `plasma doctor`'s integrations row names it in a SKIP; with `node` it is written as
+before (control), so a Linux machine with `node` writes exactly what it did. `plasma init`'s preflight prints a `node` and an `agy`
 line.
 
-PATH is a folder of this test's own (with or without a `node` stub); forge.hooks is reloaded over it, as its rows are computed at
+PATH is a folder of this test's own (with or without a `node` stub); plasma.hooks is reloaded over it, as its rows are computed at
 import.
 
-Red before (forge/hooks.py wiring the row unconditionally), PATH without node:
+Red before (plasma/hooks.py wiring the row unconditionally), PATH without node:
   FAIL without node: the scanner row is written = True, want False
   FAIL without node: doctor names the row in a SKIP = False, want True
   FAIL init preflight prints a node line = False, want True
@@ -27,17 +27,17 @@ TOY = sandbox.mkdtemp("hooks-node-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib  # noqa: E402
-lib.SETTINGS = os.path.join(TOY, "forge.json")
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib  # noqa: E402
+lib.SETTINGS = os.path.join(TOY, "plasma.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import cli, hooks  # noqa: E402
+from plasma import cli, hooks  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 MARKER = "hooks/read-injection-scanner.js"
 failures, looked = [], [0]
@@ -52,7 +52,7 @@ def want(label, got, expected):
 def path_with(node):
     d = sandbox.mkdtemp("hooks-node-bin-")
     if node:
-        # Windows: node.exe, since forge takes only an .exe or .com from PATH (sysutil.find_program); a node.cmd stub is no node.
+        # Windows: node.exe, since plasma takes only an .exe or .com from PATH (sysutil.find_program); a node.cmd stub is no node.
         stub = os.path.join(d, "node.exe" if os.name == "nt" else "node")
         with open(stub, "w", encoding="utf-8") as fh:
             fh.write("@echo off\n" if os.name == "nt" else "#!/bin/sh\nexit 0\n")
