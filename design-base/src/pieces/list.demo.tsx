@@ -19,7 +19,7 @@ const frame = "overflow-hidden rounded-lg border";
 
 function row(job: Job) {
   const { code, title, status, agent, age, stage } = job;
-  return { code, title, status, agent, age, ...STAGE[stage], iconLabel: stage, live: status.loading, href: `#${code}` };
+  return { code, title, status, agent, age, ...STAGE[stage], iconLabel: stage, href: `#${code}` };
 }
 
 function FullList() {

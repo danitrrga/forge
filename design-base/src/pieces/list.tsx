@@ -89,11 +89,9 @@ export function ListGroup({ label, icon: Icon, tone = "neutral", count, defaultO
 export interface ListRowProps extends ItemProps, ItemIcon {
   /** What the icon says, for a screen reader. */
   iconLabel?: string;
-  /** Work is running: the icon pulses. */
-  live?: boolean;
 }
 
-export function ListRow({ code, icon: Icon, iconLabel, tone = "neutral", live = false, title, status, agent, age, href, onOpen, selected = false, className, ...item }: ListRowProps) {
+export function ListRow({ code, icon: Icon, iconLabel, tone = "neutral", title, status, agent, age, href, onOpen, selected = false, className, ...item }: ListRowProps) {
   return (
     <motion.li
       {...item}
@@ -124,7 +122,7 @@ export function ListRow({ code, icon: Icon, iconLabel, tone = "neutral", live = 
         <Icon
           aria-hidden={iconLabel ? undefined : true}
           aria-label={iconLabel}
-          className={cn("size-3.5 shrink-0", ICON_TONE[tone], live && "animate-pulse")}
+          className={cn("size-3.5 shrink-0", ICON_TONE[tone])}
           data-slot="list-row-icon"
           data-tone={tone}
           role={iconLabel ? "img" : undefined}

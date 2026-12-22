@@ -9,7 +9,7 @@ import { Badge } from "@/ui/badge";
 export interface ItemStatus {
   label: string;
   tone?: Tone;
-  /** Work is running: a spinner takes the place of the dot. */
+  /** Work is running: a spinner takes the place of the dot. The one way an item says so. */
   loading?: boolean;
 }
 
