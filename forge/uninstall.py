@@ -16,7 +16,7 @@ directory, the record with it.
 Scopes: everything (the default), with forge's SessionStart row second-to-last and the state directory last,
 both only when nothing before them failed; `--integration N`, refused while N is on in config/forge.json:
 N's claims and what N has by construction; a project NAME (`forge uninstall NAME`), refused unless the project is frozen or gone: what
-lies under its project_path and its part of ~/.claude.json. A dry-run unless --apply, and a dry-run writes
+lies under its project_path and the servers the record claims for it in ~/.claude.json, those of a folder it was in before too. A dry-run unless --apply, and a dry-run writes
 nothing at all; --apply writes through lib (lib.may_write) under lib.lock, ~/.claude.json only when nobody
 wrote it since it was read. It never reads credentials/: it decides by digests.
 An ownership record that cannot be read stops every scope (exit 1, the record stays for repair); no record at
@@ -222,9 +222,9 @@ class Scope:
         if prof is not None and not prof.get("frozen"):
             self.refusal = ("%s is a live project, which the next forge sync writes again: set \"frozen\": true in "
                             "config/projects/%s.claude.json, or delete it, first" % (a.project, a.project))
+        on_claude = (claims or {}).get(CLAUDE_JSON, [])
         if a.project and prof is None:  # gone: its paths are where its claims are
-            keys = {c["part"][len("mcp:"):] for cs in (claims or {}).values() for c in cs
-                    if c["owner"] == a.project and c.get("part", "").startswith("mcp:")}
+            keys = mcp.recorded_keys(on_claude, a.project)
             dirs = {os.path.dirname(os.path.dirname(f)) for f, cs in (claims or {}).items()
                     if f.endswith(os.sep + SLP) and any(c["owner"] == a.project for c in cs)}
             self.ppaths = sorted(keys | dirs)
@@ -238,7 +238,9 @@ class Scope:
         # Another project's tree inside this project's is its own: a path belongs to the longest project_path.
         others = {os.path.realpath(p["project_path"]) for n, p in profs.items() if n != a.project and p.get("project_path")}
         self.nested = [o for o in others if any(o != d and _inside(o, d) for d in self.real)] if a.project else []
-        self.keys = {"mcp:" + k for p in self.ppaths for k in mcp.project_keys(p)}
+        # Its servers are where the record says, an old folder's key included, less a key another project resolves to now.
+        self.keys = {"mcp:" + k for o in self.owners
+                     for k in mcp.not_in_use(mcp.recorded_keys(on_claude, o), [p for n, p in profs.items() if n != a.project])}
 
     def has(self, *what):
         """Whether a by-construction item belonging to any of `what` (whole, codex, project) is in scope."""

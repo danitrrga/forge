@@ -42,15 +42,28 @@ def written_key(path):
 
 def project_key(path):
     """The ~/.claude.json key Claude Code reads a project's servers from: its real path, also when the session starts in a link
-    (measured with 2.1.354). A path no link changes keeps its own spelling: on Windows realpath also corrects the case."""
-    real = os.path.realpath(path)
-    return written_key(path if os.path.normcase(real) == os.path.normcase(os.path.abspath(path)) else real)
+    (measured with 2.1.354). A path with no link in it keeps its own spelling: on Windows realpath also corrects the case, writes an
+    8.3 short name out and follows a mapped or subst drive."""
+    step = os.path.abspath(path)
+    while step != os.path.dirname(step):
+        try:
+            os.readlink(step)  # a junction too, which os.path.islink does not see and Python 3.11 has no test for
+            return written_key(os.path.realpath(path))
+        except OSError:
+            step = os.path.dirname(step)
+    return written_key(path)
 
 
-def project_keys(path):
-    """Every key forge may have written for the project at `path`: project_key, the path as written (a link's, by an earlier forge),
-    and on Windows the drive-letter twin of each."""
-    return list(dict.fromkeys(k for key in (project_key(path), written_key(path)) for k in (key, drive_twin(key)) if k))
+def recorded_keys(claims, owner):
+    """The ~/.claude.json keys where the record's `claims` say forge wrote servers for project `owner`: where it is and where it was."""
+    return {c["part"][len("mcp:"):] for c in claims if c["owner"] == owner and c.get("part", "").startswith("mcp:")}
+
+
+def not_in_use(keys, profs):
+    """The `keys` that no project of `profs` resolves to: what is under the others is that project's, whoever wrote it last. On Windows
+    normcase takes a key's drive-letter twin with it."""
+    used = {os.path.normcase(project_key(p["project_path"])) for p in profs if p.get("project_path")}
+    return [k for k in keys if os.path.normcase(k) not in used]
 
 
 def drive_twin(fk):
@@ -1008,7 +1021,7 @@ class ClaudeJson:
         for dk in dups:
             print("   ! removing duplicate project key:", dk)
             merge_project_entry(projects.setdefault(fk, {}), projects.pop(dk))
-        self.drop_link_keys([k for k in project_keys(prof["project_path"]) if k in projects and k != fk and k not in twins])
+        self.drop_old_keys(prof, fk)
         proj = projects.setdefault(fk, {})
         old = list((proj.get("mcpServers") or {}).keys())
         new_ms = {s: resolved_server(s, registry[s], secrets, errors) for s in sel}
@@ -1025,19 +1038,24 @@ class ClaudeJson:
             # its own, so putting them back made every run a write. Neither added nor removed.
             # preserve disabledMcpServers as-is
 
-    def drop_link_keys(self, keys):
-        """Take out of `keys`, a linked project's path as written, the servers an earlier forge left there: Claude Code never reads
-        them and they hold resolved secrets. Only a server the ownership record claims and nobody changed since goes, and an entry
-        left with nothing in it; the claims go too. What stays is named on a line."""
-        projects = self.doc["projects"]
-        for k in keys:
-            for c in owned.previous(self.path, "mcp:" + k)[0]:
-                if owned.unchanged(self.path, c, self.doc):
+    def drop_old_keys(self, prof, fk):
+        """Take out the servers forge left where this project (now under `fk`) no longer is, which hold resolved secrets: under each key
+        the ownership record claims for it (its link was retargeted, its project_path changed) and under a link's own path. Never
+        under a key a project resolves to now. Only a server claimed for this project and unchanged since goes, and an entry left
+        with nothing in it; those claims go too. What stays is named on a line."""
+        projects, owner = self.doc["projects"], prof.get("project") or ""
+        claims = owned.previous(self.path)[0]
+        old = [k for k in sorted(recorded_keys(claims, owner) | {written_key(prof["project_path"])})
+               if k in projects and os.path.normcase(k) != os.path.normcase(fk)]
+        for k in not_in_use(old, lib.projects().values()) if old else []:
+            there = [c for c in claims if c.get("part") == "mcp:" + k]
+            for c in there:
+                if c["owner"] == owner and owned.unchanged(self.path, c, self.doc):
                     del projects[k]["mcpServers"][c["at"][-1]]
-            self.claims[k] = []
+            self.claims[k] = [c for c in there if c["owner"] != owner]
             left = sorted(projects[k].get("mcpServers") or {})
             if left:
-                print("   servers left under the link's key %s, which Claude Code does not read: %s (edited, or not on record as forge's)" % (k, ", ".join(left)))
+                print("   servers left under %s, where this project is not: %s (edited, or not on record as this project's)" % (k, ", ".join(left)))
             elif projects[k] == {"mcpServers": {}}:
                 del projects[k]
 

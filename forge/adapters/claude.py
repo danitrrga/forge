@@ -44,7 +44,8 @@ def sync_project(p):
     denied = inputs.denied
     deny_lines = sync._deny_lines(prof, denied)
 
-    _run["cj"].project(prof, p.sel, p.registry, p.secrets, p.errors)
+    # The record names the owner of each server: a file without a `project` field goes by its name, as forge uninstall NAME looks for it.
+    _run["cj"].project(dict(prof, project=prof.get("project") or p.name), p.sel, p.registry, p.secrets, p.errors)
     out += ["   ! " + e for e in p.errors]
 
     env_errors = []
