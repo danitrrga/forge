@@ -45,7 +45,7 @@ function field(canvas, {tone = drift} = {}) {
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
       const q = quiet[j * cols + i]; if (q < .03) continue; const x = (i + .5) * w, y = (j + .5) * h;
       let v = tone(x / m, y / m, t) * q * strength;
-      if (glow > .02) { const d = Math.hypot(x - near[0], y - near[1]); if (d < 170) v = Math.min(1, v + .13 * glow * (1 - d / 170) ** 2 * q) }
+      if (glow > .02) { const d = Math.hypot(x - near[0], y - near[1]); if (d < 170) v = Math.min(1, v + .06 * glow * (1 - d / 170) ** 2 * q) }
       if (v < .05 + .34 * grain(i, j)) continue;
       const l = Math.min(LEVELS - 1, v * LEVELS | 0), n = kind === 'text' ? (i + j * 37) % TEXT.length : 0;
       g.drawImage(sheet, n * w * D, l * h * D, w * D, h * D, i * w * D, j * h * D, w * D, h * D);
