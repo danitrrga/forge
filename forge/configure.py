@@ -837,9 +837,16 @@ def sections(name, profile):
         out = _skill_rows(p, p.resolved(), carried, lambda n: n)
         out.append(("sets", [("set:" + s, s, s in carried) for s in sets]))
         return out
-    carried = [i[1:] for i in p.row() or [] if i.startswith("@")]
+    team, note = lib.shared_fields(p.proj) if "shared" in p.proj else ({}, None)
+    row, on = p.row() or [], p.kept()
+    if team and "skills_keep" in team:  # the team's list is the whole list, and apply() refuses a change of it
+        row, note = team["skills_keep"], "%s lists them: change them there" % p.proj["shared"]
+        on = None if "*" in row else set(skills.expand_keep(team)["skills_keep"])
+    carried = [i[1:] for i in row if i.startswith("@")]
     origin = origins(name, skills.layered(p.proj, p.fn), p.sk())
-    out = _skill_rows(p, p.kept(), carried, lambda n: "%s  (%s)" % (n, ",".join(origin[n])) if n in origin else n)
+    out = _skill_rows(p, on, carried, lambda n: "%s  (%s)" % (n, ",".join(origin[n])) if n in origin else n)
+    if note:
+        out[0] = ("%s (%s)" % (out[0][0], note), out[0][1])
     out.append(("sets", [("set:" + s, s, s in carried) for s in sets]))
     listed = p.proj.get("servers", [])
     out.append(("servers", [("server:" + s, s, s in listed) for s in sorted(set(p.registry()) | set(listed))]))
