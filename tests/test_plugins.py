@@ -471,6 +471,12 @@ NOTES = {"plugin_settings": {"_doc": "why", "rich": {"_doc": "why"}}}
 out, skipped = projects_of(own=dict(NOTES, plugins=["rich"]))
 check("notes in plugin_settings: the project is read", "own" in out and skipped == [], skipped)
 check("notes in plugin_settings: nothing of them reaches the settings file", rich_files(own=NOTES) == rich_files(own={}), None)
+# At every depth: in a table the stack has (`models`, `planner`) and in one it lacks (`new`). Seen failing when the merge copied them:
+# "FAIL notes in the nested tables of plugin_settings: ... -- {'planner': {'small': 'opus', 'big': 'haiku', '_doc': 'why'}, ...".
+NESTED = {"_doc": "why", "planner": {"_doc": "why", "big": "haiku"}, "new": {"_doc": "why", "small": "opus"}}
+got = json.loads(rich_files(own={"plugin_settings": {"rich": {"models": NESTED}}})["own"]).get("models")
+check("notes in the nested tables of plugin_settings: none reaches the settings file", got == {
+    "planner": {"small": "opus", "big": "haiku"}, "runner": {"small": "sonnet"}, "new": {"small": "opus"}}, got)
 # A plain value over a table of the stack is refused at every depth: document() would drop `"models": "opus"`, and every role would go to the
 # plugin's default without a word. Seen failing: "FAIL plugin_settings of the wrong shape (a string over the stack's table): ... -- []".
 for label, value, want in (("a list", [], "plugin_settings is not a JSON object"), ("a plugin's value that is a string", {"ok": {}, "rich": "opus"}, "plugin_settings.rich is not a JSON object"),
