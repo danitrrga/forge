@@ -55,7 +55,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from forge import cli, lib  # noqa: E402
+from forge import cli, lib, world  # noqa: E402
 import sandbox  # noqa: E402
 from sandbox import git  # noqa: E402
 import privmode  # noqa: E402
@@ -307,7 +307,25 @@ def project_type_cases(tmp):
     want("projects() beside a project_path 5", (got, skipped),
          ({"ok": file_with_common_env({"project_path": "/x"})}, [("pp5.claude.json", "project_path is not a string")]))
     want("resolve_project beside a project_path 5", raised(lib.resolve_project, "/x/sub"), "ok")
-    lib.PROJECTS = real_projects
+
+    # A skill_keep.extras row that names no group folder of skills/ is a fault of its project alone, in both readers of the layers.
+    # Red before: "projects() beside an extras row naming an unknown @group = (('raised', 'ValueError', 'config/forge.json
+    # skill_keep.extras[pp5.claude.json] names @nope, ...'), []), want (['ok'], [('pp5.claude.json', ...)])", and the same of claude_projects().
+    paths = [os.path.join(d, n + ".claude.json") for n in ("ok", "pp5")]
+    with open(paths[1], "w") as f:
+        f.write('{"project_path": "/y"}')
+    real_settings, lib.SETTINGS = lib.SETTINGS, os.path.join(tmp, "unknown-group.json")
+    with open(lib.SETTINGS, "w") as f:
+        json.dump({"skill_keep": {"extras": {"pp5.claude.json": ["@nope"]}}}, f)
+    why = "config/forge.json skill_keep.extras[pp5.claude.json] names @nope, which is no group folder of skills/"
+    skipped = []
+    got = raised(lib.projects, skipped)
+    want("projects() beside an extras row naming an unknown @group", (list(got) if isinstance(got, dict) else got, skipped),
+         (["ok"], [("pp5.claude.json", why)]))
+    got = raised(world.World().claude_projects, paths)
+    want("claude_projects() beside an extras row naming an unknown @group", got if got[0] == "raised" else (sorted(got[0]), got[1]),
+         (paths, {paths[1]: why}))
+    lib.SETTINGS, lib.PROJECTS = real_settings, real_projects
     return failures, want.count()
 
 
