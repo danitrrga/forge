@@ -20,7 +20,7 @@ jobs:
       pull-requests: read
       issues: read
       statuses: write
-    uses: danitrrga/fwx/.github/workflows/review-gate.yml@91f74660b4b7650869d5b94eb42fb2ce2351c1e9
+    uses: danitrrga/fwx/.github/workflows/review-gate.yml@18850bee97d89264ace7d1682c93da9473ac61ae
     with:
       engine_repo: danitrrga/fwx
-      engine_sha: 91f74660b4b7650869d5b94eb42fb2ce2351c1e9
+      engine_sha: 18850bee97d89264ace7d1682c93da9473ac61ae

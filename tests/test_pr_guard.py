@@ -1166,12 +1166,12 @@ def case_policy():
     check(res.level == "PASS", "a private guarded repository needs no policy: want PASS, got %s %s" % (res.level, res.detail))
 
 
-PROVEN_PIN = "91f74660b4b7650869d5b94eb42fb2ce2351c1e9"  # the commit of fwx's repository whose gate posted `Review gate` on a throwaway pull request
+PROVEN_PIN = "18850bee97d89264ace7d1682c93da9473ac61ae"  # the commit of fwx's repository whose gate posted `Review gate` on a pull request there
 
 
 def case_own_gate():
     """forge's own repository calls the gate like every guarded one: its `.github/workflows/review-gate.yml` is a caller of the provider's
-    reusable workflow at the pin a throwaway pull request proved (one value in `uses:` and in the input), and forge holds no gate script.
+    reusable workflow at the pin a pull request proved (one value in `uses:` and in the input), and forge holds no gate script.
     Red before 14.3/T5: `forge's own review-gate.yml still runs .github/scripts/review_gate.py`."""
     wf = os.path.join(sandbox.FORGE, ".github", "workflows", "review-gate.yml")
     text = open(wf, encoding="utf-8").read()
