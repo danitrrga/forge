@@ -1166,7 +1166,7 @@ def case_policy():
     check(res.level == "PASS", "a private guarded repository needs no policy: want PASS, got %s %s" % (res.level, res.detail))
 
 
-PROVEN_PIN = "369e560346288c1392319acfcb970846d41a8755"  # the commit of apex's repository whose gate posted `Review gate` on a pull request there
+PROVEN_PIN = "369e560346288c1392319acfcb970846d41a8755"  # the merge of apex's rename in its own repository; its gate has not judged a pull request yet
 
 
 def case_own_gate():
