@@ -54,9 +54,17 @@ def project_key(path):
     return written_key(path)
 
 
-def recorded_keys(claims, owner):
-    """The ~/.claude.json keys where the record's `claims` say forge wrote servers for project `owner`: where it is and where it was."""
-    return {c["part"][len("mcp:"):] for c in claims if c["owner"] == owner and c.get("part", "").startswith("mcp:")}
+def recorded(claims, owners, paths):
+    """{~/.claude.json key: its claims} of the servers the record's `claims` say forge wrote for the project recorded under one of the
+    names `owners`: where it is and where it was. An earlier forge recorded the owner "" for a file without a `project` field: that
+    counts under the keys of the project's own `paths` alone."""
+    own = {os.path.normcase(k) for p in paths for k in (project_key(p), written_key(p))}
+    out = {}
+    for c in claims:
+        k = c.get("part", "").removeprefix("mcp:")
+        if k != c.get("part", "") and (c["owner"] in owners or (not c["owner"] and os.path.normcase(k) in own)):
+            out.setdefault(k, []).append(c)
+    return out
 
 
 def not_in_use(keys, profs):
@@ -1021,7 +1029,6 @@ class ClaudeJson:
         for dk in dups:
             print("   ! removing duplicate project key:", dk)
             merge_project_entry(projects.setdefault(fk, {}), projects.pop(dk))
-        self.drop_old_keys(prof, fk)
         proj = projects.setdefault(fk, {})
         old = list((proj.get("mcpServers") or {}).keys())
         new_ms = {s: resolved_server(s, registry[s], secrets, errors) for s in sel}
@@ -1033,6 +1040,7 @@ class ClaudeJson:
                 projects[k]["mcpServers"] = copy.deepcopy(new_ms)
                 self.claims[k] = [owned.claim("key", ["projects", k, "mcpServers", s], d, prof.get("project") or "")
                                   for s, d in new_ms.items()]
+            self.drop_old_keys(prof, fk)
             # The .mcp.json approval keys are not written here: Claude Code reads them from the
             # project's settings.local.json (forge/skills.py), and removes them from this entry on
             # its own, so putting them back made every run a write. Neither added nor removed.
@@ -1043,25 +1051,24 @@ class ClaudeJson:
         the ownership record claims for it (its link was retargeted, its project_path changed) and under a link's own path. Never
         under a key a project resolves to now. Only a server claimed for this project and unchanged since goes, and an entry left
         with nothing in it; those claims go too. What stays is named on a line."""
-        projects, owner = self.doc["projects"], prof.get("project") or ""
+        projects, path = self.doc["projects"], prof["project_path"]
         claims = owned.previous(self.path)[0]
-        old = [k for k in sorted(recorded_keys(claims, owner) | {written_key(prof["project_path"])})
-               if k in projects and os.path.normcase(k) != os.path.normcase(fk)]
+        mine = recorded(claims, {prof.get("project") or ""}, [path])
+        old = [k for k in sorted({*mine, written_key(path)}) if (k in mine or k in projects) and os.path.normcase(k) != os.path.normcase(fk)]
         free = not_in_use(old, lib.projects().values()) if old else []
         for k in old:
-            there = [c for c in claims if c.get("part") == "mcp:" + k]
-            ours = {c["at"][-1] for c in there if c["owner"] == owner and owned.unchanged(self.path, c, self.doc)}
-            if k not in free:
+            ours = {c["at"][-1] for c in mine.get(k, []) if owned.unchanged(self.path, c, self.doc)}
+            if k in projects and k not in free:
                 if ours:
                     print("   servers left under %s, where this project is not: %s (another project is there now)" % (k, ", ".join(sorted(ours))))
                 continue
             for s in ours:
                 del projects[k]["mcpServers"][s]
-            self.claims[k] = [c for c in there if c["owner"] != owner]
-            left = sorted(projects[k].get("mcpServers") or {})
+            self.claims[k] = [c for c in claims if c.get("part") == "mcp:" + k and c not in mine.get(k, [])]
+            left = sorted(projects.get(k, {}).get("mcpServers") or {})
             if left:
                 print("   servers left under %s, where this project is not: %s (edited, or not on record as this project's)" % (k, ", ".join(left)))
-            elif projects[k] == {"mcpServers": {}}:
+            elif ours and projects[k] == {"mcpServers": {}}:
                 del projects[k]
 
     def commit(self, ctx):

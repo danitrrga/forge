@@ -224,7 +224,7 @@ class Scope:
                             "config/projects/%s.claude.json, or delete it, first" % (a.project, a.project))
         on_claude = (claims or {}).get(CLAUDE_JSON, [])
         if a.project and prof is None:  # gone: its paths are where its claims are
-            keys = mcp.recorded_keys(on_claude, a.project)
+            keys = set(mcp.recorded(on_claude, {a.project}, []))
             dirs = {os.path.dirname(os.path.dirname(f)) for f, cs in (claims or {}).items()
                     if f.endswith(os.sep + SLP) and any(c["owner"] == a.project for c in cs)}
             self.ppaths = sorted(keys | dirs)
@@ -238,11 +238,8 @@ class Scope:
         # Another project's tree inside this project's is its own: a path belongs to the longest project_path.
         others = {os.path.realpath(p["project_path"]) for n, p in profs.items() if n != a.project and p.get("project_path")}
         self.nested = [o for o in others if any(o != d and _inside(o, d) for d in self.real)] if a.project else []
-        # Its servers are where the record says, an old folder's key included, less a key another project resolves to now. An earlier
-        # forge recorded the owner "" for a file without a `project` field: that counts under the keys of this project's own path alone.
-        own = {os.path.normcase(k) for p in self.ppaths for k in (mcp.project_key(p), mcp.written_key(p))}
-        keys = {k for o in self.owners for k in mcp.recorded_keys(on_claude, o)}
-        keys |= {k for k in mcp.recorded_keys(on_claude, "") if os.path.normcase(k) in own}
+        # Its servers are where the record says, an old folder's key included, less a key another project resolves to now.
+        keys = set(mcp.recorded(on_claude, self.owners, self.ppaths))
         free = mcp.not_in_use(keys, [p for n, p in profs.items() if n != a.project])
         self.keys, self.kept = {"mcp:" + k for k in free}, sorted(keys.difference(free)) if a.project else []
 
