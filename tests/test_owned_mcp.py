@@ -264,6 +264,22 @@ run_cj(APPLY, (prof(link, "toy-l"), ["srv"]))
 check("linked: what forge wrote there for another project stays, on record",
       cj_doc()["projects"].get(kl) == {"mcpServers": {"srv": TOKEN_SRV}} and [c["owner"] for c in claims(CJ, "mcp:" + kl)] == ["toy-o"],
       (cj_doc()["projects"].get(kl), claims(CJ, "mcp:" + kl)))
+# An earlier forge recorded the owner "" for a project file without a `project` field: under the link's own path (and on Windows its
+# drive-letter twin) those servers are this project's, under any other key nobody's to take. Red with the owner's name alone asked:
+# "linked, older record: its servers go, those under another key stay -- ['<real>', '<real>-elsewhere', '<link>', '<twin>']".
+drop_registry()
+older = [k for k in (kl, mcp.drive_twin(kl), kr + "-elsewhere") if k]
+lib.write_json(CJ, {"projects": {k: {"mcpServers": {"srv": TOKEN_SRV}} for k in older}})
+for k in older:
+    owned.record(CJ, [owned.claim("key", ["projects", k, "mcpServers", "srv"], TOKEN_SRV, "")], True, part="mcp:" + k)
+run_cj(APPLY, (prof(link, "toy-l"), ["srv"]))
+check("linked, older record: its servers go, those under another key stay",
+      sorted(cj_doc()["projects"]) == [kr, kr + "-elsewhere"] and sorted(c["owner"] for c in claims(CJ)) == ["", "toy-l"], sorted(cj_doc()["projects"]))
+# Red with an empty entry taken whoever emptied it: "linked: an empty entry forge took nothing from stays -- ['<real>']".
+drop_registry()
+seed_link_key(link, {}, [])
+run_cj(APPLY, (prof(link, "toy-l"), ["srv"]))
+check("linked: an empty entry forge took nothing from stays", cj_doc()["projects"].get(kl) == {"mcpServers": {}}, sorted(cj_doc()["projects"]))
 
 # A project whose folder is another one now (its link retargeted, its project_path changed): the record says under which key forge
 # wrote before, and what it wrote there goes by the same rule. Red with only the path as written looked at:
@@ -297,6 +313,28 @@ for what, linked in (("link retargeted", True), ("project_path changed", False))
     check("moved, %s: what forge wrote under the old key is gone, its claims with it" % what,
           was not in cj_doc()["projects"] and claims(CJ, "mcp:" + was) == [], cj_doc()["projects"].get(was))
     check("moved, %s: the servers are under the new key" % what, len(claims(CJ)) == 1 and len(cj_doc()["projects"]) == 1, claims(CJ))
+
+# The old key goes once the new one has its servers: with a secret that does not resolve, both stay as they were. Red with the old key
+# cleared first: "moved, a secret does not resolve: the old key and its claims stay -- (None, [])".
+path, was = moved_world(False)
+kept = cj_doc()["projects"][was], claims(CJ, "mcp:" + was)
+saved = dict(SECRETS)
+SECRETS.clear()
+_, errs = run_cj(APPLY, (prof(path, "toy-m"), ["srv"]))
+SECRETS.update(saved)
+now = cj_doc()["projects"].get(was), claims(CJ, "mcp:" + was)
+check("moved, a secret does not resolve: the old key and its claims stay", errs and now == kept, now)
+run_cj(APPLY, (prof(path, "toy-m"), ["srv"]))
+check("moved: and they go once it does", was not in cj_doc()["projects"] and claims(CJ, "mcp:" + was) == [], cj_doc()["projects"].get(was))
+
+# An old key that is no longer in the file leaves no claim behind (the `owned` row of forge doctor would warn for ever). Red with only
+# the keys of the file looked at: "moved: the claims of an old key that is gone from the file go too -- [{'kind': 'key', ...".
+path, was = moved_world(False)
+doc = cj_doc()
+del doc["projects"][was]
+lib.write_json(CJ, doc)
+run_cj(APPLY, (prof(path, "toy-m"), ["srv"]))
+check("moved: the claims of an old key that is gone from the file go too", claims(CJ, "mcp:" + was) == [], claims(CJ, "mcp:" + was))
 
 path, was = moved_world(False)
 doc = cj_doc()
