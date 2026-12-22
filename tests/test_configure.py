@@ -24,7 +24,8 @@ Cases (the plan's control list of 4.4 U3b; (h), the screen, belongs to the secon
      not taken out; o  the rollback of the first file; differing  its own control; r  the screen's rows say where each skill comes from
      (seen failing with the origins read from the project file alone: "FAIL r: ... -- {'skill:toy-a': 'toy-a', ...");
      s  the skills of a project whose shared file sets `skills_keep` are refused, naming that file (seen failing: "FAIL s: --on
-     skill:toy-b is exit 2, names the shared file and writes nothing -- exit 1, wrote: [...'plain.claude.json'...").
+     skill:toy-b is exit 2, names the shared file and writes nothing -- exit 1, wrote: [...'plain.claude.json'..."), and so they are
+     where there is no checkout to read it in (seen failing: "FAIL s: with no checkout ... -- exit 0, wrote: [...'plain.claude.json']").
   j  the rest of the refusals (a project that keeps every skill, a frozen project, a flag given on and off, a malformed TYPE:NAME,
      no flag and no terminal), `forge list @` and `@NAME` as they were, and that no read changes a file.
 
@@ -838,6 +839,11 @@ def case_s():
               "exit %d, wrote: %s; %s%s" % (code, changed(before, w.tree()), out, err))
     code, out, err = w.forge_cmd(["config", "plain", "--off", "option:ui", "--apply"])
     check("s: a field the shared file does not set is still changed", code == 0 and w.proj("plain")["ui"] is False, (code, out, err))
+    shutil.move(w.pp("plain"), w.pp("plain") + "-elsewhere")  # the checkout is not on this machine: what the shared file lists is not known
+    before = w.tree()
+    code, out, err = w.forge_cmd(["config", "plain", "--on", "skill:toy-b", "--apply"])
+    check("s: with no checkout to read the shared file in, --on skill:toy-b is exit 2, names the file and writes nothing",
+          code == 2 and "team.json cannot be read" in err and w.tree() == before, "exit %d, wrote: %s; %s%s" % (code, changed(before, w.tree()), out, err))
 
 
 SECTIONS_DRIVER = """import json, sys
