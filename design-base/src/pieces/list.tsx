@@ -96,7 +96,7 @@ export function ListRow({ code, icon: Icon, iconLabel, tone = "neutral", title, 
     <motion.li
       {...item}
       animate={{ height: "auto", opacity: 1 }}
-      className={cn("group/row scroll-mt-9 overflow-hidden border-b outline-none last:border-b-0", className)}
+      className={cn("group/row scroll-mt-9 overflow-hidden border-b last:border-b-0 focus-visible:-outline-offset-(--focus-width) focus-visible:outline-hidden", className)}
       data-selected={selected || undefined}
       data-slot="list-row"
       data-tone={tone}
