@@ -835,7 +835,7 @@ def posix_scan_cases():
     out = commit("a raw call only in the hook's checkout", tree, "forge/ok.py", "X = 1\n", 0, "posix_calls:")
     lacks("posix scan, a raw call only in the hook's checkout", out, "only_main.py")
     # Red before the hook ran the scan: "posix scan, a raw call in the tree being committed = (exit, moved) = (0, True), want (1, False)".
-    out = commit("a raw call in the tree being committed", tree, "forge/raw.py", raw, 1, "forge/raw.py:1: fcntl", "pre-commit: refused")
+    out = commit("a raw call in the tree being committed", tree, "forge/raw.py", raw, 1, "forge/raw.py:1: fcntl", "pre-commit: refused", "unstaged changes count")
     lacks("posix scan, a raw call in the tree being committed", out, "only_main.py")
     git_out(tree, "commit", "-q", "--no-verify", "-m", "raw")
     out = commit("only a .md staged", tree, "notes.md", "text\n", 0, "PASS lint")

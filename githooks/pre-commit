@@ -45,7 +45,7 @@ if [ -f "$top/scripts/dev/posix_calls.py" ] && [ -n "$(git diff --cached --name-
         exit 1
     fi
     "$py" $pyflag -P "$scan" --all --root "$top" --baseline "$top/scripts/dev/posix_baseline.txt" || {
-        echo "pre-commit: refused: move each raw POSIX call listed above to forge/sysutil.py, or lower the baseline line it names" >&2
+        echo "pre-commit: refused: move each raw POSIX call listed above to forge/sysutil.py, or lower the baseline line it names (it reads the files on disk, so unstaged changes count)" >&2
         exit 1
     }
 fi
