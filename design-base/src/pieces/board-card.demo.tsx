@@ -42,9 +42,11 @@ export default {
         <BoardCard code="d-p6qxktdz" href="#d-p6qxktdz" title="Remove unused imports" />
       </ul>
     ),
-    Selected: () => (
+    "Open, the keyboard's place, and both": () => (
       <ul className={column}>
         <BoardCard {...job("d-f5tq7hya")} selected status={{ label: "Question", tone: "primary" }} />
+        <BoardCard {...job("d-h2vn6sqe")} data-active status={{ label: "Question", tone: "primary" }} />
+        <BoardCard {...job("d-t9wc4mzu")} data-active selected status={{ label: "Question", tone: "primary" }} />
       </ul>
     ),
     "Just arrived": Arrived,

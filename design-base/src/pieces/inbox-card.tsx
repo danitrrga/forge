@@ -109,7 +109,7 @@ export function InboxCard({ icon: Icon, tone = "neutral", reason, source, title,
                 </>
               ) : null}
             </p>
-            <h3 className="wrap-anywhere mt-0.5 text-pretty font-medium" data-slot="inbox-card-title" id={titleId}>
+            <h3 className="wrap-anywhere mt-0.5 text-pretty font-medium text-base sm:text-sm" data-slot="inbox-card-title" id={titleId}>
               {href ? (
                 <a className="focus-ring rounded-2xs underline-offset-4 hover:underline" href={href} onClick={openOnPlainClick(onOpen)}>
                   {title}
@@ -126,7 +126,7 @@ export function InboxCard({ icon: Icon, tone = "neutral", reason, source, title,
         {body || choices.length > 0 || children ? (
           <div className="mt-3 flex flex-col gap-2.5" onKeyDown={leaveBox}>
             {body ? (
-              <div className="wrap-anywhere whitespace-pre-wrap text-pretty rounded-md bg-muted px-3 py-2.5 text-xs leading-text" data-slot="inbox-card-body">
+              <div className="wrap-anywhere whitespace-pre-wrap text-pretty rounded-md bg-muted px-3 py-2.5 text-base leading-text sm:text-xs" data-slot="inbox-card-body">
                 {body}
               </div>
             ) : null}
@@ -160,12 +160,13 @@ export function InboxCard({ icon: Icon, tone = "neutral", reason, source, title,
           {decides ? (
             <div className="flex flex-wrap items-center justify-end gap-1.5">
               {onLater ? <Act action={{ label: "Later", onAct: onLater, variant: "ghost" }} className="me-auto" disabled={sending} hint={keys ? LATER : undefined} /> : null}
-              {actions.map((action) => (
-                <Act action={action} className="@max-sm:flex-1 @max-3xs:h-auto @max-3xs:min-h-9 @max-3xs:basis-full @max-3xs:whitespace-normal" disabled={sending} hint={keys && action.shortcut ? KEYS.inbox[action.shortcut].keys[0] : undefined} key={action.label} />
+              {/* In a narrow card the proposed action takes the room the others leave: a line of its own when there are several. */}
+              {actions.map((action, index) => (
+                <Act action={action} className={cn(index === actions.length - 1 && (index > 0 ? "@max-md:basis-full" : "@max-md:flex-1"), "@max-3xs:h-auto @max-3xs:min-h-9 @max-3xs:basis-full @max-3xs:whitespace-normal")} disabled={sending} hint={keys && action.shortcut ? KEYS.inbox[action.shortcut].keys[0] : undefined} key={action.label} />
               ))}
             </div>
           ) : null}
-          <p className="not-first:mt-2 text-destructive-foreground text-xs empty:hidden" data-slot="inbox-card-error" role="alert">
+          <p className="not-first:mt-3 px-[calc(--spacing(2)+var(--border-width))] pb-0.5 text-destructive-foreground text-xs empty:hidden @sm:px-[calc(--spacing(3)+var(--border-width))]" data-slot="inbox-card-error" role="alert">
             {error}
           </p>
         </div>
@@ -178,10 +179,10 @@ function Act({ action, hint, disabled, className }: { action: InboxAction; hint?
   const { label, onAct, icon: Icon, variant = "outline", tone, loading } = action;
   return (
     <Button aria-keyshortcuts={hint} className={className} disabled={!loading && (disabled || action.disabled)} loading={loading} onClick={onAct} tone={tone} variant={variant}>
-      {Icon ? <Icon aria-hidden className="@max-3xs:hidden" /> : null}
+      {Icon ? <Icon aria-hidden className="@max-md:hidden" /> : null}
       {label}
       {hint ? (
-        <Kbd aria-hidden className="@max-sm:hidden">
+        <Kbd aria-hidden className="@max-md:hidden">
           {keyLabel(hint, "other")}
         </Kbd>
       ) : null}

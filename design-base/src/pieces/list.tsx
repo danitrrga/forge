@@ -43,7 +43,7 @@ function LoadingRow({ width }: { width: string }) {
       <div className="min-w-0 flex-1">
         <Skeleton className={cn("h-3", width)} />
       </div>
-      <Skeleton className="size-3.5 shrink-0 rounded-circle @3xs:h-5 @3xs:w-20 @3xs:rounded-pill" />
+      <Skeleton className="size-3.5 shrink-0 rounded-circle @lg:h-5 @lg:w-20 @lg:rounded-pill" />
       <div className="hidden w-40 shrink-0 justify-end @3xl:flex">
         <Skeleton className="h-3 w-24" />
       </div>
@@ -106,14 +106,15 @@ export function ListRow({ code, icon: Icon, iconLabel, tone = "neutral", title, 
     >
       <a
         aria-current={selected || undefined}
-        className="focus-ring-inset relative flex h-10 w-full items-center gap-3 px-4 text-left transition-colors hover:bg-fill-hover/60 focus-visible:bg-fill-selected active:bg-fill-pressed group-data-active/row:bg-fill-selected group-data-selected/row:bg-fill-selected @3xl:h-9 @3xl:px-5"
+        className="focus-ring-inset relative flex h-10 w-full items-center gap-3 px-4 text-left transition-colors hover:bg-fill-hover/60 active:bg-fill-pressed group-data-selected/row:bg-fill-selected group-data-active/row:ring group-data-active/row:ring-ring group-data-active/row:ring-inset @3xl:h-9 @3xl:px-5"
         data-slot="list-row-link"
         href={href}
         onClick={openOnPlainClick(onOpen)}
       >
+        {/* The bar is wider under the ring, or the ring would hide it. */}
         <span
           aria-hidden
-          className="absolute inset-y-0 left-0 hidden w-0.5 bg-primary group-data-active/row:block group-data-selected/row:block"
+          className="absolute inset-y-0 left-0 hidden w-0.5 bg-primary group-data-active/row:w-1 group-data-selected/row:block"
           data-slot="list-row-indicator"
         />
         <span className="hidden w-20 shrink-0 truncate font-mono text-muted-foreground text-xs @md:block" data-slot="list-row-code">
@@ -130,9 +131,9 @@ export function ListRow({ code, icon: Icon, iconLabel, tone = "neutral", title, 
         <span className="min-w-0 flex-1 truncate text-row" data-slot="list-row-title">
           {title}
         </span>
-        {/* In the narrowest list only the dot stays, so the title keeps the room; a screen reader still gets the words. */}
+        {/* Until the list is wide enough for both, only the dot stays, so the title keeps the room; a screen reader still gets the words. */}
         {status ? (
-          <StatusBadge className="max-w-[40%] @max-3xs:border-transparent @max-3xs:px-0 @max-3xs:[&>span:last-child]:sr-only @md:max-w-40" status={status} />
+          <StatusBadge className="max-w-40 @max-lg:border-transparent @max-lg:px-0 @max-lg:[&>span:last-child]:sr-only" status={status} />
         ) : null}
         <span className="hidden w-40 shrink-0 truncate text-right text-muted-foreground text-xs @3xl:block" data-slot="list-row-agent">
           {agent}
