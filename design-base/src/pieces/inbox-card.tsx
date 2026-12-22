@@ -126,7 +126,7 @@ export function InboxCard({ icon: Icon, tone = "neutral", reason, source, title,
         {body || choices.length > 0 || children ? (
           <div className="mt-3 flex flex-col gap-2.5" onKeyDown={leaveBox}>
             {body ? (
-              <div className="wrap-anywhere whitespace-pre-wrap text-pretty rounded-md bg-muted px-3 py-2.5 text-xs leading-(--line-3xs)" data-slot="inbox-card-body">
+              <div className="wrap-anywhere whitespace-pre-wrap text-pretty rounded-md bg-muted px-3 py-2.5 text-xs leading-text" data-slot="inbox-card-body">
                 {body}
               </div>
             ) : null}

@@ -13,6 +13,7 @@ const tokens = readFileSync(join(src, "tokens.css"), "utf8");
 const steps = (scale) => new Set([...tokens.matchAll(new RegExp(`^\\s*--${scale}-([a-z0-9]+(?:-[a-z0-9]+)*):`, "gm"))].map((match) => match[1]));
 const TEXT = steps("text");
 const LINE = steps("line");
+const LEADING = steps("leading");
 const TRACKING = steps("tracking");
 const RADIUS = steps("radius");
 const SHADOW = steps("shadow");
@@ -55,9 +56,9 @@ function classRule(token) {
   if (text && (/^\[(?:length:)?[\d.]/.test(text) || (SIZE_STEP.test(text) && !TEXT.has(text)))) return "text size";
   if (/^\[font-size:/.test(name)) return "text size";
 
-  // A size brings its own line; `leading-(--line-3xl)` gives it another of the declared ones.
+  // A size brings its own line; `leading-text` is for running text, and `leading-(--line-3xl)` borrows another size's.
   const line = /^leading-(.+)$/.exec(name)?.[1];
-  if (line && !LINE.has(/^\(--line-(.+)\)$/.exec(line)?.[1])) return "line height";
+  if (line && !LEADING.has(line) && !LINE.has(/^\(--line-(.+)\)$/.exec(line)?.[1])) return "line height";
   if (TEXT.has(text) && name.includes("/")) return "line height";
 
   const radius = /^rounded(?:-(?:[trblse]|[tb][lr]|[se][se]))?(?:-(.+))?$/.exec(name);
@@ -272,7 +273,8 @@ const GOOD = [
   '<Row age="27s" pr="#862" title="Upgrade to 16.4" />',
   'import { cn } from "@/lib/utils";',
   'export { type Tone, TONE } from "@/lib/tones";',
-  'className="text-xs leading-(--line-3xs) text-primary/40"',
+  'className="text-xs leading-text text-primary/40"',
+  'className="leading-(--line-3xl)"',
   "// marshal has text-[13px] here",
 ];
 
