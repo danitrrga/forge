@@ -154,7 +154,7 @@ official install command. The `toolchain` row runs the same check, less that WAR
 ### forge start
 `forge start NAME [ARGS...]` starts `claude` with the environment of the launcher NAME of `config/forge.json`; `forge start @NAME [--dry-run]` starts it with a profile of this
 project, by flags alone. `--dry-run` prints the arguments, the environment and the files and starts nothing. An unknown name exits 2, no `claude` on PATH exits 127. A `claude` that is there and does not run (the shim mise leaves)
-keeps its own exit code, and forge adds the official install command; a launcher on Linux and macOS, which becomes `claude`, says it before, for a mise shim only.
+keeps its own exit code, and forge adds the official install command; a launcher on Linux and macOS, which becomes `claude`, asks a mise shim (`claude --version`) before and says it then; it asks no other `claude`.
 
 ### forge list
 `forge list [NAME | @ | @NAME] [--json] [--names] [--session ID]` shows every project with a short card, one project's full card (where each skill comes from), the profiles this

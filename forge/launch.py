@@ -91,13 +91,18 @@ def cannot_exec(who, claude, error):
     return 127
 
 
+def say_dead(who, env):
+    """The line for a claude that does not run in this folder, where the start runs it; nothing for one that does."""
+    claude = adapters.get("claude").detect(env.get("PATH", os.defpath), os.curdir)
+    if claude.level != "PASS":
+        print("! %s: %s" % (who, claude.detail), file=sys.stderr)
+
+
 def say_if_dead(who, code, began, env):
     """`code`, the exit code of a claude started at `began` (time.monotonic()). One that failed within AT_ONCE seconds may be no claude at all
     (the shim mise leaves behind): only then is it asked whether it runs, so a start that works waits for nothing."""
     if code and time.monotonic() - began < AT_ONCE:
-        claude = adapters.get("claude").detect(env.get("PATH", os.defpath))
-        if claude.level != "PASS":
-            print("! %s: %s" % (who, claude.detail), file=sys.stderr)
+        say_dead(who, env)
     return code
 
 
@@ -674,8 +679,8 @@ def cmd(a):
         if sysutil.WINDOWS:  # os.execvpe there starts a new process and ends this one at once, so the terminal gets its prompt back under a running claude
             began = time.monotonic()
             return say_if_dead("forge start", _run(claude, list(a.args), env), began, env)
-        if os.path.basename(os.path.realpath(claude)) == "mise":  # said before: there is no after an exec, and asking would slow every start
-            print("forge start: claude is mise's shim here; if it does not start, " + adapters.get("claude").install_hint(), file=sys.stderr)
+        if os.path.basename(os.path.realpath(claude)) == "mise":  # asked before: there is no after an exec, and only a shim, since asking slows the start
+            say_dead("forge start", env)
         os.execvpe(claude, ["claude"] + a.args, env)
     except OSError as e:
         return cannot_exec("forge start", claude, e)

@@ -507,7 +507,7 @@ INSTRUCTIONS_FLOOR = (2, 1, 283)
 def _claude_below_floor(claude):
     """None when `claude --version` prints INSTRUCTIONS_FLOOR or newer, else one phrase saying what it printed."""
     try:
-        r = subprocess.run([claude, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+        r = subprocess.run([claude, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30, cwd=lib.HOME)
     except (OSError, subprocess.SubprocessError) as e:
         return "claude --version did not run (%s)" % type(e).__name__
     m = re.match(r"\s*(\d+)\.(\d+)\.(\d+)", r.stdout)
