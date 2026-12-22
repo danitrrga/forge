@@ -443,7 +443,7 @@ def rich_files(**extra):
             sync.agent_config(["--apply"])
     finally:
         lib.context = real_context
-    # Not its exit code: that also says whether the plugin was registered through the `claude` program, which a machine may lack.
+    # Not its exit code, always 1 here: `rich` has no marketplace.json on purpose, so the sync warns and never calls `claude`, installed or not.
     check("forge sync of %s writes each settings file" % ", ".join(extra), all(map(os.path.exists, files.values())), buf.getvalue()[-400:])
     return {n: open(f, "rb").read() if os.path.exists(f) else b"{}" for n, f in files.items()}
 
