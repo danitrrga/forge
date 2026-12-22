@@ -2,7 +2,7 @@
 
   forge init             first run for a new checkout: config/forge.json, a project file for the checkout itself,
                          an empty registry and secrets file, then sync --apply --all and doctor
-  forge project add DIR|NAME  set up a project: config/projects/NAME.claude.json, sync, repo kit, review gate, Linear
+  forge project add DIR|NAME  set up a project: config/projects/NAME.claude.json, sync, repo kit, review gate, plugin setup
   forge sync [NAME | --all] [--apply]  regenerate every project's config (or NAME's), in a fixed order, one run at a time
   forge skills [--apply] the online skills, the skill links (~/.claude/skills) and the plugin CLIs (~/.local/bin), which belong to the machine, not to a project
   forge doctor [NAME]    one line per check: what is broken, and the command that fixes it;
@@ -25,7 +25,7 @@
   forge metrics NAME     a project's harness metrics from its Claude Code transcripts (--baseline: one session)
   forge session-start    the SessionStart hook: this session's project only, then a note if the toolchain is off;
                          silent unless it wrote or has one
-  forge lint             [--root DIR] [--docs] --staged | --all | --range A..B | --message FILE: personal data that must not be published
+  forge lint             [--root DIR] [--docs] --staged | --all | --range A..B | --message FILE | --issue FILE: personal data that must not be published
   forge uninstall [NAME | --integration N] [--apply]  take out what forge wrote (forge/uninstall.py)
 
 Every step is still the script it was (scripts/sync/*.py and the doctors); this is the one place
@@ -3096,6 +3096,8 @@ def build_parser():
     mode.add_argument("--all", action="store_true", help="every engine file (CI, the gate)")
     mode.add_argument("--range", help="the commits in A..B, messages and content (pre-push)")
     mode.add_argument("--message", help="a commit message file (commit-msg)")
+    mode.add_argument("--issue", metavar="FILE", help="the text of an issue before it is published, the title on its first line: `#` lines are read and a bare date is "
+                                                      "not flagged; exit 2 when it could not be checked (no private list, an empty file, not UTF-8 text)")
     c.add_argument("--docs", action="store_true", help="the docs branch's mode (the git hooks pick it for fwx-docs): a bare date is not flagged, every other pattern is")
     c.add_argument("--root", help="scan this other git repository instead of the checkout (its tracked files, forge's lists)")
     c.set_defaults(fn=lambda a: _publish().cmd_lint(a))
@@ -3122,11 +3124,11 @@ def build_parser():
     i.set_defaults(fn=cmd_new)
     pr = sub.add_parser("project", help="set up a project, new or already there, to the whole system", formatter_class=RAW)
     psub = pr.add_subparsers(dest="verb", required=True)
-    pa = psub.add_parser("add", help="a project: its file, instructions, plugins, hooks and guards, repo kit, review gate and Linear project; a dry-run unless --apply",
+    pa = psub.add_parser("add", help="a project: its file, instructions, plugins, hooks and guards, repo kit, review gate and plugin setup; a dry-run unless --apply",
                          formatter_class=RAW,
                          description="forge project add DIR adopts the folder DIR; forge project add NAME --template T makes the project NAME in projects_dir (or --path), "
                                      "from the template T of examples/templates/. It prints sections: project file, instructions, plugins, .fwx/, hooks and guards, "
-                                     "repository (repo kit, ruleset, review gate), Linear, missing and doctor. Without --apply it writes nothing. A step another program "
+                                     "repository (repo kit, ruleset, review gate), plugin setup, missing and doctor. Without --apply it writes nothing. A step another program "
                                      "refuses (GitHub, a plugin's setup command) is listed under missing with its words and the rest goes on.",
                          epilog=examples("forge project add ~/dev/myapp", "forge project add myapp --template python --apply",
                                          "forge project add ~/dev/myapp --team --plugin fwx --no-guard --apply"))

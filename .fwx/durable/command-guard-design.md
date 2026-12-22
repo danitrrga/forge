@@ -35,9 +35,8 @@ Deleted with #359: the inert-segment analysis, `cd_resolved`, the ancestor walke
 heredoc blanking, harness-write tracing, `hookspath_set`, `DANGEROUS_SHELL`, `PIPE_TO_SHELL`, `OOB_DOMAINS`, the `gh issue
 create` rule and the Orca duplicate-chat rule. The hook starts no subprocess.
 
-`gh issue create` is now a native deny rule, not a guard rule: `Bash(gh issue create:*)` in `permissions.deny` of every guarded
-project's file under `config/projects/` (refuses `-R` too; bringing that exemption back is the owner's call). Issues go in
-Linear.
+The guard has no rule on `gh issue create`. A project that does not want its agents to open issues denies it in its own file under
+`config/projects/`, with `Bash(gh issue create:*)` in `permissions.deny` (refuses `-R` too). Where issues go is ADR 0029.
 
 ## Shape
 
