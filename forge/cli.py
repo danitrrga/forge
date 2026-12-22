@@ -1942,8 +1942,9 @@ WOULD = re.compile(r"""
                                   #                (2 skill(s), +2)  [dry-run]"
 """, re.X)
 # sync_system_doc.py "  ~ <project>  copy:AGENT-SYSTEM.md, create:CLAUDE.md": its items, of which a
-# SKIP-<why> one is a file it leaves alone, which no --apply changes.
+# SKIP-<what>(<why>):<file> one is a file it leaves alone, which no --apply changes; <why> is prose and may hold ", " and brackets.
 DOC_CHANGES = re.compile(r"^\s*~ \S+\s+(.*)$")
+DOC_SKIP = re.compile(r"SKIP-[\w-]+\(.*?\):[^,]*(, )?")
 
 
 def pending_writes(lines):
@@ -1951,7 +1952,7 @@ def pending_writes(lines):
     n = 0
     for l in lines:
         m = DOC_CHANGES.match(l)
-        n += bool(WOULD.search(l) or (m and any(not item.startswith("SKIP-") for item in m.group(1).split(", "))))
+        n += bool(WOULD.search(l) or (m and DOC_SKIP.sub("", m.group(1))))
     return n
 
 

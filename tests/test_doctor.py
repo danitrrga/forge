@@ -1313,6 +1313,7 @@ def pending_cases():
               "would chmod 600 ~/.claude.json (it carries resolved secrets)",
               "   codex sees project skills -> ~/p/.agents/skills (2 skill(s), +2)  [dry-run]",
               "  ~ p                    copy:AGENT-SYSTEM.md, SKIP-agents-md(no CLAUDE.md to point at):AGENTS.md",
+              "  ~ p                    SKIP-doc(.claude is a link, which forge does not write through):AGENT-SYSTEM.md, update-pointer:AGENTS.md",
               # A deletion or a registration is a pending change as much as a write. Red on 444f9ee, these four counted 0:
               # "FAIL each write line = [1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0], want [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]".
               # the old framework module's _drop_stale, forge/ignoreblock.py drop, forge/marketplace.py register, forge/mcp.py's .bak.
@@ -1326,7 +1327,13 @@ def pending_cases():
             "   codex sees project skills -> ~/p/.agents/skills (2 skill(s))",
             "   ~/.claude.json -> already current", "OK.  (dry-run — rerun with --apply after a clean Claude restart)",
             "  = p                    up to date", "  = p                    frozen: nothing written",
-            "  ~ p                    SKIP-agents-md(non-forge content):AGENTS.md", "0 change(s) would apply."]
+            "  ~ p                    SKIP-agents-md(non-forge content):AGENTS.md", "0 change(s) would apply.",
+            # A reason may hold ", " and brackets. Red on b1466d53, which split the line inside it: both counted 1.
+            "  ~ p                    SKIP-agents-md(a symlink, which forge does not write through):AGENTS.md",
+            "  ~ p                    SKIP-doc(.claude is a link, which forge does not write through):AGENT-SYSTEM.md, SKIP-agents-md(git "
+            "tracks it as a symlink and core.symlinks is false, so a commit would make its text the link's target; to repair it, in its "
+            "folder: make sure AGENTS.md holds the document's text (it may be missing, or hold only the old link's target), then run "
+            "`git rm --cached -f AGENTS.md` and `git add -f AGENTS.md`):AGENTS.md"]
     pending = getattr(cli, "pending_writes", lambda lines: None)
     want("each write line", [pending([l]) for l in writes], [1] * len(writes))
     want("lines that write nothing", [l for l in idle if pending([l]) != 0], [])
