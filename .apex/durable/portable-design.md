@@ -14,9 +14,9 @@ throughout.
 
 1. **Layout (a).** The public engine is checked out at today's path (`~/dev/Projects/plasma`, with its own
    `.git`). The owner's data stays at today's paths in the same folder, tracked by a second local history
-   (`.plasma-data.git`, no remote). The engine's `.gitignore` is an allowlist, so the engine history never sees
+   (`.forge-data.git`, no remote). The engine's `.gitignore` is an allowlist, so the engine history never sees
    the data.
-2. **The old `.git` becomes `.plasma-data.git`,** so all 991 commits and every hash the plan cites stay. The engine
+2. **The old `.git` becomes `.forge-data.git`,** so all 991 commits and every hash the plan cites stay. The engine
    starts a fresh history.
    - **No skill is published**; the engine works with zero skills, and users put their own in `skills/`.
    - Today the allowlisted engine files are 56 files and 1.35 MB (list in 3.5), plus the new files of section 12.
@@ -128,7 +128,7 @@ The GSD runtime (`~/.claude/agents`, `~/.claude/get-shit-done`) names no plasma 
 
 | Option | Declared dry-run diff for the owner (once) | Code | Verdict |
 |---|---|---|---|
-| **A. Overlay:** engine checkout at today's path, data at today's paths in the same tree, tracked by a second git dir (`.plasma-data.git`) | none | none for the layout | **recommended** (3.2.1) |
+| **A. Overlay:** engine checkout at today's path, data at today's paths in the same tree, tracked by a second git dir (`.forge-data.git`) | none | none for the layout | **recommended** (3.2.1) |
 | **B. Engine as a submodule of the data repository**, at `plasma/engine/`, pinned. The data repository is today's `.git`, unchanged. | the 96 engine-path lines in 76 files, including 13 user-hook lines and Project-P's 2 guard lines | a `DATA` root at ~20 call sites (`lib.PROJECTS`, `sync.CFG`, `sync_skill_keep.PROF`, `register_project.REGISTRY`, `memory_doctor.KNOWN`, `hindsight_doctor.CANON`, `cli.TOOLCHAIN`, …); relink reads two skill folders (engine and data); 275 path references in 40 data files (docs, workflows, `gate.py`) gain `engine/` | the simplest alternative (3.2.1) |
 | C. Data in a sibling folder, engine at today's path | the 260 data-path lines in 108 files (21 `AGENT-SYSTEM.md` copies among them) | as B | worse than B on every count |
 | D. Private repo stays the source, a script exports engine files to the public one | none | an export script | dropped by the owner (2026-10-13): the private side must consume the public engine, not feed it |
@@ -201,8 +201,8 @@ central registry. That code already exists; this design only moves data out of i
 ```
 ~/dev/Projects/plasma/
   .git/                 engine history (public, fresh) -- tracks only what .gitignore un-ignores
-  .plasma-data.git/      the owner's history (local, no remote) -- the old .git, renamed: all 991 commits
-  .gitignore            engine's: "/*" then "!/plasma/" ... (allowlist; also ignores .plasma-data.git)
+  .forge-data.git/      the owner's history (local, no remote) -- the old .git, renamed: all 991 commits
+  .gitignore            engine's: "/*" then "!/plasma/" ... (allowlist; also ignores .forge-data.git)
   plasma/ bin/ hooks/ scripts/sync/ githooks/ tests/ examples/ ...     engine files
   config/projects/ config/plasma.json skills/ design/ docs/ credentials/ CLAUDE.local.md ...   data files
 ```
@@ -210,11 +210,11 @@ central registry. That code already exists; this design only moves data out of i
 - **Root files.**
   - The engine owns `.gitignore`, `README.md`, `CLAUDE.md` and `AGENTS.md`.
   - The data history drops them (`git rm --cached`) and keeps its own excludes in
-    `.plasma-data.git/info/exclude`: `/.git`, `/.plasma-data.git`, the engine paths, and today's ignore lines
+    `.forge-data.git/info/exclude`: `/.git`, `/.forge-data.git`, the engine paths, and today's ignore lines
     (`__pycache__/`, `credentials/`…).
 - **the owner's plasma instructions** move from `CLAUDE.md` to `CLAUDE.local.md`, which is data. T10 measures that
   Claude Code still loads them. Codex reads only the public `AGENTS.md` (The owner, 2026-10-13).
-- **Committing:** `plasma commit` (section 8). `fdata` (`git --git-dir=.plasma-data.git --work-tree=.`) stays as a
+- **Committing:** `plasma commit` (section 8). `fdata` (`git --git-dir=.forge-data.git --work-tree=.`) stays as a
   documented alias for the rare read commands, such as `fdata log`.
 - **`plasma test`** lists `git ls-files` of both histories, so the owner's suite stays the same set (T6).
 - **`skills/` is entirely data.** Each user's skills live in `ROOT/skills/<name>/SKILL.md`, are ignored by the
@@ -223,7 +223,7 @@ central registry. That code already exists; this design only moves data out of i
   `plasma init`). Nothing is published.
 - **Strangers use the same shape.** `plasma init` creates their data in the tree, the engine ignores it, and
   `git pull` never conflicts. To version their data they run `plasma init --track`, which creates
-  `.plasma-data.git` with the same two config lines as split step 4.
+  `.forge-data.git` with the same two config lines as split step 4.
 
 ### 3.5 What is engine and what stays private
 
@@ -560,12 +560,12 @@ The orchestrator runs the split procedure in the main checkout, and **the owner 
 2. Delete the 8 worktrees under `.claude/worktrees/`, plus `plasma-unify` and `plasma-portal-standalone` (The owner,
    2026-10-13). For each, first check that `git status --porcelain` is empty and `git cherry master <branch>`
    has no `+` line. Then `git worktree remove` it and delete its branch. Nothing linked is left to break.
-3. `mv .git .plasma-data.git`, then:
-   - `git --git-dir=.plasma-data.git config core.worktree "$PWD"`;
-   - `git --git-dir=.plasma-data.git config status.showUntrackedFiles no`.
+3. `mv .git .forge-data.git`, then:
+   - `git --git-dir=.forge-data.git config core.worktree "$PWD"`;
+   - `git --git-dir=.forge-data.git config status.showUntrackedFiles no`.
 4. In the data history:
    - `git rm -r --cached` every engine path, plus `.gitignore`, `README.md`, `CLAUDE.md` and `AGENTS.md`;
-   - write `.plasma-data.git/info/exclude`;
+   - write `.forge-data.git/info/exclude`;
    - commit "split: the engine moved to its own repository".
 5. In the engine:
    - `git init -b master`;
@@ -579,15 +579,15 @@ The orchestrator runs the split procedure in the main checkout, and **the owner 
    listed.
 
    **On any FAIL, all local:**
-   - `rm -rf .git && mv .plasma-data.git .git`;
+   - `rm -rf .git && mv .forge-data.git .git`;
    - unset the two config keys;
    - `git reset HEAD~1` (mixed, never `--hard`: the owner's uncommitted edits stay);
    - `git checkout -- .gitignore`;
    - run the check again.
 7. **Seal the private history.**
-   - Check that `git --git-dir=.plasma-data.git config --get-regexp '^(remote|branch)\.|pushurl'` prints nothing
+   - Check that `git --git-dir=.forge-data.git config --get-regexp '^(remote|branch)\.|pushurl'` prints nothing
      (The owner already removed `origin`).
-   - Install `.plasma-data.git/hooks/pre-push`, mode 755:
+   - Install `.forge-data.git/hooks/pre-push`, mode 755:
      `echo "plasma data history: never pushed (no remote by design)" >&2; exit 1`.
    - **Control:** a push attempt must exit 1 with that message; write the output down.
    - **Why:** the public repository is named `danitrrga/plasma`. A remote re-added out of habit would publish
@@ -608,7 +608,7 @@ The orchestrator runs the split procedure in the main checkout, and **the owner 
 
 | Phase | Id | Model | Files | What | Test seen failing first | Gate notes | Approve |
 |---|---|---|---|---|---|---|---|
-| 1 | T1 | Sonnet | `publish/engine.gitignore` (new), `plasma/publish.py` (new), `plasma/cli.py` (two subcommands only), `githooks/{pre-commit,commit-msg,pre-push}` (new), `tests/test_publish.py` (new), `config/publish-deny.txt` (new, data) | the allowlist of 3.5 (`/*`, then `!/dir/` and `/dir/*` pairs, then `/.plasma-data.git`, then today's `.gitignore` verbatim); `plasma check-public` and `plasma commit` (section 8) | check-public with the private list on today's engine files must fail and name them; a planted address in a toy tree fails, and its no-reply form passes; `plasma commit` on a toy overlay puts the engine path in one history and the data path in the other; a `git add -f` data path is refused | new files only; byte-identical | — |
+| 1 | T1 | Sonnet | `publish/engine.gitignore` (new), `plasma/publish.py` (new), `plasma/cli.py` (two subcommands only), `githooks/{pre-commit,commit-msg,pre-push}` (new), `tests/test_publish.py` (new), `config/publish-deny.txt` (new, data) | the allowlist of 3.5 (`/*`, then `!/dir/` and `/dir/*` pairs, then `/.forge-data.git`, then today's `.gitignore` verbatim); `plasma check-public` and `plasma commit` (section 8) | check-public with the private list on today's engine files must fail and name them; a planted address in a toy tree fails, and its no-reply form passes; `plasma commit` on a toy overlay puts the engine path in one history and the data path in the other; a `git add -f` data path is refused | new files only; byte-identical | — |
 | 2 | T2 | Sonnet | `plasma/lib.py`, `config/plasma.json` (new), `examples/plasma.json` (new), `tests/test_lib.py` | `lib.settings()` (cached; a missing file gives the `!` line of section 4), `lib.on(name)`, `INTEGRATIONS`; both JSON files complete (section 4) | `lib.on("codex")` with a toy file holding false gives False; no file gives the `!` line | byte-identical | — |
 | 2 | T3 | Sonnet | `scripts/sync/sync_skill_keep.py`, `scripts/sync/test_sync_skill_keep.py`, `skills/new-project/scripts/register_project.py` and its test (private) | tables read from `settings()["skill_keep"]`; `@SET` and `~` expansion; gsd baseline only with `on("gsd")`; register writes the `extras` row into `config/plasma.json` | a toy `plasma.json` without `project-v.claude.json` in `extras` makes `--check` report it; register changes `plasma.json`, not the `.py` | byte-identical; `--check` exits 0 | — |
 | 2 | T4 | Sonnet | `plasma/hooks.py`, `hooks/caveman_persist_level.js`, `tests/test_integrations.py` (new) | `ROW_INTEGRATION`; off rows dropped by exact command; `user_hooks` from config, appended after the code rows; the curfew and injection-audit rows deleted from code; `user_settings` from config; lazy import of jev setup; codex and jev writers return the NOT RUN line when off; `PLASMA` from `__dirname` | toy settings holding plasma's exact command for an off row plus a foreign `coding-agents` entry: the first goes and the second stays; a `user_hooks` row is appended | byte-identical in `~/.claude/settings.json` and `~/.codex/hooks.json` | — |
@@ -631,7 +631,7 @@ The orchestrator runs the split procedure in the main checkout, and **the owner 
 **Waves:** T1 · T2 · T3+T4 · T5+T6 · M1 · T7 · T8 · T10 · T9 · T11+T14 · T16a+T16b · S · T13+T15 · P.
 - T5 follows T2, and T9 follows T6 and T10, because they share files.
 - T16 comes after every task that edits engine code, so it strips the final text once.
-- T13 needs the public repository, and T15 needs `.plasma-data.git`.
+- T13 needs the public repository, and T15 needs `.forge-data.git`.
 - None needs Opus: every decision is made here.
 
 **Count:** 16 tasks plus M1, S and P. Against the previous draft:

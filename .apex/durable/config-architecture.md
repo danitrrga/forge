@@ -7,7 +7,7 @@
 > `state/` and the Todoist and calendar cache refreshers. The project-L-specific prompt-context hook
 > was retired on 2026-09-10. Paths below
 > that still read `project-L/…` are about one of those, and are correct as written. The claude-mem
-> stores came here on 2026-08-28 (`data/memory/`; now `~/archive/plasma-claude-mem`), and the three Python MCP servers with them
+> stores came here on 2026-08-28 (`data/memory/`; now `~/archive/forge-claude-mem`), and the three Python MCP servers with them
 > (`mcp-servers/`).
 >
 > **Simplification 2026-06-22 (Musk-algorithm curation).** Three big deletions:
@@ -226,7 +226,7 @@ Config splits into two kinds, each needing a different mechanism:
   Every server is project-assigned per-project; anything at user scope leaks into ALL projects.
   `sync_agent_config.py` clears it on every run, so a stray `claude mcp add -s user` / Antigravity /
   manual edit gets swept next SessionStart. Give a project a server via its project, never user scope.
-- **claude-mem stores were centralized in `plasma/data/memory/<name>/` by design (now `~/archive/plasma-claude-mem`, moved out on 2026-10-25)** — they moved
+- **claude-mem stores were centralized in `plasma/data/memory/<name>/` by design (now `~/archive/forge-claude-mem`, moved out on 2026-10-25)** — they moved
   there from project-L on 2026-08-28 via `scripts/sync/migrate_memory_stores.py` (removed 2026-09-26:
   since the retirement no worker writes to them, so a plain copy is safe); plasma's own store is the one exception, in plasma's repo (decision
   2026-06-09). Config lives per-project dir (`<project>/.claude/settings.local.json`), but the
@@ -422,7 +422,7 @@ schema-audit hook (now warded off both agents), and plasma's own SessionStart sc
 `reap_claude_mem_worker.py` (wedged-worker reaper, from the 2026-06-11 Windows socket bug),
 `sync_claude_mem_store_settings.py` (capture exclusions) and `strip_claude_mem_plugin_mcp.py`, plus
 `claude-mem-launcher.cjs`, `update_claude_mem_marketplace.sh` and `check_capture_exclusions.cjs`.
-The stores stayed under `plasma/data/memory/<name>/` (git-ignored) as an archive, and since 2026-10-25 sit in `~/archive/plasma-claude-mem`:
+The stores stayed under `plasma/data/memory/<name>/` (git-ignored) as an archive, and since 2026-10-25 sit in `~/archive/forge-claude-mem`:
 at retirement home-server held 5562 observations, project-o-server-project-o 9629, dev 282, store-j 693,
 project-p none. `git log` before this date has every removed piece.
 
@@ -790,7 +790,7 @@ name. Two distinct things get conflated under it:
 
 - **claude-mem** — the memory system then installed, by Alex Newman (thedotmack), the plugin at
   version 13.25.1. Everything ran locally: a per-store SQLite database under
-  `data/memory/<store>/claude-mem.db` (now `~/archive/plasma-claude-mem/<store>/`), a `worker-service.cjs` daemon per store on ports
+  `data/memory/<store>/claude-mem.db` (now `~/archive/forge-claude-mem/<store>/`), a `worker-service.cjs` daemon per store on ports
   37777-37789, and an `mcp-search` MCP server that read it.
 - **cmem.ai** — the vendor's optional paid cloud sync (SyncHub), reached through the
   plugin's `cloud-sync` skill. It is **not configured**: `GET /api/sync/status` on the

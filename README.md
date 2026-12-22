@@ -352,8 +352,9 @@ installed another way.
 
 Plasma ships **no skills**. Put yours in `~/stack/skills/<name>/SKILL.md` and run
 `plasma skills --apply`. Plasma links each one into `~/.claude/skills`, and each project's `skills_keep` decides
-which of them a project loads (`["*"]` for all; a project without the key loads every skill, and one that lists only `review` gets
-`"release": "off"` in its `.claude/settings.local.json`). They live in `~/stack`, outside the engine's checkout, so `git pull` never
+which of them a project loads (`["*"]` for all). With two skills, `review` and `release`, a project that lists only `review` gets
+`"release": "off"` in its `.claude/settings.local.json`. A project without the key loads every skill; with a `plugins_keep`, and
+common skills named in your setup, it gets only those. Your skills live in `~/stack`, outside the engine's checkout, so `git pull` never
 touches them, and you can put `~/stack` under a git history of your own.
 
 Third-party skills come from their own repositories, for example Anthropic's `skill-creator`,
