@@ -338,8 +338,9 @@ def overlay_error(own, base=None, at="plugin_settings"):
 
 
 def _over(base, own):
-    """`own` laid over `base` key by key, at every depth where both hold a table, as a new dict."""
-    return {**base, **{k: _over(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v for k, v in own.items()}}
+    """`own` without its notes (`_` keys) laid over `base` key by key, at every depth where both hold a table, as a new dict."""
+    return {**base, **{k: _over(base[k] if isinstance(base.get(k), dict) else {}, v) if isinstance(v, dict) else v
+                       for k, v in own.items() if not k.startswith("_")}}
 
 
 def document(prof, plugin, name):
