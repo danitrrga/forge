@@ -43,6 +43,8 @@
   --line-xl: calc(1.75 / 1.25);
   --size-3xl: 1.875rem;
   --line-3xl: calc(2.25 / 1.875);
+  /* Running text at any of the small sizes: a look can tighten a label without tightening a paragraph. */
+  --line-text: 1.6;
 
   /* Every padding, gap and size is a multiple of this. */
   --space: 0.25rem;
@@ -221,6 +223,7 @@
   --text-xl--line-height: var(--line-xl);
   --text-3xl: var(--size-3xl);
   --text-3xl--line-height: var(--line-3xl);
+  --leading-text: var(--line-text);
 
   --radius-3xs: var(--corner-3xs);
   --radius-2xs: var(--corner-2xs);
@@ -335,7 +338,7 @@
   @apply focus-visible:outline-hidden focus-visible:ring focus-visible:ring-ring focus-visible:ring-offset-(length:--border-width) focus-visible:ring-offset-background;
 }
 @utility focus-ring-inset {
-  @apply focus-visible:outline-hidden focus-visible:ring focus-visible:ring-ring focus-visible:ring-inset;
+  @apply focus-visible:outline-hidden focus-visible:ring focus-visible:ring-ring focus-visible:ring-inset focus-visible:-outline-offset-(--focus-width);
 }
 
 /* Loops stop here, not at each call site; a piece that moves something also says motion-reduce: itself. */
