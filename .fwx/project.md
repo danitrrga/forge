@@ -16,4 +16,4 @@ fwx lives in `plugins/fwx/`. It runs in Orca first, aims to work across the majo
 ## Where things are
 - This folder: `durable/` (identity, value, philosophy), `adr/` (hard-to-reverse decisions, one file each), `tree.excalidraw`, `research/`, and `milestones/<vN>/` (each milestone, what it holds and what waits, and its phases).
 - Code: `plugins/fwx/` (skills, agents, the `fwx` CLI) and the forge engine (`bin/forge`, `forge/`). `CLAUDE.md` (linked as `AGENTS.md`) is the engine guide; `README.md` and `plugins/fwx/README.md` are the user guides.
-- Issues: Linear, project `forge` (label `fwx` for the framework).
+- Issues: GitHub, each in its own repository, forge or fwx; private ones in the owner's stack repository (`adr/0029-issues-are-in-github-beside-the-code.md`).
