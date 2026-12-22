@@ -54,7 +54,7 @@ export interface InboxCardProps {
   className?: string;
 }
 
-const LATER = KEYS.inbox.move.keys[0];
+const LATER = KEYS.inbox.later.keys[0];
 
 /** One decision. Its keys do nothing while someone types, inside a dialog or a menu, or while an action is being sent. */
 export function InboxCard({ icon: Icon, tone = "neutral", reason, source, title, href, onOpen, age, body, choices = [], children, meta, actions = [], onLater, error, keys = false, className }: InboxCardProps) {
@@ -72,7 +72,7 @@ export function InboxCard({ icon: Icon, tone = "neutral", reason, source, title,
       const { actions: offered, onLater: later, sending: busy } = latest.current;
       if (event.defaultPrevented || event.repeat || event.isComposing || busy || isTyping(event.target) || insideLayer(event.target)) return;
       const pressed = (["yes", "no"] as const).find((name) => pressedKey(KEYS.inbox[name], event));
-      const act = pressed ? offered.find((action) => action.shortcut === pressed && !action.disabled)?.onAct : pressedKey(KEYS.inbox.move, event) === LATER ? later : undefined;
+      const act = pressed ? offered.find((action) => action.shortcut === pressed && !action.disabled)?.onAct : pressedKey(KEYS.inbox.later, event) ? later : undefined;
       if (!act) return;
       event.preventDefault();
       act();

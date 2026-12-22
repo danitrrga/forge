@@ -14,7 +14,6 @@ export default {
         <KbdHint shortcut={KEYS.list.column} />
         <KbdHint shortcut={KEYS.list.open} />
         <KbdHint shortcut={KEYS.list.close} />
-        <KbdHint shortcut={KEYS.list.fullScreen} />
       </div>
     ),
     "With a label of its own": () => (
@@ -25,10 +24,8 @@ export default {
     ),
     "On a Mac and elsewhere": () => (
       <div className={footer}>
-        <KbdHint platform="mac" shortcut={KEYS.palette.toggle} />
-        <KbdHint platform="mac" shortcut={KEYS.palette.open} />
-        <KbdHint platform="other" shortcut={KEYS.palette.toggle} />
-        <KbdHint platform="other" shortcut={KEYS.palette.open} />
+        <KbdHint platform="mac" shortcut={KEYS.list.open} />
+        <KbdHint platform="other" shortcut={KEYS.list.open} />
       </div>
     ),
   },

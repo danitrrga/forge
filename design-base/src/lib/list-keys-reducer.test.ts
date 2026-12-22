@@ -38,9 +38,8 @@ describe("listKeysReducer move", () => {
 });
 
 describe("listKeysReducer activate", () => {
-  test("takes a listed id or null, and refuses an unlisted one", () => {
+  test("takes a listed id, and refuses an unlisted one", () => {
     expect(listKeysReducer(at("a"), { type: "activate", id: "c" }).activeId).toBe("c");
-    expect(listKeysReducer(at("a"), { type: "activate", id: null }).activeId).toBeNull();
     expect(listKeysReducer(at("a"), { type: "activate", id: "z" }).activeId).toBe("a");
   });
 });

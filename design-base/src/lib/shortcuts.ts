@@ -1,10 +1,9 @@
 // copied-from: ski043/marshal-factory-v2 apps/web/src/components/palette/shortcuts.ts @641b310ada40535c1968960d925a7ab44d2f217a, with: only the
-// keys of the list, the inbox, a chart and the palette, and without the shortcut sheet
+// keys of the list and the inbox, and without the modifiers and the shortcut sheet
 export type Platform = "mac" | "other";
 
-/** A key token. `mod` is ⌘ on a Mac and Ctrl elsewhere. */
-export type KeyToken = "mod" | "enter" | "esc" | "up" | "down" | "left" | "right" | "home" | "end" | Letter;
-type Letter = "f" | "h" | "j" | "k" | "l" | "n" | "y";
+export type KeyToken = "enter" | "esc" | "up" | "down" | "left" | "right" | Letter;
+type Letter = "h" | "j" | "k" | "l" | "n" | "y";
 
 export interface Shortcut {
   label: string;
@@ -24,29 +23,16 @@ export const KEYS = {
     column: shortcut("Move between columns", ["h", "l"], { or: ["left", "right"], hint: "column" }),
     open: shortcut("Open the item", ["enter"], { hint: "open" }),
     close: shortcut("Close the item", ["esc"], { hint: "close" }),
-    fullScreen: shortcut("Open the item full screen", ["f"], { hint: "full screen" }),
   },
   inbox: {
-    move: shortcut("Next or previous item (J is Later)", ["j", "k"], { or: ["up", "down"], hint: "move" }),
-    open: shortcut("Open the item", ["enter"], { hint: "open" }),
+    later: shortcut("Leave the item for later", ["j"]),
     yes: shortcut("Do what the item proposes", ["y"]),
     no: shortcut("Dismiss the item", ["n"]),
     leave: shortcut("Leave the answer box", ["esc"]),
   },
-  chart: {
-    inspect: shortcut("Step through the points", ["left", "right"]),
-    ends: shortcut("First or last point", ["home", "end"]),
-    leave: shortcut("Stop inspecting", ["esc"]),
-  },
-  palette: {
-    toggle: shortcut("Search and run commands", ["mod", "k"], { hint: "search" }),
-    move: shortcut("Move through results", ["up", "down"], { hint: "move" }),
-    open: shortcut("Open the result", ["enter"], { hint: "open" }),
-    close: shortcut("Close the palette", ["esc"], { hint: "close" }),
-  },
 } as const satisfies Record<string, Record<string, Shortcut>>;
 
-const EVENT_KEY: Partial<Record<KeyToken, string>> = { enter: "Enter", esc: "Escape", up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", home: "Home", end: "End" };
+const EVENT_KEY: Partial<Record<KeyToken, string>> = { enter: "Enter", esc: "Escape", up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight" };
 
 /**
  * Which of a shortcut's single keys a plain press is, or null. Letters match either case; a press with a modifier never
@@ -60,17 +46,17 @@ export function pressedKey(shortcut: Shortcut, event: { key: string; altKey: boo
   return null;
 }
 
-const SHARED_LABELS = { up: "↑", down: "↓", left: "←", right: "→", home: "Home", end: "End" } as const;
-const SHARED_SPOKEN = { up: "Up", down: "Down", left: "Left", right: "Right", home: "Home", end: "End" } as const;
+const SHARED_LABELS = { up: "↑", down: "↓", left: "←", right: "→" } as const;
+const SHARED_SPOKEN = { up: "Up", down: "Down", left: "Left", right: "Right" } as const;
 
 const LABELS: Record<Platform, Partial<Record<KeyToken, string>>> = {
-  mac: { ...SHARED_LABELS, mod: "⌘", enter: "↵", esc: "Esc" },
-  other: { ...SHARED_LABELS, mod: "Ctrl", enter: "Enter", esc: "Esc" },
+  mac: { ...SHARED_LABELS, enter: "↵", esc: "Esc" },
+  other: { ...SHARED_LABELS, enter: "Enter", esc: "Esc" },
 };
 
 const SPOKEN: Record<Platform, Partial<Record<KeyToken, string>>> = {
-  mac: { ...SHARED_SPOKEN, mod: "Command", enter: "Return", esc: "Escape" },
-  other: { ...SHARED_SPOKEN, mod: "Control", enter: "Enter", esc: "Escape" },
+  mac: { ...SHARED_SPOKEN, enter: "Return", esc: "Escape" },
+  other: { ...SHARED_SPOKEN, enter: "Enter", esc: "Escape" },
 };
 
 /** A letter shows as its capital. */
