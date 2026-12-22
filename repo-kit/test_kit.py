@@ -76,6 +76,7 @@ without --text: "ci gitleaks, a PR that hides its own token with a NUL byte, the
 with 'leaks found: 1': ... no leaks found" (the same for the other two), and "a PR that hides its own token
 with a -diff attribute, githooks/ci-local: exit 0, want 1". Both ci.yml passed the attribute before --text:
 `git log` reads .gitattributes from the checkout, which their container is not given.
+githooks/ci-local scans with the base's rules, as both ci.yml do, over at least one commit.
 Not covered, and not tested: a `pull_request` run uses the PR's own ci.yml, so a PR that also rewrites
 this step is not bound by it; a base .gitleaks.toml that `extend`s a file in the repo no longer finds
 it, since only .git is mounted.
@@ -155,7 +156,7 @@ def env():
 
 
 def run(args, cwd=None):
-    r = subprocess.run(args, cwd=cwd, env=env(), capture_output=True, text=True)
+    r = subprocess.run(args, cwd=cwd, env=env(), capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.returncode, re.sub(r"\x1b\[[0-9;]*m", "", r.stdout + r.stderr)
 
 
@@ -448,7 +449,8 @@ def run_step(step, d, base, head, bin_dir):
         return 1, ""
     e = dict(env(), PATH=bin_dir + os.pathsep + os.environ["PATH"], RUNNER_TEMP=sandbox.mkdtemp("kit-runner-"),
              **{k: values[k] for k in step.get("env", {})})
-    r = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=d, env=e, capture_output=True, text=True)
+    shell = shutil.which("sh") if os.name == "nt" else "bash"  # Windows' own bash.exe is another system's
+    r = subprocess.run([shell, "-e", "-c", step["run"]], cwd=d, env=e, capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.returncode, re.sub(r"\x1b\[[0-9;]*m", "", r.stdout + r.stderr)
 
 
@@ -499,10 +501,8 @@ def test_ci_gitleaks():
     def findings(d, rng):
         """gitleaks' own json report of the commits in rng: a baseline, and every fingerprint."""
         out = sandbox.mkdtemp("kit-report-")
-        e = dict(env(), PATH=bin_dir + os.pathsep + os.environ["PATH"])
-        subprocess.run(["docker", "run", "--rm", "-v", d + ":/repo", "-v", out + ":/out", "-w", "/repo", "img",
-                        "git", "--redact", "--no-banner", "--report-format", "json", "--report-path", "/out/r.json",
-                        "--log-opts=" + rng, "."], cwd=d, env=e, capture_output=True)
+        run(["mise", "x", "gitleaks@8.30.1", "--", "gitleaks", "git", "--redact", "--no-banner", "--report-format", "json",
+             "--report-path", os.path.join(out, "r.json"), "--log-opts=" + rng, "."], cwd=d)
         text = load(out, "r.json")
         return text, [f["Fingerprint"] for f in json.loads(text)]
 
@@ -518,6 +518,8 @@ def test_ci_gitleaks():
         return d, base, [committed(d, "clear it")]
 
     def step(label, which, w, want, needle):
+        if os.name == "nt" and which is not local:  # the docker stand-in is a POSIX script
+            return
         d, base, shas = w
         rc, out = run_step(which, d, base, shas[-1], bin_dir)
         if rc != want or needle not in out:
@@ -526,16 +528,18 @@ def test_ci_gitleaks():
         if token in out:
             failures.append("ci gitleaks, %s: the token was printed unredacted" % label)
 
+    # githooks/ci-local, run whole: every step but the secrets scan does nothing, so its exit code is the scan's.
+    local = {"name": "ci-local", "env": {"BASE": ""}, "run": """sh -c 'python3() { :; }
+mise() { case "$*" in *gitleaks*) command mise "$@" ;; esac; }
+. "$0"' '%s' "$BASE" """ % os.path.join(FORGE, "githooks", "ci-local").replace("\\", "/")}
     # The attacks: each PR brings the rule that lets its own token through, and must still fail.
-    step("a PR that allowlists its own token in .gitleaks.toml", new_commits,
-         world({}, {".gitleaks.toml": allow, "secret.txt": secret}), 1, "leaks found: 1")
-    step("a PR that baselines its own token", new_commits,
-         self_cleared(lambda text, fps: {".github/gitleaks-baseline.json": text}), 1, "leaks found: 1")
-    step("a PR that lists its own token in .gitleaksignore", new_commits,
-         self_cleared(lambda text, fps: {".gitleaksignore": "".join(fp + "\n" for fp in fps)}), 1, "leaks found: 1")
-    # githooks/ci-local's scan, run as a step: its line behind a `step` that only drops the label.
-    local = {"name": "ci-local", "env": {"BASE": ""}, "run": 'step() { shift; "$@"; }\nbase=$BASE\n' + "".join(
-        l for l in load(FORGE, "githooks/ci-local").splitlines(True) if "--log-opts" in l)}
+    for label, w in (
+            ("a PR that allowlists its own token in .gitleaks.toml", world({}, {".gitleaks.toml": allow, "secret.txt": secret})),
+            ("a PR that baselines its own token", self_cleared(lambda text, fps: {".github/gitleaks-baseline.json": text})),
+            ("a PR that lists its own token in .gitleaksignore",
+             self_cleared(lambda text, fps: {".gitleaksignore": "".join(fp + "\n" for fp in fps)}))):
+        for where, which in (("the kit's ci.yml", new_commits), ("githooks/ci-local", local)):
+            step("%s, %s" % (label, where), which, w, 1, "leaks found: 1")
     for label, files in (
             ("a PR that allows its own token inline", {"settings.txt": secret.rstrip("\n") + "  # gitleaks:allow\n"}),
             ("a PR that hides its own token with a NUL byte", {"settings.txt": "\0\n" + secret}),
@@ -544,10 +548,26 @@ def test_ci_gitleaks():
         for where, which in (("the kit's ci.yml", new_commits), ("forge's own ci.yml", own_new_commits), ("githooks/ci-local", local)):
             step("%s, %s" % (label, where), which, w, 1, "leaks found: 1")
     # Controls: the scan still works, and what the base itself holds still applies.
-    step("control: a clean PR", new_commits, world({}, {"a.txt": "hello\n"}), 0, "no leaks found")
-    step("control: a PR that commits a token", new_commits, world({}, {"settings.txt": secret}), 1, "leaks found: 1")
-    step("control: the base allowlists secret.txt", new_commits,
-         world({".gitleaks.toml": allow}, {"secret.txt": secret}), 0, "no leaks found")
+    for label, w, want, needle in (
+            ("control: a clean PR", world({}, {"a.txt": "hello\n"}), 0, "no leaks found"),
+            ("control: a PR that commits a token", world({}, {"settings.txt": secret}), 1, "leaks found: 1"),
+            ("control: the base allowlists secret.txt", world({".gitleaks.toml": allow}, {"secret.txt": secret}), 0, "no leaks found")):
+        for where, which in (("the kit's ci.yml", new_commits), ("githooks/ci-local", local)):
+            step("%s, %s" % (label, where), which, w, want, needle)
+    d, base, shas = world({}, {"a.txt": "hello\n"})
+    step("a base that is no commit, githooks/ci-local", local, (d, "nowhere", shas), 1, "nowhere is not a commit")
+    step("a base with no commit after it, githooks/ci-local", local, (d, "HEAD", shas), 1, "no commit in HEAD..HEAD")
+    # A base by its name, as a person types it: a rule that only the base has is in force.
+    rule = "[extend]\nuseDefault = true\n[[rules]]\nid = 'toy'\nregex = 'toy-[0-9]{6}'\n"
+    d, base, shas = world({".gitleaks.toml": rule}, {"a.txt": "toy-123456\n"})
+    run(["git", "-C", d, "update-ref", "refs/remotes/origin/main", base])
+    for name in ("origin/main", "main"):
+        step("a rule of the base %s, githooks/ci-local" % name, local, (d, name, shas), 1, "leaks found: 1")
+    blob = run(["git", "-C", d, "rev-parse", base + ":.gitleaks.toml"])[1].strip()
+    blob = os.path.join(d, ".git", "objects", blob[:2], blob[2:])
+    os.chmod(blob, 0o600)
+    os.remove(blob)
+    step("a file of the base that cannot be read, githooks/ci-local", local, (d, base, shas), 1, ".gitleaks.toml of %s cannot be read" % base)
     # The full-history step reads the PR's own rules against old commits. It can only add a
     # failure: the step above already scanned every commit the PR adds by the base's rules.
     d, base, _ = world({"secret.txt": secret})
@@ -1545,6 +1565,10 @@ def main():
     # archive failed "tar: This does not look like a tar archive".
     for k in [k for k in os.environ if k.startswith("GIT_")]:
         del os.environ[k]
+    if os.name == "nt":
+        test_ci_gitleaks()
+        not_run.append("NOT RUN, NOT ARMED: the other cases compare POSIX paths and start POSIX stand-ins, so on Windows only githooks/ci-local was looked at")
+        return report()
     test_tracked()
     fixtures = test_render()
     test_node_npm()
@@ -1572,6 +1596,10 @@ def main():
     test_branch_name()
     test_add_ci_jobs_missing_file()
     test_deps()
+    report()
+
+
+def report():
     for m in failures:
         print("FAIL", m)
     print("%d failure(s)" % len(failures))
