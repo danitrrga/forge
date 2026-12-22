@@ -7,7 +7,8 @@
 [![ci](https://github.com/danitrrga/plasma/actions/workflows/ci.yml/badge.svg)](https://github.com/danitrrga/plasma/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Plasma does two jobs, and they are one product.
+Plasma is the power: it gives your agents their tools in every project. Apex is the rules that hold that power: the tightest
+point of a corner, where you hold the line at speed. They are two jobs of one product.
 
 **It sets up the agents of every project.** Every project you work on with an agent grows its own skills, MCP servers,
 hooks and permissions. Copy them by hand and they drift: one project has the new server, another still has the old
@@ -136,7 +137,7 @@ source in a `referent:` line.
 - **Planned, not built:** the factory's unattended runner and the weekly improvement.
 
 ```sh
-apex --help                                      # every command, one line each
+apex --help                                     # every command, one line each
 ```
 
 Apex's own README has the command list, the configuration file and the install steps.
@@ -154,9 +155,9 @@ second run changes nothing and says so. `--from REPO` (Windows: `-From REPO`) cl
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/danitrrga/plasma/master/install.sh
 sh install.sh                      # ends by saying what it set up and what is missing
-plasma plugin add danitrrga/apex     # apex, the agentic workflow, is a repository of its own
-plasma project add <dir>            # register a project; `plasma new @NAME` then makes a profile for `plasma start @NAME`
-plasma doctor                       # what is broken, and how to fix it
+plasma plugin add danitrrga/apex   # apex, the agentic workflow, is a repository of its own
+plasma project add <dir>           # register a project; `plasma new @NAME` then makes a profile for `plasma start @NAME`
+plasma doctor                      # what is broken, and how to fix it
 ```
 
 macOS: the installer does not support it yet.
@@ -174,8 +175,8 @@ macOS: the installer does not support it yet.
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/danitrrga/plasma/master/install.ps1 -OutFile install.ps1
 powershell -ExecutionPolicy Bypass -File install.ps1
-plasma plugin add danitrrga/apex     # with agy or codex on, it also puts `apex` in ~/.local/bin
-plasma project add <dir>            # register a project; `plasma new @NAME` then makes a profile for `plasma start @NAME`
+plasma plugin add danitrrga/apex   # with agy or codex on, it also puts `apex` in ~/.local/bin
+plasma project add <dir>           # register a project; `plasma new @NAME` then makes a profile for `plasma start @NAME`
 plasma doctor
 ```
 
@@ -188,9 +189,9 @@ agent's file tools, from a session of the Plasma project (`~/.plasma/engine`): t
 Then, per project:
 
 ```sh
-plasma project add ~/code/myproject --apply                          # adopts an existing project: registers it, syncs it
-plasma project add myproject --template generic --apply              # or makes one in projects_dir, then syncs it
-plasma doctor myproject                                              # each check scoped to it
+plasma project add ~/code/myproject --apply                         # adopts an existing project: registers it, syncs it
+plasma project add myproject --template generic --apply             # or makes one in projects_dir, then syncs it
+plasma doctor myproject                                             # each check scoped to it
 ```
 
 `plasma project add` on a clone that holds `.claude/plasma-project.json` reads the team's setup from that file (it says so and registers the
@@ -212,7 +213,7 @@ writes the file with its Write tool instead (from a session of the Plasma projec
 
 ```sh
 mkdir -p ~/stack/skills/hello && printf -- '---\nname: hello\ndescription: Say hello.\n---\nSay hello.\n' > ~/stack/skills/hello/SKILL.md
-plasma skills --apply                    # links skills/hello into ~/.claude/skills
+plasma skills --apply                   # links skills/hello into ~/.claude/skills
 ```
 
 A server is one entry in `config/mcp-registry.json` (a secret as `${NAME}`, its value in `credentials/secrets.json`), listed in the
@@ -278,16 +279,16 @@ no file of the project is written and two windows can run two profiles at once. 
 and in its `--help`.
 
 ```sh
-plasma project add myapp --template generic --apply   # once: the project
-cd ~/code/myapp && plasma new @code --apply            # then a profile (asks what no flag answers, in a terminal)
+plasma project add myapp --template generic --apply  # once: the project
+cd ~/code/myapp && plasma new @code --apply           # then a profile (asks what no flag answers, in a terminal)
 cd ~/code/myapp
-plasma list @                         # the profiles this project offers; `plasma list @docs` is one, with its difference from the default
+plasma list @                        # the profiles this project offers; `plasma list @docs` is one, with its difference from the default
 claude @docs                         # a session with profile docs; plain `claude` starts the default as before
-plasma switch @code                   # inside that session: claude restarts as code and resumes the conversation
-plasma run @code "list your skills"   # from a session or script: one headless run in another profile, only its answer on stdout
-plasma config @docs --off skill:grilling --on server:neon       # change one profile's skills, sets, servers or options (dry-run without a terminal; --apply writes)
-plasma new @review --apply            # add a profile to the project of this folder (asks what no flag answers, in a terminal)
-plasma doctor myapp                   # where to look when something fails: each check, scoped to the project
+plasma switch @code                  # inside that session: claude restarts as code and resumes the conversation
+plasma run @code "list your skills"  # from a session or script: one headless run in another profile, only its answer on stdout
+plasma config @docs --off skill:grilling --on server:neon      # change one profile's skills, sets, servers or options (dry-run without a terminal; --apply writes)
+plasma new @review --apply           # add a profile to the project of this folder (asks what no flag answers, in a terminal)
+plasma doctor myapp                  # where to look when something fails: each check, scoped to the project
 ```
 
 `claude @docs` needs the shell function `plasma shim` prints; without it, `plasma start @docs` does the same. The completion
@@ -519,9 +520,9 @@ Plasma is a per-machine registry. If you want configuration that travels with ea
 [`CONTRIBUTING.md`](CONTRIBUTING.md) says how to propose a change and `AGENTS.md` is the guide for working on the engine. Commit with plain git. Before you open a pull request:
 
 ```sh
-python3 bin/plasma test                    # every test, in sandboxes that never touch your HOME (apex's suite runs in apex's own repository)
-python3 bin/plasma lint --all      # no personal data in the engine
-python3 bin/plasma init                    # sets core.hooksPath to this checkout's githooks (absolute): the personal-data guard on every commit and push
+python3 bin/plasma test                   # every test, in sandboxes that never touch your HOME (apex's suite runs in apex's own repository)
+python3 bin/plasma lint --all     # no personal data in the engine
+python3 bin/plasma init                   # sets core.hooksPath to this checkout's githooks (absolute): the personal-data guard on every commit and push
 ```
 
 `plasma init` sets `core.hooksPath` for you, also on a machine that is already initialised (it then sets only that path). CI runs `lint`, a fresh-install test and the tests that read the documentation
