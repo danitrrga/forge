@@ -314,7 +314,32 @@ register("toy-n", was)
 run_cj(APPLY, (prof(path, "toy-m"), ["srv"]))
 check("moved: a key another project resolves to is left", sorted(cj_doc()["projects"].get(was, {}).get("mcpServers", {})) == ["srv", "srv2"],
       cj_doc()["projects"].get(was))
+# Red with the key skipped without a word: "moved: and a line says whose key it is now -- ... claude key: ...".
+check("moved: and a line says whose key it is now", any(was in l and "srv, srv2" in l and "another project is there now" in l for l in said[0].splitlines()),
+      said[0])
 os.remove(os.path.join(lib.PROJECTS, "toy-n.claude.json"))
+
+# On Windows os.readlink raises ValueError, not OSError, for a reparse point that is no link (a cloud-files folder): the walk goes on to
+# the parent, here a link. Red with OSError alone caught: "linked: a folder that is another kind of reparse point -- ValueError(...)".
+cloud = os.path.join(link, "cloud")
+os.makedirs(cloud)
+readlink = os.readlink
+
+
+def cloud_readlink(p, *a, **k):
+    if os.path.basename(p) == "cloud":
+        raise ValueError("not a symbolic link")
+    return readlink(p, *a, **k)
+
+
+os.readlink = cloud_readlink
+try:
+    got = mcp.project_key(cloud)
+except ValueError as e:
+    got = repr(e)
+finally:
+    os.readlink = readlink
+check("linked: a folder that is another kind of reparse point", got == kr + "/cloud", got)
 
 # A project that is not linked keeps its key as written, a Windows folder typed in another case included.
 other = real[:-1] + real[-1].swapcase() if os.name == "nt" else real

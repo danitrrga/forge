@@ -580,6 +580,9 @@ write_json(other, {"project": "other", "project_path": moved, "servers": ["toy-p
 code, out = w.forge("uninstall", "app", "--apply")
 left = sorted((load(w.cj)["projects"].get(key) or {}).get("mcpServers") or {})
 check("shared: uninstall app --apply left the other project's servers -- %s" % left, code == 0 and left == ["toy-py"], sandbox.tail(out, 4))
+# Red with the shared key skipped without a word: "shared: and a line names them -- []".
+named = [l for l in out.splitlines() if "servers left under" in l]
+check("shared: and a line names them -- %s" % named, len(named) == 1 and key in named[0] and "toy-py" in named[0] and "another project" in named[0])
 os.remove(other)
 
 # A project file without its `project` field goes by the file's name. Red with the claims of such a project owned by "":
@@ -589,6 +592,23 @@ resynced()
 code, out = w.forge("uninstall", "app", "--apply")
 left = sorted((load(w.cj)["projects"].get(key) or {}).get("mcpServers") or {})
 check("unnamed: uninstall app --apply took the servers out -- %s" % left, code == 0 and left == [], sandbox.tail(out, 4))
+
+# An earlier forge recorded such a project's servers with the owner "", and a frozen project is not synced again: those under its own
+# key are its own, those under any other key nobody's to take. Red with the owner's name alone asked: "unnamed, older record: uninstall
+# app --apply took its own servers out alone -- [['toy-py'], ['toy-py']]".
+resynced()
+elsewhere = key + "-elsewhere"
+doc, rec = load(w.cj), load(w.registry)
+doc["projects"][elsewhere] = {"mcpServers": {"toy-py": doc["projects"][key]["mcpServers"]["toy-py"]}}
+mine = [dict(c, owner="") for c in rec["claims"][w.cj] if c.get("part") == "mcp:" + key]
+rec["claims"][w.cj] = [c for c in rec["claims"][w.cj] if c.get("part") != "mcp:" + key] + mine + [
+    dict(c, part="mcp:" + elsewhere, at=["projects", elsewhere, "mcpServers", "toy-py"]) for c in mine]
+write_json(w.cj, doc)
+write_json(w.registry, rec)
+code, out = w.forge("uninstall", "app", "--apply")
+left = [sorted((load(w.cj)["projects"].get(k) or {}).get("mcpServers") or {}) for k in (key, elsewhere)]
+check("unnamed, older record: uninstall app --apply took its own servers out alone -- %s" % left,
+      code == 0 and len(mine) == 1 and left == [[], ["toy-py"]], sandbox.tail(out, 4))
 
 # F2: an unreadable record is refused, and the record and the state directory stay for repair.
 # Red on 34c191b: exit 0 for --apply; '! could not read .../owned.json ... nothing will be removed', then
