@@ -250,7 +250,7 @@ itself, an empty MCP registry, `credentials/secrets.json` (mode 600), `config/AG
 `skills/`. Then it runs `plasma skills --apply`, then `plasma sync --apply --all`, which installs the SessionStart hook, and
 exits with `plasma doctor`'s status.
 
-`Plasma project add DIR|NAME [--template T] [--path DIR] [--name NAME] [--writes-tracked-files] [--team] [--plugin P] [--no-guard
+`plasma project add DIR|NAME [--template T] [--path DIR] [--name NAME] [--writes-tracked-files] [--team] [--plugin P] [--no-guard
 --no-guard-reason WHY] [--no-git] [--apply]` sets a project up to the whole system, new or already there. Without `--apply` it prints
 the plan (the sections project file, instructions, plugins, `.apex/`, hooks and guards, repository, plugin setup, missing and doctor) and
 writes nothing. A step another program refuses (GitHub, a plugin's setup command) is listed under `missing` with its words and the
