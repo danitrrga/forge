@@ -30,6 +30,9 @@ and `/ponytail band` change no session. The plugin's own subagent injection is o
 """
 import json, os, re, subprocess, sys, time
 
+if os.name == "nt":  # as bin/forge: git and node are looked up on PATH only
+    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
+
 PLUGIN = "ponytail@ponytail"
 LEVEL = "full"
 AGENTS = {"fwx:reviewer", "fwx:security-reviewer"}

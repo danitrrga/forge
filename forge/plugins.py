@@ -833,9 +833,11 @@ def pins():
 
 def _run(argv, timeout, env=None):
     """(exit code, stdout, last two lines of stderr) of argv; a command that cannot run is (None, "", why)."""
-    exe = shutil.which(argv[0])  # a .cmd or a .bat is found only this way on Windows
+    exe = sysutil.which(argv[0])  # a .cmd or a .bat is found only this way on Windows
+    if not exe:
+        return None, "", "%s is not on PATH" % argv[0]
     try:
-        r = subprocess.run([exe or argv[0]] + argv[1:], capture_output=True, text=True, timeout=timeout, env=env)
+        r = subprocess.run([exe] + argv[1:], capture_output=True, text=True, timeout=timeout, env=env)
     except (OSError, subprocess.TimeoutExpired) as e:
         return None, "", "%s: %s" % (type(e).__name__, e)
     return r.returncode, r.stdout, " | ".join(r.stderr.strip().splitlines()[-2:])
