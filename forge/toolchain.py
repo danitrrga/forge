@@ -23,7 +23,7 @@ import shutil
 import subprocess
 import sys
 
-from forge import lib, sysutil
+from forge import adapters, lib, sysutil
 
 # config/toolchain.json is user data (the engine's git ignores config/); examples/toolchain.json is the template.
 MANIFEST = os.path.join(lib.STACK, "config", "toolchain.json")
@@ -188,16 +188,16 @@ def file_state(path, text):
     return "current" if have == text else "stale" if have.startswith(HEADER) else "foreign"
 
 
-def tool_run(argv, timeout, cwd=None, env=None):
+def tool_run(argv, timeout, cwd=None, env=None, pipe=subprocess.PIPE):
     """(exit code, stdout, last three lines of stderr) of argv (in `env`, when given); a command that cannot run is (None, "", why). Three,
     because mise ends its errors with a line of noise and the reason is the one before."""
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
+        r = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=pipe, stderr=pipe, text=True, timeout=timeout, cwd=cwd, env=env)
     except (OSError, subprocess.TimeoutExpired) as e:
         if getattr(e, "winerror", None) == sysutil.WINERROR_APP_CONTROL:
             return None, "", "%s: %s" % (type(e).__name__, sysutil.app_control_why(argv[0]))
         return None, "", "%s: %s" % (type(e).__name__, e)
-    return r.returncode, r.stdout, " | ".join(r.stderr.strip().splitlines()[-3:])
+    return r.returncode, r.stdout, " | ".join((r.stderr or "").strip().splitlines()[-3:])
 
 
 def pip_name(name):
@@ -376,7 +376,7 @@ def install(todo):
 def cmd(a):
     """forge toolchain [--fix]: the check, one line per entry; --fix writes the two files and installs what is
     missing, then checks again. The recheck is the verdict, not an installer's exit code: an install that exits 0
-    into the wrong place is still a FAIL."""
+    into the wrong place is still a FAIL. A machine without a claude that runs is one WARN more."""
     results, todo, where = check()
     if a.fix and (todo["tools"] or todo["pip"] or todo["files"] or todo["plugins"]):
         wrote = write_files(todo["files"])
@@ -387,7 +387,9 @@ def cmd(a):
                    r._replace(detail=r.detail + " (written by --fix)") if r.name in wrote else r for r in results]
     if where:
         print(where)
-    return lib.report(results)
+    # Here and not in check(), which every session start runs: a session has its claude, and asking costs a process.
+    claude = adapters.get("claude").detect()
+    return lib.report(results + ([claude] if claude.level != "PASS" else []))
 
 
 def row():

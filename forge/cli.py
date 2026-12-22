@@ -886,7 +886,7 @@ def integrations_row():
     """The `integrations` row: one line per integration in config/forge.json (PASS, FAIL when it is on and
     what it needs is missing, SKIP when it is off), one per `user_hooks` row that names a script (FAIL when
     the file is not there: a UserPromptSubmit or PreToolUse command that cannot start exits 2 and refuses
-    every prompt or tool call), and a closing line that counts what was checked. A row that checked
+    every prompt or tool call), a WARN when no `claude` runs here, and a closing line that counts what was checked. A row that checked
     nothing is a FAIL, never a pass (non-negotiable 7), unless nothing at all is configured (every
     integration off, no user_hooks row): a SKIP. The hook rows come through forge.hooks, so the
     command read is the one the generator writes: `<ROOT>` expanded, an `"on": false` row left out."""
@@ -906,6 +906,9 @@ def integrations_row():
         out.append(lib.Result("FAIL", "integrations", problem) if problem
                    else lib.Result("PASS", "integrations", "%s is on, %s" % (name, why)))
     integrations = checked
+    claude = adapters.get("claude").detect()  # no integration, forge always configures it: a line only when it is missing
+    if claude.level != "PASS":
+        out.append(claude._replace(name="integrations"))
     try:
         from forge import hooks  # not at import: it reads config/forge.json
         needs = []
@@ -1606,7 +1609,7 @@ def plugin_cli_row():
         if r["state"] != "ok":
             bad.append("%s: %s is missing or out of date: run `forge skills --apply`" % (r["name"], lib.short(want)))
             continue
-        found = plugins.which(r["name"], path, r["sh"])
+        found = sysutil.which(r["name"], path, r["sh"])
         if found and sysutil.same(os.path.dirname(found), home) and os.path.basename(found).lower() == os.path.basename(want).lower():
             continue
         if found:

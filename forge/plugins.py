@@ -1168,19 +1168,6 @@ def search_path(with_home):
     return os.pathsep.join(keep)
 
 
-def which(name, path, sh=False):
-    """The first file `name` names in the folders of `path` (a search_path() string), or None: PATHEXT on Windows, the execute bit elsewhere;
-    with `sh` on Windows, as Git Bash looks a bare name up (the name itself, or with .exe: never a .cmd). Only those folders: shutil.which
-    also searches the current folder on Windows, where a planted or merely nearby file would be found."""
-    exts = (["", ".exe"] if sh else [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]) if sysutil.WINDOWS else [""]
-    for d in sysutil._path_dirs(path):
-        for e in exts:
-            p = os.path.join(d, name + e)
-            if os.path.isfile(p) and (sysutil.WINDOWS or os.access(p, os.X_OK)):
-                return p
-    return None
-
-
 def _bin_entries(name):
     """([(command name, the name of its link in ~/.local/bin, the file it runs, the shim's text or None)], [what a plugin's bin/ holds that is
     left out], [an entry refused, and why]). Where `_windows()` is false each file of bin/ but a `.cmd` is an entry, its link named as it is.
@@ -1246,7 +1233,7 @@ def bin_plan():
             taken[key] = name
             row = {"plugin": name, "name": cmd, "source": source, "link": link, "text": text, "state": "new", "why": "", "sh": sh}
             rows.append(row)
-            found = which(cmd, path, sh)
+            found = sysutil.which(cmd, path, sh)
             if found:
                 row["state"] = "refused"
                 row["why"] = "%s already resolves to %s, so forge does not shadow it" % (cmd, lib.short(found))

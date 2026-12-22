@@ -23,12 +23,11 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import time
 
-from forge import lib, plugins, skills, suggest
+from forge import adapters, lib, plugins, skills, suggest
 
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 FIELDS = ("skills", "plugins", "servers")
@@ -150,8 +149,8 @@ def doctor_hint(project):
 
 
 def claude_missing(who):
-    """The line for a claude that is not on PATH, with how forge installs it (what `forge toolchain` pins and installs)."""
-    return "! %s: claude is not on PATH: `forge toolchain --fix` installs it when config/toolchain.json lists it, then run this again" % who
+    """The line for a claude that is not on PATH, with how to install it."""
+    return "! %s: claude is not on PATH: %s and run this again" % (who, adapters.get("claude").install_hint())
 
 
 def state_hint():
@@ -508,7 +507,7 @@ INSTRUCTIONS_FLOOR = (2, 1, 283)
 def _claude_below_floor(claude):
     """None when `claude --version` prints INSTRUCTIONS_FLOOR or newer, else one phrase saying what it printed."""
     try:
-        r = subprocess.run([claude, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+        r = subprocess.run([claude, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30, cwd=lib.HOME)
     except (OSError, subprocess.SubprocessError) as e:
         return "claude --version did not run (%s)" % type(e).__name__
     m = re.match(r"\s*(\d+)\.(\d+)\.(\d+)", r.stdout)
@@ -547,11 +546,11 @@ def doctor_row(only=None):
     head = "looked at %d project(s) (%s), %d profile(s)" % (len(wanted), ", ".join(wanted), looked)
     if not looked:
         problems.append("a check that saw no profile is not a pass (does profiles.offered of %s hold one?)" % ", ".join(wanted))
-    claude = shutil.which("claude", path=os.environ.get("PATH", os.defpath))
-    if not claude:
-        problems.append("claude is not on PATH: forge start @NAME runs it; install Claude Code or put its folder on PATH")
-    if claude and looked:
-        old = _claude_below_floor(claude)
+    claude = adapters.get("claude").detect()
+    if claude.level != "PASS":
+        problems.append("forge start @NAME runs claude: " + claude.detail)
+    elif looked:
+        old = _claude_below_floor(claude.detail)
         if old:
             problems.append("every resume, continue and switch of a profile session needs claude %s or newer (--system-prompt-snapshot off)%s: "
                             "%s; upgrade Claude Code" % (".".join(map(str, INSTRUCTIONS_FLOOR)),
@@ -559,7 +558,7 @@ def doctor_row(only=None):
     if problems:
         return lib.Result("FAIL", "profiles", "%s%s: %s" % (head, note, " | ".join(problems)))
     return lib.Result("PASS", "profiles", "%s%s: each resolves, adds something of its own and has session files that build; claude is at %s"
-                      % (head, note, lib.short(claude)))
+                      % (head, note, lib.short(claude.detail)))
 
 
 def session_path(session_id):

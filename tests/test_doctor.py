@@ -1558,7 +1558,14 @@ def integrations_cases(tmp):
          [("FAIL", 'user_hooks row gone.py (UserPromptSubmit): %s does not exist, so the hook cannot start'
            ' -- restore it, or set "on": false on the row' % missing)])
     want("a missing script is a checked one: the closing line counts it", at(got, -1), ("PASS", "checked 1: 0 integration(s) on, 1 user_hooks script(s)"))
-    got = run("hook-present", OFF, [hook(present, "here.py")])
+    # The claude of this world: a machine without one gets a line of its own (test_adapter_claude.py).
+    claude_bin, machine_path = os.path.join(tmp, "integ-claude"), os.environ.get("PATH", "")
+    sandbox.fake_tool(claude_bin, "claude")
+    os.environ["PATH"] = claude_bin + os.pathsep + machine_path
+    try:
+        got = run("hook-present", OFF, [hook(present, "here.py")])
+    finally:
+        os.environ["PATH"] = machine_path
     want("control: the same row naming a script that exists PASSes", got,
          [("SKIP", "NOT RUN, NOT ARMED: codex is off in config/forge.json"),
           ("SKIP", "NOT RUN, NOT ARMED: agy is off in config/forge.json"),

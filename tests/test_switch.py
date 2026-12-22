@@ -76,6 +76,9 @@ import sandbox  # noqa: E402
 import test_profiles as tp  # noqa: E402
 
 FAKE = """import json, os, signal, subprocess, sys, time
+if sys.argv[1:] == ["--version"]:  # forge asks it of a claude that ended at once with an error
+    print("2.1.300 (Claude Code)")
+    sys.exit(0)
 log, plan_file = os.environ["FAKE_LOG"], os.environ["FAKE_PLAN"]
 with open(plan_file) as fh:
     plan = json.load(fh)

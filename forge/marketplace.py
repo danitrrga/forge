@@ -17,11 +17,10 @@ loaded without install, so it is no check)."""
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import tempfile
 
-from forge import lib
+from forge import lib, sysutil
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 ADD_TIMEOUT = 120
@@ -70,7 +69,7 @@ def register(apply, label, name, path):
     text = " ".join(shlex.quote(a) for a in cmd)
     if not apply:
         return ["   %s -> would run `%s` in %s: the marketplace is not in the machine's registry" % (label, text, TEMP)]
-    exe = shutil.which("claude")
+    exe = sysutil.which("claude")
     fix = "run `%s` in %s" % (text, TEMP)
     if exe is None:
         return ["   ! %s -> `claude` is not on PATH, so the marketplace is not registered on this machine: %s" % (label, fix)]
