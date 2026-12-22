@@ -181,14 +181,10 @@ function unslotted(code) {
 const JSX_DATA = /(?:\s+data-[\w-]+=(?:"[^"]*"|\{[^{}]*\}))+/g;
 const OBJECT_DATA = /(?:\s+"data-[\w-]+":[^,\n]+,?)+/g;
 
-/** A theme cannot tell Stat's tones apart yet: its file waits for a decision on its letter spacing. */
-const NOT_YET = new Set(["Stat"]);
-
 /** Every exported component that takes `tone`, `size` or `variant` and whose root does not show it under the same name. */
 function unmarked(code) {
   const bare = withoutComments(code);
   return [...bare.matchAll(/^export (?:default )?function ([A-Z]\w*)(?:<[^(]*>)?\(\{([\s\S]*?)\}:/gm)].flatMap(({ 0: head, 1: name, 2: props, index }) => {
-    if (NOT_YET.has(name)) return [];
     const body = bare.slice(index + head.length).split(/^\}\s*$/m, 1)[0];
     const root = [OBJECT_DATA, JSX_DATA].flatMap((pattern) => body.match(pattern) ?? []).find((attributes) => attributes.includes("data-slot")) ?? "";
     return ["tone", "size", "variant"]

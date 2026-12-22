@@ -24,7 +24,7 @@ export function Stat({ label, value, hint, tone = "neutral", loading = false }: 
   const color = tone === "neutral" ? "text-foreground" : TONE[tone].text;
   if (useContext(Layout) === "rows") {
     return (
-      <div aria-busy={loading || undefined} className="flex min-w-0 items-center justify-between gap-3 text-xs" data-slot="stat">
+      <div aria-busy={loading || undefined} className="flex min-w-0 items-center justify-between gap-3 text-xs" data-slot="stat" data-tone={tone}>
         <dt className="shrink-0 text-muted-foreground" data-slot="stat-label">
           {label}
         </dt>
@@ -35,7 +35,7 @@ export function Stat({ label, value, hint, tone = "neutral", loading = false }: 
     );
   }
   return (
-    <div aria-busy={loading || undefined} className="min-w-0 bg-background px-4 py-3.5" data-slot="stat">
+    <div aria-busy={loading || undefined} className="min-w-0 bg-background px-4 py-3.5" data-slot="stat" data-tone={tone}>
       <dt className="truncate text-muted-foreground text-xs" data-slot="stat-label">
         {label}
       </dt>
