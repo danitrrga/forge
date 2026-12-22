@@ -67,6 +67,7 @@ def unmatched_globs(catalogue, tracked, globs, absent_ok=ABSENT_OK):
 
 # What a check or the guard uses that keeps its own floor, each with why.
 OWN_FLOOR = {"forge/plugins.py": "high: a pin it returns reaches a repository only in a PR that changes .github/workflows/, which is critical",
+             "forge/sysutil.py": "medium: the guard takes from it only where the gh program is; what a repository gets is decided in forge/guard.py",
              "scripts/dev/posix_baseline.txt": "medium: a count above or below the tree fails the scan, so a changed count alone cannot pass"}
 
 
