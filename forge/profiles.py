@@ -477,16 +477,17 @@ def unresolved(project, prof, profile):
     return lists, None
 
 
-def _problem(project, prof, profile):
+def _problem(project, prof, profile, left):
     """None when `profile` of `project` resolves, adds something of its own and has session files that can be built
     (launch.session_files: the --settings and --mcp-config documents, which writes nothing, and both serialise); else why not,
-    in one line. A secret the store lacks is named by its NAME: the documents are never printed."""
+    in one line. A secret the store lacks is named by its NAME: the documents are never printed. `left` gets a phrase for each server
+    left out for a missing secret, which is no problem: forge start goes on without it."""
     from forge import launch  # launch imports this module
     try:
         lists, why = unresolved(project, prof, profile)
         if why:
             return why
-        docs = launch.session_files(project, prof, profile, lists)[:2]
+        *docs, _, unarmed = launch.session_files(project, prof, profile, lists)
     except ProfileError as e:
         return _bare(project, profile, e)
     except Exception as e:  # a file the build could not read: a FAIL naming the profile, not a traceback that hides the rest
@@ -496,6 +497,7 @@ def _problem(project, prof, profile):
             json.dumps(doc)
     except (TypeError, ValueError) as e:
         return "its session files are not valid JSON (%s)" % e
+    left += ["%s/%s: %s (%s)" % (project, profile, s, ", ".join(names)) for s, names in unarmed]
     return None
 
 
@@ -534,16 +536,18 @@ def doctor_row(only=None):
     if not wanted:
         who = "project %s declares no profiles" % only if only else "no project declares profiles"
         return lib.Result("SKIP", "profiles", lib.NOT_ARMED + "%s%s, so no profile was looked at" % (who, note))
-    looked, problems, carries = 0, [], []
+    looked, problems, carries, left = 0, [], [], []
     for name, prof in wanted.items():
         for profile in prof["profiles"]["offered"]:  # the profiles looked at
             looked += 1
-            why = _problem(name, prof, profile)
+            why = _problem(name, prof, profile, left)
             if why:
                 problems.append("%s/%s: %s" % (name, profile, why))
             elif definition(profile)["instructions"]:
                 carries.append("%s/%s" % (name, profile))
     head = "looked at %d project(s) (%s), %d profile(s)" % (len(wanted), ", ".join(wanted), looked)
+    if left:
+        note += "; servers left out, their secret is missing: %s" % ", ".join(left)
     if not looked:
         problems.append("a check that saw no profile is not a pass (does profiles.offered of %s hold one?)" % ", ".join(wanted))
     claude = adapters.get("claude").detect()

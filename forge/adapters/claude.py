@@ -1,7 +1,6 @@
-"""Claude Code, the harness forge always configures: ~/.claude.json's project keys and MCP servers (with the relocations of
-config/project-relocations.json), each project's .claude/settings.local.json (skills and plugins trimmed, its hooks, env and deny
-rules, the plugins' part and forge's write deny), and ~/.claude/settings.json's hooks, defaults and secret deny rules. What only
-Claude Code has (profiles, plugins, claudeMdExcludes, relocations) stays here, not in the adapter contract."""
+"""Claude Code, the harness forge always configures: ~/.claude.json's project keys and MCP servers, each
+project's .claude/settings.local.json (skills and plugins trimmed, its hooks, env and deny rules, the plugins' part and forge's write deny), and ~/.claude/settings.json's hooks, defaults and secret deny rules. What only
+Claude Code has (profiles, plugins, claudeMdExcludes) stays here, not in the adapter contract."""
 import os
 
 TITLE = "Claude Code"
@@ -43,14 +42,10 @@ def skill_dir():
     return os.path.join(lib.HOME, ".claude", "skills")
 
 
-def start(ctx, load):
-    """Open ~/.claude.json (its chmod line prints here), then the relocations, then move the keys of the relocated projects."""
-    from forge import mcp, sync
-    cj = _run["cj"] = mcp.ClaudeJson.open(ctx)
-    # Relocated repositories need an explicit migration because unrelated Claude project keys are intentionally preserved. This
-    # is canonical/configured here rather than hand-editing the generated ~/.claude.json.
-    relocations = sync.load_relocations(sync.CFG)
-    cj.relocate(ctx, load(), relocations)
+def start(ctx):
+    """Open ~/.claude.json (its chmod line prints here)."""
+    from forge import mcp
+    _run["cj"] = mcp.ClaudeJson.open(ctx)
 
 
 def sync_project(p):
@@ -66,7 +61,8 @@ def sync_project(p):
     denied = inputs.denied
     deny_lines = sync._deny_lines(prof, denied)
 
-    _run["cj"].project(prof, p.sel, p.registry, p.secrets, p.errors)
+    # The record names the owner of each server: a file without a `project` field goes by its name, as forge uninstall NAME looks for it.
+    _run["cj"].project(dict(prof, project=prof.get("project") or p.name), p.sel, p.registry, p.secrets, p.errors)
     out += ["   ! " + e for e in p.errors]
 
     env_errors = []

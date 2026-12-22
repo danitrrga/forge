@@ -34,36 +34,44 @@ def resolve_secrets(env, secrets, errors, server, block="env"):
     return out
 
 
-def migrate_project_keys(cj, relocations):
-    """Move explicitly registered old project keys before project generation.
-
-    The generator deliberately preserves unrelated Claude project entries, so repository
-    relocations need an explicit canonical migration rather than broad orphan pruning.
-    """
-    projects = cj.setdefault("projects", {})
-    changed = []
-    for item in relocations:
-        old, new = item.get("from"), item.get("to")
-        if not old or not new:
-            continue
-        # Both ends in the key form, or a trailing slash misses the key or moves it onto itself.
-        old, new = project_key(old), project_key(new)
-        if old == new or old not in projects:
-            continue
-        old_state = projects.pop(old)
-        if new not in projects:
-            projects[new] = old_state
-        else:
-            merge_project_entry(projects[new], old_state)
-        changed.append((old, new))
-    return changed
+def written_key(path):
+    """`path` in the form of a ~/.claude.json key: forward slashes, normalised, case kept. A project's `/x/proj/` used to become the
+    key as written, which turned Claude Code's own `/x/proj` into the "duplicate" and deleted it every session."""
+    return os.path.normpath(path).replace("\\", "/")
 
 
 def project_key(path):
-    """A project's ~/.claude.json key: the forward-slash, normalised path, case kept -- the form
-    Claude Code itself writes. A project's `/x/proj/` used to become the key as written, which
-    turned Claude Code's own `/x/proj` into the "duplicate" and deleted it every session."""
-    return os.path.normpath(path).replace("\\", "/")
+    """The ~/.claude.json key Claude Code reads a project's servers from: its real path, also when the session starts in a link
+    (measured with 2.1.354). A path with no link in it keeps its own spelling: on Windows realpath also corrects the case, writes an
+    8.3 short name out and follows a mapped or subst drive."""
+    step = os.path.abspath(path)
+    while step != os.path.dirname(step):
+        try:
+            os.readlink(step)  # a junction too, which os.path.islink does not see and Python 3.11 has no test for
+            return written_key(os.path.realpath(path))
+        except (OSError, ValueError):  # ValueError: a reparse point that is no link, as a cloud-files folder is
+            step = os.path.dirname(step)
+    return written_key(path)
+
+
+def recorded(claims, owners, paths):
+    """{~/.claude.json key: its claims} of the servers the record's `claims` say forge wrote for the project recorded under one of the
+    names `owners`: where it is and where it was. An earlier forge recorded the owner "" for a file without a `project` field: that
+    counts under the keys of the project's own `paths` alone."""
+    own = {os.path.normcase(k) for p in paths for k in (project_key(p), written_key(p))}
+    out = {}
+    for c in claims:
+        k = c.get("part", "").removeprefix("mcp:")
+        if k != c.get("part", "") and (c["owner"] in owners or (not c["owner"] and os.path.normcase(k) in own)):
+            out.setdefault(k, []).append(c)
+    return out
+
+
+def not_in_use(keys, profs):
+    """The `keys` that no project of `profs` resolves to: what is under the others is that project's, whoever wrote it last. On Windows
+    normcase takes a key's drive-letter twin with it."""
+    used = {os.path.normcase(project_key(p["project_path"])) for p in profs if p.get("project_path")}
+    return [k for k in keys if os.path.normcase(k) not in used]
 
 
 def drive_twin(fk):
@@ -929,36 +937,6 @@ def load_inputs(cfg):
     return registry, secrets
 
 
-def relocations_in_scope(ctx, loaded, relocations):
-    """A relocation writes a project's key, so it follows the same scope as the project loop: a
-    scoped run moves only its own projects' keys, and a frozen project's key is never moved
-    into or out of (the loop's frozen skip promises it is left exactly as it is). Returns the
-    relocations to apply, after one line for each one skipped for a frozen or skipped end."""
-    # No project_path, no key to move or protect; a frozen project may name none (2c1cc85).
-    every = {os.path.basename(pf)[:-len(".claude.json")]: p for pf, p in loaded.items()
-             if isinstance(p, dict) and isinstance(p.get("project_path"), str) and p["project_path"]}
-    # A project the loop skips for a wrong type (lib.project_error) is held like a frozen one: the
-    # loop says nothing was written for it, so its key is not moved either.
-    held = {}
-    for p in every.values():
-        bad = lib.project_error(p)
-        if bad or p.get("frozen"):
-            held[project_key(p["project_path"])] = (
-                "its project file is skipped (%s)" % bad if bad else "a frozen project's key is never touched")
-    mine = None if ctx.only is None else {project_key(p["project_path"]) for n, p in every.items() if n in ctx.only}
-    kept = []
-    for item in relocations:
-        ends = {project_key(item[k]) for k in ("from", "to") if item.get(k)}
-        if mine is not None and not ends & mine:
-            continue
-        hit = sorted(ends & held.keys())
-        if hit:
-            print("  ! relocation %s -> %s skipped: %s" % (item.get("from"), item.get("to"), held[hit[0]]))
-            continue
-        kept.append(item)
-    return kept
-
-
 class ClaudeJson:
     """~/.claude.json, which holds every project's MCP servers with their secrets resolved.
 
@@ -972,7 +950,6 @@ class ClaudeJson:
         self.path, self.doc, self.err, self.mtime = path, doc, err, mtime
         self.before = lib.dumps(doc)
         self.claims = {}  # project key -> the claims of the servers this run wrote there
-        self.moved = set()  # project keys a relocation took out of the document
         self.apply = False  # set by open(): whether this run writes
 
     @classmethod
@@ -1004,16 +981,6 @@ class ClaudeJson:
         run = cls(path, doc, err, mtime)
         run.apply = ctx.apply
         return run
-
-    def relocate(self, ctx, loaded, relocations):
-        """Apply the `relocations` (config/project-relocations.json) that are in this run's scope,
-        given every project as {project file: project}, printing one line per key moved. It runs
-        before the project loop, which then finds each project under its new key."""
-        kept = relocations_in_scope(ctx, loaded, relocations)
-        if kept:
-            for old, new in migrate_project_keys(self.doc, kept):
-                print("project key relocation:", old, "->", new)
-                self.moved.add(old)
 
     def keep_user_scope(self, top):
         """(where the user-scope servers `top` that this run clears are kept, whether they are): user_scope_copy(), 0600 (they hold
@@ -1055,7 +1022,7 @@ class ClaudeJson:
         # Claude Code's own drive-letter twin is not a duplicate: it writes a Windows folder as both `C:/x` and `c:/x`
         # and reads the trust from `c:/x`, so folding it in asked the trust question every session.
         twins = [k for k in projects if k == drive_twin(fk)]
-        dups = [k for k in projects if k != fk and k not in twins and os.path.normcase(project_key(k)) == os.path.normcase(fk)]
+        dups = [k for k in projects if k != fk and k not in twins and os.path.normcase(written_key(k)) == os.path.normcase(fk)]
         for dk in dups:
             print("   ! removing duplicate project key:", dk)
             merge_project_entry(projects.setdefault(fk, {}), projects.pop(dk))
@@ -1070,10 +1037,36 @@ class ClaudeJson:
                 projects[k]["mcpServers"] = copy.deepcopy(new_ms)
                 self.claims[k] = [owned.claim("key", ["projects", k, "mcpServers", s], d, prof.get("project") or "")
                                   for s, d in new_ms.items()]
+            self.drop_old_keys(prof, fk)
             # The .mcp.json approval keys are not written here: Claude Code reads them from the
             # project's settings.local.json (forge/skills.py), and removes them from this entry on
             # its own, so putting them back made every run a write. Neither added nor removed.
             # preserve disabledMcpServers as-is
+
+    def drop_old_keys(self, prof, fk):
+        """Take out the servers forge left where this project (now under `fk`) no longer is, which hold resolved secrets: under each key
+        the ownership record claims for it (its link was retargeted, its project_path changed) and under a link's own path. Never
+        under a key a project resolves to now. Only a server claimed for this project and unchanged since goes, and an entry left
+        with nothing in it; those claims go too. What stays is named on a line."""
+        projects, path = self.doc["projects"], prof["project_path"]
+        claims = owned.previous(self.path)[0]
+        mine = recorded(claims, {prof.get("project") or ""}, [path])
+        old = [k for k in sorted({*mine, written_key(path)}) if (k in mine or k in projects) and os.path.normcase(k) != os.path.normcase(fk)]
+        free = not_in_use(old, lib.projects().values()) if old else []
+        for k in old:
+            ours = {c["at"][-1] for c in mine.get(k, []) if owned.unchanged(self.path, c, self.doc)}
+            if k in projects and k not in free:
+                if ours:
+                    print("   servers left under %s, where this project is not: %s (another project is there now)" % (k, ", ".join(sorted(ours))))
+                continue
+            for s in ours:
+                del projects[k]["mcpServers"][s]
+            self.claims[k] = [c for c in claims if c.get("part") == "mcp:" + k and c not in mine.get(k, [])]
+            left = sorted(projects.get(k, {}).get("mcpServers") or {})
+            if left:
+                print("   servers left under %s, where this project is not: %s (edited, or not on record as this project's)" % (k, ", ".join(left)))
+            elif ours and projects[k] == {"mcpServers": {}}:
+                del projects[k]
 
     def commit(self, ctx):
         """The status line for ~/.claude.json, written when its text changed and nobody else wrote
@@ -1096,9 +1089,6 @@ class ClaudeJson:
     def _record(self, ctx):
         """The ownership record (forge/owned.py) of the servers forge wrote this run, one part per project
         key: the file is every project's, so a run over one project leaves the others' claims. Only the
-        projects this run wrote, and the keys a relocation moved away (their claims go), are touched; only the
-        hash of each definition is kept (it holds secrets)."""
-        for fk in self.moved - self.claims.keys():
-            owned.record(self.path, [], ctx.apply, part="mcp:" + fk)
+        projects this run wrote are touched; only the hash of each definition is kept (it holds secrets)."""
         for fk, claims in self.claims.items():
             owned.record(self.path, claims, ctx.apply, part="mcp:" + fk)

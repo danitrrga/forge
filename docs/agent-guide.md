@@ -231,7 +231,7 @@ Profiles, projects, hooks, `forge.json` and credentials are never taken, and the
 ### forge uninstall
 `forge uninstall [NAME | --integration N] [--apply]` lists, then takes out, what forge wrote: each value of the ownership record that is still unchanged, then what is forge's by construction (skill links,
 a project's `.agents/skills` links, the guard hook entries, the copies of `AGENT-SYSTEM.md`), then forge's SessionStart row and last the record. A value that was edited stays and is named on a `!` line.
-`--integration N` takes out one integration's share once it is off; `NAME` one frozen project's. The checkout stays: the command prints how to delete it and never runs it.
+`--integration N` takes out one integration's share once it is off; `NAME` one frozen project's, its servers under a folder it was in before included. The checkout stays: the command prints how to delete it and never runs it.
 
 ## 8. Setup recipes
 
@@ -239,6 +239,11 @@ a project's `.agents/skills` links, the guard hook entries, the copies of `AGENT
 checks its SHA-256, clones the engine into `~/.forge/engine`, makes `forge` resolve from `~/.local/bin` in Git Bash and PowerShell, runs `forge init` (`--from REPO` for the person's own stack) and ends by
 saying where it left things. Then `forge plugin add danitrrga/fwx`, `forge project add DIR`, `forge doctor`; `forge new @NAME` makes a profile before `forge start @NAME` has one to start. The scripts and these commands do the writes into `~/stack` and `~/.forge`; anything else there is
 a file-tool edit from a session of the forge project (section 6). Windows needs Developer Mode on (`developer mode` row).
+
+**A second machine with the same stack.** A project whose folder is elsewhere there needs a link at its `project_path` (the `projects here` row prints the command); forge writes its MCP servers under
+the folder's real path, where Claude Code reads them. To leave a tool out on one system, give its entry in the stack's `config/toolchain.json` an `os` list (`"os": ["linux"]`; also `windows`, `macos`): two machines with the
+same system get the same tools. A server is left out by not having what it needs: leave its secret out of that machine's `credentials/secrets.json`, or do not install its program (off Windows this is seen only
+for a `command` that is a path). `forge sync` and the `server programs` row name what was left out.
 
 **Adopt a project.** `forge project add ~/code/app` (dry-run), read the plan, then `--apply`; `forge doctor app` says what is left. A clone that holds `.claude/forge-project.json` is a team's: forge registers it
 with `shared` pointing at that file and the team's fields come from the repository.
@@ -422,10 +427,12 @@ A FAIL names each reference and its `<STACK>` form. Fix: write the `<STACK>` for
 
 ### doctor: server programs
 The registry servers that the projects on this machine list, and whether this machine can start each (a path that is no file, a program that is not an `.exe` on Windows). A WARN names each server left out here and the projects that list it:
-the generator leaves it out of them and the shared config keeps it for the machine that has the program. Fix: install the program, or leave it.
+the generator leaves it out of them and the shared config keeps it for the machine that has the program. Fix: install the program, or leave it. A SKIP line of the same row names each server left out because its secret is missing
+in `credentials/secrets.json`, with the secret's name: add it to that file and run `forge sync --apply --all`, or leave it missing to keep the server off this machine. A profile's server whose secret is
+missing is left out too: `forge start @PROFILE`, `forge run` and `forge switch` name it on stderr and the `profiles` row in its detail. A missing secret of a profile's own `env` still refuses the start.
 
 ### doctor: projects here
-The registered projects whose folder is not on this machine, named on one SKIP line: forge writes nothing for them, and a `project_path` with a typo looks the same, so it stays visible. Fix: correct `project_path` if it is a typo.
+The registered projects whose folder is not on this machine, named on one SKIP line: forge writes nothing for them, and a `project_path` with a typo looks the same, so it stays visible. Fix: correct `project_path` if it is a typo; if the folder is elsewhere on this machine, make a link at that path with the command the row prints, then `forge sync --apply NAME`.
 
 ### doctor: plugins
 Each forge plugin a project lists is a folder of `~/.forge/plugins/` with a `forge-plugin.json` the reader takes. A FAIL names a missing one with where to get it, or why its manifest was refused (and a `guide` it names that is not a file).

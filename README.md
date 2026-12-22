@@ -243,6 +243,9 @@ Your setup is in two homes, outside the engine's checkout, so a pull never touch
 `state/` and the forge plugins you installed (`plugins/`). Both are yours; the engine's own git never sees either. To keep the stack
 elsewhere (say with your other clones), make `~/stack` a symbolic link to that folder: forge and its guard follow the link.
 
+A project file names one `project_path` for every machine that shares the stack. On a machine where the project's folder is elsewhere, make a
+link at that path (`ln -s FOLDER PROJECT_PATH`; on Windows `cmd /c mklink /J "PROJECT_PATH" "FOLDER"`), then run `forge sync --apply NAME`.
+
 `forge init` checks python, git, `claude`, `pnpm` and `codex`, one line each. It asks at most one question,
 and only for a tool it found: manage Codex's config too. `--yes` takes every detected default,
 `--with a,b` and `--without a,b` switch integrations, and `--from REPO` clones a repository into `~/stack` as your stack.

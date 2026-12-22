@@ -1770,10 +1770,7 @@ def session_scope(name):
 
 def context(argv, flag="--apply"):
     """A generator's Ctx from its argv: applying is `flag` given, downgraded by the one may_write() call, which prints
-    the refusal once. sync_agent_config called may_write() a second time to downgrade its APPLY,
-    on the reasoning that two writes happen before any project is looked at (the ~/.claude.json
-    chmod and the key relocations). Only the chmod needed it: a refused apply writes nothing and
-    looks at no project, and the relocations are already skipped by the Ctx's only=set().
+    the refusal once. A refused apply writes nothing and looks at no project (the Ctx's only=set()).
 
     When a SessionStart hook runs a generator without --project/--all, the session's own project
     is the whole scope (session_scope): Claude Code sets CLAUDE_PROJECT_DIR for hooks only, never

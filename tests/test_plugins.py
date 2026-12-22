@@ -277,7 +277,6 @@ from forge import sync  # noqa: E402
 os.makedirs(os.path.join(lib.MACHINE, "credentials"), exist_ok=True)
 write(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "{}")
 write(os.path.join(lib.STACK, "config", "mcp-registry.json"), '{"servers": {}}')
-write(os.path.join(lib.STACK, "config", "project-relocations.json"), '{"relocations": []}')
 sync.CFG = os.path.join(lib.STACK, "config")
 sandbox.git(CHECKOUT, "init", "-q")
 lib.may_write = lambda: (True, "")

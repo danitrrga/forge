@@ -530,6 +530,86 @@ if os.name == "nt":
           code == 0 and left == [] and "toy-py" not in (load(w.cj)["projects"].get(key) or {}).get("mcpServers", {}), sandbox.tail(out, 4))
     check("twin: Claude Code's own trust in the twin stays", (load(w.cj)["projects"].get(twin) or {}).get("hasTrustDialogAccepted") is True)
 
+# A project reached through a link has its servers under the real path (forge/mcp.py project_key), and uninstalling it takes them out
+# of there. Red with the scope naming the path as written only: "linked: uninstall app --apply took the servers out -- ['toy-py']".
+w = World("linked", sync=False)
+moved = w.app + "-real"
+os.rename(w.app, moved)
+if os.name == "nt":  # a junction needs no Developer Mode
+    import _winapi
+    _winapi.CreateJunction(moved, w.app)
+else:
+    os.symlink(moved, w.app)
+key = moved.replace("\\", "/")
+reg = load(os.path.join(w.stack, "config", "mcp-registry.json"))
+reg["servers"]["toy-py"] = {"command": sys.executable, "args": ["-c", "pass"]}
+write_json(os.path.join(w.stack, "config", "mcp-registry.json"), reg)
+pf = os.path.join(w.stack, "config", "projects", "app.claude.json")
+write_json(pf, dict(load(pf), servers=["toy-py"]))
+code, out = w.forge("sync", "--all", "--apply")
+check("linked: the sync writes the servers under the real path -- %s" % sandbox.tail(out, 4),
+      code == 0 and "toy-py" in (load(w.cj)["projects"].get(key) or {}).get("mcpServers", {}))
+write_json(pf, dict(load(pf), frozen=True))
+code, out = w.forge("uninstall", "app", "--apply")
+left = sorted((load(w.cj)["projects"].get(key) or {}).get("mcpServers") or {})
+check("linked: uninstall app --apply took the servers out -- %s" % left, code == 0 and left == [], sandbox.tail(out, 4))
+
+
+def resynced():
+    """app synced again and frozen: its servers are back under the real path."""
+    write_json(pf, dict(load(pf), frozen=False))
+    code, out = w.forge("sync", "--all", "--apply")
+    check("control: the servers are back under the real path", code == 0 and "toy-py" in load(w.cj)["projects"][key]["mcpServers"], sandbox.tail(out, 4))
+    write_json(pf, dict(load(pf), frozen=True))
+
+
+# The link is gone since the last sync: the record still says where the servers are. Red with the keys read from the folders as they
+# are now: "unlinked: uninstall app --apply took the servers out -- ['toy-py']".
+resynced()
+os.rmdir(w.app) if os.name == "nt" else os.unlink(w.app)
+code, out = w.forge("uninstall", "app", "--apply")
+left = sorted((load(w.cj)["projects"].get(key) or {}).get("mcpServers") or {})
+check("unlinked: uninstall app --apply took the servers out -- %s" % left, code == 0 and left == [], sandbox.tail(out, 4))
+_winapi.CreateJunction(moved, w.app) if os.name == "nt" else os.symlink(moved, w.app)
+
+# Another project is in that folder: the servers under its key are its own. Red with the shared key taken: "shared: uninstall app
+# --apply left the other project's servers -- []".
+resynced()
+other = os.path.join(w.stack, "config", "projects", "other.claude.json")
+write_json(other, {"project": "other", "project_path": moved, "servers": ["toy-py"], "frozen": True})
+code, out = w.forge("uninstall", "app", "--apply")
+left = sorted((load(w.cj)["projects"].get(key) or {}).get("mcpServers") or {})
+check("shared: uninstall app --apply left the other project's servers -- %s" % left, code == 0 and left == ["toy-py"], sandbox.tail(out, 4))
+# Red with the shared key skipped without a word: "shared: and a line names them -- []".
+named = [l for l in out.splitlines() if "servers left under" in l]
+check("shared: and a line names them -- %s" % named, len(named) == 1 and key in named[0] and "toy-py" in named[0] and "another project" in named[0])
+os.remove(other)
+
+# A project file without its `project` field goes by the file's name. Red with the claims of such a project owned by "":
+# "unnamed: uninstall app --apply took the servers out -- ['toy-py']".
+write_json(pf, {k: v for k, v in load(pf).items() if k not in ("project", "command_guard", "worktree_guard")})
+resynced()
+code, out = w.forge("uninstall", "app", "--apply")
+left = sorted((load(w.cj)["projects"].get(key) or {}).get("mcpServers") or {})
+check("unnamed: uninstall app --apply took the servers out -- %s" % left, code == 0 and left == [], sandbox.tail(out, 4))
+
+# An earlier forge recorded such a project's servers with the owner "", and a frozen project is not synced again: those under its own
+# key are its own, those under any other key nobody's to take. Red with the owner's name alone asked: "unnamed, older record: uninstall
+# app --apply took its own servers out alone -- [['toy-py'], ['toy-py']]".
+resynced()
+elsewhere = key + "-elsewhere"
+doc, rec = load(w.cj), load(w.registry)
+doc["projects"][elsewhere] = {"mcpServers": {"toy-py": doc["projects"][key]["mcpServers"]["toy-py"]}}
+mine = [dict(c, owner="") for c in rec["claims"][w.cj] if c.get("part") == "mcp:" + key]
+rec["claims"][w.cj] = [c for c in rec["claims"][w.cj] if c.get("part") != "mcp:" + key] + mine + [
+    dict(c, part="mcp:" + elsewhere, at=["projects", elsewhere, "mcpServers", "toy-py"]) for c in mine]
+write_json(w.cj, doc)
+write_json(w.registry, rec)
+code, out = w.forge("uninstall", "app", "--apply")
+left = [sorted((load(w.cj)["projects"].get(k) or {}).get("mcpServers") or {}) for k in (key, elsewhere)]
+check("unnamed, older record: uninstall app --apply took its own servers out alone -- %s" % left,
+      code == 0 and len(mine) == 1 and left == [[], ["toy-py"]], sandbox.tail(out, 4))
+
 # F2: an unreadable record is refused, and the record and the state directory stay for repair.
 # Red on 34c191b: exit 0 for --apply; '! could not read .../owned.json ... nothing will be removed', then
 # '~/.forge/state -> remove', owned.json gone and every claimed value left in place.
