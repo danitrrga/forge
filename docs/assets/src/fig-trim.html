@@ -21,7 +21,7 @@
 const F=window.FORGE, M=F.matrix, esc=s=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;");
 const sk=M.cols.map((c,i)=>[c,i]).filter(([c,i])=>M.kinds[i]==="skill");
 document.getElementById("t").innerHTML=`<tr><td class="cap">project</td><td class="cap">file</td><td class="cap" colspan="2">skills it loads</td></tr>`+
-  M.rows.map(([n,v])=>`<tr><td class="p">${n}</td><td class="n">${n==="~/forge"?"forge":n.split("/").pop()}.claude.json</td>${sk.map(([c,i])=>`<td class="${v[i]?"":"off"}" ${v[i]?"":'id="off"'}>${c}</td>`).join("")}</tr>`).join("");
+  M.rows.map(([n,v])=>`<tr><td class="p">${n}</td><td class="n">${n==="~/.forge/engine"?"forge":n.split("/").pop()}.claude.json</td>${sk.map(([c,i])=>`<td class="${v[i]?"":"off"}" ${v[i]?"":'id="off"'}>${c}</td>`).join("")}</tr>`).join("");
 // the keys the table follows from: the api project's skills_keep, and the override forge wrote for the skill it leaves out
 const prof=F.files["config/projects/api.claude.json"].trimEnd().split("\n"), a=prof.findIndex(l=>l.includes('"skills_keep"'));
 document.getElementById("prof").innerHTML=esc(prof.slice(a,a+3).join("\n")).replace('"skills_keep"','<span class="ko">"skills_keep"</span>');
