@@ -1,6 +1,6 @@
 """A temp dir outside any git checkout, for the tests. Standalone on purpose: stdlib only, no `forge` package and no config, so
 tests/sandbox.py can load it by path at import without putting `forge` in sys.modules (a suite that imports forge.hooks from a
-seeded copy of the engine depends on that), and forge/testgroup.py and forge/cli.py use the very same functions."""
+seeded copy of the engine depends on that), and forge/testgroup.py uses the very same functions."""
 import contextlib
 import os
 import shutil

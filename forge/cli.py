@@ -42,7 +42,6 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -2309,164 +2308,6 @@ def cmd_doctor(a):
     return lib.report(results)
 
 
-# Suites `forge test` does not run unless asked (`forge test --mutants`), each with why: the file, relative
-# to ROOT, and the reason. hooks/test_guard_mutants.py runs 74 mutants on max(2, cpu_count) workers, each a
-# test_guard_tool_use.py of about six cores: it once took a voice detector from 0.3 s to 50+ s.
-# hooks/test_consent_mutants.py runs the 38 of consent_guard.py the same way, each a test_consent_guard.py.
-ON_DEMAND = {"hooks/test_guard_mutants.py": "74 mutants on every core, minutes of full CPU; it stalls the machine",
-             "hooks/test_consent_mutants.py": "38 mutants on every core, each a run of the consent suite's toy git worlds"}
-
-
-# The slowest engine files start first when files run at once: by size alone they begin late and the run waits for them. A stale name costs
-# minutes, never a result. They are dealt round-robin to the 4 shards in this order, so the heaviest land in different shards.
-SLOW_FIRST = (
-    "tests/test_new.py", "tests/test_configure.py", "tests/test_publish.py", "tests/test_ask.py",
-    "tests/test_run.py", "tests/test_switch.py", "tests/test_messages.py", "tests/test_profiles.py",
-    "tests/test_doctor.py", "hooks/test_guard_tool_use.py", "tests/test_framework_ignore_block.py",
-)
-
-
-def start_order(files):
-    """The order --jobs N starts the files in: SLOW_FIRST, then the largest (the slow ones are mostly the large), then by name."""
-    from forge import testgroup
-    return testgroup.start_order(files, lib.ROOT, SLOW_FIRST)
-
-
-# The lines of a failing file's output that `forge test` prints under its FAIL line. A test's verdict (its FAIL lines, a traceback) comes last,
-# and the whole output of a loud file would bury the other results in a CI log; the line that says how many were left out keeps the cut honest.
-TAIL_LINES = 100
-
-
-def failure_tail(output, code=None):
-    """The last TAIL_LINES lines of a failing file's output, indented under its FAIL line, as one string starting with a newline. A file that
-    printed nothing says how it ended instead (`code` is subprocess's: negative for a signal), since a silent death is the one case where
-    the output cannot say it."""
-    lines = output.splitlines()
-    if not lines:
-        how = ""
-        if code is not None and code < 0:
-            try:
-                how = "; killed by %s" % signal.Signals(-code).name
-            except ValueError:
-                how = "; killed by signal %d" % -code
-        elif code is not None:
-            how = "; exit code %d" % code
-        return "\n    (the file printed nothing%s)" % how
-    cut = max(0, len(lines) - TAIL_LINES)
-    head = ["    (%d earlier line(s) not shown)" % cut] if cut else []
-    return "\n" + "\n".join(head + ["    " + l for l in lines[cut:]])
-
-
-def default_workers():
-    """How many files the run with no group starts at once when --jobs is not given: min(4, CPUs this process may use), 1 where the count is
-    unknown. Four is what CI runs (--jobs 4) and what test_run, test_switch and test_messages use inside for their mutants; every child is niced
-    (testgroup.low_argv), so a foreground tool still gets its cores. Serial is --jobs 1."""
-    from forge import testgroup
-    return testgroup.default_jobs(4)
-
-
-def cmd_test(a):
-    """forge test [--expect-not-run PATH[,PATH...]] [--jobs N] [--shard I/N] [--mutants]: every tracked test_*.py of the engine but the on-demand ones.
-
-    A plugin's suite runs in the plugin's own repository, so a GROUP argument is a usage error (exit 2) that says where the suite is.
-    --expect-not-run lets a CI job on another system name the files that cannot run there: a listed file that exits 77 is a SKIP line,
-    EXPECTED NOT RUN; with a list, an unlisted 77 makes the run exit 77 (when nothing failed) and a listed path that is no test file exits 1.
-    With no list a 77 keeps its WARN line and exit 0.
-    --jobs N runs up to N files at once (default: min(4, CPUs); --jobs 1 runs them one after the other)."""
-    group = getattr(a, "group", None)
-    expect, jobs = getattr(a, "expect_not_run", None), getattr(a, "jobs", None)
-    if group is not None:
-        print("forge test: fwx's suite lives in fwx's own repository, run it there (this engine has no group)" if group == "fwx"
-              else "forge test: unknown group %s (this engine has none: a plugin's suite lives in the plugin's own repository)" % group, file=sys.stderr)
-        return 2
-    from forge import testgroup
-    declared, given_jobs, error = testgroup.check(expect, jobs)
-    if error:
-        print(error, file=sys.stderr)
-        return 2
-    workers = given_jobs or default_workers()  # --jobs 1 is one file after the other
-    shard, error = testgroup.parse_shard(getattr(a, "shard", None))
-    if error:
-        print(error, file=sys.stderr)
-        return 2
-    # A git that fails (not a repository, not installed) or a list with no tests is a FAIL: until
-    # an attack round either ran zero tests and printed "0 failures" with exit 0.
-    try:
-        r = lib.run_low(["git", "ls-files", "-z", "*test_*.py"], cwd=lib.ROOT, text=True, capture_output=True, env=testgroup.clean_env())
-    except OSError as e:
-        return lib.report([lib.Result("FAIL", "git ls-files", "git could not run: %s" % e)])
-    if r.returncode:
-        return lib.report([lib.Result("FAIL", "git ls-files", "exit %d: %s" % (r.returncode, r.stderr.strip() or "(no stderr)"))])
-    listed = set(r.stdout.split("\0"))
-    # The pathspec's leading * also matches a prefix (contest_helper.py), so the basename is checked here.
-    found = sorted(f for f in listed if not f.startswith("benchmarks/")
-                   and os.path.basename(f).startswith("test_") and f.endswith(".py"))
-    files = found
-    if not files:
-        return lib.report([lib.Result("FAIL", "git ls-files", "no tests found in %s" % lib.ROOT)])
-    unknown = sorted(declared - set(files))
-    for rel in unknown:  # a typo would silently un-declare the file
-        print("forge test: --expect-not-run names %s, which is no test file of the run" % rel, file=sys.stderr)
-    mutants = getattr(a, "mutants", False)
-    results = []
-    todo = []  # the files to run, in the order their lines are printed
-    for f in files:
-        if f in ON_DEMAND:
-            if not mutants:  # said, never a PASS, and not counted in the summary (non-negotiable 7)
-                results.append(lib.Result("SKIP", os.path.basename(f), "NOT RUN, on demand (%s): run `forge test --mutants`"
-                                          % ON_DEMAND[f]))
-                continue
-        elif mutants:
-            continue
-        todo.append(f)
-    if shard:  # the on-demand files are said in every slice and never dealt; the others go to slices in start_order's order
-        mine = set(testgroup.take_shard(start_order(todo), shard))
-        print("shard %d/%d: %d of %d test file(s)" % (shard[0], shard[1], len(mine), len(todo)))
-        if not mine:  # looking at zero is a failure
-            results.append(lib.Result("FAIL", "shard %d/%d" % shard, "no test file in this slice: %d file(s) in %d slices" % (len(todo), shard[1])))
-        todo = [f for f in todo if f in mine]
-
-    failed_output = {}  # file -> its output, for the lines that end the run
-    undeclared = []  # files that exited 77 without being listed, when a list was given
-
-    def handle(f, code, output, secs, first):
-        """The line of one finished file (testgroup.execute calls this in the order of `todo`); `first` is what ended its first run when it
-        was run once more, else None."""
-        name = os.path.basename(f)
-        if code == lib.NOT_RUN:
-            # A test that lacks a tool or the network says so and exits 77: yellow, never a pass
-            # (CLAUDE.md, rule 4). Its last line is why, after "NOT RUN: ".
-            why = (output.strip().splitlines() or [f])[-1].removeprefix("NOT RUN: ")
-            if f in declared:
-                results.append(lib.Result("SKIP", name, "%s: %s" % (testgroup.EXPECTED, why)))
-                return
-            if expect:
-                undeclared.append(f)
-            results.append(lib.Result("WARN", name, "NOT RUN, NOT ARMED: %s" % why))
-        elif code == 0:
-            if first:  # green only on the second run: a warning in the summary, never a quiet pass
-                results.append(lib.Result("WARN", name, "passed on the second run (the first: %s)  %s  %.1fs" % (first, f, secs)))
-            else:
-                results.append(lib.Result("PASS", name, "%s  %.1fs" % (f, secs)))  # success is silent: its output is dropped; its seconds are not
-        else:
-            failed_output[f] = output
-            again = "\n    (run twice; the first: %s, the second failed too)" % first if first else ""
-            results.append(lib.Result("FAIL", name, "python3 %s%s%s" % (f, again, failure_tail(output, code))))
-
-    # The one runner (forge/testgroup.py): the children are niced, in their own process groups, without GIT_*, and a signal ends them all.
-    # The lines are printed in the order of the file names whatever --jobs is, so the report and the exit code do not depend on it; the slow
-    # files start first, then the largest (start_order), so the last worker does not begin the one long file.
-    with testgroup.private_tmp(testgroup.clean_env()) as child_env:  # TMPDIR outside any checkout for the children, and gone after
-        stopped = testgroup.execute(todo, start_order(todo), lib.ROOT, child_env, workers, handle, "forge test")
-    if stopped is not None:
-        return stopped
-    # The failed files named last (before the SUMMARY line): a reader that keeps only the tail of the output, as fwx's gate does, still sees them.
-    rc = lib.report(results, testgroup.failed_lines([(os.path.basename(f), failed_output[f]) for f in todo if f in failed_output]))
-    if rc or unknown:
-        return 1
-    return lib.NOT_RUN if undeclared else 0
-
-
 def transcript_key(project_path):
     """The folder under ~/.claude/projects where Claude Code keeps a project's transcripts: of its real path (mcp.project_key), every
     character that is not an ASCII letter or digit becomes `-`, which is Claude Code's own
@@ -2904,6 +2745,12 @@ def _uninstall():
     return uninstall
 
 
+def _testgroup():
+    """forge.testgroup, imported only when `forge test` runs, like _publish."""
+    from forge import testgroup
+    return testgroup
+
+
 # `sync` and `uninstall` take the project as the argument NAME, as doctor and metrics do.
 PROJECT_ARGUMENT = ("sync", "uninstall")
 
@@ -3003,7 +2850,7 @@ def build_parser():
     t.add_argument("--shard", action="append", metavar="I/N", help="run only the I-th of N slices of the files (CI runs the slices on separate runners; "
                    "together they are every file, once); a slice with no file is a failure")
     t.add_argument("--mutants", action="store_true", help="run only the on-demand suites (the guard's mutant check)")
-    t.set_defaults(fn=cmd_test)
+    t.set_defaults(fn=lambda a: _testgroup().cmd_test(a))
     t = sub.add_parser("plugin", help="add, list, update or remove a forge plugin: a pin of a GitHub repository, or a link to a folder of your own")
     t.add_argument("verb", choices=("add", "list", "remove", "update"))
     t.add_argument("target", nargs="?", metavar="REPO|NAME", help="add: OWNER/REPO[@COMMIT] (a pin in config/toolchain.json, downloaded by forge), or NAME with --edit; remove: NAME")
