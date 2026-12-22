@@ -38,7 +38,7 @@ export interface ItemIcon {
 
 export function StatusBadge({ status, className }: { status: ItemStatus; className?: string }) {
   return (
-    <Badge aria-live={status.loading ? "polite" : undefined} className={className} dot loading={status.loading} title={status.label} tone={status.tone ?? "neutral"} variant="outline">
+    <Badge className={className} dot loading={status.loading} title={status.label} tone={status.tone ?? "neutral"} variant="outline">
       {status.label}
     </Badge>
   );

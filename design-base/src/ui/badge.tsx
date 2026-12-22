@@ -62,7 +62,7 @@ export function Badge({
     "aria-busy": loading || undefined,
     children: (
       <>
-        {loading ? <Spinner /> : null}
+        {loading ? <Spinner label={null} /> : null}
         {dot && !loading ? <span aria-hidden className={cn("size-1.5 shrink-0 rounded-circle", variant === "default" ? "bg-current" : TONE[tone].dot)} data-slot="badge-dot" /> : null}
         {Icon && !loading ? <Icon aria-hidden data-slot="badge-icon" /> : null}
         <span className="truncate" data-slot="badge-label">
