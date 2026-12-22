@@ -798,8 +798,9 @@ def hook_cases():
 
 
 def posix_scan_cases():
-    """pre-commit runs the raw POSIX scan of the tree being committed, with that tree's own baseline, when a .py or
-    another file the scan reads is staged there and the tree holds the scan. The hook lives in the main checkout and the commits are made in a linked worktree, as on a real machine."""
+    """pre-commit runs the scan beside the hook over the tree being committed, with that tree's own baseline, when a .py or another file
+    the scan reads is staged there and the tree holds a scan. The hook lives in the main checkout and the commits are made in a linked
+    worktree, as on a real machine."""
     scan = "scripts/dev/posix_calls.py"
     main = toy("posix-main")
     write(main, scan, open(os.path.join(FORGE, scan), "rb").read())
@@ -850,6 +851,11 @@ def posix_scan_cases():
     # Red while only a staged .py started the scan: "posix scan, the baseline alone, a line too high = (exit, moved) = (0, True), want (1, False)".
     commit("the baseline alone, a line too high", tree, baseline, kept + "# note\n", 1, "forge/raw.py fcntl", "lower the line")
     commit("the baseline alone, the line lowered", tree, baseline, kept.replace("forge/raw.py fcntl 1\n", ""), 0, "posix_calls:")
+    # Red while the hook ran the tree's own script: "posix scan, the tree's own scan ran = True, want False".
+    commit("the tree's own scan changed", tree, scan, "open('posix-marker', 'w').close()\n", 0, "posix_calls:")
+    want("posix scan, the tree's own scan ran", os.path.exists(os.path.join(tree, "posix-marker")), False)
+    os.remove(os.path.join(main, scan))
+    commit("no scan beside the hook", tree, "forge/ok.py", "X = 3\n", 1, "pre-commit: refused", "posix_calls.py is missing")
     out = commit("a repository that is not the engine", other, "raw.py", raw, 0, "PASS lint")
     lacks("posix scan, a repository that is not the engine", out, "posix_calls")
 

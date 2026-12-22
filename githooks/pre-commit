@@ -34,12 +34,17 @@ docs=
     echo "pre-commit: refused: personal data in the staged files, listed above" >&2
     exit 1
 }
-# The scan is the one of the tree being committed (often a worktree of the checkout this hook lives in), with that tree's own baseline;
-# a repository that is not the engine has none. A deleted .py counts: its baseline line must go too.
-# The other paths are what the scan reads without a .py name.
-scan="$top/scripts/dev/posix_calls.py"
-if [ -f "$scan" ] && [ -n "$(git diff --cached --name-only -- '*.py' bin/forge scripts/consent/omarchy scripts/dev/posix_baseline.txt)" ]; then
-    "$py" $pyflag -P "$scan" --all --root "$top" || {
+# The scan that runs is the one beside this hook, never the committed tree's: that tree can be a foreign branch, and its Python must not
+# run here. The tree's own copy only says that it is the engine; its files and its baseline are what the scan reads. A deleted .py
+# counts: its baseline line must go too. The other paths are what the scan reads without a .py name.
+scan="$engine/scripts/dev/posix_calls.py"
+if [ -f "$top/scripts/dev/posix_calls.py" ] && [ -n "$(git diff --cached --name-only -- '*.py' bin/forge scripts/consent/omarchy scripts/dev/posix_baseline.txt)" ]; then
+    # Refused, not skipped: a check that could not run is no pass, as with bin/forge above.
+    if [ ! -f "$scan" ]; then
+        echo "pre-commit: refused: $scan is missing, so the raw POSIX scan cannot run" >&2
+        exit 1
+    fi
+    "$py" $pyflag -P "$scan" --all --root "$top" --baseline "$top/scripts/dev/posix_baseline.txt" || {
         echo "pre-commit: refused: move each raw POSIX call listed above to forge/sysutil.py, or lower the baseline line it names" >&2
         exit 1
     }
