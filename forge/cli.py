@@ -1902,7 +1902,7 @@ CHECKS = [
     ("profiles", profiles.doctor_row, ""),
     # config/forge.json's `doctor_extra` rows, each with the fix it names; the row's own fix is empty.
     ("doctor_extra", doctor_extra_row, ""),
-    # Its failures carry their own fix (python3 bin/forge sync --apply), so the row's is empty.
+    # Its failure carries its own fix (forge plugin add NAME --edit PATH), so the row's is empty.
     ("local plugins", local_plugins_row, ""),
     ("developer mode", devmode_row, ""),
     # Its failures name each file:key and the portable form, so the row's fix is empty.

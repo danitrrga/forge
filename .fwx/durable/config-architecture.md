@@ -331,10 +331,10 @@ project's own skills from `<project>/.claude/skills`, then merge-writes the two 
 project's `settings.local.json` (preserving other keys). Runs at SessionStart, so a global skill
 linked by `forge skills` is hidden in trimmed projects at the next launch.
 
-**`COMMON_PLUGINS` — a plugin every project keeps (2026-08-17).** `config/forge.json` (`skill_keep`) carries a
-4th layer, `COMMON_PLUGINS`, union-merged into every project's `plugins_keep`, minus that
-project's `COMMON_OPT_OUT` entries. Its members are `skill_keep.common_plugins`, the opt-outs `skill_keep.common_opt_out`.
-Unlike `COMMON_SKILLS`/`COMMON_PERMISSIONS`/`COMMON_ENV` it **ignores `COMMON_EXCLUDE`**: the client
+**`common_plugins` — a plugin every project keeps (2026-08-17).** `config/forge.json` (`skill_keep`) carries a
+4th layer, `common_plugins`, union-merged into every project's `plugins_keep`, minus that
+project's `common_opt_out` entries.
+Unlike `common_skills`/`common_permissions`/`common_env` it **ignores `common_exclude`**: the client
 sites are excluded from the research/skill surface, not from fleet-wide output behaviour.
 Its one member is **`ponytail@ponytail`**, which starts every session off (`PONYTAIL_DEFAULT_MODE=off` in
 `user_settings.env`; decision of 2026-10-21 in `docs/archive/unify-plan.md`, in the data history). To add another fleet-wide plugin:
@@ -358,7 +358,7 @@ the generator computes `skillOverrides = globals − project_own − skills_keep
 its engineering system take only the machine-local layer from forge:
 
 - `skill_keep.common_opt_out` in `config/forge.json` — per-project names the COMMON layer must not add back
-  (and strips from the project). Narrower than `COMMON_EXCLUDE`, which drops the whole layer.
+  (and strips from the project). Narrower than `common_exclude`, which drops the whole layer.
 - `writes_tracked_files: false` in the project — forge writes nothing git tracks in that repo:
   no CLAUDE.md pointer, no AGENTS.md symlink, no `.gitignore` line. A
   generated file the repo's own ignore rules do not cover (`git check-ignore`) is not written.
@@ -367,7 +367,7 @@ its engineering system take only the machine-local layer from forge:
 a visual choice for the owner goes on a verdict page, never into a chat question; write `decisions.json` in a folder, run
 `python3 <forge>/plugins/design/scripts/design.py verdict <folder>`, end the message with the open line it
 prints (format: `plugins/design/verdict/README.md`). A project that names its own command for it in its `CLAUDE.md`
-takes precedence. `forge new --ui` sets the field. `verdict_command` (project field, a non-empty string such as
+takes precedence. `forge config NAME --on option:ui` sets the field. `verdict_command` (project field, a non-empty string such as
 `pnpm verdict <dir>`), beside `ui`, makes `sync_system_doc.py` (`ui_paragraph`) write a paragraph naming that command
 and saying to use it, with or without the plugin.
 
@@ -385,7 +385,7 @@ stale one left in `settings.local.json`. forge is the case it exists for. forge 
 (only to hold the memory-capture plugin off — `openviking-memory` then, `hindsight-memory` now) and that alone switched trimming on, so its missing
 `skills_keep` hid all 68 globals in the repo that authors them — "untrimmed" in its project doc,
 fully trimmed in fact. Naming the 68 instead would go stale the next time a skill is authored here.
-`skills.resolve_lists` skips the `COMMON_SKILLS` union for a `["*"]` project (already implied) and
+`skills.resolve_lists` skips the `common_skills` union for a `["*"]` project (already implied) and
 `verify_skill_refs.py` treats `*` as a wildcard, not a dangling name. Note that other names listed
 beside `*` are not checked — the wildcard makes them redundant anyway.
 
@@ -474,7 +474,7 @@ block server IPs, which is why Reddit search works while `reddit whoami` returns
 intermittently reports `BROWSER_CONNECT`. `opencli daemon restart` does not fix it — the daemon
 is healthy; the extension's MV3 service worker is gone. Invoking the browser binary restores it.
 `scripts/tools/oc` wraps that: check bridge → wake if down → `exec opencli "$@"`. Symlinked to
-`~/.local/bin/oc`, granted fleet-wide via `COMMON_PERMISSIONS`. **The skill tells agents to
+`~/.local/bin/oc`, granted fleet-wide via `common_permissions`. **The skill tells agents to
 always call `oc`, never `opencli`.**
 
 > **Two wrong diagnoses, recorded so they are not repeated.**
@@ -533,7 +533,7 @@ anonymous traffic (HTTP 429, wants a free API key) and is documented as "use ano
 
 > ⚠ **OpenCLI exposes `[write]` commands** that act as the owner on his own accounts
 > (`reddit comment/upvote/subscribe`, `instagram like/follow`, `facebook add-friend/join-group`).
-> The skill forbids them; `COMMON_PERMISSIONS` grants a blanket `Bash(opencli:*)`, so the
+> The skill forbids them; `common_permissions` grants a blanket `Bash(opencli:*)`, so the
 > read-only rule lives in the skill prose, not in the permission layer. If that ever feels too
 > loose, narrow the grant to per-verb rules.
 
@@ -542,7 +542,7 @@ mcporter path `~/.mcporter/mcporter.json`; mcporter 0.13 writes the XDG path. Wi
 var, Exa *works* but doctor reports the channel `off` — and the skill instructs agents to
 route by `active_backend`, so they'd skip the best search backend they have. A symlink is
 not a workaround: agent-reach reads that file with `read_small_text_no_follow`, which
-refuses symlinks by design. It is therefore set fleet-wide via `COMMON_ENV`.
+refuses symlinks by design. It is therefore set fleet-wide via `common_env`.
 
 **Two skills, one source of truth.**
 - `skills/agent-reach/SKILL.md` — the router authored here (retrieval order, which tool for
@@ -559,8 +559,8 @@ refuses symlinks by design. It is therefore set fleet-wide via `COMMON_ENV`.
 > relink symlink into this repo*. After any install/update run, `git diff skills/agent-reach/`
 > and restore this repo's version if it was clobbered.
 
-**Propagation.** `agent-reach` and `research` reach every project outside `COMMON_EXCLUDE` through `COMMON_SKILLS`, and
-the research CLIs and `MCPORTER_CONFIG` through `COMMON_PERMISSIONS` and `COMMON_ENV`. The
+**Propagation.** `agent-reach` and `research` reach every project outside `common_exclude` through `common_skills`, and
+the research CLIs and `MCPORTER_CONFIG` through `common_permissions` and `common_env`. The
 members and the excluded projects are the tables themselves, in
 `config/forge.json` (`skill_keep`); AGENT-SYSTEM.md § The COMMON layer explains the layer.
 
@@ -677,7 +677,7 @@ it: the hook reads the two sources below on every call, so editing either needs 
 
 ### Forge-owned plugins: `local_plugins` (2026-11-06)
 
-A folder under `plugins/` that is a directory marketplace (a `.claude-plugin/marketplace.json` whose name is also the name of its one plugin) is loaded by Claude Code once the machine's registry, `~/.claude/plugins/known_marketplaces.json`, holds the folder. The registry is machine-wide, so one registration serves every project; which project loads the plugin is `enabledPlugins["<name>@<name>"]` in its `settings.local.json`, written from `plugins_keep` (the name goes into every project through `skill_keep.common_plugins`, or into one project by hand). Measured on Claude Code 2.1.308 (`framework-discuss/archive/research/cache-tax-medidas.md`, in the data history): declaring the marketplace in a settings file does not load it; `claude plugin install` is not needed and enables the plugin in the user's settings, so a project that does not list it would get it; `claude plugin list` shows nothing for a plugin loaded without install. `forge/marketplace.py` holds the primitives (shared with the framework step) and the `local_plugins` step, which runs `claude plugin marketplace add <folder> --scope local` in a throwaway folder (`--scope local` writes `<cwd>/.claude/settings.local.json`, and every real folder is a generated file's). An empty or missing `local_plugins` is off: nothing printed, nothing run, the `local plugins` row of `forge doctor` a SKIP. Undo: `claude plugin marketplace remove <name>`.
+A folder under `plugins/` that is a directory marketplace (a `.claude-plugin/marketplace.json` whose name is also the name of its one plugin) is loaded by Claude Code once the machine's registry, `~/.claude/plugins/known_marketplaces.json`, holds the folder. The registry is machine-wide, so one registration serves every project; which project loads the plugin is `enabledPlugins["<name>@<name>"]` in its `settings.local.json`, written from `plugins_keep` (the name goes into every project through `skill_keep.common_plugins`, or into one project by hand). Measured on Claude Code 2.1.308 (`framework-discuss/archive/research/cache-tax-medidas.md`, in the data history): declaring the marketplace in a settings file does not load it; `claude plugin install` is not needed and enables the plugin in the user's settings, so a project that does not list it would get it; `claude plugin list` shows nothing for a plugin loaded without install. `forge/marketplace.py` holds the primitives the plugin step (`forge/plugins.py`) calls; one runs `claude plugin marketplace add <folder> --scope local` in a throwaway folder (`--scope local` writes `<cwd>/.claude/settings.local.json`, and every real folder is a generated file's). `local_plugins` in `config/forge.json` is not read any more: while it is not empty, `forge sync` prints a line and the `local plugins` row of `forge doctor` is a FAIL; `forge plugin add NAME --edit PATH` links such a folder. Undo: `claude plugin marketplace remove <name>`.
 
 ### The framework step and the `framework` section of `config/forge.json`
 
