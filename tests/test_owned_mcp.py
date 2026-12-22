@@ -67,6 +67,7 @@ REGISTRY = {"srv": {"type": "stdio", "command": "srv", "args": [], "env": {"API_
 SECRETS = {"FAKE_TOKEN": FAKE_TOKEN}
 CJ = os.path.join(HOME, ".claude.json")
 failures, n_checks, n_proj = [], [0], [0]
+said = [""]  # what the last run_cj printed
 
 
 def check(label, ok, detail=""):
@@ -103,6 +104,7 @@ def run_cj(ctx, *pairs):
         for pr, sel in pairs:
             cj.project(pr, sel, REGISTRY, SECRETS, errors)
         line = cj.commit(ctx)
+    said[0] = out.getvalue()
     return line, errors
 
 
@@ -204,8 +206,8 @@ check("C7: a project whose secret does not resolve keeps its claims", errs and l
 # Claude Code files a project's servers under its real path, also when the session starts in the link (measured with 2.1.354), so
 # the key forge writes is the real one. What an earlier sync wrote under the link's key holds resolved secrets and goes: only what
 # the ownership record proves is forge's and unchanged. Red before: "linked: the servers are under the real path -- ['<link>']".
-def link_to(target):
-    link = project() + "-link"
+def link_to(target, link=None):
+    link = link or project() + "-link"
     if os.name == "nt":  # a junction needs no Developer Mode
         import _winapi
         _winapi.CreateJunction(target, link)
@@ -214,11 +216,11 @@ def link_to(target):
     return link
 
 
-def seed_link_key(link, servers, claimed, **entry):
-    """~/.claude.json with `servers` under the link's key, `claimed` of them recorded as forge's, as a sync before the real key left them."""
+def seed_link_key(link, servers, claimed, owner="toy-l", **entry):
+    """~/.claude.json with `servers` under the link's key, `claimed` of them recorded as written for `owner`, as a sync before the real key left them."""
     k = link.replace("\\", "/")
     lib.write_json(CJ, {"projects": {k: dict(entry, mcpServers=servers)}})
-    owned.record(CJ, [owned.claim("key", ["projects", k, "mcpServers", s], servers[s], "toy-l") for s in claimed], True, part="mcp:" + k)
+    owned.record(CJ, [owned.claim("key", ["projects", k, "mcpServers", s], servers[s], owner) for s in claimed], True, part="mcp:" + k)
     return k
 
 
@@ -255,10 +257,80 @@ drop_registry()
 seed_link_key(link, {"srv": TOKEN_SRV}, [])
 run_cj(APPLY, (prof(link, "toy-l"), ["srv"]))
 check("linked: with no record that forge wrote it, nothing is taken out", "srv" in cj_doc()["projects"][kl]["mcpServers"], cj_doc()["projects"].get(kl))
+# Red with every claim under the key taken, whoever owns it: "linked: what forge wrote there for another project stays, on record -- (None, [])".
+drop_registry()
+seed_link_key(link, {"srv": TOKEN_SRV}, ["srv"], owner="toy-o")
+run_cj(APPLY, (prof(link, "toy-l"), ["srv"]))
+check("linked: what forge wrote there for another project stays, on record",
+      cj_doc()["projects"].get(kl) == {"mcpServers": {"srv": TOKEN_SRV}} and [c["owner"] for c in claims(CJ, "mcp:" + kl)] == ["toy-o"],
+      (cj_doc()["projects"].get(kl), claims(CJ, "mcp:" + kl)))
+
+# A project whose folder is another one now (its link retargeted, its project_path changed): the record says under which key forge
+# wrote before, and what it wrote there goes by the same rule. Red with only the path as written looked at:
+# "moved, link retargeted: what forge wrote under the old key is gone -- {'mcpServers': {'srv': ...".
+def register(name, path):
+    """A project file of the toy stack, so that lib.projects() has a project at `path`."""
+    lib.write_json(os.path.join(lib.PROJECTS, name + ".claude.json"), {"project": name, "project_path": path})
+
+
+def moved_world(link):
+    """A project synced in one folder that is in another one now: (its path now, the key of the first)."""
+    drop_registry()
+    if os.path.exists(CJ):
+        os.remove(CJ)
+    first, second = project(), project()
+    path = link_to(first) if link else first
+    run_cj(APPLY, (prof(path, "toy-m"), ["srv", "srv2"]))
+    if link:
+        os.rmdir(path) if os.name == "nt" else os.unlink(path)
+        link_to(second, path)
+    else:
+        path = second
+    return path, first.replace("\\", "/")
+
+
+for what, linked in (("link retargeted", True), ("project_path changed", False)):
+    path, was = moved_world(linked)
+    run_cj(DRY, (prof(path, "toy-m"), ["srv"]))
+    check("moved, %s: a dry-run leaves the old key" % what, FAKE_TOKEN in json.dumps(cj_doc()["projects"].get(was)), cj_doc())
+    run_cj(APPLY, (prof(path, "toy-m"), ["srv"]))
+    check("moved, %s: what forge wrote under the old key is gone, its claims with it" % what,
+          was not in cj_doc()["projects"] and claims(CJ, "mcp:" + was) == [], cj_doc()["projects"].get(was))
+    check("moved, %s: the servers are under the new key" % what, len(claims(CJ)) == 1 and len(cj_doc()["projects"]) == 1, claims(CJ))
+
+path, was = moved_world(False)
+doc = cj_doc()
+doc["projects"][was]["mcpServers"].update(srv2=edited, mine=mine)
+lib.write_json(CJ, doc)
+run_cj(APPLY, (prof(path, "toy-m"), ["srv"]))
+check("moved: a server of the user's and an edited one stay under the old key", cj_doc()["projects"].get(was) == {"mcpServers": {"srv2": edited, "mine": mine}},
+      cj_doc()["projects"].get(was))
+check("moved: and a line names them", any(was in l and "mine, srv2" in l for l in said[0].splitlines()), said[0])
+
+# Another project is in the old folder now: its key is that project's, whoever wrote there last. Red with the record's owner alone asked:
+# "moved: a key another project resolves to is left -- None".
+path, was = moved_world(False)
+register("toy-n", was)
+run_cj(APPLY, (prof(path, "toy-m"), ["srv"]))
+check("moved: a key another project resolves to is left", sorted(cj_doc()["projects"].get(was, {}).get("mcpServers", {})) == ["srv", "srv2"],
+      cj_doc()["projects"].get(was))
+os.remove(os.path.join(lib.PROJECTS, "toy-n.claude.json"))
 
 # A project that is not linked keeps its key as written, a Windows folder typed in another case included.
 other = real[:-1] + real[-1].swapcase() if os.name == "nt" else real
 check("not linked: the key is the path as written", mcp.project_key(other) == other.replace("\\", "/"), mcp.project_key(other))
+# So does an 8.3 short name (a mapped or subst drive too): only realpath reads it as another path, and no link is in it.
+# Red with every path realpath changes taken for a link's: "not linked: a short name is the key as written -- .../a folder with a long name".
+if os.name == "nt":
+    import ctypes
+    named = os.path.join(TOY, "a folder with a long name")
+    os.makedirs(named)
+    buf = ctypes.create_unicode_buffer(1024)
+    ctypes.windll.kernel32.GetShortPathNameW(named, buf, 1024)
+    if "~" in os.path.basename(buf.value):
+        check("not linked: a short name is the key as written", mcp.project_key(buf.value) == buf.value.replace("\\", "/"), mcp.project_key(buf.value))
+    else:
+        print("NOT RUN, NOT ARMED: the key of an 8.3 short name (this volume makes none)")
 from forge import cli  # noqa: E402
 check("linked: forge metrics reads the transcripts of the real path", cli.transcript_key(link) == cli.transcript_key(real), cli.transcript_key(link))
 
