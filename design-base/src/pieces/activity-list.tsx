@@ -148,6 +148,7 @@ export function ActivityEntry({ time, icon, tone = "neutral", title, body, bar, 
       animate={{ height: "auto", opacity: 1 }}
       className={cn("overflow-hidden", className)}
       data-slot="activity-entry"
+      data-tone={tone}
       exit={{ height: 0, opacity: 0, transition: { duration: seconds("fast"), ease: ease("out") } }}
       initial={{ height: 0, opacity: 0 }}
       transition={{ duration: seconds("base"), ease: ease("out") }}
@@ -185,7 +186,7 @@ function Row({ time, icon: Icon, tone = "neutral", title, body, bar, duration, l
       <span className={cn(TIME, "truncate text-right font-mono text-2xs text-muted-foreground tabular-nums leading-4")} data-slot="activity-entry-age">
         {time}
       </span>
-      <Icon aria-hidden className={cn("size-4 shrink-0", ICON_TONE[tone])} data-slot="activity-entry-icon" />
+      <Icon aria-hidden className={cn("size-4 shrink-0", ICON_TONE[tone])} data-slot="activity-entry-icon" data-tone={tone} />
       <span className="min-w-0 flex-1">
         <span className={cn("block", text, unfolds && "font-medium", failed && TONE.destructive.text)} data-slot="activity-entry-title">
           {title}
@@ -217,7 +218,12 @@ function Bar({ from, to, tone, live }: { from: number; to: number; tone: Tone | 
   const start = Math.min(Math.max(from, 0), 1 - SHORTEST);
   const length = Math.min(Math.max(to - start, SHORTEST), 1 - start);
   return (
-    <span aria-hidden className={cn("relative mt-1.25 hidden h-1.5 w-28 shrink-0 overflow-hidden rounded-pill bg-muted @md:block", ICON_TONE[tone])} data-slot="activity-entry-track">
+    <span
+      aria-hidden
+      className={cn("relative mt-1.25 hidden h-1.5 w-28 shrink-0 overflow-hidden rounded-pill bg-muted @md:block", ICON_TONE[tone])}
+      data-slot="activity-entry-track"
+      data-tone={tone}
+    >
       <motion.span
         animate={{ scaleX: 1 }}
         className={cn("absolute inset-y-0 origin-left rounded-pill bg-current", live && "animate-pulse")}

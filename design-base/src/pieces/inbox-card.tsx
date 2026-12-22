@@ -86,10 +86,16 @@ export function InboxCard({ icon: Icon, tone = "neutral", reason, source, title,
   };
 
   return (
-    <article aria-busy={sending || undefined} aria-labelledby={titleId} className={cn("@container min-w-0 rounded-xl border bg-card text-sm shadow-raised", className)} data-slot="inbox-card">
+    <article
+      aria-busy={sending || undefined}
+      aria-labelledby={titleId}
+      className={cn("@container min-w-0 rounded-xl border bg-card text-sm shadow-raised", className)}
+      data-slot="inbox-card"
+      data-tone={tone}
+    >
       <div className="m-2 rounded-lg border bg-background p-3 @sm:p-4" data-slot="inbox-card-content">
         <div className="flex items-start gap-3" data-slot="inbox-card-header">
-          <span aria-hidden className={cn("flex size-8 shrink-0 items-center justify-center rounded-circle", TONE[tone].tint)} data-slot="inbox-card-icon">
+          <span aria-hidden className={cn("flex size-8 shrink-0 items-center justify-center rounded-circle", TONE[tone].tint)} data-slot="inbox-card-icon" data-tone={tone}>
             <Icon className="size-4" />
           </span>
           <div className="min-w-0 flex-1">

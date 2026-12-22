@@ -24,10 +24,12 @@ export function EmptyPane({ icon: Icon, title, body, action, tone = "neutral", s
   return (
     <div
       className={cn("flex w-full flex-col items-center justify-center text-center", size === "default" ? "h-full flex-1 px-6 py-16" : "px-4 py-8", className)}
+      data-size={size}
       data-slot="empty-pane"
+      data-tone={tone}
       role={tone === "destructive" ? "alert" : undefined}
     >
-      <span className={cn("flex size-10 items-center justify-center rounded-xl border bg-card shadow-raised", TONE[tone].text)} data-slot="empty-pane-icon">
+      <span className={cn("flex size-10 items-center justify-center rounded-xl border bg-card shadow-raised", TONE[tone].text)} data-slot="empty-pane-icon" data-tone={tone}>
         <Icon aria-hidden className="size-5" />
       </span>
       <p className="mt-4 text-balance font-medium text-foreground text-sm" data-slot="empty-pane-title">

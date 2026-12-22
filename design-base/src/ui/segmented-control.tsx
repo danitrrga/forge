@@ -41,6 +41,7 @@ export function SegmentedControl<T extends string>({ label, options, value, onVa
         <ToggleGroup
           aria-label={label}
           className={cn("flex w-fit max-w-full items-center gap-0.5 rounded-lg bg-muted p-0.5", className)}
+          data-size={size}
           data-slot="segmented-control"
           disabled={disabled}
           // Pressing the chosen one again empties the group; one of them always stays chosen.

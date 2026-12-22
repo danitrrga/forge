@@ -71,7 +71,9 @@ export function Badge({
       </>
     ),
     className: cn(badgeVariants({ size, variant }), toneClass(variant, tone, dot || loading), className),
+    "data-size": size,
     "data-slot": "badge",
+    "data-tone": tone,
     "data-variant": variant,
   };
   return useRender({ defaultTagName: "span", props: mergeProps<"span">(defaultProps, props), render });

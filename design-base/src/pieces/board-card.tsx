@@ -77,6 +77,7 @@ export function BoardCard({ code, title, status, agent, age, checks, pullRequest
             <span
               className={cn("inline-flex shrink-0 items-center gap-0.5 tabular-nums", TONE[checks.tone ?? "neutral"].text)}
               data-slot="board-card-checks"
+              data-tone={checks.tone ?? "neutral"}
               title={checks.label}
             >
               <ListChecksIcon aria-hidden className="size-3" />

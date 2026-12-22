@@ -19,7 +19,7 @@ export interface TextareaProps extends ComponentProps<"textarea"> {
 /** It grows with its text. `aria-invalid` shows the error look; the message beside it is the page's. */
 export function Textarea({ className, size = "default", ref, ...props }: TextareaProps) {
   return (
-    <span className={controlBox(cn("inline-grid", className))} data-slot="textarea-control">
+    <span className={controlBox(cn("inline-grid", className))} data-size={size} data-slot="textarea-control">
       <FieldPrimitive.Control
         defaultValue={props.defaultValue}
         disabled={props.disabled}

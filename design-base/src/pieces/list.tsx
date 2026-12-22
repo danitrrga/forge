@@ -66,10 +66,10 @@ export interface ListGroupProps extends ItemIcon {
 
 export function ListGroup({ label, icon: Icon, tone = "neutral", count, defaultOpen = true, open, onOpenChange, children }: ListGroupProps) {
   return (
-    <Collapsible data-slot="list-group" defaultOpen={defaultOpen} onOpenChange={onOpenChange} open={open} render={<section />}>
+    <Collapsible data-slot="list-group" data-tone={tone} defaultOpen={defaultOpen} onOpenChange={onOpenChange} open={open} render={<section />}>
       <CollapsibleTrigger className="sticky top-0 z-10 h-9 border-b bg-background px-4 @3xl:px-5" data-slot="list-group-header">
         <CollapsibleChevron />
-        <Icon aria-hidden className={cn("size-3.5 shrink-0", ICON_TONE[tone])} data-slot="list-group-icon" />
+        <Icon aria-hidden className={cn("size-3.5 shrink-0", ICON_TONE[tone])} data-slot="list-group-icon" data-tone={tone} />
         <span className="truncate font-medium text-row" data-slot="list-group-label">
           {label}
         </span>
@@ -101,6 +101,7 @@ export function ListRow({ code, icon: Icon, iconLabel, tone = "neutral", live = 
       className={cn("group/row scroll-mt-9 overflow-hidden border-b outline-none last:border-b-0", className)}
       data-selected={selected || undefined}
       data-slot="list-row"
+      data-tone={tone}
       exit={{ height: 0, opacity: 0, transition: { duration: duration("fast"), ease: ease("out") } }}
       initial={{ height: 0, opacity: 0 }}
       transition={{ duration: duration("base"), ease: ease("out") }}
@@ -125,6 +126,7 @@ export function ListRow({ code, icon: Icon, iconLabel, tone = "neutral", live = 
           aria-label={iconLabel}
           className={cn("size-3.5 shrink-0", ICON_TONE[tone], live && "animate-pulse")}
           data-slot="list-row-icon"
+          data-tone={tone}
           role={iconLabel ? "img" : undefined}
         />
         <span className="min-w-0 flex-1 truncate text-row" data-slot="list-row-title">

@@ -34,6 +34,8 @@ Two components never do the same job. One that loses what makes it good once it 
 - **Every part a look can reach has a `data-slot`:** `<piece>` on the root (`<piece>-control` on the box around a field) and
   `<piece>-<part>` on a part, which takes the name of the prop it shows (`label`, `title`, `icon`, `action`...) or `header`,
   `content`, `footer`, `link`, `thumb`. A Badge, Button, Kbd or Skeleton inside a piece keeps its own slot.
+- **`tone`, `size` and `variant` are attributes too:** the root carries `data-tone`, `data-size` and `data-variant` with the resolved
+  value, defaults included. An icon in a tone carries `data-tone` as well, and so does any part whose tone is its own.
 - **Tones and motion have one owner each:** `src/lib/tones.ts` for a tone's classes, `src/lib/motion.ts` for animations in JS.
 
 ## Add a piece

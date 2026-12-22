@@ -19,7 +19,7 @@ export type InputProps = Omit<InputPrimitive.Props & RefAttributes<HTMLInputElem
 /** `aria-invalid` shows the error look; the message beside it is the page's. */
 export function Input({ className, size = "default", ...props }: InputProps) {
   return (
-    <span className={controlBox(cn("inline-flex", className))} data-slot="input-control">
+    <span className={controlBox(cn("inline-flex", className))} data-size={size} data-slot="input-control">
       <InputPrimitive
         className={cn(
           controlText,

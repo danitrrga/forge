@@ -4,7 +4,7 @@ import { CheckIcon, CircleDashedIcon, HandIcon, type LucideIcon, MinusIcon, Squa
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { type ReactNode, useId, useState } from "react";
 import { duration, ease, spring } from "@/lib/motion";
-import { ICON_TONE, TONE } from "@/lib/tones";
+import { ICON_TONE, TONE, type Tone } from "@/lib/tones";
 import { cn } from "@/lib/utils";
 import { Collapsible, CollapsibleChevron, CollapsibleTrigger } from "@/ui/collapsible";
 import { Skeleton } from "@/ui/skeleton";
@@ -23,15 +23,15 @@ export interface PlanStep {
 }
 
 /** `label` is what a screen reader hears after the title. A running step has a ring in place of an icon. */
-const STEP: Readonly<Record<StepState, { label: string; icon?: LucideIcon; iconClass?: string; mark?: string; title?: string }>> = {
-  pending: { label: "upcoming", icon: CircleDashedIcon, iconClass: "size-5", mark: "text-muted-foreground/48", title: "text-muted-foreground" },
-  running: { label: "current" },
-  waiting: { label: "needs you", icon: HandIcon, mark: TONE.primary.solid, title: TONE.primary.text },
-  done: { label: "done", icon: CheckIcon, mark: TONE.success.solid },
-  "done-earlier": { label: "done earlier", icon: CheckIcon, mark: TONE.success.tint },
-  skipped: { label: "skipped", icon: MinusIcon, mark: "bg-muted text-muted-foreground", title: "text-muted-foreground" },
-  stopped: { label: "stopped", icon: SquareIcon, iconClass: "size-2.5 fill-current", mark: TONE.neutral.tint },
-  failed: { label: "failed", icon: XIcon, mark: TONE.destructive.solid, title: TONE.destructive.text },
+const STEP: Readonly<Record<StepState, { label: string; tone: Tone; icon?: LucideIcon; iconClass?: string; mark?: string; title?: string }>> = {
+  pending: { label: "upcoming", tone: "neutral", icon: CircleDashedIcon, iconClass: "size-5", mark: "text-muted-foreground/48", title: "text-muted-foreground" },
+  running: { label: "current", tone: "info" },
+  waiting: { label: "needs you", tone: "primary", icon: HandIcon, mark: TONE.primary.solid, title: TONE.primary.text },
+  done: { label: "done", tone: "success", icon: CheckIcon, mark: TONE.success.solid },
+  "done-earlier": { label: "done earlier", tone: "success", icon: CheckIcon, mark: TONE.success.tint },
+  skipped: { label: "skipped", tone: "neutral", icon: MinusIcon, mark: "bg-muted text-muted-foreground", title: "text-muted-foreground" },
+  stopped: { label: "stopped", tone: "neutral", icon: SquareIcon, iconClass: "size-2.5 fill-current", mark: TONE.neutral.tint },
+  failed: { label: "failed", tone: "destructive", icon: XIcon, mark: TONE.destructive.solid, title: TONE.destructive.text },
 };
 
 const settled = ({ state }: PlanStep) => state === "done" || state === "done-earlier" || state === "skipped";
@@ -170,9 +170,9 @@ function Step({ step, last, open, folded }: { step: PlanStep; last: boolean; ope
 const HIDDEN = { opacity: 0, scale: 0.9 };
 
 function Mark({ state }: { state: StepState }) {
-  const { icon: Icon, iconClass = "size-3 stroke-[calc(var(--icon-stroke)*1.5)]", mark } = STEP[state];
+  const { tone, icon: Icon, iconClass = "size-3 stroke-[calc(var(--icon-stroke)*1.5)]", mark } = STEP[state];
   return (
-    <span aria-hidden className="relative size-5 shrink-0" data-slot="plan-rail-step-icon">
+    <span aria-hidden className="relative size-5 shrink-0" data-slot="plan-rail-step-icon" data-tone={tone}>
       <AnimatePresence initial={false} mode="popLayout">
         <motion.span
           animate={{ opacity: 1, scale: 1 }}

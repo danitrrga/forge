@@ -53,9 +53,10 @@ export function BoardColumn({ label, icon: Icon, tone = "neutral", count, loadin
       aria-label={label}
       className={cn("flex min-h-0 w-[85%] shrink-0 snap-start flex-col gap-1.5 p-2 sm:w-auto sm:min-w-64 sm:max-w-sm sm:flex-1 sm:basis-0", className)}
       data-slot="board-column"
+      data-tone={tone}
     >
       <header className="flex h-8 shrink-0 items-center gap-2 px-2" data-slot="board-column-header">
-        <Icon aria-hidden className={cn("size-3.5 shrink-0", ICON_TONE[tone])} data-slot="board-column-icon" />
+        <Icon aria-hidden className={cn("size-3.5 shrink-0", ICON_TONE[tone])} data-slot="board-column-icon" data-tone={tone} />
         <h2 className="truncate font-medium" data-slot="board-column-label">
           {label}
         </h2>

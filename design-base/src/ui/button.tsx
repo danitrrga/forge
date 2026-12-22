@@ -82,7 +82,9 @@ export function Button({
       </>
     ),
     className: cn(buttonVariants({ size, variant }), toneClass(variant, tone), className),
+    "data-size": size,
     "data-slot": "button",
+    "data-tone": tone,
     "data-variant": variant,
     // A link has no `disabled`: it leaves the tab order, and a click that still arrives goes nowhere.
     ...(render ? (off ? { onClickCapture: stop, tabIndex: -1 } : {}) : { disabled: off, type: "button" as const }),

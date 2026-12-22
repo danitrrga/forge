@@ -12,5 +12,5 @@ export interface SpinnerProps {
 }
 
 export function Spinner({ label = "Loading", size = "default", className }: SpinnerProps) {
-  return <Loader2Icon aria-label={label} className={cn("shrink-0 animate-spin", SIZE[size], className)} data-slot="spinner" role="status" />;
+  return <Loader2Icon aria-label={label} className={cn("shrink-0 animate-spin", SIZE[size], className)} data-size={size} data-slot="spinner" role="status" />;
 }
