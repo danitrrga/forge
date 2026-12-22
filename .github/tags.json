@@ -10,7 +10,7 @@
                           "description": "what steers the agents that work here: their instructions, settings and skills"},
     "area:core": {"floor": "high",
                   "paths": ["forge/cli.py", "forge/sync.py", "forge/skills.py", "forge/plugins.py", "forge/marketplace.py", "forge/owned.py",
-                            "forge/uninstall.py", "forge/publish.py", "forge/configure.py", "forge/ignoreblock.py", "forge/gitblock.py",
+                            "forge/uninstall.py", "forge/configure.py", "forge/ignoreblock.py", "forge/gitblock.py",
                             "scripts/sync/**", "scripts/maintenance/**", "examples/**", "tests/sandbox.py", ".gitignore"],
                   "description": "what writes every project's agent setup or decides what is published"},
     "area:keystone": {"floor": "critical", "paths": ["forge/lib.py"],
@@ -21,7 +21,8 @@
                      "description": "credentials and what loads their values (mcp reads the store, launch and memory resolve them)"},
     "area:gate": {"floor": "critical",
                   "paths": [".github/**", ".coderabbit.yaml", "bin/forge", "forge/__init__.py", "forge/testgroup.py", "scripts/dev/dryrun_cmp.py",
-                            "scripts/dev/newcomer.py"],
-                  "description": "what decides whether a change may merge: CI, the caller of the gate provider's review gate (pinned at one commit of its repository), the check runners, the package every forge command imports first, and the scripts checks.yml runs from a PR's own checkout as a required check (the dry-run comparison, the newcomer run). A module those scripts import (tests/sandbox.py) keeps its own floor (high, in area:core) and is not made critical by being imported"}
+                            "scripts/dev/newcomer.py", "scripts/dev/posix_calls.py", "forge/guard.py", "forge/publish.py", ".gitleaks*",
+                            "repo-kit/kit.py", "repo-kit/files/**/.github/**"],
+                  "description": "what decides whether a change may merge: CI, the caller of the gate provider's review gate (pinned at one commit of its repository), the check runners, the package every forge command imports first, and the scripts checks.yml runs from a PR's own checkout as a required check (the dry-run comparison, the newcomer run); the command that sets the merge rules of every guarded repository, the personal-data check, the scan the commit hook runs, the secret scan's own lists, and the CI the repo kit gives other repositories. A module those scripts import (tests/sandbox.py) keeps its own floor (high, in area:core) and is not made critical by being imported"}
   }
 }
