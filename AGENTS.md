@@ -119,7 +119,7 @@ yes. Filing, triaging and reviewing are not starting work.
 
 Commit with plain git, from a worktree: `git add PATH...` for the paths of the change, never `git add -A`, so one commit never sweeps in unrelated
 changes. The `githooks/` run `forge lint` on the staged files, the message and the pushed range, and refuse a commit that carries personal data. When a
-`.py` is staged, pre-commit also runs `scripts/dev/posix_calls.py --all` on the tree being committed.
+`.py`, or another file that scan reads, is staged, pre-commit also runs `scripts/dev/posix_calls.py --all` on the tree being committed.
 Use a `docs(...)`, `fix(...)`, `test(...)` or `feat(...)` prefix, and describe what changed and why.
 
 ## Branches and CI

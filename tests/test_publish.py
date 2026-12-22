@@ -798,8 +798,8 @@ def hook_cases():
 
 
 def posix_scan_cases():
-    """pre-commit runs the raw POSIX scan of the tree being committed, with that tree's own baseline, when a .py is staged there and the
-    tree holds the scan. The hook lives in the main checkout and the commits are made in a linked worktree, as on a real machine."""
+    """pre-commit runs the raw POSIX scan of the tree being committed, with that tree's own baseline, when a .py or
+    another file the scan reads is staged there and the tree holds the scan. The hook lives in the main checkout and the commits are made in a linked worktree, as on a real machine."""
     scan = "scripts/dev/posix_calls.py"
     main = toy("posix-main")
     write(main, scan, open(os.path.join(FORGE, scan), "rb").read())
@@ -843,6 +843,13 @@ def posix_scan_cases():
     git_out(tree, "add", "scripts/dev/posix_baseline.txt")
     commit("a raw call the tree's own baseline lists", tree, "forge/ok.py", "X = 2\n", 0, "posix_calls:")
     commit("a .py deleted and its baseline line kept", tree, "forge/raw.py", None, 1, "forge/raw.py fcntl", "lower the line")
+    git_out(tree, "commit", "-q", "--no-verify", "-m", "raw gone")
+    baseline = "scripts/dev/posix_baseline.txt"
+    with open(os.path.join(tree, baseline), encoding="utf-8") as f:
+        kept = f.read()
+    # Red while only a staged .py started the scan: "posix scan, the baseline alone, a line too high = (exit, moved) = (0, True), want (1, False)".
+    commit("the baseline alone, a line too high", tree, baseline, kept + "# note\n", 1, "forge/raw.py fcntl", "lower the line")
+    commit("the baseline alone, the line lowered", tree, baseline, kept.replace("forge/raw.py fcntl 1\n", ""), 0, "posix_calls:")
     out = commit("a repository that is not the engine", other, "raw.py", raw, 0, "PASS lint")
     lacks("posix scan, a repository that is not the engine", out, "posix_calls")
 
