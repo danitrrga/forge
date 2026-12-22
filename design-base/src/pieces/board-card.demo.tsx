@@ -3,7 +3,8 @@ import type { Demo } from "@/gallery/demo";
 import { Button } from "@/ui/button";
 import { BoardCard } from "./board-card";
 
-const JOB = { code: "d-rm2diuhn", title: "Add CSV export to the orders dashboard", agent: "Builder · Large", age: "5m", href: "#d-rm2diuhn" };
+/** Each state has a code of its own: a card's code is its layoutId, and outside a Board two cards with one code are one card that moved. */
+const job = (code: string) => ({ code, title: "Add CSV export to the orders dashboard", agent: "Builder · Large", age: "5m", href: `#${code}` });
 
 const column = "flex max-w-xs flex-col gap-1.5";
 
@@ -12,7 +13,7 @@ function Arrived() {
   return (
     <div className="flex flex-col items-start gap-3">
       <ul className={`${column} w-full`}>
-        <BoardCard {...JOB} arrived key={times} status={{ label: "Working", loading: true }} />
+        <BoardCard {...job("d-w8nk3cze")} arrived key={times} status={{ label: "Working", loading: true }} />
       </ul>
       <Button onClick={() => setTimes(times + 1)} size="sm" variant="outline">
         Show it again
@@ -28,7 +29,7 @@ export default {
     "Everything it can say": () => (
       <ul className={column}>
         <BoardCard
-          {...JOB}
+          {...job("d-rm2diuhn")}
           checks={{ count: "3/4", label: "3 of 4 checks passed", tone: "warning" }}
           meta="$0.39 total"
           pullRequest={{ label: "#865", href: "#pull-865" }}
@@ -43,14 +44,14 @@ export default {
     ),
     Selected: () => (
       <ul className={column}>
-        <BoardCard {...JOB} selected status={{ label: "Question", tone: "primary" }} />
+        <BoardCard {...job("d-f5tq7hya")} selected status={{ label: "Question", tone: "primary" }} />
       </ul>
     ),
     "Just arrived": Arrived,
     "Long texts": () => (
       <ul className={column}>
         <BoardCard
-          {...JOB}
+          {...job("d-k4xb9vgm")}
           agent="A reviewer with a very long name · Large"
           checks={{ count: "12/12", label: "12 of 12 checks passed", tone: "success" }}
           meta="$12.40 in 3 attempts"
