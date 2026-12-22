@@ -38,8 +38,8 @@ export interface InboxCardProps {
   age?: string;
   /** The question, or the full sentence on why it waits. */
   body?: ReactNode;
-  /** Ready answers: one click sends one. */
-  choices?: readonly { label: string; onAct: () => void }[];
+  /** Ready answers: one click sends one. As with an action, `loading` says it is being sent, and the rest of the card waits. */
+  choices?: readonly Pick<InboxAction, "label" | "onAct" | "loading">[];
   /** An answer box, or anything else the decision needs. */
   children?: ReactNode;
   /** The quiet line under the decision: a key, a pull request, a link. */
@@ -47,7 +47,7 @@ export interface InboxCardProps {
   /** The last one is the one the card proposes. */
   actions?: readonly InboxAction[];
   onLater?: () => void;
-  /** What went wrong with the last action. */
+  /** What went wrong with the last action or answer. */
   error?: string;
   /** Y, N and J act on this card. One card of a page has them. */
   keys?: boolean;
@@ -59,7 +59,8 @@ const LATER = KEYS.inbox.move.keys[0];
 /** One decision. Its keys do nothing while someone types, inside a dialog or a menu, or while an action is being sent. */
 export function InboxCard({ icon: Icon, tone = "neutral", reason, source, title, href, onOpen, age, body, choices = [], children, meta, actions = [], onLater, error, keys = false, className }: InboxCardProps) {
   const titleId = useId();
-  const sending = actions.some((action) => action.loading);
+  const decides = actions.length > 0 || onLater !== undefined;
+  const sending = [...choices, ...actions].some(({ loading }) => loading);
 
   const latest = useRef({ actions, onLater, sending });
   useEffect(() => {
@@ -131,8 +132,15 @@ export function InboxCard({ icon: Icon, tone = "neutral", reason, source, title,
             ) : null}
             {choices.length > 0 ? (
               <div className="flex flex-col gap-1.5" data-slot="inbox-card-choices">
-                {choices.map(({ label, onAct }) => (
-                  <Button className="h-auto min-h-8 justify-start whitespace-normal py-1.5 text-left sm:h-auto" disabled={sending} key={label} onClick={onAct} variant="outline">
+                {choices.map(({ label, onAct, loading }) => (
+                  <Button
+                    className="h-auto min-h-8 justify-start whitespace-normal py-1.5 text-left sm:h-auto"
+                    disabled={sending && !loading}
+                    key={label}
+                    loading={loading}
+                    onClick={onAct}
+                    variant="outline"
+                  >
                     {label}
                   </Button>
                 ))}
@@ -147,15 +155,17 @@ export function InboxCard({ icon: Icon, tone = "neutral", reason, source, title,
           </div>
         ) : null}
       </div>
-      {actions.length > 0 || onLater ? (
+      {decides || error ? (
         <div className="border-t px-3 py-2.5" data-slot="inbox-card-footer">
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
-            {onLater ? <Act action={{ label: "Later", onAct: onLater, variant: "ghost" }} className="me-auto" disabled={sending} hint={keys ? LATER : undefined} /> : null}
-            {actions.map((action) => (
-              <Act action={action} className="@max-sm:flex-1 @max-3xs:h-auto @max-3xs:min-h-9 @max-3xs:basis-full @max-3xs:whitespace-normal" disabled={sending} hint={keys && action.shortcut ? KEYS.inbox[action.shortcut].keys[0] : undefined} key={action.label} />
-            ))}
-          </div>
-          <p className="mt-2 text-destructive-foreground text-xs empty:hidden" data-slot="inbox-card-error" role="alert">
+          {decides ? (
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {onLater ? <Act action={{ label: "Later", onAct: onLater, variant: "ghost" }} className="me-auto" disabled={sending} hint={keys ? LATER : undefined} /> : null}
+              {actions.map((action) => (
+                <Act action={action} className="@max-sm:flex-1 @max-3xs:h-auto @max-3xs:min-h-9 @max-3xs:basis-full @max-3xs:whitespace-normal" disabled={sending} hint={keys && action.shortcut ? KEYS.inbox[action.shortcut].keys[0] : undefined} key={action.label} />
+              ))}
+            </div>
+          ) : null}
+          <p className="not-first:mt-2 text-destructive-foreground text-xs empty:hidden" data-slot="inbox-card-error" role="alert">
             {error}
           </p>
         </div>

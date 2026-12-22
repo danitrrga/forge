@@ -89,6 +89,36 @@ function Question() {
   );
 }
 
+/** What a page does with an answer: it is sent, and here it always fails. */
+function useAttempt() {
+  const [sending, setSending] = useState<string | null>(null);
+  const [failed, setFailed] = useState(0);
+  const attempt = (label: string) => ({
+    label,
+    loading: sending === label,
+    onAct: () => {
+      setSending(label);
+      setTimeout(() => {
+        setSending(null);
+        setFailed((times) => times + 1);
+      }, 1500);
+    },
+  });
+  return { attempt, failed };
+}
+
+function Choices() {
+  const { attempt, failed } = useAttempt();
+  return (
+    <InboxCard
+      {...question}
+      choices={CHOICES.map(({ label }) => attempt(label))}
+      className={frame}
+      error={failed > 0 ? `The answer did not reach the agent (sent ${failed}×). Try again.` : undefined}
+    />
+  );
+}
+
 const failure = {
   age: "2h",
   body: "The agent stopped after three attempts at the same test.",
@@ -99,12 +129,29 @@ const failure = {
   tone: "destructive",
 } as const;
 
+function Retry() {
+  const { attempt, failed } = useAttempt();
+  return (
+    <InboxCard
+      {...failure}
+      actions={[
+        { label: "Dismiss", onAct: nothing },
+        { ...attempt("Retry job"), icon: RotateCcwIcon, variant: "default" },
+      ]}
+      className={frame}
+      error={`The retry did not start: the job moved on in the meantime.${failed > 0 ? ` Tried again ${failed}×.` : ""}`}
+      onLater={nothing}
+    />
+  );
+}
+
 export default {
   title: "Inbox card",
   group: "Decisions",
   states: {
     "A review: Y merges, N dismisses, J is for later; Escape leaves the box": Review,
     "A question with choices": Question,
+    "Choices alone: an answer is sent, and fails": Choices,
     "A failure": () => (
       <InboxCard
         {...failure}
@@ -122,18 +169,7 @@ export default {
         <Textarea aria-label="An answer of your own" defaultValue="Per API key. Leave the status route out of it." disabled />
       </InboxCard>
     ),
-    "The action failed": () => (
-      <InboxCard
-        {...failure}
-        actions={[
-          { label: "Dismiss", onAct: nothing },
-          { label: "Retry job", icon: RotateCcwIcon, variant: "default", onAct: nothing },
-        ]}
-        className={frame}
-        error="The retry did not start: the job moved on in the meantime."
-        onLater={nothing}
-      />
-    ),
+    "The action failed; Retry sends it again": Retry,
     "Nothing to decide but to read": () => <InboxCard className={frame} icon={CircleAlertIcon} meta={<Button size="sm" variant="outline">Open settings</Button>} reason="Notice" title="The nightly run is switched off" />,
   },
 } satisfies Demo;
