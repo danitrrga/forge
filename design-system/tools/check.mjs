@@ -31,6 +31,9 @@ for (const [w, still] of [[1440, false], [820, true], [390, true]]) {
   const behind = await p.evaluate(() => { const c = document.querySelector('canvas[data-field]'), b = c.getBoundingClientRect(), k = c.width / b.width; let n = 0; for (const e of document.querySelectorAll('.words h1,.words p')) { const r = e.getBoundingClientRect(), d = c.getContext('2d').getImageData((r.left - b.left) * k, (r.top - b.top) * k, r.width * k, r.height * k).data; for (let i = 3; i < d.length; i += 4) n += d[i] > 0 } return n });
   if (behind) bad.push(`${w}: the background reaches the words (${behind} pixels)`);
   if (w === 1440) {   // the controls do what they say
+    const full = await p.evaluate(() => { const c = document.querySelector('canvas[data-field=text]'), k = c.width / c.getBoundingClientRect().width, X = c.width * .55 | 0, W = c.width - X, H = c.height, s = 24 * k | 0, out = [];
+      for (let t = 0; t < 600; t += 20) { c.fieldAt(t); const d = c.getContext('2d').getImageData(X, 0, W, H).data; let n = 0, on = 0; for (let y = 0; y + s <= H; y += s) for (let x = 0; x + s <= W; x += s) { let any = 0; for (let b = y; b < y + s && !any; b += 2) for (let a = x; a < x + s; a++) if (d[(b * W + a) * 4 + 3] > 24) { any = 1; break } n++; on += any } out.push(on / n) } return out });
+    if (full.length < 30 || Math.min(...full) < .9) bad.push(`the first screen is ${Math.round(Math.min(...full) * 100)}% full at its emptiest`);
     const q = '.faq button[aria-expanded=false]', el = p.locator(q).first(), t = await el.textContent(); await el.click();
     if (await p.locator('.faq button', {hasText: t}).getAttribute('aria-expanded') !== 'true') bad.push('a question does not open');
     const s = p.locator('.sw').first(), was = await s.getAttribute('aria-checked'); await s.click(); if (await s.getAttribute('aria-checked') === was) bad.push('a switch does not switch');

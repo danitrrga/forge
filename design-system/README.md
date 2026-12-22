@@ -37,7 +37,7 @@ After a change: `python build.py`, then `node tools/check.mjs`.
   <div class="words">…</div>
 </div>
 ```
-`data-field` is `text`, `dot` or `diamond`. `data-quiet` names what must stay readable: nothing is drawn behind it. The marks near the pointer lift very slightly. It stops when it is off screen, and stands still for a reader who asked for less motion. To draw another picture, pass a function that gives the brightness of a place: `field(canvas, {tone: (x, y, t) => 0 to 1})`.
+`data-field` is `text`, `dot` or `diamond`. `data-quiet` names what must stay readable: nothing is drawn behind it. The marks near the pointer lift very slightly. It stops when it is off screen, and stands still for a reader who asked for less motion. `text` draws folds: a slow surface lit from one side, so there is always something beside the words. `dot` and `diamond` draw soft clouds with empty space between them. To draw another picture, pass a function that gives the brightness of a place: `field(canvas, {tone: (x, y, t) => 0 to 1})`.
 
 ## Where each part comes from
 Measured on the live pages, then redrawn to one standard. No code or image of theirs is here.
