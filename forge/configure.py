@@ -518,8 +518,10 @@ class Plan:
         if self.proj.get("frozen"):
             raise Refusal("project '%s' is frozen: forge writes nothing for it, so a change here would do nothing" % self.name)
         if "shared" in self.proj and not self.profile and any(t in ("skill", "set") for _, t, _ in changes):
-            fields, _ = lib.shared_fields(self.proj)
-            if "skills_keep" in (fields or {}):  # the team's list is the whole list: the tables and the project file do not change it
+            fields, why = lib.shared_fields(self.proj)
+            if why:  # no checkout on this machine: written here, the list could be in both files
+                raise Refusal("%s, and it may list the skills of project '%s': change them where its checkout is" % (why, self.name))
+            if "skills_keep" in fields:  # the team's list is the whole list: the tables and the project file do not change it
                 raise Refusal("the skills of project '%s' are listed in its shared file %s (skills_keep), the same for the whole team: "
                               "change them there" % (self.name, self.proj["shared"]))
         if self.profile:
