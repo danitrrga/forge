@@ -797,6 +797,56 @@ def hook_cases():
     has("pre-commit, bin/forge missing", out, "pre-commit: refused", "bin/forge")
 
 
+def posix_scan_cases():
+    """pre-commit runs the raw POSIX scan of the tree being committed, with that tree's own baseline, when a .py is staged there and the
+    tree holds the scan. The hook lives in the main checkout and the commits are made in a linked worktree, as on a real machine."""
+    scan = "scripts/dev/posix_calls.py"
+    main = toy("posix-main")
+    write(main, scan, open(os.path.join(FORGE, scan), "rb").read())
+    git_out(main, "add", "-A")
+    run([sys.executable, scan, "--all", "--write-baseline"], main)
+    git_out(main, "add", "-A")
+    git_out(main, "commit", "-q", "-m", "base")
+    hooks = os.path.join(main, "githooks")
+    git_out(main, "config", "core.hooksPath", hooks)
+    tree = os.path.join(TMP, "posix-tree-%d" % _n[0])
+    git_out(main, "worktree", "add", "-q", "-b", "wt", tree)
+    other = os.path.join(TMP, "posix-other-%d" % _n[0])
+    git_out(TMP, "init", "-q", other)
+    git_out(other, "config", "core.hooksPath", hooks)
+
+    def commit(label, root, rel, text, code, *needles):
+        """Stages `rel` (deleted when `text` is None), commits through the hook and checks the exit code, HEAD and the output."""
+        if text is None:
+            os.remove(os.path.join(root, rel))
+        else:
+            write(root, rel, text)
+        git_out(root, "add", "-A", "--", rel)
+        before = head(root)
+        got, out = g(root, "commit", "-q", "-m", "x")
+        want("posix scan, %s = (exit, moved)" % label, (got, head(root) != before), (code, code == 0))
+        has("posix scan, " + label, out, *needles)
+        return out
+
+    raw = "import fcntl\n"
+    write(main, "forge/only_main.py", raw)
+    git_out(main, "add", "forge/only_main.py")
+    out = commit("a raw call only in the hook's checkout", tree, "forge/ok.py", "X = 1\n", 0, "posix_calls:")
+    lacks("posix scan, a raw call only in the hook's checkout", out, "only_main.py")
+    # Red before the hook ran the scan: "posix scan, a raw call in the tree being committed = (exit, moved) = (0, True), want (1, False)".
+    out = commit("a raw call in the tree being committed", tree, "forge/raw.py", raw, 1, "forge/raw.py:1: fcntl", "pre-commit: refused")
+    lacks("posix scan, a raw call in the tree being committed", out, "only_main.py")
+    git_out(tree, "commit", "-q", "--no-verify", "-m", "raw")
+    out = commit("only a .md staged", tree, "notes.md", "text\n", 0, "PASS lint")
+    lacks("posix scan, only a .md staged", out, "posix_calls:")
+    run([sys.executable, scan, "--all", "--write-baseline"], tree)
+    git_out(tree, "add", "scripts/dev/posix_baseline.txt")
+    commit("a raw call the tree's own baseline lists", tree, "forge/ok.py", "X = 2\n", 0, "posix_calls:")
+    commit("a .py deleted and its baseline line kept", tree, "forge/raw.py", None, 1, "forge/raw.py fcntl", "lower the line")
+    out = commit("a repository that is not the engine", other, "raw.py", raw, 0, "PASS lint")
+    lacks("posix scan, a repository that is not the engine", out, "posix_calls")
+
+
 def worktree_cases():
     """A linked worktree has no config/publish-deny.txt of its own (private files exist only in the main
     checkout), so the list is read from the main checkout `git rev-parse --git-common-dir` names. Red before
@@ -1263,6 +1313,7 @@ def main():
     range_cases()
     root_cases()
     hook_cases()
+    posix_scan_cases()
     push_scope_cases()
     docs_push_cases()
     hooks_path_row_cases()
