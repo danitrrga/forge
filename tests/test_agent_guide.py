@@ -18,7 +18,7 @@ Checks:
 Each check below has a negative control that proves it can fail, and it was seen failing first, on the base of 14.5/T3:
   no guide: "FAIL: docs/agent-guide.md is not there"; the guide with `### doctor: pr guard` deleted: "FAIL: doctor row pr guard has no
   section"; the guide without the D56 sentence: "FAIL: the write-deny section does not say how the forge project writes the two homes";
-  today's doctor: "FAIL: the FAIL line has no | doc: pointer: FAIL  skill keep ..."; and `git check-ignore --no-index -v docs/agent-guide.md`
+  today's doctor: "FAIL: the FAIL line has no | doc: pointer: FAIL  skill names ..."; and `git check-ignore --no-index -v docs/agent-guide.md`
   prints `.gitignore:80:/docs/*`.
 """
 import argparse
@@ -246,8 +246,8 @@ def main():
     for problem in pointer_problems(lines, anchors, rows):
         check(problem, False)
     # Controls: the FAIL line of today's doctor, a PASS with a pointer and a dead anchor are each named.
-    fail = next((l for l in lines if l.startswith("FAIL")), "FAIL  skill keep  x")
-    ok = fail if " | doc: " in fail else fail + " | doc: docs/agent-guide.md#doctor-skill-keep"
+    fail = next((l for l in lines if l.startswith("FAIL")), "FAIL  skill names  x")
+    ok = fail if " | doc: " in fail else fail + " | doc: docs/agent-guide.md#doctor-skill-names"
     bare = re.sub(r" \| doc: \S+$", "", ok)
     check("control: a FAIL line with no pointer is named", len(pointer_problems([bare], anchors, rows)) == 1, pointer_problems([bare], anchors, rows))
     dead = re.sub(r"#\S+$", "#doctor-nothing-here", ok)
@@ -258,6 +258,10 @@ def main():
     # The links, and git.
     for rel in ("AGENTS.md", "examples/AGENT-SYSTEM.md"):
         check("%s links docs/agent-guide.md" % rel, "docs/agent-guide.md" in read(os.path.join(sandbox.FORGE, rel)))
+    # `forge init` copies the example to every new user, and `forge new` makes only profiles: any other form of it exits 2. Seen failing:
+    # "FAIL: examples/AGENT-SYSTEM.md names no `forge new` that exits 2 -- ['forge new <path>`,']".
+    gone = re.findall(r"forge new (?!@)\S+", read(os.path.join(sandbox.FORGE, "examples", "AGENT-SYSTEM.md")))
+    check("examples/AGENT-SYSTEM.md names no `forge new` that exits 2", not gone, gone)
     check("git does not ignore docs/agent-guide.md", not git_ignored("docs/agent-guide.md"))
     check("control: git ignores credentials/token.json (git_ignored can say yes)", git_ignored("credentials/token.json"))
 

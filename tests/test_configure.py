@@ -4,21 +4,28 @@
 The world is a toy (tests/sandbox.py): an engine copy, a toy HOME with the skills toy-common, toy-a .. toy-e, and these projects:
 `multi` (an extras row `@TOYSET`, `toy-c`; two profiles), `plain` (no extras row: its own skills_keep, a server, two options),
 `profiled` (an extras row holding `toy-c`, and the profile `x`, whose row holds `toy-c` too), `bare` (no skills_keep: every global
-skill) and `frozen-p`. The skill tables are applied once (sync_skill_keep.py, then forge sync --apply --all) so the world is
-consistent before a case starts. Every command runs the copy's bin/forge with only the toy HOME's environment.
+skill) and `frozen-p`. Their files are behind the skill tables of config/forge.json (`multi` lists no skill), as any project's are: the
+layers are computed when a project is read, so what a project keeps is read with `forge list NAME --json` (World.kept). `forge sync
+--apply --all` runs once before a case starts. Every command runs the copy's bin/forge with only the toy HOME's environment.
 
 Cases (the plan's control list of 4.4 U3b; (h), the screen, belongs to the second half):
   a  `forge list` and `forge list NAME`: the readable view and --json say the same, key by key.
-  b  a common skill goes off through skill_keep.common_opt_out (forge.json), never by editing the project's skills_keep: the
-     project file follows (sync_skill_keep.py), `--check` stays 0 and a later apply does not bring the skill back; a skill in an
-     extras row is removed from that row; a skill of a project with no row is removed from its own list.
+  b  a common skill goes off through skill_keep.common_opt_out (forge.json), never by editing the project's skills_keep, and project
+     files that are behind the tables neither stop the change nor are rewritten by it; a skill in an extras row is removed from that
+     row; a skill of a project with no row is removed from its own list. Seen failing while forge config ran a script that wrote the
+     layers into every project file: "FAIL b: forge config plain --off skill:toy-common --apply exits 0 -- exit 1, stderr 'forge config:
+     sync_skill_keep.py --check exits 1 (forge doctor's `skill keep` row) before this change, ...'".
   c  an unknown project, skill, server, set, option, type or profile is exit 2 naming the closest one and the list.
   f  the write rule: no terminal and no flag is a dry-run that changes no file; `--apply` and `--yes` write once; a file in another form is refused.
   g  a skill that arrives through a set is refused (exit 2) with the tree intact and the two commands printed; each of them, run
      in a clean world, does what it says; a call with several flags in which one is refused writes none of them.
   i  `forge config P @x --off skill:s` changes the profile's row and not the project's extras row.
   k  every printed undo, run as printed, restores the files; l  a server with a missing secret is refused; m  the last skills are
-     not taken out; o  the rollback of the first file; differing  its own control.
+     not taken out; o  the rollback of the first file; differing  its own control; r  the screen's rows say where each skill comes from
+     (seen failing with the origins read from the project file alone: "FAIL r: ... -- {'skill:toy-a': 'toy-a', ...");
+     s  the skills of a project whose shared file sets `skills_keep` are refused, naming that file (seen failing: "FAIL s: --on
+     skill:toy-b is exit 2, names the shared file and writes nothing -- exit 1, wrote: [...'plain.claude.json'..."), and so they are
+     where there is no checkout to read it in (seen failing: "FAIL s: with no checkout ... -- exit 0, wrote: [...'plain.claude.json']").
   j  the rest of the refusals (a project that keeps every skill, a frozen project, a flag given on and off, a malformed TYPE:NAME,
      no flag and no terminal), `forge list @` and `@NAME` as they were, and that no read changes a file.
 
@@ -29,9 +36,6 @@ error: argument cmd: invalid choice: 'config'...". Case j's pinned `forge list @
 Negative controls, each a mutation made by hand in the engine, run once and not kept (the first message each produced):
   a  the readable card leaving out its last server -> "FAIL a: list, multi: the readable card and --json say the same -- human and
      json differ: servers"
-  b  skill_off writing a common skill into the project's own list (and the two checks that would catch it taken out) -> "FAIL b:
-     skills_keep edited by hand: a later sync_skill_keep.py --apply brings the skill back -- skills_keep edited by hand -- ['toy-d',
-     'toy-common']"
   c  need() raising with no suggestion -> "FAIL c: config plain --off skill:toy-comon names the closest skill -- no suggestion in:
      forge config: no skill 'toy-comon'"
   d  render.color_on() always true -> "FAIL d: no escape code into a pipe -- escape codes in piped output: '\x1b[1mbare\x1b[0m ..."
@@ -50,7 +54,7 @@ Round of fixes after the review of the pull request (each assertion seen failing
      review's input): the printed undo `forge config multi --on set:TOYSET --off skill:toy-b` runs -- exit 2: forge config: skill
      'toy-b' of project 'multi' is kept after the change although it was asked off"; "FAIL k: a set off: after the undo every file is
      what it was -- differ: ['forge.json']" (the set came back at the end of its row: `--on set:` now puts it after the sets there).
-     The project file's `skills_keep` is compared sorted: sync_skill_keep.py puts a common skill that comes back at the end.
+     The project file's `skills_keep` is compared sorted: a skill switched on again goes at the end of the project's own list.
   l  `--on server:X` with a missing secret: "FAIL l: ... is exit 2 and writes nothing -- exit 1, wrote: [...'plain.claude.json'...];
      forge config: written, but forge sync plain --apply exits 1"
   m  the last skills: "FAIL m: an extras row: taking out every skill is exit 2 and writes nothing -- exit 0, wrote: [...]"
@@ -198,8 +202,6 @@ class World:
         sandbox.git(self.forge, "init", "-q")
         sandbox.git(self.forge, "add", "-A")
         sandbox.git(self.forge, "commit", "-q", "-m", "sandbox")
-        r = self.script("sync_skill_keep.py", "--apply")
-        assert r.returncode == 0, "the world's skill tables did not apply: %s%s" % (r.stdout, r.stderr)
         code, out, err = self.forge_cmd(["sync", "--apply", "--all"])
         assert code == 0, "the world's first sync failed: %s%s" % (out, err)
 
@@ -210,10 +212,6 @@ class World:
         # The toy HOME's own mise and xdg dirs (ORDERS 21), and nothing of the real environment.
         return sandbox.bare_env(self.home, self.root, MISE_DATA_DIR=os.path.join(self.home, ".local", "share", "mise"),
                                 MISE_SYSTEM_CONFIG_DIR=os.path.join(self.home, ".config", "mise-system"), **extra)
-
-    def script(self, name, *args):
-        return subprocess.run([sys.executable, os.path.join(self.forge, "scripts", "sync", name)] + list(args), cwd=self.forge,
-                              env=self.env(), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
 
     def forge_cmd(self, args, cwd=None, **env):
         """(exit code, stdout, stderr) of bin/forge `args`, the world's root written @S@."""
@@ -226,6 +224,12 @@ class World:
 
     def proj(self, name):
         return read_json(os.path.join(self.stack, "config", "projects", name + ".claude.json"))
+
+    def kept(self, name):
+        """The skills project `name` keeps as forge reads it: its file with the tables of config/forge.json on it."""
+        code, out, err = self.forge_cmd(["list", name, "--json"])
+        assert code == 0, "forge list %s failed: %s%s" % (name, out, err)
+        return json.loads(out)["skills"]
 
     def forge_text(self):
         return read_text(os.path.join(self.stack, "config", "forge.json"))
@@ -351,27 +355,22 @@ def case_a(w):
 def case_b():
     w = World()
     row0 = w.doc()["skill_keep"]["extras"]["multi.claude.json"]
+    files = {n: w.proj(n) for n in PROJECTS}
+    check("b: (control) a project's file is behind the tables", files["multi"]["skills_keep"] == [] and "toy-common" in w.kept("multi"), files["multi"])
     code, out, err = w.forge_cmd(["config", "plain", "--off", "skill:toy-common", "--apply"])
     check("b: forge config plain --off skill:toy-common --apply exits 0", code == 0, "exit %d, stderr %r, stdout %r" % (code, err, out))
     doc = w.doc()
     check("b: the opt-out is in forge.json", doc["skill_keep"]["common_opt_out"].get("plain.claude.json") == ["toy-common"],
           doc["skill_keep"]["common_opt_out"])
-    check("b: the project file follows", "toy-common" not in w.proj("plain")["skills_keep"] and "toy-d" in w.proj("plain")["skills_keep"],
-          w.proj("plain")["skills_keep"])
+    check("b: the project no longer keeps it, and keeps the rest", w.kept("plain") == ["toy-d"], w.kept("plain"))
+    check("b: no project file was written", {n: w.proj(n) for n in PROJECTS} == files, [n for n in PROJECTS if w.proj(n) != files[n]])
     check("b: it said which layer it touched and the command that undoes it", "common_opt_out" in out and "forge config plain --on skill:toy-common" in out, out)
-    # Control: a version that edits the project file's skills_keep by hand (and not common_opt_out) fails with `skills_keep edited by hand`:
-    # sync_skill_keep.py puts the common skill back.
-    after = w.script("sync_skill_keep.py", "--apply")
-    check("b: skills_keep edited by hand: a later sync_skill_keep.py --apply brings the skill back",
-          "toy-common" not in w.proj("plain")["skills_keep"] and "0 project(s) updated" in after.stdout,
-          "skills_keep edited by hand -- %s" % w.proj("plain")["skills_keep"])
-    check("b: sync_skill_keep.py --check is 0 after it", w.script("sync_skill_keep.py", "--check").returncode == 0, "--check is not 0")
     # A skill in an extras row: removed from the row (not opted out); a project with no row: its own list.
     code, out, err = w.forge_cmd(["config", "multi", "--off", "skill:toy-c", "--apply"])
     doc = w.doc()
     check("b: a skill of an extras row is removed from the row", code == 0 and doc["skill_keep"]["extras"]["multi.claude.json"] == ["@TOYSET"]
-          and "multi.claude.json" not in doc["skill_keep"]["common_opt_out"] and "toy-c" not in w.proj("multi")["skills_keep"],
-          (code, err, doc["skill_keep"]["extras"]["multi.claude.json"], w.proj("multi")["skills_keep"]))
+          and "multi.claude.json" not in doc["skill_keep"]["common_opt_out"] and "toy-c" not in w.kept("multi"),
+          (code, err, doc["skill_keep"]["extras"]["multi.claude.json"], w.kept("multi")))
     w.forge_cmd(["config", "plain", "--on", "skill:toy-common", "--apply"])  # (toy-d is now the project's last skill: case m)
     code, out, err = w.forge_cmd(["config", "plain", "--off", "skill:toy-d", "--apply"])
     check("b: a skill of a project with no row is removed from its own list", code == 0 and "toy-d" not in w.proj("plain")["skills_keep"],
@@ -431,7 +430,7 @@ def case_f():
     check("f: the same call again changes nothing and says so", code == 0 and "nothing to change" in out and w.tree() == after,
           (code, out, err, changed(after, w.tree())))
     code, out, err = w.forge_cmd(["config", "multi", "--off", "skill:toy-c", "--yes"])
-    check("f: --yes writes too", code == 0 and "toy-c" not in w.proj("multi")["skills_keep"], (code, out, err))
+    check("f: --yes writes too", code == 0 and "toy-c" not in w.kept("multi"), (code, out, err))
     # A file in another form (here four-space JSON) would be reformatted whole by a write: refused, nothing written.
     path, doc = os.path.join(w.stack, "config", "projects", "plain.claude.json"), w.proj("plain")
     with open(path, "w", encoding="utf-8") as fh:
@@ -463,13 +462,13 @@ def case_g():
     check("g: a call with several flags in which one is refused writes none", code == 2 and w.tree() == before,
           "wrote despite refusal: exit %d; %s" % (code, changed(before, w.tree())))
     code, out, err = w.forge_cmd(["config", "multi", "--off", "skill:toy-a", "--off", "set:TOYSET", "--apply"])
-    check("g: ... but with the set switched off in the same call the skill goes", code == 0 and "toy-a" not in w.proj("multi")["skills_keep"],
+    check("g: ... but with the set switched off in the same call the skill goes", code == 0 and "toy-a" not in w.kept("multi"),
           (code, out, err))
     for i, cmd in enumerate(cmds):
         c = World()
         argv = shlex.split(cmd)[1:] + ["--apply"]
         code, out, err = c.forge_cmd(argv)
-        kept = c.proj("multi")["skills_keep"]
+        kept = c.kept("multi")
         check("g: printed command %d runs" % (i + 1), code == 0, (cmd, code, out, err))
         check("g: printed command %d: toy-a is off in what is resolved" % (i + 1), "toy-a" not in kept, kept)
         if i == 0:
@@ -481,7 +480,7 @@ def case_g():
     c = World()
     code, out, err = c.forge_cmd(["config", "multi", "--on", "set:SOLO", "--apply"])
     check("g: --on set:NAME adds @NAME to the row", code == 0 and c.doc()["skill_keep"]["extras"]["multi.claude.json"] == ["@TOYSET", "@SOLO", "toy-c"]
-          and "toy-e" in c.proj("multi")["skills_keep"], (code, err, c.doc()["skill_keep"]["extras"]["multi.claude.json"]))
+          and "toy-e" in c.kept("multi"), (code, err, c.doc()["skill_keep"]["extras"]["multi.claude.json"]))
     code, out, err = c.forge_cmd(["config", "multi", "--off", "skill:toy-e"])
     check("g: a one-member set: one command", code == 2 and len([l for l in err.splitlines() if l.strip().startswith("forge config ")]) == 1, (code, err))
 
@@ -489,8 +488,8 @@ def case_g():
 # ---- k: every printed undo works when run as printed -----------------------------------------------------------------------
 
 def snapshot(w, name):
-    """The files an undo must restore, as text. The project file's `skills_keep` is generated (sync_skill_keep.py puts a common
-    skill that comes back at the end, whatever its place was), so its order is not compared; the rows of forge.json are."""
+    """The files an undo must restore, as text. The order of the project file's `skills_keep` is not compared (a skill switched on
+    again goes at its end, whatever its place was); the rows of forge.json are."""
     proj = json.loads(read_text(os.path.join(w.stack, "config", "projects", name + ".claude.json")))
     if isinstance(proj.get("skills_keep"), list):
         proj["skills_keep"] = sorted(proj["skills_keep"])
@@ -570,9 +569,8 @@ def check_undo(label, w, target, flags):
             else:
                 node[b["path"][-1]] = b["was"]
             write_json(os.path.join(w.stack, b["file"]), target_doc)
-        r = w.script("sync_skill_keep.py", "--apply")
         code, out3, err3 = w.forge_cmd(["sync", name, "--apply"])
-        check("k: %s: put back by hand, the generators run" % label, r.returncode == 0 and code == 0, (r.stdout, r.stderr, out3, err3))
+        check("k: %s: put back by hand, forge sync runs" % label, code == 0, (out3, err3))
     after = snapshot(w, name)
     restored = after == before
     check("k: %s: after the undo every file is what it was" % label, restored, "differ: %s" % changed(before, after))
@@ -590,10 +588,9 @@ def case_k_excluded():
     doc["skill_keep"]["common_exclude"] = ["profiled.claude.json"]
     doc["skill_keep"]["extras"]["profiled.claude.json"] = ["@TOYSET"]
     write_json(os.path.join(w.stack, "config", "forge.json"), doc)
-    r = w.script("sync_skill_keep.py", "--apply")
     code, out, err = w.forge_cmd(["sync", "--apply", "--all"])
-    assert r.returncode == 0 and code == 0, "the setup of the excluded project failed: %s%s%s%s" % (r.stdout, r.stderr, out, err)
-    assert sorted(w.proj("profiled")["skills_keep"]) == ["toy-a", "toy-b"], w.proj("profiled")["skills_keep"]
+    assert code == 0, "the setup of the excluded project failed: %s%s" % (out, err)
+    assert sorted(w.kept("profiled")) == ["toy-a", "toy-b"], w.kept("profiled")
     got, _ = check_undo("the review's input", w, ["profiled"], ["--off", "set:TOYSET", "--on", "skill:toy-b"])
     check("k: the review's input: no command is printed, since none works", not got.get("undo") and len(got.get("undo_by_hand") or []) == 1, got)
     # The same project with a second skill that stays: the first command is valid, so an undo that runs is printed (no `by hand`).
@@ -601,9 +598,8 @@ def case_k_excluded():
     doc["skill_keep"]["common_exclude"] = ["profiled.claude.json"]
     doc["skill_keep"]["extras"]["profiled.claude.json"] = ["@TOYSET", "toy-c"]
     write_json(os.path.join(w.stack, "config", "forge.json"), doc)
-    r = w.script("sync_skill_keep.py", "--apply")
     code, out, err = w.forge_cmd(["sync", "--apply", "--all"])
-    assert r.returncode == 0 and code == 0, "the setup failed: %s%s%s%s" % (r.stdout, r.stderr, out, err)
+    assert code == 0, "the setup failed: %s%s" % (out, err)
     got, _ = check_undo("with another skill kept", w, ["profiled"], ["--off", "set:TOYSET", "--on", "skill:toy-b"])
     check("k: with another skill kept an undo that runs is printed, not `by hand`", bool(got.get("undo")) and not got.get("undo_by_hand"), got)
 
@@ -827,11 +823,51 @@ def case_q():
     check("q: a project with neither key still keeps every skill", configure.card("t", {})["skills"] == "*", configure.card("t", {}))
 
 
+def case_s():
+    """`skills_keep` in the team's shared file is the project's whole list, so neither the project file nor the tables can change it."""
+    w = World()
+    path = os.path.join(w.stack, "config", "projects", "plain.claude.json")
+    doc = dict(w.proj("plain"), shared="team.json", plugins_keep=["p-def@m"])
+    del doc["skills_keep"]
+    write_json(path, doc)
+    write_json(os.path.join(w.pp("plain"), "team.json"), {"skills_keep": ["toy-a"]})
+    check("s: (control) the project keeps the shared list", w.kept("plain") == ["toy-a"], w.kept("plain"))
+    before = w.tree()
+    for flags in (["--on", "skill:toy-b"], ["--off", "skill:toy-a"], ["--off", "skill:toy-common"]):
+        code, out, err = w.forge_cmd(["config", "plain"] + flags + ["--apply"])
+        check("s: %s is exit 2, names the shared file and writes nothing" % " ".join(flags), code == 2 and "team.json" in err and w.tree() == before,
+              "exit %d, wrote: %s; %s%s" % (code, changed(before, w.tree()), out, err))
+    code, out, err = w.forge_cmd(["config", "plain", "--off", "option:ui", "--apply"])
+    check("s: a field the shared file does not set is still changed", code == 0 and w.proj("plain")["ui"] is False, (code, out, err))
+    shutil.move(w.pp("plain"), w.pp("plain") + "-elsewhere")  # the checkout is not on this machine: what the shared file lists is not known
+    before = w.tree()
+    code, out, err = w.forge_cmd(["config", "plain", "--on", "skill:toy-b", "--apply"])
+    check("s: with no checkout to read the shared file in, --on skill:toy-b is exit 2, names the file and writes nothing",
+          code == 2 and "team.json cannot be read" in err and w.tree() == before, "exit %d, wrote: %s; %s%s" % (code, changed(before, w.tree()), out, err))
+
+
+SECTIONS_DRIVER = """import json, sys
+sys.path.insert(0, sys.argv[1])
+from forge import configure
+print(json.dumps({row[0]: row[1] for _, rows in configure.sections("multi", None) for row in rows}))
+"""
+
+
+def case_r(w):
+    """The rows of the `forge config multi` screen name the layer each kept skill comes from, though the project file lists none of them."""
+    r = subprocess.run([sys.executable, "-c", SECTIONS_DRIVER, w.forge], cwd=w.forge, env=w.env(), capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL, timeout=120)
+    rows = json.loads(r.stdout) if r.returncode == 0 else {}
+    want = {"skill:toy-a": "toy-a  (set:TOYSET)", "skill:toy-c": "toy-c  (extras)", "skill:toy-common": "toy-common  (common)", "skill:toy-d": "toy-d"}
+    got = {k: rows.get(k) for k in want}
+    check("r: the screen's rows say where each skill comes from", got == want, got if rows else r.stderr[-400:])
+
+
 def main():
     w = World()
-    for fn in (case_a, case_c, case_j):
+    for fn in (case_a, case_c, case_j, case_r):
         attempt(fn, w)
-    for fn in (case_differing, case_b, case_f, case_g, case_i, case_k, case_l, case_m, case_o, case_p, case_q):
+    for fn in (case_differing, case_b, case_f, case_g, case_i, case_k, case_l, case_m, case_o, case_p, case_q, case_s):
         attempt(fn)
     sandbox.cleanup()
     if failures:

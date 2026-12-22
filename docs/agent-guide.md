@@ -264,15 +264,12 @@ project out. See `PROJECT_FIELDS` in `forge/lib.py`.
 
 ### doctor: skill refs
 Every name in a project's `skills_keep` is installed on this machine (`scripts/sync/verify_skill_refs.py`). A WARN names a skill kept but not installed, which may live on another machine of the person's.
-A FAIL is an empty `skills_keep` or a project file that cannot be read. Fix: correct the project's `skills_keep`, or install the skill (`forge skills --apply`).
+A FAIL is an empty `skills_keep`, a project file that cannot be read, or a `skill_keep.extras` row of `config/forge.json` whose `@group` is no group folder of `skills/`. Fix: correct the project's
+`skills_keep` or that row, or install the skill (`forge skills --apply`).
 
 ### doctor: skills
 The skills of `skills/` with their group folders. A FAIL names two folders that hold a skill of one name, since only one can be linked. A SKIP means there is no skill yet (the stack's own data). Fix:
 rename or delete one of the two folders: a skill's name is its folder's, wherever the group puts it.
-
-### doctor: skill keep
-`scripts/sync/sync_skill_keep.py --check`: the dry-run of the skill trim says how many projects it would change; a FAIL means some project's settings are out of date with the skill tables of
-`config/forge.json`. Fix: `python3 scripts/sync/sync_skill_keep.py --apply`, then `forge sync --apply --all`.
 
 ### doctor: skill names
 A project skill (`<project>/.claude/skills/NAME`) named like a global one is a WARN `project:skill`: the project's copy hides the global one. A FAIL means no project could be read at all. Fix: rename the project
@@ -405,7 +402,7 @@ The `doctor_extra` rows of `config/forge.json`: `[name, argv, fix]`, each a comm
 never skipped; with an optional fourth element `needs` it is a SKIP where that program is missing. Fix: what the row's own fix says.
 
 ### doctor: local plugins
-Every folder of `local_plugins` in `config/forge.json` is registered in the machine's marketplace at its path. A SKIP when the key is empty. Fix: `python3 bin/forge sync --apply` registers it; or link the folder with `forge plugin add NAME --edit PATH`.
+A FAIL while `local_plugins` in `config/forge.json` is not empty: nothing reads it any more. A SKIP when the key is empty. Fix: link the folder with `forge plugin add NAME --edit PATH`, then empty `local_plugins`.
 
 ### doctor: developer mode
 Windows: this process may make a symbolic link. A FAIL when Developer Mode is off and the account is not an administrator: forge links each skill and the projects' AGENTS.md, and nothing stands in for a link. Fix: Settings > System >

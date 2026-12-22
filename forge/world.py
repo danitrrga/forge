@@ -40,14 +40,14 @@ class World:
         return copy.deepcopy(profs), list(skipped)
 
     def claude_projects(self, paths):
-        """({path: project} in path order, {path: why its shared file was refused}) for the project files `paths`: each read with
+        """({path: project} in path order, {path: why it was refused}) for the project files `paths`: each read with
         lib.read_json (a file that cannot be read prints its line here and is {}), merged with its shared file and its plugins when it
         passes project_error, and resolved (`~` and `<ROOT>` as this machine's paths). Never written back; a copy for each caller."""
         def read():
             docs, refused = {}, {}
             for pf in sorted(paths):
                 prof = lib.read_json(pf)
-                merged, why = lib.with_shared(skills.layered(prof, os.path.basename(pf))) if lib.project_error(prof) is None else (prof, None)
+                merged, why = skills.merged(prof, os.path.basename(pf)) if lib.project_error(prof) is None else (prof, None)
                 if why:
                     refused[pf] = why
                 elif lib.project_error(prof) is None and lib.project_error(merged) is None:

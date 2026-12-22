@@ -1127,7 +1127,7 @@ def _mirror(ctx, prof, refused, missing):
 
 
 # ---- the layers every project's lists start from (config/forge.json skill_keep) -------------------------------------
-# One pure resolver: scripts/sync/sync_skill_keep.py writes what it returns, profiles.resolve reads it. The tables are
+# One pure resolver, which layered (every project, when it is read) and profiles.resolve call. The tables are
 # data (skill_keep, see .fwx/durable/portable-design.md section 4). Order is output: the unions append in list order, so nothing
 # here sorts. `~` in a common_env value is written as it is (read as this HOME's), and `@NAME` in an extras row is the group folder NAME of skills/ (its leaves), in place.
 
@@ -1280,6 +1280,15 @@ def layered(prof, fn):
     shared = {k: v for k, v in shared.items() if k != "plugins"}  # the member's own plugins add to the team's (lib.with_shared)
     d, _ = resolve_lists({**prof, **shared}, lib.settings().get("skill_keep"), fn)
     return {k: v for k, v in d.items() if k not in shared}
+
+
+def merged(prof, fn):
+    """(`prof` with the layers of layered() and the fields of its shared file, None), or (`prof`, why not): its extras row names a
+    group no folder answers to (expand_extras), or the shared file is refused (lib.with_shared)."""
+    try:
+        return lib.with_shared(layered(prof, fn))
+    except ValueError as e:
+        return prof, str(e)
 
 
 def expand_keep(prof):

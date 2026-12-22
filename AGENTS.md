@@ -92,7 +92,7 @@ section 6 of `docs/agent-guide.md`.
   the engine, scrubbed the same way, its decision dates excepted (`DATED_DATA` in `forge/publish.py`).
 - **The private part.** `@.fwx/AGENTS.local.md`, included below, is the setup of one machine and its owner; `.fwx/.gitignore` keeps it out
   of git, and it is never pushed. The check `agents md` counts it in the file's size only when it is there.
-- **A skill is not deleted** until `scripts/sync/sync_skill_keep.py` says `0 project(s) would change`.
+- **A skill is not deleted** while a search for its name in the stack's `config/forge.json` and `config/projects/` still finds it.
 
 ## Optional integrations
 

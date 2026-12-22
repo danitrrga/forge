@@ -1,26 +1,16 @@
 #!/usr/bin/env python3
-"""The two `forge doctor` checks added in the unify plan (steps 2 and 3), and the
-row shape they needed. Each case builds its own world: nothing here reads or writes the real
+"""The rows of `forge doctor` and the shape a row can have. Each case builds its own world: nothing here reads or writes the real
 machine's projects, skills or HOME.
 
-1. `sync_skill_keep.py --check`: the dry-run, exiting 1 when a project would change. Until it
-   existed nothing watched that drift; the doctor row runs it. The toy world is the real projects
-   copied beside a toy HOME and toy project dirs (the layout lib.may_write allows a toy HOME to
-   write), --apply'd once so it is clean, then drifted by removing a skill from one project.
-2. A CHECKS row that is a Python callable returning a lib.Result, so a check can be a WARN: a
+1. A CHECKS row that is a Python callable returning a lib.Result, so a check can be a WARN: a
    command row maps exit code to PASS/FAIL only, and hindsight_doctor exits with its failure
    count, argparse with 2.
-3. skill_name_clashes: a project skill named like a global skill (forge's skills/ or ~/.claude/skills) is a WARN.
+2. skill_name_clashes: a project skill named like a global skill (forge's skills/ or ~/.claude/skills) is a WARN.
 
 Seen failing on the code before the change, as the cases printed it:
-  --check (the script ignored the unknown flag, so --check --apply even wrote): "--check on a
-  never-synced world = 0, want 1"; "--check on a drifted world = (0, 'Re-run with --apply, then:
-  python scripts/sync/sync_agent_config.py --apply'), want (1, '1 project(s) would change.')";
-  "--check with --apply = (0, False), want (1, True)".
   rows (cmd_doctor ran every row as a command): "doctor with a WARN row = (None, 'TypeError: can
   only concatenate list (not "function") to list', ''), want (0, None, 'SUMMARY: 0 passed, 1
-  warnings, 0 failures')"; "the skill keep row = None, want ['scripts/sync/sync_skill_keep.py',
-  '--check']".
+  warnings, 0 failures')".
   clashes: "a clean world = ('raised', 'AttributeError', "module 'forge.cli' has no attribute
   'skill_name_clashes'"), want ('PASS', ...)".
 Global skill only under HOME (clash-home): "a global skill only under HOME = ('WARN', 'skill names',
@@ -31,8 +21,7 @@ skills = [], want ['fixing-accessibility', 'fixing-motion-performance']"; "a loc
 'hero:fixing-accessibility, hero:fixing-motion-performance')". With them present all pass.
 Each mutation of the new code fails a case. A frozen project skipped: "a seeded clash =
 ('WARN', 'skill names', 'a:gsd-fast, b:design-taste'), want (... 'fz:gsd-fast')". WARN returned as
-FAIL: "a seeded clash = ('FAIL', ...)". --check always exiting 0: "--check on a drifted world = (0,
-'1 project(s) would change.'), want (1, ...)". A raising check not caught: "doctor with a raising
+FAIL: "a seeded clash = ('FAIL', ...)". A raising check not caught: "doctor with a raising
 row = (None, 'OSError: unreadable', ...)". The fix text not appended: "the WARN row's line =
 ['WARN', 'w', 'a clash'], want [..., 'a clash -- rename it']".
 
@@ -145,7 +134,6 @@ the planner probe dropped, "a hook that answers all = (['PASS'], True), want (['
 check dropped, "wired under PreToolUse = ['PASS'], want ['FAIL']" and "wired twice = ['PASS'], want ['FAIL']"."""
 import argparse
 import contextlib
-import glob
 import io
 import json
 import os
@@ -169,10 +157,6 @@ FIXTURES = os.path.join(sandbox.FORGE, "tests", "fixtures", "config")
 lib.SETTINGS = os.path.join(FIXTURES, "forge.json")
 from forge import cli, hooks, skills, sync  # noqa: E402,F401  (hooks: imported here, under the fixture config, so a toy one is never cached)
 
-SCRIPT = "scripts/sync/sync_skill_keep.py"
-# The skills a toy HOME holds in keep_world: the gsd-* ones the baseline is made of, toy-common (the fixture
-# forge.json's one common skill) and `omarchy`, standalone.
-TOY_SKILLS = ["gsd-fast", "gsd-debug", "toy-common", "omarchy"]
 failures = []
 
 
@@ -204,63 +188,6 @@ def toy(root, home=None):
 def put_project(root, name, prof):
     with open(os.path.join(root, "config", "projects", name + ".claude.json"), "w") as fh:
         json.dump(prof, fh)
-
-
-def keep_world(tmp):
-    """(root, env): a toy forge with the fixture projects (project_path moved into the toy), a toy HOME
-    holding TOY_SKILLS, and a settings.json naming the toy checkout so --apply may write."""
-    base = os.path.join(tmp, "keep")
-    root, home = os.path.join(base, "forge"), os.path.join(base, "home")
-    stack = sandbox.stack_of(home)  # the toy <stack>
-    sandbox.mini_root(root, SCRIPT, stack=stack)
-    os.makedirs(os.path.join(stack, "config", "projects"))
-    # The skill tables live in config/forge.json (T3 of .fwx/durable/portable-design.md): a toy root without it exits 1.
-    shutil.copy(os.path.join(FIXTURES, "forge.json"), os.path.join(stack, "config", "forge.json"))
-    for f in glob.glob(os.path.join(FIXTURES, "projects", "*.claude.json")):
-        with open(f, encoding="utf-8") as fh:
-            prof = json.load(fh)
-        prof["project_path"] = os.path.join(base, "projects", os.path.basename(f)[:-len(".claude.json")])
-        os.makedirs(prof["project_path"])
-        with open(os.path.join(stack, "config", "projects", os.path.basename(f)), "w", encoding="utf-8") as fh:
-            json.dump(prof, fh)
-    for name in TOY_SKILLS:
-        sandbox.make_skill(os.path.join(home, ".claude", "skills"), name)
-    sandbox.installed_settings(home, root)
-    return root, sandbox.bare_env(home, base)
-
-
-def keep(root, env, *flags):
-    r = subprocess.run([sys.executable, SCRIPT] + list(flags), cwd=root, env=env, capture_output=True, text=True)
-    return r.returncode, (r.stdout + r.stderr).strip().splitlines()[-1]
-
-
-def keep_cases(tmp):
-    root, env = keep_world(tmp)
-    stack = stack_of(root)
-    projects = os.path.join(stack, "config", "projects")
-    drifted = os.path.join(projects, "app.claude.json")
-    # A world that was never synced is drift too: every project lacks COMMON_ENV.
-    want("--check on a never-synced world", keep(root, env, "--check")[0], 1)
-    want("--apply on the toy world", keep(root, env, "--apply")[0], 0)
-    want("--check on a clean world", keep(root, env, "--check"), (0, "0 project(s) would change."))
-    want("a dry-run on a clean world", keep(root, env)[0], 0)
-
-    with open(drifted, encoding="utf-8") as fh:
-        prof = json.load(fh)
-    prof["skills_keep"].remove("toy-common")
-    with open(drifted, "w", encoding="utf-8") as fh:
-        json.dump(prof, fh)
-    before = sandbox.manifest(stack, tops=("config",))
-    want("--check on a drifted world", keep(root, env, "--check"), (1, "1 project(s) would change."))
-    want("--check wrote nothing", sandbox.manifest(stack, tops=("config",)) == before, True)
-    # What the flag must not change: the plain dry-run still reports and exits 0.
-    want("a dry-run on a drifted world", keep(root, env)[0], 0)
-    code, last = keep(root, env, "--check", "--apply")
-    # forge's exit rule is a line starting with "! ", as every other sys.exit message in the script does.
-    want("--check with --apply", (code, "--check" in last and "--apply" in last, last.startswith("! ")), (1, True, True))
-    want("--check with --apply wrote nothing", sandbox.manifest(stack, tops=("config",)) == before, True)
-    want("--apply repairs the drift", keep(root, env, "--apply")[0], 0)
-    want("--check after the repair", keep(root, env, "--check")[0], 0)
 
 
 def doctor(rows):
@@ -308,9 +235,7 @@ def row_cases():
                                ("c2", ["-c", "import sys; print('bad'); sys.exit(2)"], "fix it")])
     want("command rows", (code, [fields(lines, 0), fields(lines, 1)]),
          (1, [["PASS", "c0", "all good"], ["FAIL", "c2", "bad -- fix it | doc: docs/agent-guide.md#doctor-c2"]]))
-    # The two real rows are registered: the keep check as a command, the clash check as a callable.
     rows = {name: cmd for name, cmd, _ in cli.CHECKS}
-    want("the skill keep row", rows.get("skill keep"), [SCRIPT, "--check"])
     want("the skill names row", rows.get("skill names"), getattr(cli, "skill_name_clashes", None))
     # The two rows that came from the code's table now come from config/forge.json's doctor_extra.
     want("the hindsight and design rows left CHECKS", [n for n in ("hindsight", "design") if n in rows], [])
@@ -1835,7 +1760,6 @@ def main():
         with open(os.path.join(shim, "python3.cmd"), "w", newline="\r\n") as fh:
             fh.write('@"%s" %%*\n' % sys.executable)
         os.environ["PATH"] = shim + os.pathsep + os.environ["PATH"]
-    keep_cases(tmp)
     row_cases()
     toy_cases(tmp)
     clash_cases(tmp)
