@@ -68,11 +68,14 @@ found: 1"); a base that itself allowlists secret.txt still lets a PR commit a to
 full-history step, which reads the PR's own files on purpose, passes a PR that baselines a finding
 already in the base and fails one that changes a config and baselines nothing.
 An inline `gitleaks:allow` on the token's own line does not clear it: in the kit's ci.yml, in forge's
-own, in the rendered lefthook hook and in githooks/ci-local, so the local scans pass nothing that CI
-refuses. Seen failing first: "ci gitleaks, a PR that allows its own token inline: exit 0, want 1 with
-'leaks found: 1': ... no leaks found" (and for forge's own ci.yml), "lefthook: a staged token with an
-inline allow: exit 0, want 1", "githooks/ci-local: the scan of new commits lacks
---ignore-gitleaks-allow".
+own, in the rendered lefthook hook and in githooks/ci-local. Seen failing first: "ci gitleaks, a PR that
+allows its own token inline: exit 0, want 1 with 'leaks found: 1': ... no leaks found" (and for forge's
+own ci.yml), "lefthook: a staged token with an inline allow: exit 0, want 1".
+A file that git prints as binary is scanned too, in both ci.yml and githooks/ci-local. Seen failing first,
+without --text: "ci gitleaks, a PR that hides its own token with a NUL byte, the kit's ci.yml: exit 0, want 1
+with 'leaks found: 1': ... no leaks found" (the same for the other two), and "a PR that hides its own token
+with a -diff attribute, githooks/ci-local: exit 0, want 1". Both ci.yml passed the attribute before --text:
+`git log` reads .gitattributes from the checkout, which their container is not given.
 Not covered, and not tested: a `pull_request` run uses the PR's own ci.yml, so a PR that also rewrites
 this step is not bound by it; a base .gitleaks.toml that `extend`s a file in the repo no longer finds
 it, since only .git is mounted.
@@ -530,9 +533,16 @@ def test_ci_gitleaks():
          self_cleared(lambda text, fps: {".github/gitleaks-baseline.json": text}), 1, "leaks found: 1")
     step("a PR that lists its own token in .gitleaksignore", new_commits,
          self_cleared(lambda text, fps: {".gitleaksignore": "".join(fp + "\n" for fp in fps)}), 1, "leaks found: 1")
-    inline = world({}, {"settings.txt": secret.rstrip("\n") + "  # gitleaks:allow\n"})
-    step("a PR that allows its own token inline", new_commits, inline, 1, "leaks found: 1")
-    step("a PR that allows its own token inline, forge's own ci.yml", own_new_commits, inline, 1, "leaks found: 1")
+    # githooks/ci-local's scan, run as a step: its line behind a `step` that only drops the label.
+    local = {"name": "ci-local", "env": {"BASE": ""}, "run": 'step() { shift; "$@"; }\nbase=$BASE\n' + "".join(
+        l for l in load(FORGE, "githooks/ci-local").splitlines(True) if "--log-opts" in l)}
+    for label, files in (
+            ("a PR that allows its own token inline", {"settings.txt": secret.rstrip("\n") + "  # gitleaks:allow\n"}),
+            ("a PR that hides its own token with a NUL byte", {"settings.txt": "\0\n" + secret}),
+            ("a PR that hides its own token with a -diff attribute", {".gitattributes": "settings.txt -diff\n", "settings.txt": secret})):
+        w = world({}, files)
+        for where, which in (("the kit's ci.yml", new_commits), ("forge's own ci.yml", own_new_commits), ("githooks/ci-local", local)):
+            step("%s, %s" % (label, where), which, w, 1, "leaks found: 1")
     # Controls: the scan still works, and what the base itself holds still applies.
     step("control: a clean PR", new_commits, world({}, {"a.txt": "hello\n"}), 0, "no leaks found")
     step("control: a PR that commits a token", new_commits, world({}, {"settings.txt": secret}), 1, "leaks found: 1")
@@ -568,13 +578,6 @@ def test_aggregate():
     for label, text in (("the kit's ci.yml", kits), ("forge's own ci.yml", load(FORGE, ".github/workflows/ci.yml"))):
         failures.extend("%s: %s" % (label, m) for m in check_aggregate(text))
     expect("aggregate, failure not read", check_aggregate(kits.replace("'failure'", "'nothing'")), "ended in failure: exit 0, want 1")
-
-
-def test_ci_local():
-    """githooks/ci-local scans as ci.yml does: an inline allow must not pass here and fail there."""
-    scans = [l for l in load(FORGE, "githooks/ci-local").splitlines() if "--log-opts" in l]
-    if len(scans) != 1 or "--ignore-gitleaks-allow" not in scans[0]:
-        failures.append("githooks/ci-local: the scan of new commits lacks --ignore-gitleaks-allow: %s" % scans)
 
 
 def test_tracked():
@@ -1550,7 +1553,6 @@ def main():
     test_lefthook()
     test_ci_gitleaks()
     test_aggregate()
-    test_ci_local()
     test_init()
     test_scaffold_only()
     test_gitignore()
