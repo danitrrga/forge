@@ -1038,8 +1038,8 @@ sandbox.seed(TOY_HOME, stack=os.path.join(TOY_HOME, SN))
 sys.path.insert(0, FORGE_ROOT)
 _saved_env = {v: os.environ.get(v) for v in sandbox.PROFILE_VARS}
 sandbox.set_home(TOY_HOME)
-# forge.lib imports fcntl, which Windows lacks until forge's core is ported (part 10.4): there the parity check is
-# NOT RUN and the suite exits 77, never a pass.
+# forge imports on every system, so the parity check runs on Windows too; where it does not import the check is NOT RUN and the
+# suite exits 77, never a pass.
 try:
     from forge import hooks as forge_hooks  # noqa: E402
 except ImportError as e:

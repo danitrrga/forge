@@ -93,7 +93,8 @@ def _names(p):
 
 def canon(path):
     """The one spelling of a path that every path matcher compares, after norm(); the guard's copy of the rules of
-    forge/sysutil.py canonical(), which it cannot import (forge.lib needs fcntl): the device prefixes `\\\\?\\` and
+    forge/sysutil.py canonical(): the guard imports nothing of forge, since it runs before every tool call and an engine that does
+    not import (mid-rebase) would make it refuse each one, the repair included. The device prefixes `\\\\?\\` and
     `\\\\.\\` and their UNC forms dropped, MSYS's `/c/` and `//c/` and WSL's `/mnt/c/` read as `c:/` (after `.` and `..`
     are resolved, so `/./c/` and `/tmp/../c/` are too), an NTFS stream (`::$DATA`, `:name`) and each name's trailing dots
     and spaces dropped (Windows drops them; a stream can follow a folder too, `.claude::$INDEX_ALLOCATION/x`), `.`, `..`
