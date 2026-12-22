@@ -297,8 +297,10 @@ def project_type_cases(tmp):
     # object, not int')".
     d = os.path.join(tmp, "typed-projects")
     os.makedirs(d)
-    for n, text in (("ok", '{"project_path": "/x"}'), ("pp5", '{"project_path": 5}')):
-        with open(os.path.join(d, n + ".claude.json"), "w") as f:
+    # notes.json is no project file, so it is neither read nor skipped. Red with the filter of projects() loosened to ".json":
+    # "projects() beside a project_path 5 = ({'': {'project_path': '/z', ...}, 'ok': ...".
+    for n, text in (("ok.claude.json", '{"project_path": "/x"}'), ("pp5.claude.json", '{"project_path": 5}'), ("notes.json", '{"project_path": "/z"}')):
+        with open(os.path.join(d, n), "w") as f:
             f.write(text)
     real_projects, lib.PROJECTS = lib.PROJECTS, d
     skipped = []
