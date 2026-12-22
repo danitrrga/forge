@@ -177,7 +177,7 @@ export function InboxCard({ icon: Icon, tone = "neutral", reason, source, title,
 function Act({ action, hint, disabled, className }: { action: InboxAction; hint?: KeyToken; disabled: boolean; className?: string }) {
   const { label, onAct, icon: Icon, variant = "outline", tone, loading } = action;
   return (
-    <Button aria-keyshortcuts={hint} className={className} disabled={disabled || action.disabled} loading={loading} onClick={onAct} tone={tone} variant={variant}>
+    <Button aria-keyshortcuts={hint} className={className} disabled={!loading && (disabled || action.disabled)} loading={loading} onClick={onAct} tone={tone} variant={variant}>
       {Icon ? <Icon aria-hidden className="@max-3xs:hidden" /> : null}
       {label}
       {hint ? (

@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { Spinner } from "./spinner";
 
 const buttonVariants = cva(
-  "focus-ring relative inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-transparent font-medium text-base transition-[color,background-color,border-color,box-shadow] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-var(--border-width))] disabled:pointer-events-none disabled:opacity-(--opacity-disabled) aria-disabled:pointer-events-none aria-disabled:opacity-(--opacity-disabled) pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 sm:text-sm [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:-mx-0.5 [&_svg]:shrink-0",
+  "focus-ring relative inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-transparent font-medium text-base transition-[color,background-color,border-color,box-shadow] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-var(--border-width))] aria-disabled:pointer-events-none aria-disabled:opacity-(--opacity-disabled) pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 sm:text-sm [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:-mx-0.5 [&_svg]:shrink-0",
   {
     variants: {
       size: {
@@ -24,10 +24,10 @@ const buttonVariants = cva(
       },
       variant: {
         default:
-          "shadow-raised not-disabled:inset-shadow-shine hover:opacity-90 active:inset-shadow-dent active:shadow-none disabled:shadow-none data-pressed:inset-shadow-dent",
+          "shadow-raised not-aria-disabled:inset-shadow-shine hover:opacity-90 active:inset-shadow-dent active:shadow-none aria-disabled:shadow-none data-pressed:inset-shadow-dent",
         secondary: "hover:bg-current/(--tint-hover) active:bg-current/(--tint-pressed) data-pressed:bg-current/(--tint-pressed)",
         outline:
-          "border-input bg-popover shadow-raised not-dark:bg-clip-padding not-disabled:not-active:not-data-pressed:before:shadow-edge hover:bg-fill-hover active:shadow-none disabled:shadow-none data-pressed:bg-fill-selected data-pressed:shadow-none dark:bg-input/32 dark:data-pressed:bg-input/64 dark:hover:bg-input/64",
+          "border-input bg-popover shadow-raised not-dark:bg-clip-padding not-aria-disabled:not-active:not-data-pressed:before:shadow-edge hover:bg-fill-hover active:shadow-none aria-disabled:shadow-none data-pressed:bg-fill-selected data-pressed:shadow-none dark:bg-input/32 dark:data-pressed:bg-input/64 dark:hover:bg-input/64",
         ghost: "hover:bg-current/(--tint-rest) active:bg-current/(--tint-hover) data-pressed:bg-current/(--tint-rest)",
         link: "underline-offset-4 hover:underline data-pressed:underline",
       },
@@ -49,6 +49,7 @@ export interface ButtonProps extends useRender.ComponentProps<"button"> {
   /** Without one, the `default` variant is primary and the others neutral. */
   tone?: Tone;
   size?: "sm" | "default" | "lg" | "icon" | "icon-xs" | "icon-sm" | "icon-lg";
+  /** The button keeps the focus while it waits, and does nothing. */
   loading?: boolean;
 }
 
@@ -86,8 +87,10 @@ export function Button({
     "data-slot": "button",
     "data-tone": tone,
     "data-variant": variant,
-    // A link has no `disabled`: it leaves the tab order, and a click that still arrives goes nowhere.
-    ...(render ? (off ? { onClickCapture: stop, tabIndex: -1 } : {}) : { disabled: off, type: "button" as const }),
+    // Neither a link nor a button that must keep its focus can use the native `disabled`, so a click that still arrives goes nowhere.
+    ...(off ? { onClickCapture: stop } : {}),
+    // A link out of use leaves the tab order, as a button does by itself.
+    ...(render ? (disabled ? { tabIndex: -1 } : {}) : { disabled, type: "button" as const }),
   };
   return useRender({ defaultTagName: "button", props: mergeProps<"button">(defaultProps, props), render });
 }
