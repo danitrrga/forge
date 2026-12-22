@@ -849,25 +849,61 @@ def case_s():
 SECTIONS_DRIVER = """import json, sys
 sys.path.insert(0, sys.argv[1])
 from forge import configure
-print(json.dumps({row[0]: row[1] for _, rows in configure.sections("multi", None) for row in rows}))
+print(json.dumps([[title, rows] for title, rows in configure.sections(sys.argv[2], None)]))
 """
+
+
+def screen_of(w, name):
+    """[(title, [(row id, label, ticked)])] of the `forge config NAME` screen."""
+    r = subprocess.run([sys.executable, "-c", SECTIONS_DRIVER, w.forge, name], cwd=w.forge, env=w.env(), capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL, timeout=120)
+    if r.returncode:
+        raise AssertionError("the screen of %s: %s" % (name, r.stderr[-400:]))
+    return json.loads(r.stdout)
 
 
 def case_r(w):
     """The rows of the `forge config multi` screen name the layer each kept skill comes from, though the project file lists none of them."""
-    r = subprocess.run([sys.executable, "-c", SECTIONS_DRIVER, w.forge], cwd=w.forge, env=w.env(), capture_output=True, text=True,
-                       stdin=subprocess.DEVNULL, timeout=120)
-    rows = json.loads(r.stdout) if r.returncode == 0 else {}
+    rows = {row[0]: row[1] for _, section in screen_of(w, "multi") for row in section}
     want = {"skill:toy-a": "toy-a  (set:TOYSET)", "skill:toy-c": "toy-c  (extras)", "skill:toy-common": "toy-common  (common)", "skill:toy-d": "toy-d"}
     got = {k: rows.get(k) for k in want}
-    check("r: the screen's rows say where each skill comes from", got == want, got if rows else r.stderr[-400:])
+    check("r: the screen's rows say where each skill comes from", got == want, got)
+
+
+def case_t():
+    """The screen of a project whose shared file lists its skills ticks that list, and no set of the project's own row, and names the file;
+    where the file cannot be read it says so. Seen failing: "FAIL t: the ticks are the shared list's (['toy-d'])" and "FAIL t: a title over
+    the skills names the shared file (['toy-d'])", the same with a set in the list, and "... that the shared file cannot be read"."""
+    w = World()
+    path = os.path.join(w.stack, "config", "projects", "multi.claude.json")
+    doc = dict(w.proj("multi"), shared="team.json")
+    doc.pop("skills_keep", None)
+    write_json(path, doc)
+    team = os.path.join(w.pp("multi"), "team.json")
+
+    def shown():
+        """(the ticked skills and sets, the titles over skills) of the screen."""
+        out = screen_of(w, "multi")
+        return (sorted(r[0] for _, rows in out for r in rows if r[2] and r[0].startswith(("skill:", "set:"))),
+                [title for title, rows in out if rows and rows[0][0].startswith("skill:")])
+    for listed, want in ((["toy-d"], ["skill:toy-d"]), (["@TOYSET"], ["set:TOYSET", "skill:toy-a", "skill:toy-b"])):
+        write_json(team, {"skills_keep": listed})
+        on, titles = shown()
+        check("t: the ticks are the shared list's (%s)" % listed, on == want, on)
+        check("t: a title over the skills names the shared file (%s)" % listed, any("team.json" in t for t in titles), titles)
+    write_json(team, {"checks": ["true"]})
+    on, titles = shown()
+    check("t: (control) a shared file that lists no skill leaves the ticks of the project's own row",
+          "skill:toy-common" in on and "set:TOYSET" in on and not any("team.json" in t for t in titles), (on, titles))
+    os.remove(team)
+    check("t: a title over the skills says that the shared file cannot be read", any("team.json cannot be read" in t for t in shown()[1]), shown()[1])
 
 
 def main():
     w = World()
     for fn in (case_a, case_c, case_j, case_r):
         attempt(fn, w)
-    for fn in (case_differing, case_b, case_f, case_g, case_i, case_k, case_l, case_m, case_o, case_p, case_q, case_s):
+    for fn in (case_differing, case_b, case_f, case_g, case_i, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t):
         attempt(fn)
     sandbox.cleanup()
     if failures:
