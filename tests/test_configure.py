@@ -849,13 +849,19 @@ def case_s():
 SECTIONS_DRIVER = """import json, sys
 sys.path.insert(0, sys.argv[1])
 from plasma import configure
-print(json.dumps([[title, rows] for title, rows in configure.sections(sys.argv[2], None)]))
+print(json.dumps([[title, rows] for title, rows in configure.sections(sys.argv[2], sys.argv[3] or None)]))
+"""
+KEYS_DRIVER = """import json, sys
+sys.path.insert(0, sys.argv[1])
+from plasma import configure
+print(json.dumps(configure.screen(sys.argv[2], None, keys=json.loads(sys.argv[3]))))
 """
 
 
-def screen_of(w, name):
-    """[(title, [(row id, label, ticked)])] of the `plasma config NAME` screen."""
-    r = subprocess.run([sys.executable, "-c", SECTIONS_DRIVER, w.plasma, name], cwd=w.plasma, env=w.env(), capture_output=True, text=True,
+def screen_of(w, name, arg="", driver=SECTIONS_DRIVER):
+    """[(title, [(row id, label, ticked)])] of the `plasma config NAME` screen (`arg`: of that profile); with KEYS_DRIVER the flags that the
+    key names in `arg` (a JSON list) give."""
+    r = subprocess.run([sys.executable, "-c", driver, w.plasma, name, arg], cwd=w.plasma, env=w.env(), capture_output=True, text=True,
                        stdin=subprocess.DEVNULL, timeout=120)
     if r.returncode:
         raise AssertionError("the screen of %s: %s" % (name, r.stderr[-400:]))
@@ -899,11 +905,66 @@ def case_t():
     check("t: a title over the skills says that the shared file cannot be read", any("team.json cannot be read" in t for t in shown()[1]), shown()[1])
 
 
+def case_u():
+    """The skills that a project's plugins bring (its own `plugins` and those of its shared file) are ticked as the sync leaves them, under a
+    heading that names the plugin and the file that lists it; a toggle there is dropped, and `--off` names the plugin. Seen failing: "FAIL u: the ticks are
+    the skills the sync leaves on -- ticked ['toy-a', 'toy-b', 'toy-c', 'toy-common'], want ['team-plug', 'toy-a', 'toy-b', 'toy-c',
+    'toy-common', 'toy-e', 'toy-plug']" and "FAIL u: multi --off skill:toy-plug says that the plugin keeps it on -- (0, 'plasma config
+    multi: nothing to change (skill:toy-plug already off)"."""
+    w = World()
+    linked = os.path.join(w.home, ".claude", "skills")
+    for plugin, brings in (("toy", ["toy-plug", "toy-e"]), ("team", ["team-plug"]), ("unlisted", ["unlisted-plug"])):
+        write_json(os.path.join(w.machine, "plugins", plugin, "plasma-plugin.json"), {"skills": brings})
+        for n in set(brings) - set(SKILLS):  # toy-e is the person's too: the set SOLO of their skills/
+            sandbox.make_skill(linked, n)
+    write_json(os.path.join(w.pp("multi"), "team.json"), {"plugins": ["team"]})
+    for name, more in (("multi", {"plugins": ["toy"], "shared": "team.json"}), ("bare", {"plugins": ["toy"]})):
+        write_json(os.path.join(w.stack, "config", "projects", name + ".claude.json"), dict(w.proj(name), **more))
+    code, out, err = w.plasma_cmd(["sync", "multi", "--apply"])
+    off = read_json(os.path.join(w.pp("multi"), ".claude", "settings.local.json"))["skillOverrides"]
+    want = sorted(set(os.listdir(linked)) - set(off))
+    check("u: (control) the sync leaves the plugins' skills on and an unlisted plugin's off",
+          code == 0 and {"toy-plug", "toy-e", "team-plug"} <= set(want) and "unlisted-plug" in off, (code, out, err, off))
+
+    def ticked(sections):
+        return sorted(n for _, rows in sections for key, _, on in rows for n in [key.partition(":")[2]] if on and n in os.listdir(linked))
+
+    def under(sections, plugin):
+        return [(title, [label for _, label, _ in rows]) for title, rows in sections if "plugin " + plugin in title]
+    shown = screen_of(w, "multi")
+    check("u: the ticks are the skills the sync leaves on", ticked(shown) == want, "ticked %s, want %s" % (ticked(shown), want))
+    for plugin, skill, listed in (("toy", "toy-plug", "config/projects/multi.claude.json"), ("team", "team-plug", "team.json")):
+        got = under(shown, plugin)
+        check("u: a heading names the plugin %s and the file that lists it, over its skill alone" % plugin,
+              len(got) == 1 and listed in got[0][0] and got[0][1] == [skill], got)
+    rows = [r for _, section in shown for r in section]
+    check("u: a skill that the person's own skills/ holds stays an ordinary row", "skill:toy-e" in [r[0] for r in rows], rows)
+    for skill, flags in (("toy-plug", []), ("toy-d", [["on", "skill", "toy-d"]])):  # toy-d is the control: an ordinary row that is off
+        at = [r[1] for r in rows].index(skill)
+        got = screen_of(w, "multi", json.dumps(["down"] * at + ["space", "enter"]), KEYS_DRIVER)
+        check("u: a toggle of %s gives the flags %s" % (skill, flags), got == flags, got)
+    before = w.tree()
+    for skill, plugin in (("toy-plug", "toy"), ("toy-e", "toy"), ("team-plug", "team")):
+        for target in (["multi"], ["multi", "@toy-b"]):
+            code, out, err = w.plasma_cmd(["config"] + target + ["--off", "skill:" + skill, "--apply"])
+            check("u: %s --off skill:%s says that the plugin keeps it on" % (" ".join(target), skill),
+                  "already off" not in out and "plugin '%s'" % plugin in out + err, (code, out, err))
+    code, out, err = w.plasma_cmd(["config", "multi", "--off", "skill:unlisted-plug", "--apply"])
+    check("u: (control) a skill that no listed plugin brings is already off", code == 0 and "already off" in out, (code, out, err))
+    check("u: none of them wrote a file", w.tree() == before, changed(before, w.tree()))
+    shown = screen_of(w, "multi", "toy-b")
+    check("u: the screen of a profile ticks them under the same headings",
+          {"toy-plug", "team-plug", "toy-e"} <= set(ticked(shown)) and [len(under(shown, p)) for p in ("toy", "team")] == [1, 1], shown)
+    shown = screen_of(w, "bare")
+    check("u: a project that keeps every global skill has no such heading: taking the plugin out of its list switches nothing off",
+          not under(shown, "toy") and ticked(shown) == sorted(os.listdir(linked)), shown)
+
+
 def main():
     w = World()
     for fn in (case_a, case_c, case_j, case_r):
         attempt(fn, w)
-    for fn in (case_differing, case_b, case_f, case_g, case_i, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t):
+    for fn in (case_differing, case_b, case_f, case_g, case_i, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t, case_u):
         attempt(fn)
     sandbox.cleanup()
     if failures:
