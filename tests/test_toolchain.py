@@ -127,7 +127,8 @@ def named_python_case():
     """Off Windows the interpreter is the absolute path `mise which python3` prints, asked from HOME (a project's mise.toml may pin an old
     python), else plain `python3`; and it is asked after `mise install` has ended. The calls are recorded, nothing runs, so it runs on
     every platform. Red before: "python_exe, mise names a python = ('python3', []), want ('<abs>/python3', [(['mise', 'which', 'python3'],
-    '<home>')])" and "install order = ['mise install', 'python3 -m'], want ['mise install', 'mise which', '<abs>/python3 -m']"."""
+    '<home>')])" and "install order = ['mise install', 'python3 -m'], want ['mise install', 'mise which', '<abs>/python3 -m']".
+    Control, the interpreter chosen before `mise install` runs: "install order = ['mise which', 'mise install', '<abs>/python3 -m'], want ..."."""
     named = os.path.join(os.path.abspath(os.sep), "mise", "python3")
     bad, calls = [], []
     saved = (toolchain.tool_run, lib.sysutil.WINDOWS)
@@ -706,9 +707,9 @@ def check_cases(tmp):
 def python_cases(tmp):
     """The python3 that gets the libraries, over the fake mise and two python3 with packages of their own: the one mise names, also when
     mise installed it in this same run, else the one on PATH. Seen failing on the code that always asked plain `python3`: "mise names a
-    python: --fix = (exit, installs) = (0, ['python3 -m pip install ...']), want (0, ['<mise's python3> -m pip install ...'])"; with
-    the interpreter chosen before `mise install` ran: "a python installed in the same run: --fix = (exit, installs) = (1, ['mise install
-    python@3.15.1', 'python3 -m pip install ...']), want (0, ['mise install python@3.15.1', '<mise's python3> -m pip install ...'])"."""
+    python: --fix = (exit, installs) = (1, ['python3 -m pip install ...']), want (0, ['<mise's python3> -m pip install ...'])" and
+    "a python installed in the same run: --fix = (exit, installs) = (1, ['mise install python@3.15.1', 'python3 -m pip install ...']),
+    want (0, ['mise install python@3.15.1', '<mise's python3> -m pip install ...'])"."""
     doc = {"tools": [{"name": "python", "version": "3.15.1", "why": "w"}], "pip": DOC["pip"][:1]}
     pip = " -m pip install --disable-pip-version-check PyYAML==6.0.3"
 
