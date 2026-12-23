@@ -239,6 +239,21 @@ def _load(path):
     return text, doc
 
 
+def whole_note(path, text):
+    """The line that says a write of `path`, which holds the JSON `text`, writes the whole file because it is in another form than plasma's; ""
+    when it is in that form. Failure for a key twice in one object: readers take the last one, so a write would delete the first."""
+    def once(pairs):
+        keys = [k for k, _ in pairs]
+        twice = sorted({k for k in keys if keys.count(k) > 1})
+        if twice:
+            raise Failure("%s has %s twice in one object, and a write would delete the first; take one of them out, then run the command again" % (
+                lib.short(path), ", ".join("`%s`" % k for k in twice)))
+        return dict(pairs)
+    if lib.dumps(json.loads(text, object_pairs_hook=once)) + "\n" == text:
+        return ""
+    return "%s is written whole in plasma's form (two spaces, one item per line)" % lib.short(path)
+
+
 class Plan:
     """The flags applied to copies of config/plasma.json and the project file: `items` is one record per flag (op, type, name,
     layer, changed), `plasma` and `proj` the documents as they would be, `texts` what was read."""
@@ -684,14 +699,9 @@ def _run_tail(r):
 
 def commit(p, undo):
     """Write what `p` changed and run `plasma sync` on the project. Returns {"written": [paths], "sync": {step: exit code}}.
-    Failure (exit 1) when a file is not what the plan read or is not in the form plasma writes (nothing
-    written), when the second file cannot be written (the first is put back), or when the sync fails after the write
+    Failure (exit 1) when a file is not what the plan read (nothing written), when the second file cannot be written (the first is put back), or when the sync fails after the write
     (the change stands; `undo` is the command that reverses it). change() has asked may_write() before it comes here."""
     keys = p.changed_files()
-    for k in keys:  # the form plasma writes: a file in another form would be rewritten whole, not just where it changed
-        if lib.dumps(p.start[k]) + "\n" != p.texts[k]:
-            raise Failure("%s is not in the form plasma writes it (two-space JSON, one final newline), so a change would reformat all of "
-                          "it: put it in that form first (`python3 -m json.tool --indent 2 --no-ensure-ascii %s` prints that form: write it with the file tools)" % (lib.short(p.paths[k]), p.paths[k]))
     result = {"written": [], "sync": {}}
     try:
         with lib.lock():
@@ -801,6 +811,8 @@ def change(name, profile, changes, yes=False, as_json=False):
             for i in p.items:
                 said = "; ".join(filter(None, (i["layer"], i.get("note")))) if i["changed"] else "no change (%s)" % i["note"]
                 out("  %-3s %-28s %s" % (i["op"], "%s:%s" % (i["type"], i["name"]), said))
+            for note in filter(None, [whole_note(p.paths[k], p.texts[k]) for k in p.changed_files()]):
+                out("  %s" % note)
             out("command: %s" % doc["command"])
             for k, cmd in enumerate(undo):
                 out("%s    %s" % ("undo:" if k == 0 else "then:", cmd))

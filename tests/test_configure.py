@@ -16,7 +16,8 @@ Cases (the plan's control list of 4.4 U3b; (h), the screen, belongs to the secon
      layers into every project file: "FAIL b: plasma config plain --off skill:toy-common --apply exits 0 -- exit 1, stderr 'plasma config:
      sync_skill_keep.py --check exits 1 (plasma doctor's `skill keep` row) before this change, ...'".
   c  an unknown project, skill, server, set, option, type or profile is exit 2 naming the closest one and the list.
-  f  the write rule: no terminal and no flag is a dry-run that changes no file; `--apply` and `--yes` write once; a file in another form is refused.
+  f  the write rule: no terminal and no flag is a dry-run that changes no file; `--apply` and `--yes` write once; a file in another form is
+     written whole in plasma's, said in one line; one with a key twice is refused.
   g  a skill that arrives through a set is refused (exit 2) with the tree intact and the two commands printed; each of them, run
      in a clean world, does what it says; a call with several flags in which one is refused writes none of them.
   i  `plasma config P @x --off skill:s` changes the profile's row and not the project's extras row.
@@ -42,8 +43,7 @@ Negative controls, each a mutation made by hand in the engine, run once and not 
   k  skill_on doing nothing (and the verify step out) -> caught by case k ("FAIL k: ... after the undo every file is what it was")
   f  the write decision `go = yes` made `go = True` -> "FAIL f: and the world did not change -- dry-run wrote: ['plasma/config', ...]" and
      "FAIL f: in a terminal, n writes nothing -- wrote without asking: [...]"
-  f  the staleness check of commit() out -> "FAIL f: a file changed while the owner decided is refused, exit 1, and not written over";
-     the form check out -> "FAIL f: a project file in another form is refused (exit 1) and not rewritten -- (0, ..."
+  f  the staleness check of commit() out -> "FAIL f: a file changed while the owner decided is refused, exit 1, and not written over"
   g  plan() writing what it had applied before it re-raises a Refusal -> "FAIL g: a call with several flags in which one is refused
      writes none -- wrote despite refusal: exit 2; ['plasma/config', 'plasma/config/plasma.json']" (the first try passed: the refused
      flag was applied before any accepted one, so there was nothing to write; the case now puts toy-c before toy-a)
@@ -432,15 +432,37 @@ def case_f():
           (code, out, err, changed(after, w.tree())))
     code, out, err = w.plasma_cmd(["config", "multi", "--off", "skill:toy-c", "--yes"])
     check("f: --yes writes too", code == 0 and "toy-c" not in w.kept("multi"), (code, out, err))
-    # A file in another form (here four-space JSON) would be reformatted whole by a write: refused, nothing written.
+    # A file edited by hand (here its list on one line) is written whole in plasma's form, and the plan says so. Seen failing: "FAIL f: a project
+    # file in another form: the dry-run says it is written whole -- (1, '', 'plasma config: ... is not in the form plasma writes it ...".
     path, doc = os.path.join(w.stack, "config", "projects", "plain.claude.json"), w.proj("plain")
     with open(path, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, indent=4)
-        fh.write("\n")
+        json.dump(doc, fh)
     before = w.tree()
+    code, out, err = w.plasma_cmd(["config", "plain", "--off", "option:ui"])
+    said = [l for l in out.splitlines() if "written whole in plasma's form" in l]
+    check("f: a project file in another form: the dry-run says it is written whole", code == 0 and len(said) == 1 and "plain.claude.json" in said[0]
+          and w.tree() == before, (code, out, err))
     code, out, err = w.plasma_cmd(["config", "plain", "--off", "option:ui", "--apply"])
-    check("f: a project file in another form is refused (exit 1) and not rewritten", code == 1 and "form plasma writes" in err and w.tree() == before,
-          (code, out, err, changed(before, w.tree())))
+    check("f: and --apply writes it in plasma's form", code == 0 and read_text(path) == json.dumps(dict(doc, ui=False), indent=2, ensure_ascii=False) + "\n",
+          (code, out, err, read_text(path)))
+    code, out, err = w.plasma_cmd(["config", "plain", "--on", "option:ui"])
+    check("f: a file in plasma's form gets no such line", code == 0 and "written whole" not in out, (code, out, err))
+    # A key twice in one object: JSON readers take the last, so a write would delete the first. Refused, for `config` and for `new`. Control: with the
+    # check out, "FAIL f: a key twice in the project file is refused, naming it, and nothing is written -- (0, ...".
+    twice = '{"servers": ["toy-two"], ' + json.dumps(w.proj("plain"))[1:]
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(twice)
+    before = w.tree()
+    for args in (["config", "plain", "--on", "option:ui", "--apply"], ["new", "@y", "--skills", "toy-a", "--server", "none", "--apply"]):
+        code, out, err = w.plasma_cmd(args, cwd=w.pp("plain"))
+        check("f: a key twice in the project file is refused, naming it, and nothing is written", code == 1 and "`servers` twice" in out + err
+              and w.tree() == before, (args[0], code, out, err, changed(before, w.tree())))
+    # Seen failing: "FAIL f: plasma new @y takes a file in another form, and says so -- (1, '! plasma new: ... is not in the form plasma writes it".
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
+    code, out, err = w.plasma_cmd(["new", "@y", "--skills", "toy-a", "--server", "none", "--apply"], cwd=w.pp("plain"))
+    check("f: plasma new @y takes a file in another form, and says so", code == 0 and out.count("written whole in plasma's form") == 1
+          and read_text(path) == json.dumps(w.proj("plain"), indent=2, ensure_ascii=False) + "\n", (code, out, err))
 
 
 # ---- g: a skill that arrives through a set ---------------------------------------------------------------------------------
