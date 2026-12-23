@@ -878,7 +878,7 @@ def written(st, harness):
 # ------------------------------------------------------------------ K5: a stored credential printed to stdout
 # Per program, the commands whose documented purpose is to print a stored credential ("": any of its commands), and the `mcp`
 # commands that print a server's environment in clear, where plasma writes resolved secrets.
-KEYRING = {"secret-tool": ("search", "lookup"), "pass": ("show",), "security": ("find-generic-password",),
+KEYRING = {"secret-tool": ("search", "lookup"), "pass": ("show",), "security": ("find-generic-password", "find-internet-password"),
            "keyctl": ("print",), "kwallet-query": ("",),
            "gh": ("auth token", "auth status --show-token", "auth git-credential get", "config get oauth_token"),
            "glab": ("auth status --show-token",), "git-credential-manager": ("get",),

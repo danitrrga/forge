@@ -517,6 +517,10 @@ BASH_BLOCK += [('git credential-manager get', KEYRING), ('git-credential-manager
                ('git credential-libsecret get', KEYRING)]
 BASH_ALLOW += ['git credential-manager diagnose', 'git-credential-manager github list', 'git credential-store erase',
                'git credential-osxkeychain erase', 'git credential-libsecret erase']
+# The osxkeychain helper stores git's login as an internet password.
+# Red before: "SHOULD BLOCK but rc=0: 'security find-internet-password -s x -w'".
+BASH_BLOCK += [('security find-internet-password -s x -w', KEYRING)]
+BASH_ALLOW += ['security find-certificate -a']
 
 # A refusal whose cause is in a heredoc body points at the Write tool; the others do not.
 # The second, unparseable for its apostrophe (the raw fallback), refused by K4: red before the hint was added to K4,
