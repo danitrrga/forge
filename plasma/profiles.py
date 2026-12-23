@@ -299,9 +299,18 @@ def _flat(lists):
 
 
 def differences(lists, default):
-    """{field: {"added": [...], "removed": [...]}} for what `lists` has that the default lacks and the reverse; a field that does not differ is left out."""
+    """{field: {"added": [...], "removed": [...]}} for what `lists` has that the default lacks and the reverse; a field that does not differ is left out.
+    `stays` is there too when it holds something: the default's permissions and env that a session of the profile has all the same, since Claude Code reads
+    the project's settings.local.json under the profile's --settings: it adds the lists together and replaces only a key that both set."""
     a, b = _flat(lists), _flat(default)
-    return {f: {"added": sorted(a[f] - b[f]), "removed": sorted(b[f] - a[f])} for f in a if a[f] != b[f]}
+    stays = _flat({**default, "permissions": {k: v for k, v in default["permissions"].items() if isinstance(v, list) or k not in lists["permissions"]},
+                   "env": {k: v for k, v in default["env"].items() if k not in lists["env"]}})
+    out = {}
+    for f in a:
+        if a[f] != b[f]:
+            kept = stays[f] - a[f] if f in ("permissions", "env") else set()
+            out[f] = {"added": sorted(a[f] - b[f]), "removed": sorted(b[f] - a[f] - kept), **({"stays": sorted(kept)} if kept else {})}
+    return out
 
 
 def project_here(cwd):
@@ -409,9 +418,13 @@ def _card(a, name, prof, profile):
     if not is_default:
         _say("differs from the default (%s):" % DEFAULT_TEXT)
         for f, d in diff.items():
-            _say("  %-13s %s" % (f, " ".join(["+%s" % x for x in d["added"]] + ["-%s" % x for x in d["removed"]])))
-        if not diff:
+            if d["added"] or d["removed"]:
+                _say("  %-13s %s" % (f, " ".join(["+%s" % x for x in d["added"]] + ["-%s" % x for x in d["removed"]])))
+        if not any(d["added"] or d["removed"] for d in diff.values()):
             _say("  no difference")
+        stays = [x for d in diff.values() for x in d.get("stays", [])]
+        if stays:
+            _say("the project's settings.local.json applies too: %s" % ", ".join(stays))
     return 0
 
 
