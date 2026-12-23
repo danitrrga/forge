@@ -738,10 +738,25 @@ project(w, "solo", solo)
 sync(w, "gone, a project alone in its folder")
 check("control: it has settings and servers to lose", SETTINGS in contents(w, solo) and contents(w, solo)["servers"])
 project(w, "solo")
-code, out = w.plasma("uninstall", "solo", "--apply")
+code, solo_out = w.plasma("uninstall", "solo", "--apply")
 now = contents(w, solo)
 check("gone project alone in its folder: its settings and servers go -- exit %d %s" % (code, now.get(SETTINGS)),
-      code == 0 and SETTINGS not in now and not now["servers"], out)
+      code == 0 and SETTINGS not in now and not now["servers"], solo_out)
+
+# The same for one reached through a link, on record under the link and under the real folder: each item is named and counted once.
+# Red on a477fe1: "gone project solo: its link, guard entry, system document and pointer block are named and counted once -- [3, 1, 2, 1] of 8
+# lines, (13, 8)", and the same for "linked".
+linked = os.path.join(w.top, "projects", "linked")
+link_dir(folder(w, "linked-real"), linked)
+project(w, "linked", linked)
+sync(w, "gone, a project reached through a link")
+project(w, "linked")
+code, linked_out = w.plasma("uninstall", "linked", "--apply")
+for name, text in (("solo", solo_out), ("linked", linked_out)):
+    made = [l for l in text.partition("== made by construction ==")[2].splitlines() if "-> remove" in l]
+    named = [sum(what in l for l in made) for what in ("skills -> remove 1 link", "1 guard entry", "AGENT-SYSTEM.md", "the pointer block")]
+    check("gone project %s: its link, guard entry, system document and pointer block are named and counted once -- %s of %d lines, %s"
+          % (name, named, len(made), looked(text)), named == [1] * 4 and len(made) == 4 and looked(text)[1] == 4, text)
 
 # Another process writes ~/.claude.json between uninstall's read and its write, as any open Claude Code session does: the file is not
 # written, so its claims stay on record and the second run, which the first one asks for, still knows the servers.

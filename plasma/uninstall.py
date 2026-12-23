@@ -248,7 +248,7 @@ class Scope:
             keys = set(mcp.recorded(on_claude, {a.project}, []))
             dirs = {os.path.dirname(os.path.dirname(f)) for f, cs in (claims or {}).items()
                     if f.endswith(os.sep + SLP) and any(c["owner"] == a.project for c in cs)}
-            ppaths = sorted(keys | dirs)
+            ppaths = sorted(keys) + sorted(dirs)
         elif a.project:
             ppaths = [os.path.normpath(prof["project_path"])] if prof.get("project_path") else []
         else:
@@ -263,7 +263,8 @@ class Scope:
                        if n != a.project and p.get("project_path")} if a.project else {}
         there = {p: sorted(n for n, o in self.others.items() if sysutil.same(o, p)) for p in ppaths}
         self.shared = {os.path.realpath(p): names for p, names in there.items() if names}
-        self.ppaths = [p for p in ppaths if not there[p]]
+        # One spelling per real folder, the last: a gone project's files are on record under the spelling of `dirs`, not of `keys`.
+        self.ppaths = list({sysutil.canonical(os.path.realpath(p)): p for p in ppaths if not there[p]}.values())
         self.real = [os.path.realpath(p) for p in self.ppaths]
         # Its servers are where the record says, an old folder's key included, less a key another project resolves to now.
         keys = set(mcp.recorded(on_claude, self.owners, ppaths))
