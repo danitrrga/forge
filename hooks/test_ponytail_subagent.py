@@ -48,6 +48,7 @@ def real_levels():
 
 
 levels_before = real_levels()
+prompted = set()  # the session ids the cases send a prompt under: only a prompt sets a level
 
 
 def toy(with_plugin=True):
@@ -83,6 +84,7 @@ def start(agent, session=None):
 
 
 def prompt(text, session):
+    prompted.add(session)
     return json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": text})
 
 
@@ -299,11 +301,13 @@ if json.loads(run(cfg, start("apex:reviewer")).stdout)["hookSpecificOutput"]["ho
 
 # The levels the cases above set are the toy home's. Red on Windows with HOME alone in the child's environment (Python reads
 # USERPROFILE there): "the session levels in the real home changed: ['sess-0', 'sess-1', ..., 'w2', 'w3']".
+# Only this suite's sessions count, since any other may change its level meanwhile. Red when every file counted and another session's
+# level was written during the run: "the session levels in the real home changed: ['other-session']".
 checked += 1
 levels_after = real_levels()
-if levels_after != levels_before:
-    fails.append("the session levels in the real home changed: %s"
-                 % sorted(n for n in {*levels_before, *levels_after} if levels_before.get(n) != levels_after.get(n)))
+changed = sorted(n for n in prompted if levels_before.get(n) != levels_after.get(n))
+if changed:
+    fails.append("the session levels in the real home changed: %s" % changed)
 
 sandbox.cleanup(fails)
 for f in fails:
