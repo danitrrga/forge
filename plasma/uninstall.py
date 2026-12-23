@@ -295,11 +295,11 @@ class Scope:
         if self.project:
             if owned.is_block(c):
                 # An ignore block: the owner's, in the project's own .gitignore or in the .git/info/exclude of the repository
-                # the project sits in (a file shared with its other projects, whose own blocks stay: the tag names the folder).
+                # the project sits in or of one below it (a file shared with its other projects, whose own blocks stay: the tag names the folder).
                 if os.path.basename(file) != "exclude":
                     return c["owner"] in self.owners and self.under(file)
                 repo = os.path.realpath(os.path.dirname(os.path.dirname(os.path.dirname(file))))  # like self.real: git prints a Windows path with `/`
-                return (c["owner"] in self.owners and any(_inside(p, repo) for p in self.real)
+                return (c["owner"] in self.owners and (any(_inside(p, repo) for p in self.real) or self.under(file))
                         and not self.theirs(os.path.join(repo, owned.block_tag(c), "x")))
             if os.path.basename(file) == "exclude" and owned.is_line(c):
                 # An ignore line in a repository's .git/info/exclude: the owner's, like a block (the file is shared with the repository's
@@ -307,7 +307,7 @@ class Scope:
                 repo = os.path.realpath(os.path.dirname(os.path.dirname(os.path.dirname(file))))
                 named = os.path.join(repo, str(c["at"][1]).strip("/").replace("/", os.sep), "x")
                 if c["owner"] in self.owners:
-                    return any(_inside(p, repo) for p in self.real) and not self.theirs(named)
+                    return (any(_inside(p, repo) for p in self.real) or self.under(file)) and not self.theirs(named)
                 # An integration's line (/.codex/, /.agents/: the owner is codex or agy): by the folder the line names, which
                 # must lie under this project and not under a nested one.
                 return self.under(named)
