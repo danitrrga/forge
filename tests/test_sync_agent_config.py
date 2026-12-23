@@ -649,6 +649,22 @@ code, out, dirs = case("secret-present", {"a": {"servers": ["ok", "needs-secret"
 wrote = json.loads(read(CJ)).get("projects", {}).get(key(dirs["a"]), {}).get("mcpServers") or {}
 check(code == 0 and "left out" not in out and sorted(wrote) == ["needs-secret", "ok"],
       "secret present: exit %r, servers written %r" % (code, sorted(wrote)))
+# The same for a secret inside a longer value. Red before: "a secret inside a value: exit 0, left-out lines [], written ['bearer']" and
+# "a secret inside a value, present: exit 0, headers {'Authorization': 'Bearer ${DEMO_TOKEN}', 'X-Two': '${DEMO_TOKEN}/${DEMO_USER}'}".
+REGBEARER = {"servers": {"bearer": {"type": "http", "url": "https://mcp.example.com/mcp",
+                                    "headers": {"Authorization": "Bearer ${DEMO_TOKEN}", "X-Two": "${DEMO_TOKEN}/${DEMO_USER}"}}}}
+reset_home()
+code, out, dirs = case("bearer-missing", {"a": {"servers": ["bearer"]}}, registry=json.dumps(REGBEARER), secrets={"DEMO_USER": "u"})
+left = [l for l in out.splitlines() if "bearer" in l and "NOT RUN, NOT ARMED" in l and "DEMO_TOKEN" in l and "DEMO_USER" not in l]
+wrote = (json.loads(read(CJ)).get("projects", {}).get(key(dirs["a"]), {}).get("mcpServers") or {}) if os.path.exists(CJ) else {}
+check(code == 0 and len(left) == 1 and not wrote,
+      "a secret inside a value: exit %r, left-out lines %r, written %r" % (code, left, list(wrote)))
+reset_home()
+code, out, dirs = case("bearer-present", {"a": {"servers": ["bearer"]}}, registry=json.dumps(REGBEARER),
+                       secrets={"DEMO_TOKEN": "fake-tok-${DEMO_USER}", "DEMO_USER": "u"})
+got = (json.loads(read(CJ)).get("projects", {}).get(key(dirs["a"]), {}).get("mcpServers") or {}).get("bearer", {}).get("headers")
+check(code == 0 and got == {"Authorization": "Bearer fake-tok-${DEMO_USER}", "X-Two": "fake-tok-${DEMO_USER}/u"} and "fake-tok" not in out,
+      "a secret inside a value, present: exit %r, headers %r, printed %s" % (code, got, "fake-tok" in out))
 
 # 14d. A secret store that failed to load (corrupt, not an object, missing) is not a store without the secret: the run keeps master's
 # fail-closed behaviour and never drops the secret-bearing server from what is already synced. Red on the PR head (14c's fix alone):

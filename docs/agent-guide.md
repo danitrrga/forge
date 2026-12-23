@@ -103,7 +103,7 @@ What plasma denies an agent to write is layered, and the layers do not cover the
   and refuses a write. Any other change there is an edit with the file tools, or a change in the stack's own repository.
 
 Secrets live in `~/.plasma/credentials/secrets.json` (mode 600). A registry entry or a project file names one as `${VAR}`, in `env` or `headers`
-only, never in `args`. Read-denies cover `credentials/` for both the file tools (`SECRET_DENY` in `plasma/hooks.py`, the harness refuses) and Bash
+only, alone or inside a longer value (`Bearer ${VAR}`), never in `args`. Read-denies cover `credentials/` for both the file tools (`SECRET_DENY` in `plasma/hooks.py`, the harness refuses) and Bash
 (the guard). Never read, print or copy a value from it. `plasma lint` scans the engine's files for home paths, addresses and keys before a commit or a push.
 
 ## 7. Commands

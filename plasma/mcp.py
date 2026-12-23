@@ -14,23 +14,26 @@ import tomllib
 
 from plasma import lib, owned, sysutil
 
-VARRE = re.compile(r"^\$\{(\w+)\}$")
+VARRE = re.compile(r"\$\{(\w+)\}")
+
+
+def fill(value, secrets):
+    """(`value` with every `${NAME}` in it replaced by that secret, the sorted NAMEs that `secrets` lacks or holds empty): with one
+    missing the value comes back as it was, and the caller leaves it out. A value that is no string has none."""
+    names = set(VARRE.findall(value)) if isinstance(value, str) else set()
+    missing = sorted(n for n in names if secrets.get(n) in ("", None))
+    if missing or not names:
+        return value, missing
+    return VARRE.sub(lambda m: str(secrets[m.group(1)]), value), []
 
 
 def resolve_secrets(env, secrets, errors, server, block="env"):
     out = {}
     for k, v in (env or {}).items():
-        if isinstance(v, str):
-            m = VARRE.match(v)
-            if m:
-                var = m.group(1)
-                val = secrets.get(var, "")
-                if val == "" or val is None:
-                    errors.append("server '%s' %s %s -> secret %s is EMPTY/missing" % (server, block, k, var))
-                    continue
-                out[k] = val
-                continue
-        out[k] = v
+        got, missing = fill(v, secrets)
+        errors += ["server '%s' %s %s -> secret %s is EMPTY/missing" % (server, block, k, var) for var in missing]
+        if not missing:
+            out[k] = got
     return out
 
 
@@ -274,9 +277,7 @@ def missing_secrets(regdef, secrets):
     out = set()
     for block in ("env", "headers"):
         for v in (regdef.get(block) or {}).values() if isinstance(regdef.get(block), dict) else ():
-            m = VARRE.match(v) if isinstance(v, str) else None
-            if m and secrets.get(m.group(1)) in ("", None):
-                out.add(m.group(1))
+            out.update(fill(v, secrets)[1])
     return sorted(out)
 
 
@@ -514,9 +515,9 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
         lines.append("%s = %s" % (_toml_key(k), _toml_val(old_pol[k])))
     lines.append("")
     env_set = dict(prof.get("env") or {})
-    # A ${NAME} value is the secret, as in settings.local.json (skills.write_settings_local, which also
+    # A ${NAME} in a value is the secret, as in settings.local.json (skills.write_settings_local, which also
     # says when it is missing); this file is 0600 and git-ignored like it, so never the literal text.
-    refs = {k: v for k, v in env_set.items() if isinstance(v, str) and VARRE.match(v)}
+    refs = {k: v for k, v in env_set.items() if isinstance(v, str) and VARRE.search(v)}
     got = resolve_secrets(refs, secrets, [], "")
     env_set = {k: got.get(k, v) for k, v in env_set.items() if k not in refs or k in got}
     # The value of skill_keep.common_env, which every project outside common_exclude already carries;

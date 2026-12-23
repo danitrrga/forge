@@ -172,11 +172,11 @@ class Sandbox:
         names = set()
         for rel in ("config/mcp-registry.json",):
             names |= set(re.findall(r"\$\{(\w+)\}", read(os.path.join(self.stack, rel))))
-        # A project's `env` value of the form ${NAME} is resolved from the secrets too (skills.write_settings_local).
+        # A ${NAME} in a project's `env` value is resolved from the secrets too (skills.write_settings_local).
         for p in glob.glob(os.path.join(self.stack, "config", "projects", "*.claude.json")):
             env = read_json(p).get("env")
-            names |= {m.group(1) for v in (env.values() if isinstance(env, dict) else ())
-                      for m in [re.fullmatch(r"\$\{(\w+)\}", v) if isinstance(v, str) else None] if m}
+            names |= {n for v in (env.values() if isinstance(env, dict) else ()) if isinstance(v, str)
+                      for n in re.findall(r"\$\{(\w+)\}", v)}
         write_json(os.path.join(self.machine, "credentials", "secrets.json"), {n: "fake-" + n for n in sorted(names)}, 0o600)
         # Every reader opens credentials/secrets.json (mcp.secrets_file); an old config/secrets.json the copy carried goes.
         link = os.path.join(self.stack, "config", "secrets.json")

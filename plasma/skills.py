@@ -452,7 +452,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     ppath = prof["project_path"]
     slp = os.path.join(ppath, ".claude", "settings.local.json")
     prof_env = prof.get("env")
-    refs = {k: v for k, v in prof_env.items() if isinstance(v, str) and mcp.VARRE.match(v)} if prof_env else {}
+    refs = {k: v for k, v in prof_env.items() if isinstance(v, str) and mcp.VARRE.search(v)} if prof_env else {}
     got = mcp.resolve_secrets(refs, secrets or {}, [], "") if refs else {}
     from_secrets = len(got)
     if from_secrets:
@@ -594,14 +594,14 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
         # derive_lite_env(), so insertion order would depend on whether a project happened to
         # declare it and where. Sorting makes the output a function of the content alone.
         #
-        # A value of the exact form ${NAME} is a secret, resolved above from the same secrets the
+        # A ${NAME} in a value is a secret, resolved above from the same secrets the
         # MCP servers' env is (mcp.resolve_secrets), never copied as text: the project's sessions
         # get the real value in their environment. A NAME the secrets lack is an error and the
         # key is not written, so a session never sees the literal "${NAME}" as a password. The
         # line only counts them; a value is never printed.
         for k in refs:
             if k not in got and errors is not None:
-                errors.append("env %s -> secret %s is EMPTY/missing" % (k, mcp.VARRE.match(refs[k]).group(1)))
+                errors += ["env %s -> secret %s is EMPTY/missing" % (k, var) for var in mcp.fill(refs[k], secrets or {})[1]]
         sl["env"] = {k: got.get(k, prof_env[k]) for k in sorted(prof_env) if k not in refs or k in got}
         env_summary = ", env %d%s" % (len(prof_env), " (%d from secrets)" % from_secrets if from_secrets else "")
         written.append(("key", ["env"], sl["env"], None))  # only its digest is kept (owned.claim): it holds secrets

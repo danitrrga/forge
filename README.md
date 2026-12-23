@@ -216,7 +216,8 @@ mkdir -p ~/stack/skills/hello && printf -- '---\nname: hello\ndescription: Say h
 plasma skills --apply                   # links skills/hello into ~/.claude/skills
 ```
 
-A server is one entry in `config/mcp-registry.json` (a secret as `${NAME}`, its value in `credentials/secrets.json`), listed in the
+A server is one entry in `config/mcp-registry.json` (a secret as `${NAME}`, also inside a longer value such as
+`Bearer ${NAME}`, its value in `credentials/secrets.json`), listed in the
 `servers` of a project's file `config/projects/NAME.claude.json`; then `plasma sync --apply NAME` writes it for that
 project, and `plasma doctor NAME` checks it.
 
