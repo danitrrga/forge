@@ -903,11 +903,24 @@ try:
     moved_to("pin current, its install gone")
     lib.replace_symlink(os.path.join(store5, old), link5)
     shutil.rmtree(os.path.join(store5, SHA), ignore_errors=True)
-    ARCHIVES["https://github.com/owner/toy2/archive/%s.tar.gz" % SHA] = b"not a gzip archive"
+    broken = "https://github.com/owner/toy2/archive/%s.tar.gz" % SHA
+    ARCHIVES[broken] = b"not a gzip archive"
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         code = plugins.move_pin("toy2", True)
+    del ARCHIVES[broken]
     check("pin current, its install cannot be made: exit 1 saying why", code == 1 and "! plugin toy2: the archive cannot be unpacked" in out.getvalue(), (code, out.getvalue()))
+    # a real folder of the person's own where a pin is written: left alone, its pin not moved.
+    # Seen failing: "FAIL a pin whose plugins/toy2 is a real folder is left alone -- (1, ... 'c0ffee...')".
+    lib.unlink(link5)
+    write(os.path.join(link5, "plasma-plugin.json"), "{}")
+    write(toolchain.MANIFEST, open(toolchain.MANIFEST, encoding="utf-8").read().replace(SHA, old))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = plugins.move_pin("toy2", True)
+    check("a pin whose plugins/toy2 is a real folder is left alone", code == 0 and "left alone" in out.getvalue() and plugins.pins()["toy2"]["version"] == old,
+          (code, out.getvalue(), plugins.pins()["toy2"]["version"]))
+    shutil.rmtree(link5)
     run_cli("plugin", "remove", "toy2")
 
     # PR 458 review: a machine upgraded from mise-installed pins is not told a working plugin is missing; a commit-named folder of the
