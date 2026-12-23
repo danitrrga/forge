@@ -437,9 +437,9 @@ def rmtree(path, ignore_errors=False):
     lifted first. With `ignore_errors` what still cannot be removed is left without a word."""
     def lift(func, p, exc):
         try:
-            if not WINDOWS or not isinstance(exc, PermissionError) or os.path.islink(p):  # chmod would follow the link out of the tree
+            if not WINDOWS or not isinstance(exc, PermissionError):
                 raise exc
-            os.chmod(p, stat.S_IWRITE)
+            os.chmod(p, stat.S_IWRITE)  # on Windows this changes a link itself, never what it points at
             func(p)
         except OSError:
             if not ignore_errors:
