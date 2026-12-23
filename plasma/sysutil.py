@@ -16,6 +16,7 @@ runner and a toy root can import it on any system.
 - symlink / can_symlink: a real symbolic link on every system. On Windows without the privilege (Developer Mode off and not an
   administrator) SymlinkError says how to turn Developer Mode on; nothing stands in for the link: agy follows no junction and a copy
   goes stale.
+- rmtree: a folder removed with the read-only files git leaves in it.
 - interpreter: the running Python's absolute path, for command lines plasma writes.
 - rule_path: an absolute path in the form a Claude Code permission rule matches it (`//srv/a`, `//c/src/a`; `/c/...` is void).
 """
@@ -27,6 +28,7 @@ import posixpath
 import re
 import shutil
 import signal as signal_mod
+import stat
 import subprocess
 import sys
 import tempfile
@@ -438,6 +440,24 @@ def can_symlink():
         return False
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def rmtree(path, ignore_errors=False):
+    """shutil.rmtree for a tree with git objects in it: they are read-only, and Windows deletes no read-only file, so there the mark is
+    lifted first. With `ignore_errors` what still cannot be removed is left without a word."""
+    def lift(func, p, exc):
+        try:
+            if not WINDOWS or not isinstance(exc, PermissionError):
+                raise exc
+            os.chmod(p, stat.S_IWRITE)  # on Windows this changes a link itself, never what it points at
+            func(p)
+        except OSError:
+            if not ignore_errors:
+                raise
+    if sys.version_info >= (3, 12):  # onerror is deprecated there
+        shutil.rmtree(path, onexc=lift)
+    else:
+        shutil.rmtree(path, onerror=lambda func, p, info: lift(func, p, info[1]))
 
 
 WINERROR_APP_CONTROL = 4551  # "An Application Control policy has blocked this file": Smart App Control refused an unsigned program

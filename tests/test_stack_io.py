@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
@@ -486,7 +487,15 @@ def main():
     head = sandbox.git(repo, "rev-parse", "HEAD").strip()
     stack5 = fresh_stack("plasma5")
     url = "file://" + repo.replace(os.sep, "/") if not repo.startswith("/") else "file://" + repo
-    code, out = plasma("import", url, "--group", "web", "--apply")
+    clones, saved = os.path.join(TOY, "clones"), tempfile.tempdir
+    os.makedirs(clones)
+    tempfile.tempdir = clones
+    try:
+        code, out = plasma("import", url, "--group", "web", "--apply")
+    finally:
+        tempfile.tempdir = saved
+    # Red on Windows, where git's read-only objects kept it: "FAIL the clone is removed from the temp folder -- ['plasma-import-...']".
+    check("the clone is removed from the temp folder", os.listdir(clones) == [], os.listdir(clones))
     check("a git URL imports", code == 0 and read(stack5, "skills/web/search/SKILL.md") == "search v1\n", (code, out))
     check("the commit is recorded", head in (read(stack5, "config/imports.json") or ""), read(stack5, "config/imports.json"))
 

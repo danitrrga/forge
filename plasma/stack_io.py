@@ -210,7 +210,7 @@ def resolve(src):
     tmp = tempfile.mkdtemp(prefix="plasma-import-")
     r = subprocess.run(["git", "clone", "-q", "--depth", "1", "--", src, tmp], capture_output=True, text=True, env=lib.git_env())
     if r.returncode:
-        shutil.rmtree(tmp, ignore_errors=True)
+        sysutil.rmtree(tmp, ignore_errors=True)
         raise Refused("git clone %s failed: %s" % (src, r.stderr.strip() or "exit %d" % r.returncode))
     head = subprocess.run(["git", "-C", tmp, "rev-parse", "HEAD"], capture_output=True, text=True, env=lib.git_env()).stdout.strip()
     return tmp, src, head or None, tmp
@@ -326,7 +326,7 @@ def cmd_import(a):
         return 1
     finally:
         if tmp:
-            shutil.rmtree(tmp, ignore_errors=True)
+            sysutil.rmtree(tmp, ignore_errors=True)
 
 
 def cmd_export(a):

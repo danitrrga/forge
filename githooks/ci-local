@@ -13,7 +13,7 @@ step "the test command" python3 tests/test_testgroup_exit.py
 step actionlint mise x actionlint@1.7.12 -- actionlint
 step zizmor mise x zizmor@1.30.1 -- zizmor --offline --config .github/zizmor.yml .github
 # The base's rules, as ci.yml's gitleaks job: the config, the ignore list and the baseline are read from $base, and gitleaks is
-# given the git folder.
+# given the git folder. It prints an error of its git as "[git] ..." and exits 0, so the output is searched for one.
 secrets() {
   from=$(git rev-parse -q --verify "$base^{commit}") || { echo "$base is not a commit"; return 1; }
   count=$(git rev-list --count "$from..HEAD") || return 1
@@ -30,7 +30,11 @@ secrets() {
   set -- --config "$rules/.gitleaks.toml" --gitleaks-ignore-path "$rules"
   [ ! -f "$rules/gitleaks-baseline.json" ] || set -- "$@" --baseline-path "$rules/gitleaks-baseline.json"
   mise x gitleaks@8.30.1 -- gitleaks git --redact --verbose --no-banner --ignore-gitleaks-allow "$@" \
-    --log-opts="--text $from..HEAD" "$(git rev-parse --absolute-git-dir)"
+    --log-opts="--text --remerge-diff $from..HEAD" "$(git rev-parse --absolute-git-dir)" >"$rules/scan.log" 2>&1
+  scan=$?
+  cat "$rules/scan.log"
+  ! grep -qF '[git] ' "$rules/scan.log" || { echo "git failed inside gitleaks, so not every commit was read"; return 1; }
+  return "$scan"
 }
 step "gitleaks ($base..HEAD)" secrets
 [ "$rc" -eq 0 ] && echo "ci-local: all checks passed" || echo "ci-local: FAILED" >&2

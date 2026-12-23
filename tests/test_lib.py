@@ -51,6 +51,7 @@ import re
 import stat
 import subprocess
 import sys
+import time
 
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -617,6 +618,48 @@ def write_cases(tmp):
     lib.write_json(p, sample, newline=True, ensure_ascii=True)
     with open(p, "rb") as f:
         want("write_json newline, ensure_ascii", f.read(), old.replace(b"\xc3\xbc", b"\\u00fc").replace(b"\xc3\xb1", b"\\u00f1") + b"\n")
+
+    # Windows refuses a rename onto a file another process has open. A second writer reads the target before each of its own
+    # writes, so a rename can find it open many times in a row, each time for a moment: here at the first 40 tries. Red with
+    # 20 tries whose pauses doubled: "a target found open 40 times in a row = (('raised', 'OSError', 'write_text: could not
+    # atomically replace ...busy.txt (...): [WinError 5] Access is denied: ...'), 'old'), want (None, 'new')".
+    p = os.path.join(d, "busy.txt")
+    put(p, "old")
+    refused = []
+
+    def found_open(src, dst):
+        if len(refused) == 40:
+            return real_replace(src, dst)
+        with open(dst, encoding="utf-8"):
+            try:
+                return real_replace(src, dst)
+            except PermissionError:
+                refused.append(src)
+                raise
+    os.replace = found_open
+    try:
+        got = raised(lib.write_text, p, "new")
+    finally:
+        os.replace = real_replace
+    want("a target found open 40 times in a row", (got, body(p)), (None, "new"))
+    want("a target found open 40 times in a row: the renames refused", len(refused), 40 if WINDOWS else 0)
+    want("a target found open 40 times in a row: temp files left", leftovers(), [])
+
+    # A target that stays open fails, after pauses of 5 s at most in all (counted, not waited), with the old text whole. Red with
+    # the refusal swallowed: "a target held open for good = (None, 'old'), want (('raised', 'OSError'), 'old')".
+    if WINDOWS:
+        p = os.path.join(d, "held.txt")
+        put(p, "old")
+        pauses, real_sleep = [], time.sleep
+        time.sleep = pauses.append
+        try:
+            with open(p, encoding="utf-8"):
+                got = raised(lib.write_text, p, "new")
+        finally:
+            time.sleep = real_sleep
+        want("a target held open for good", (got and got[:2], body(p)), (("raised", "OSError"), "old"))
+        want("a target held open for good: it was waited for, 5 s at most", 0 < sum(pauses) <= 5, True)
+        want("a target held open for good: temp files left", leftovers(), [])
 
     # Two processes writing one path 200 times each, as two SessionStart runs racing did: each
     # write lands whole, and neither leaves a temp file. Red with one fixed ".tmp" name (the

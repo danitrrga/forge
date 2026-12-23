@@ -141,6 +141,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -937,6 +938,17 @@ def wtguard_cases(tmp):
     for label, extra in BAD_HOOKS:
         rows = smoke(wtguard_world(tmp, "bad" + label.replace(" ", ""), hook_extra=extra), "worktree_guard_smoke")
         want("worktree guard: an entry with " + label, (levels(rows), "by hand" in rows[0][2]), (["FAIL"], True))
+    # The probe removes its toy repository, read-only git objects included. Red on Windows: "worktree guard: what the probe leaves
+    # in the temp folder = ['plasma-wtguard-nh3x4x2w'], want []".
+    probes, saved = os.path.join(tmp, "probes"), tempfile.tempdir
+    os.makedirs(probes)
+    tempfile.tempdir = probes
+    try:
+        why = cli.worktree_probe(lib.hook_command("python3", os.path.join(tmp, "ok", "hooks", "worktree_guard.py")))
+    finally:
+        tempfile.tempdir = saved
+    want("worktree guard: the probe ran to its end", why, None)
+    want("worktree guard: what the probe leaves in the temp folder", os.listdir(probes), [])
     # Canonical, but a guard that lets the main-checkout write through, refuses everything, or crashes.
     want("worktree guard: a guard that allows everything", levels(smoke(wtguard_world(tmp, "lax", guard="import sys\n"), "worktree_guard_smoke")), ["FAIL"])
     rows = smoke(wtguard_world(tmp, "strict", guard="import sys\nsys.stderr.write('worktree_guard: BLOCKED - all\\n')\nsys.exit(2)\n"), "worktree_guard_smoke")
