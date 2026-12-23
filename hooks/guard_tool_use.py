@@ -981,8 +981,10 @@ def coarse_refusal(cmd, secrets, harness):
         return "windows_shell", ("this command runs under cmd or PowerShell, which the guard does not parse, and it "
                                  "changes git config, which every worktree shares. Instead, read a value with `git "
                                  "config --get KEY` from Claude Code's Bash tool, or ask the user to change it.")
-    # K5 on each command of the flat text: a `=` or `,` ends a word (`$x=gh auth token`, `-ArgumentList auth,token`).
-    if any(keyring_dump(Stage(re.findall(r"[<>]+|[^\s=,<>]+", c))) for c in re.split(r"[;&|(){}\n]+", flat(cmd))):
+    # K5 on each command of the flat text: a `=` or `,` ends a word (`$x=gh auth token`, `-ArgumentList auth,token`). Read again
+    # with only the assignment in front cut off, for an option's value that holds a `=` (`$x=git -c a.b=c credential fill`).
+    if any(keyring_dump(Stage(re.findall(r"[<>]+|[^\s,<>]+", t))) for c in re.split(r"[;&|(){}\n]+", flat(cmd))
+           for t in (c.replace("=", " "), re.sub(r"^[^-]*=", "", c))):
         return "keyring_dump_blocked", KEYRING_TEXT
     why = None
     m = COARSE_SHELL.search(text)

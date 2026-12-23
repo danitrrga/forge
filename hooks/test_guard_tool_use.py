@@ -976,6 +976,14 @@ WINDOWS_SHELL_CASES = [
     ("codex gh auth token into a file", codex("Bash", {"command": "gh auth token >t.txt"}), False, ""),
     ("codex gh auth token 2>x", codex("Bash", {"command": "$x=gh auth token 2>x"}), True, KEYRING),
     ("codex gh auth status", codex("Bash", {"command": "$x=gh auth status"}), False, ""),
+    # An option's value may hold a `=` of its own. Red before: "codex $x=git -c a.b=c credential fill: wanted rc=2 'keyring', got rc=0",
+    # and the same for the two below it.
+    ("codex $x=git -c a.b=c credential fill", codex("Bash", {"command": "$x=git -c a.b=c credential fill"}), True, KEYRING),
+    ("codex $x=codex -c a=b mcp list --json", codex("Bash", {"command": "$x=codex -c a=b mcp list --json"}), True, KEYRING),
+    ("agy ${x}=git -c a.b=c credential fill", agy("run_command", {"CommandLine": "${x}=git -c a.b=c credential fill", "Cwd": REPO}),
+     True, KEYRING),
+    ("codex $x=git -c a.b=c credential approve", codex("Bash", {"command": "$x=git -c a.b=c credential approve"}), False, ""),
+    ("codex $x=codex -c a=b mcp list", codex("Bash", {"command": "$x=codex -c a=b mcp list"}), False, ""),
 ]
 
 # Item 2 (structural round): another shell started from any tool is refused, Claude's Bash included. Red before:
