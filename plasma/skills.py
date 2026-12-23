@@ -156,19 +156,23 @@ def canonical_hook(command, timeout=GUARD_TIMEOUT):
     return dict({"type": "command"}, **lib.hook_fields(command), timeout=timeout)
 
 
+def shell_words(line):
+    """The words of a shell line, split as its system quotes them and without their quotes; [] when a quote is left open."""
+    try:
+        words = shlex.split(line, posix=not sysutil.WINDOWS)
+    except ValueError:
+        return []
+    return [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words]
+
+
 def _runs_plasma_guard(command, script=GUARD_SCRIPT):
     """Whether `command` runs plasma's own hooks/<script>, whatever its arguments. Another
     project's copy (a frozen project keeps one under .claude/hooks) and a relative path are not plasma's."""
     want = os.path.realpath(os.path.join(lib.ROOT, "hooks", script))
     if not isinstance(command, str):
         return False
-    words = lib.hook_parts(command)  # an exec form's identity (lib.hook_line)
-    if words is None:  # a shell line, its words split as its system quotes them, and split on spaces
-        try:
-            words = shlex.split(command, posix=not sysutil.WINDOWS)
-        except ValueError:
-            words = []
-        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words] + command.split()
+    # an exec form's identity (lib.hook_line), or a shell line's words, and the line split on spaces
+    words = lib.hook_parts(command) or shell_words(command) + command.split()
     def same(t):
         try:
             return sysutil.same(t, want)

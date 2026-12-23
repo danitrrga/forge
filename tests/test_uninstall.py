@@ -641,9 +641,10 @@ check("linked json: the targets hold no plasma row, and are {} -- %s" % [read(os
       all(load(os.path.join(dots, n)) == {} for n in ("hooks.json", "settings.local.json")))
 
 # Two projects, the first one's settings.local.json a link to the second one's: uninstalling the first takes out the guard entries that name
-# it (the exec form and a shell line) and leaves the second's, named on a line; a run for everything takes them all, and a file that is no
-# such link loses every guard entry whatever name it carries. Red when every guard entry of the file went:
-# "FAIL shared settings: uninstall app --apply leaves the second project's guard entry alone -- []".
+# it (the exec form and a shell line, the name quoted or not) and leaves the second's, named on a line; a run for everything takes them all,
+# and a file that is no such link loses every guard entry whatever name it carries. Red when every guard entry of the file went:
+# "FAIL shared settings: uninstall app --apply leaves the second project's guard entry alone -- []", and on Windows when a name kept its
+# quotes: "FAIL shared settings: uninstall app --apply leaves the second project's guard entry alone -- ['second', '"app"']".
 w = World("shared-settings", sync=False)
 second = os.path.join(w.top, "projects", "second")
 os.makedirs(second)
@@ -665,11 +666,11 @@ def guards():
 
 sl = load(second_slp)
 sl["hooks"]["PreToolUse"] += load(w.slp)["hooks"]["PreToolUse"] + [
-    {"hooks": [{"type": "command", "command": "python3 %s --project app" % script}]}]
+    {"hooks": [{"type": "command", "command": line % script}]} for line in ("python3 %s --project app", 'python3 %s --project "app"')]
 write_json(second_slp, sl)
 os.remove(w.slp)
 sandbox.link(second_slp, w.slp)
-check("shared settings: the file holds an entry of each project (control) -- %s" % guards(), guards() == ["second", "app", "app"])
+check("shared settings: the file holds an entry of each project (control) -- %s" % guards(), guards() == ["second", "app", "app", '"app"'])
 code, out = w.plasma("uninstall", "app", "--apply")
 check("shared settings: uninstall app --apply leaves the second project's guard entry alone -- %s" % guards(), code == 0 and guards() == ["second"], sandbox.tail(out, 6))
 check("shared settings: a line says the entry was left and whose it is", len(bang_lines(out, "settings.local.json", "guard entry", "second")) == 1, out)

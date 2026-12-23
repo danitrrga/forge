@@ -31,7 +31,6 @@ Left in place and said: a .bak older than the record, a project's `.codex/` and 
 import collections
 import json
 import os
-import shlex
 import shutil
 
 from plasma import adapters, gitblock, hooks, lib, mcp, owned, skills, sysutil, system_doc
@@ -419,12 +418,7 @@ def _read(p):
 def _guard_project(entry):
     """The NAME of a guard entry's `--project NAME` (skills.guard_command), or None."""
     line = lib.hook_line(entry)
-    words = lib.hook_parts(line)
-    if words is None:
-        try:
-            words = shlex.split(line, posix=not sysutil.WINDOWS)
-        except ValueError:
-            words = line.split()
+    words = lib.hook_parts(line) or skills.shell_words(line) or line.split()
     return dict(zip(words, words[1:])).get("--project")
 
 
