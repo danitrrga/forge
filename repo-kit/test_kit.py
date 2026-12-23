@@ -36,6 +36,8 @@ Lefthook toy: the rendered hook, installed after the first commit, refuses a com
 feature branch with gitleaks' "no leaks found", and refuses a staged random token ("leaks found:
 1"). Seen failing first with the rule hardcoded to main: "lefthook: a commit on master: exit 0,
 want 1 ...: block direct commits to master (skip) by condition", which stays as the control.
+On Windows too, where the job's `echo "..." && exit 1` lost its quotes and passed. Seen failing first there: "lefthook: a commit
+on master: exit 0, want 1 with 'Direct commits to master are blocked. ...': ... block direct commits to master > Direct".
 
 init: into a fresh `git init -b main` repo, one commit "chore: initial commit with plasma repo kit
 <sha>" holding exactly the kit at plasma HEAD (extracted here with git archive, apart from kit.py's
@@ -1624,7 +1626,8 @@ def main():
         del os.environ[k]
     if os.name == "nt":
         test_ci_gitleaks() if shutil.which("sh") else not_run.append("NOT RUN, NOT ARMED: sh is not on PATH, so githooks/ci-local was not run")
-        not_run.append("NOT RUN, NOT ARMED: the other cases compare POSIX paths and start POSIX stand-ins, so on Windows only githooks/ci-local is looked at")
+        test_lefthook()
+        not_run.append("NOT RUN, NOT ARMED: the other cases compare POSIX paths and start POSIX stand-ins, so on Windows only githooks/ci-local and the lefthook hook are looked at")
         return report()
     test_tracked()
     fixtures = test_render()
@@ -1657,6 +1660,7 @@ def main():
 
 
 def report():
+    sys.stdout.reconfigure(errors="replace")  # lefthook draws boxes, which a Windows console's encoding cannot print
     for m in failures:
         print("FAIL", m)
     print("%d failure(s)" % len(failures))
