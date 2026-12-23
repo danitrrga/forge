@@ -882,7 +882,7 @@ KEYRING = {"secret-tool": ("search", "lookup"), "pass": ("show",), "security": (
            "keyctl": ("print",), "kwallet-query": ("",),
            "gh": ("auth token", "auth status --show-token", "auth git-credential get", "config get oauth_token"),
            "glab": ("auth status --show-token",),
-           "git": ("credential fill", "credential-* get"), "git-credential-*": ("get",),
+           "git": ("credential fill", "credential-* get"), "git-credential": ("fill",), "git-credential-*": ("get",),
            "gcloud": ("auth print-access-token", "auth print-identity-token", "auth application-default print-access-token"),
            "claude": ("mcp get",), "codex": ("mcp get --json", "mcp list --json")}
 # Git runs whatever credential helper is installed, as its subcommand or as a program: `credential-*` in the table is any of them.
