@@ -28,7 +28,12 @@ prints NOT RUN, NOT ARMED and the exit code is 77 only when nothing at all ran.
 Red before the scripts (today):
   FAIL install.sh exists -- not found
   FAIL git check-ignore -q install.sh install.ps1 exits 1 -- got 0 (.gitignore:7:/*)
+Red on the install.sh that was Linux-only and only looked git up:
+  FAIL install.sh on Darwin arm64 fetches the pinned release archive -- got [], want ['https://github.com/jdx/mise/releases/...macos-arm64.tar.gz']
+  FAIL install.sh on Linux x86_64 with a git that does not run: nothing written (it said `installed mise v2026.12.6 into ~/.local/bin`)
+  FAIL install.sh on macOS, first run: ~/.zshrc holds the PATH line once -- got 0, want 1
 Red against variants (each seen failing):
+  one macOS checksum changed in install.sh: FAIL install.sh pins checks.yml's mise version and SHA-256 values, FAIL install.sh holds no SHA-256 but those
   a script without the Developer Mode check: FAIL install.ps1 Developer Mode off: want exit 1 naming Developer Mode, got 0
   a script that does not check the archive: FAIL install.sh wrong archive: want exit 1 on a wrong SHA-256, got 0
   ~/.plasma/engine/bin on PATH instead of the wrapper: FAIL Git Bash `plasma --help` exits 127 or fails on python3
