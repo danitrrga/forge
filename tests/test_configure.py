@@ -658,6 +658,12 @@ def case_l():
     check("l: a server the sync leaves out here is named with the sync's line", code == 0 and len(said) == 1 and said[0].strip() in out, (code, out, err, said))
     code, out, err = w.plasma_cmd(["config", "plain", "--on", "server:toy-two", "--apply"])
     check("l: another server's change does not repeat it", code == 0 and "left out" not in out, (code, out, err))
+    # The sync after the write fails: the message quotes the sync's `!` line, which says why, not its last lines. Seen
+    # failing: "FAIL l: a sync that fails is quoted by its ! line -- ... exits 1 (0 change(s) applied. |  | plasma sync: failed -- agent config)".
+    path = os.path.join(w.stack, "config", "projects", "plain.claude.json")
+    write_json(path, dict(w.proj("plain"), skills_keep=w.proj("plain")["skills_keep"] + ["@nope"]))
+    code, out, err = w.plasma_cmd(["config", "plain", "--off", "server:toy-two", "--apply"])
+    check("l: a sync that fails is quoted by its ! line", code == 1 and "'@nope'" in err and "ABORTED" not in err, (code, out, err))
 
 
 # ---- m: the last skills --------------------------------------------------------------------------------------------------------

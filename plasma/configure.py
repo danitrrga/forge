@@ -694,8 +694,9 @@ def plan(name, profile, changes):
 # ---- writing ---------------------------------------------------------------------------------------------------------------
 
 def _run_tail(r):
-    text = (r.stdout or "") + (r.stderr or "")
-    return " | ".join(l.strip() for l in text.strip().splitlines()[-3:]) or "no output"
+    """The `!` lines of a sync that failed, which say why; its last three lines when it printed none."""
+    lines = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()
+    return " | ".join(l.strip() for l in [l for l in lines if lib.BANG.match(l)] or lines[-3:]) or "no output"
 
 
 def commit(p, undo):
