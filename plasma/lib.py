@@ -943,16 +943,18 @@ def _create(path, mode):
     return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666 if mode is None else mode)
 
 
-def _replace(src, dst, retries=5, backoff=0.05):
-    """os.replace. On Windows a rename onto a file another process has open (a racing writer reading it) is refused with
-    PermissionError for that moment, so it is tried again after a growing pause, as sysutil.write_atomic does."""
-    for n in range(retries if sysutil.WINDOWS else 1):
+def _replace(src, dst, tries=200, pause=0.025):
+    """os.replace. Windows refuses a rename onto a file another process has open (PermissionError), and a second writer of `dst`
+    has it open for a moment again and again, reading it before each of its writes: many short pauses, 5 s in all, find a free
+    moment where a few growing ones can meet the reader every time."""
+    for n in range(tries if sysutil.WINDOWS else 1):
+        if n:
+            time.sleep(pause)
         try:
             return os.replace(src, dst)
-        except PermissionError:
-            if not sysutil.WINDOWS or n == retries - 1:
-                raise
-            time.sleep(backoff * (2 ** n))
+        except PermissionError as e:
+            refused = e
+    raise refused
 
 
 def _put(tmp, text, mode, fsync, check):
@@ -1168,26 +1170,21 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     temps = ["%s.tmp.%d" % (path, os.getpid())]
     try:
         _put(temps[0], text, mode, fsync, check)
-        try:
-            _replace(temps[0], path)
-        except OSError:
-            # WR-06: os.replace failed (e.g. cross-device / Windows sharing). NEVER re-open the live
-            # file with "w" -- a crash mid-write truncates it and silently unwires whatever it
-            # guards (fail-OPEN). Instead retry the ATOMIC swap via a second temp in the SAME dir,
-            # then fail LOUDLY rather than risk a partial file.
-            last_err = None
-            for n in range(3):
-                temps.append("%s.tmp%d.%d" % (path, n, os.getpid()))
-                try:
+        for n in range(4):
+            # WR-06: a replace that failed (e.g. cross-device) is tried again through a new temp in the SAME dir. NEVER re-open the
+            # live file with "w" -- a crash mid-write truncates it and silently unwires whatever it guards (fail-OPEN) -- so the
+            # last failure is LOUD rather than a partial file. A refusal on Windows has had its whole wait in _replace: it is the last.
+            try:
+                if n:
+                    temps.append("%s.tmp%d.%d" % (path, n - 1, os.getpid()))
                     _put(temps[-1], text, mode, fsync, None)
-                    _replace(temps[-1], path)  # atomic
-                    break
-                except OSError as e:
-                    last_err = e
-                    _remove(temps[-1])
-            else:
-                raise OSError("write_text: could not atomically replace %s (no in-place write to "
-                              "avoid a truncated file that would unwire whatever it guards): %s" % (path, last_err))
+                _replace(temps[-1], path)
+                break
+            except OSError as e:
+                if n == 3 or (sysutil.WINDOWS and isinstance(e, PermissionError)):
+                    raise OSError("write_text: could not atomically replace %s (no in-place write to "
+                                  "avoid a truncated file that would unwire whatever it guards): %s" % (path, e))
+                _remove(temps[-1])
     finally:
         for t in temps:  # the one renamed into place is already gone; the others are ours (pid)
             _remove(t)
