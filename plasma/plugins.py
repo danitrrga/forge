@@ -18,6 +18,10 @@ a table of `workflow` (the reusable workflow), `script` (the gate script it runs
 folder holding the packages the script imports), each a path in the plugin; `plasma guard` finds the provider by this section, never by a name). `<PLUGIN>` in a string is this plugin's folder, `<PLUGIN:other>`
 another plugin's.
 
+`catalogue` and `busy` are commands of the plugin (a list whose first word is a Python file of it), run in the folder of a project that lists it.
+`catalogue` prints the tag catalogue the project reads, as JSON. `busy` prints one line for each run open in that project, with how to carry it on
+or drop it, and nothing when there is none; an exit other than 0, or no exit within 30 seconds, is no answer. An update asks it first (`busy()`).
+
 A plugin's folder is a link to what `plasma plugin add` made: with REPO a pin of REPO's archive (an `http:<name>` entry of
 config/toolchain.json, its `headers` naming the key as `{{ env.VAR | default(value='') }}`), which plasma downloads and unpacks itself into
 ~/.plasma/data/plugins/<name>/<commit> (no mise: Windows' Smart App Control blocks an unsigned mise.exe, and a plugin needs nothing but the
@@ -45,7 +49,7 @@ from plasma import lib, sysutil
 FILE = "plasma-plugin.json"
 TOKEN = "<PLUGIN>"
 CROSS = re.compile(r"<PLUGIN:([a-z0-9][a-z0-9._-]*)>")
-KEYS = ("skills", "scripts", "instructions", "harness", "permissions_file", "ignore", "settings", "setup", "guide", "worktrees", "env", "catalogue", "gate")
+KEYS = ("skills", "scripts", "instructions", "harness", "permissions_file", "ignore", "settings", "setup", "guide", "worktrees", "env", "catalogue", "busy", "gate")
 GATE_KEYS = ("workflow", "script", "catalogue", "lib")
 HARNESSES = ("claude", "codex", "agy")
 REPO = re.compile(r"^(?:https://github\.com/)?([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9._-]+?)(?:\.git)?(?:@([0-9a-f]{40}))?$")
@@ -180,11 +184,13 @@ def load(name):
         return None, "plugins/%s/%s: guide is not a relative path in the plugin" % (name, FILE)
     if any(not isinstance(doc.get(k, False), bool) for k in ("ignore", "settings", "worktrees")):
         return None, "plugins/%s/%s: ignore, settings and worktrees are true or false" % (name, FILE)
-    env, catalogue = doc.get("env", {}), doc.get("catalogue", [])
+    env = doc.get("env", {})
     if not isinstance(env, dict) or not all(isinstance(k, str) and ENVVAR.match(k) and isinstance(v, str) for k, v in env.items()):
         return None, "plugins/%s/%s: env is not a table of variable name to the project field that names its secret" % (name, FILE)
-    if not _strings(catalogue) or (catalogue and (not SCRIPT.match(catalogue[0]) or catalogue[0].startswith("/") or ".." in catalogue[0].split("/"))):
-        return None, "plugins/%s/%s: catalogue is not a command whose first word is a relative path in the plugin" % (name, FILE)
+    for key in ("catalogue", "busy"):
+        cmd = doc.get(key, [])
+        if not _strings(cmd) or (cmd and (not SCRIPT.match(cmd[0]) or cmd[0].startswith("/") or ".." in cmd[0].split("/"))):
+            return None, "plugins/%s/%s: %s is not a command whose first word is a relative path in the plugin" % (name, FILE, key)
     why = next(filter(None, (_script_error(name, r) for r in scripts)), None)
     if why:
         return None, "plugins/%s/%s: %s" % (name, FILE, why)
@@ -200,7 +206,7 @@ def load(name):
             "additionalDirectories": [TOKEN] if scripts else [],
             "instructions": doc.get("instructions", ""), "harness": list(harness), "ignore": doc.get("ignore", False),
             "settings": doc.get("settings", False), "worktrees": doc.get("worktrees", False), "env": dict(env),
-            "catalogue": list(catalogue), "gate": dict(gate) if gate else None, "permissions_file": doc.get("permissions_file"), "setup": [cross(c, lambda n: lib.portable(folder(n))) for c in setup], "guide": guide}, None
+            "catalogue": list(doc.get("catalogue", [])), "busy": list(doc.get("busy", [])), "gate": dict(gate) if gate else None, "permissions_file": doc.get("permissions_file"), "setup": [cross(c, lambda n: lib.portable(folder(n))) for c in setup], "guide": guide}, None
 
 
 def cross(text, where):
@@ -724,24 +730,52 @@ def fields_row(only=None):
                       "config/projects/<name>.claude.json)" % (looked, "; ".join("%s: %s" % (n, ", ".join(ks)) for n, ks in unset.items())))
 
 
-def _catalogue(plugin, project_path):
-    """(source, tags, globs, None) from the plugin's `catalogue` command run in the project, or (None, 0, 0, why). plasma never imports the
-    plugin: its command line is the one door. `why` is the message the command printed, or says it could not be run."""
-    spec, _ = load(plugin)
-    cmd = spec["catalogue"]
+def _ask(plugin, cmd, project_path):
+    """(what `cmd`, a command of the plugin's file, printed when run in the project, None), or (None, the lines that say why it gave no answer): its own
+    on an exit other than 0, else one that starts with NOT RUN. plasma never imports the plugin: its command line is the one door."""
     exe = os.path.join(folder(plugin), cmd[0])
     if not os.path.isfile(exe):
-        return None, 0, 0, "NOT RUN: %s is not there" % lib.short(exe)
+        return None, ["NOT RUN: %s is not there" % lib.short(exe)]
     try:
-        r = subprocess.run([sys.executable, exe] + cmd[1:], cwd=project_path, capture_output=True, text=True, encoding="utf-8", timeout=30,
-                           env=dict(lib.git_env(), NoDefaultCurrentDirectoryInExePath="1"))  # Windows: no git.exe from the project's root
+        r = subprocess.run([sys.executable, exe] + cmd[1:], cwd=project_path, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=30, env=dict(lib.git_env(), NoDefaultCurrentDirectoryInExePath="1"))  # Windows: no git.exe from the project's root
     except (OSError, subprocess.TimeoutExpired) as e:
-        return None, 0, 0, "NOT RUN: %s did not run: %s" % (" ".join(cmd), e)
+        return None, ["NOT RUN: %s did not run: %s" % (" ".join(cmd), e)]
     if r.returncode:
-        lines = r.stderr.strip().splitlines() or r.stdout.strip().splitlines() or ["exit %d" % r.returncode]
+        return None, r.stderr.strip().splitlines() or r.stdout.strip().splitlines() or ["exit %d" % r.returncode]
+    return r.stdout, None
+
+
+def busy():
+    """(open, unanswered, not_asked): the `busy` command of every plugin that a project on this machine lists, a frozen one too, run in that
+    project's folder. `open` has (project, plugin, line) for each line printed, `unanswered` (project, plugin, why) for each command that gave
+    no answer, and `not_asked` (plugin, why) once for each plugin that has no `busy` or whose file cannot be read."""
+    running, unanswered, not_asked = [], [], {}
+    for name, prof in sorted(lib.projects().items()):
+        if not os.path.isdir(prof.get("project_path") or ""):
+            continue
+        for plugin in prof.get("plugins") or []:
+            spec, why = load(plugin)
+            if not spec or not spec["busy"]:
+                not_asked[plugin] = why or "its %s has no `busy`" % FILE
+                continue
+            text, lines = _ask(plugin, spec["busy"], prof["project_path"])
+            if lines:
+                unanswered.append((name, plugin, lines[-1]))
+            else:
+                running += [(name, plugin, line) for line in text.splitlines() if line.strip()]
+    return running, unanswered, sorted(not_asked.items())
+
+
+def _catalogue(plugin, project_path):
+    """(source, tags, globs, None) from the plugin's `catalogue` command run in the project, or (None, 0, 0, why). `why` is the message the
+    command printed, or says it could not be run."""
+    cmd = load(plugin)[0]["catalogue"]
+    text, lines = _ask(plugin, cmd, project_path)
+    if lines:
         return None, 0, 0, next((l for l in lines if re.match(r"^[a-z0-9._-]+ tags:", l)), lines[-1])  # the command's own line, not the usage under it
     try:
-        doc = json.loads(r.stdout)
+        doc = json.loads(text)
         tags = doc["catalogue"]["tags"]
         return doc["source"], len(tags), sum(len(t["paths"]) for t in tags.values()), None
     except (ValueError, KeyError, TypeError) as e:
