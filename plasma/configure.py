@@ -370,6 +370,9 @@ class Plan:
             text += ["  %s" % (off + "".join(" --on skill:%s" % n for n in dict.fromkeys(others))), "      (the set goes, its other members stay)"]
         else:
             text.append("(the skill is the set's only member, so the first is the one that works)")
+        why = self.still_on(name)
+        if why:
+            text.append("after either the skill is %s" % why)
         raise Refusal("\n".join(text))
 
     def skill_off(self, name):
@@ -392,7 +395,7 @@ class Plan:
             layer = "skills_keep in %s" % self.project_rel()
         if name in (self.kept() or ()):
             self.via_set(name)
-        self.record("off", "skill", name, layer)
+        self.record("off", "skill", name, layer, note=self.still_on(name))
 
     def skill_on(self, name):
         self.need_skill(name)
@@ -518,7 +521,7 @@ class Plan:
                 raise Refusal("skill '%s' of profile '%s' is %s" % (name, self.profile, why))
             raise Refusal("skill '%s' arrives through the common layer every profile starts from; switch it off for the whole project: "
                           "plasma config %s --off skill:%s" % (name, self.name, name))
-        self.record("off", "skill", name, self.profile_where())
+        self.record("off", "skill", name, self.profile_where(), note=self.still_on(name))
 
     def profile_skill_on(self, name):
         self.need_skill(name)
@@ -791,7 +794,8 @@ def change(name, profile, changes, yes=False, as_json=False):
         else:
             out("plasma config %s%s: %d change(s)" % (name, " @" + profile if profile else "", len(changed)))
             for i in p.items:
-                out("  %-3s %-28s %s" % (i["op"], "%s:%s" % (i["type"], i["name"]), i["layer"] if i["changed"] else "no change (%s)" % i["note"]))
+                said = "; ".join(filter(None, (i["layer"], i.get("note")))) if i["changed"] else "no change (%s)" % i["note"]
+                out("  %-3s %-28s %s" % (i["op"], "%s:%s" % (i["type"], i["name"]), said))
             out("command: %s" % doc["command"])
             for k, cmd in enumerate(undo):
                 out("%s    %s" % ("undo:" if k == 0 else "then:", cmd))

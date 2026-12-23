@@ -958,6 +958,30 @@ def case_u():
     shown = screen_of(w, "bare")
     check("u: a project that keeps every global skill has no such heading: taking the plugin out of its list switches nothing off",
           not under(shown, "toy") and ticked(shown) == sorted(os.listdir(linked)), shown)
+    case_u_both()
+
+
+def case_u_both():
+    """A skill that a plugin brings and a layer of the project keeps too: `--off` takes it out of the layer and says that it is still on and
+    which plugin keeps it, with the sync's result as the control. Seen failing: "FAIL u: multi --off skill:toy-c changes its layer and says that
+    the plugin keeps it on -- (0, 'plasma config multi: 1 change(s)\\n  off skill:toy-c  skill_keep.extras[multi.claude.json] in
+    config/plasma.json\\n..."."""
+    w = World()
+    write_json(os.path.join(w.machine, "plugins", "both", "plasma-plugin.json"), {"skills": ["toy-a", "toy-c", "toy-common", "toy-d"]})
+    write_json(os.path.join(w.pp("profiled"), "team.json"), {"plugins": ["both"]})
+    for name, more in (("multi", {"plugins": ["both"]}), ("plain", {"plugins": ["both"]}), ("profiled", {"shared": "team.json"})):
+        write_json(os.path.join(w.stack, "config", "projects", name + ".claude.json"), dict(w.proj(name), **more))
+    for target, skill, layer in ((["multi"], "toy-c", "extras"), (["multi"], "toy-common", "common_opt_out"), (["plain"], "toy-d", "skills_keep"),
+                                 (["profiled", "@x"], "toy-c", "profiles.offered.x.skills")):
+        label = "%s --off skill:%s" % (" ".join(target), skill)
+        code, out, err = w.plasma_cmd(["config"] + target + ["--off", "skill:" + skill, "--apply"])
+        check("u: %s changes its layer and says that the plugin keeps it on" % label,
+              code == 0 and "1 change(s)" in out and layer in out and "still on: plugin 'both' keeps it" in out, (code, out, err))
+        if len(target) == 1:
+            off = read_json(os.path.join(w.pp(target[0]), ".claude", "settings.local.json"))["skillOverrides"]
+            check("u: (control) %s: the sync leaves it on" % label, skill not in off, off)
+    code, out, err = w.plasma_cmd(["config", "multi", "--off", "skill:toy-a"])
+    check("u: the refusal of a set's skill names the plugin that keeps it too", code == 2 and "set:TOYSET" in err and "plugin 'both'" in err, (code, out, err))
 
 
 def main():
