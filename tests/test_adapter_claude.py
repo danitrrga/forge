@@ -401,19 +401,18 @@ def upgrade_cases():
 
 def missing_cases():
     """A machine whose `claude` is not on PATH, or is there and does not run, is told how to install the official one, with its system's
-    command from https://code.claude.com/docs/en/setup: init's preflight line (detect), `plasma start` (claude_missing), the
-    `integrations` row of plasma doctor and `plasma toolchain`. The one that does not run is the shim mise leaves when
+    command from https://code.claude.com/docs/en/setup: init's preflight line (detect), `plasma start` (claude_missing) and
+    the `integrations` row of plasma doctor. The one that does not run is the shim mise leaves when
     config/toolchain.json stops listing claude: measured on mise 2026.12.6, the install and the shim stay, and the shim exits 1 with
     "No version is set for shim: claude". The control is a claude that runs: nobody says a word."""
-    from plasma import adapters, cli, profiles, toolchain
+    from plasma import adapters, cli, profiles
     commands = {True: "irm https://claude.ai/install.ps1 | iex", False: "curl -fsSL https://claude.ai/install.sh | bash"}
     here = commands[sysutil.WINDOWS]
     bins = {k: os.path.join(TOY, "bin-" + k) for k in ("none", "dead", "works")}
     os.makedirs(bins["none"])
     fakebin.script(bins["dead"], "claude", "import sys\nsys.exit('mise ERROR No version is set for shim: claude')\n")
     fakebin.script(bins["works"], "claude", "print('2.1.300 (Claude Code)')\n")
-    saved = os.environ["PATH"], sysutil.WINDOWS, toolchain.MANIFEST
-    toolchain.MANIFEST = os.path.join(TOY, "no-toolchain.json")
+    saved = os.environ["PATH"], sysutil.WINDOWS
     try:
         os.environ["PATH"] = bins["none"]
         for windows, command in commands.items():
@@ -428,27 +427,19 @@ def missing_cases():
             check("missing: detect with claude %s" % state, level == ("PASS" if state == "works" else "WARN"), level)
             rows = [(r.level, here in r.detail) for r in cli.integrations_row() if "claude" in r.detail.lower()]
             check("missing: the integrations row with claude %s" % state, rows == ([] if state == "works" else [("WARN", True)]), rows)
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                code = toolchain.cmd(argparse.Namespace(fix=False))
-            said = [(l[:4], here in l) for l in out.getvalue().splitlines() if "claude" in l.lower()]
-            check("missing: plasma toolchain with claude %s" % state, (code, said) == (0, [] if state == "works" else [("WARN", True)]), (code, said))
     finally:
-        os.environ["PATH"], sysutil.WINDOWS, toolchain.MANIFEST = saved
+        os.environ["PATH"], sysutil.WINDOWS = saved
 
 
 def dead_or_planted_cases():
     """The second round of missing_cases, on every place that looks for claude and then runs it: detect(), the `profiles` row, `plasma start
     NAME` and the marketplace step (`plasma start @NAME` and `plasma run` are in test_launch.py and test_run.py).
       planted  a claude in the current folder is never run: Windows looks there first, and a `.` on PATH names it anywhere
-      dead     the shim mise leaves: the `profiles` row and `plasma start` give the official install command too; on POSIX, where plasma start
-               becomes claude, before it does and only for a mise shim (a link to `mise`) that does not run in the folder of the start: one
-               that works is silent, and no other claude is asked
+      dead     the shim mise leaves: the `profiles` row gives the official install command too
       detect   asks from the home folder, with no stdin and a limit that holds, and says why when claude could not be run at all
-    Red on the code before the shim was asked (Windows; the two working shims run on POSIX only), five checks, among them:
+    Red on the code before the shim was asked (Windows), among them:
       FAIL detect: the limit holds when a .cmd's own child hangs -- ... timed out after 3 seconds (and the child had ended by itself)
-      FAIL dead: the profiles row asks the version from the home folder too -- ... this one is 1.0.0; upgrade Claude Code
-      FAIL dead: a claude that runs in this folder only, and failed here, is not called dead -- ... claude.CMD does not run"""
+      FAIL dead: the profiles row asks the version from the home folder too -- ... this one is 1.0.0; upgrade Claude Code"""
     from plasma import adapters, launch, marketplace, profiles, toolchain
     here = "irm https://claude.ai/install.ps1 | iex" if sysutil.WINDOWS else "curl -fsSL https://claude.ai/install.sh | bash"
     detect = adapters.get("claude").detect
@@ -463,11 +454,9 @@ def dead_or_planted_cases():
     execs = []
 
     def start():
-        """(exit code, what plasma start says) of a launcher with no variables."""
-        said = io.StringIO()
-        with contextlib.redirect_stderr(said):
-            code = launch.cmd(argparse.Namespace(name="toy", args=[], dry_run=False))
-        return code, said.getvalue()
+        """The exit code of a launcher with no variables."""
+        with contextlib.redirect_stderr(io.StringIO()):
+            return launch.cmd(argparse.Namespace(name="toy", args=[], dry_run=False))
 
     saved = (os.environ["PATH"], os.getcwd(), os.environ.pop("NoDefaultCurrentDirectoryInExePath", None), sysutil.WINDOWS, os.execvpe,
              launch._launchers, lib.projects, profiles._problem, profiles.definition)
@@ -481,7 +470,7 @@ def dead_or_planted_cases():
         for path in (none, "."):
             os.environ["PATH"] = path
             for who, call in (("detect", lambda: detect().level == "WARN"), ("the profiles row", lambda: profiles.doctor_row().level == "FAIL"),
-                              ("plasma start", lambda: start()[0] == 127),
+                              ("plasma start", lambda: start() == 127),
                               ("the marketplace step", lambda: "is not on PATH" in marketplace.register(True, "toy", "toy", project)[0])):
                 ok = call()
                 check("planted: %s takes no claude of the current folder (PATH %s)" % (who, "." if path == "." else "with none"),
@@ -499,10 +488,7 @@ def dead_or_planted_cases():
         check("dead: a claude that cannot be started names the command and not the pin", here in said.getvalue() and "plasma toolchain" not in said.getvalue(),
               said.getvalue())
         if sysutil.WINDOWS:
-            code, text = start()
-            check("dead: plasma start keeps the exit code and names the command", code == 1 and here in text, (code, text))
             os.environ["PATH"] = works
-            check("dead: plasma start with a claude that works says nothing (control)", start() == (0, ""), "")
             pathext = os.environ["PATHEXT"]
             os.environ["PATHEXT"] = ""
             check("detect: an empty PATHEXT is the default list", detect().level == "PASS", detect())
@@ -516,42 +502,10 @@ def dead_or_planted_cases():
         row = profiles.doctor_row()
         check("dead: the profiles row asks the version from the home folder too", row.level == "PASS", row)
 
-        if sysutil.can_symlink():
-            sysutil.WINDOWS = False
-            asked = os.path.join(top, "asked")
-            runs = {"dead": "exit 1", "works": "exit 0", "works in this folder": '[ "$(pwd -P)" = "%s" ]' % os.path.realpath(project)}
-            for target, state in (("mise", "dead"), ("mise", "works"), ("mise", "works in this folder"), ("2.1.300", "dead")):
-                if saved[3] and state != "dead":
-                    print("NOT RUN: a mise shim that %s: Windows runs no #! file" % state)
-                    continue
-                d = os.path.join(top, "posix", target, state)
-                os.makedirs(d)
-                with open(os.path.join(d, target), "w") as fh:
-                    fh.write("#!/bin/sh\necho >'%s'\n%s\n" % (asked, runs[state]))
-                os.chmod(os.path.join(d, target), 0o755)
-                sandbox.link(os.path.join(d, target), os.path.join(d, "claude"))
-                os.environ["PATH"] = d
-                text = start()[1]
-                check("dead: POSIX, plasma start becomes claude (%s, %s), and names the command first only for a mise shim that does not run" % (target, state),
-                      len(execs) == 1 and ("does not run" in text and "https://claude.ai/install.sh" in text if (target, state) == ("mise", "dead") else not text),
-                      (execs, text))
-                if not saved[3]:
-                    check("dead: POSIX, plasma start asks only a mise shim (%s, %s)" % (target, state), os.path.exists(asked) == (target == "mise"), "")
-                    if os.path.exists(asked):
-                        os.remove(asked)
-                execs.clear()
-            sysutil.WINDOWS = saved[3]
-        else:
-            print("NOT RUN: the mise shim of a POSIX system: this system refuses symbolic links")
-
         cwd_dir = os.path.join(top, "project-only")
         fakebin.script(cwd_dir, "claude", "import os, sys\nsys.exit(int(os.path.realpath(os.getcwd()) != os.path.realpath(%r)))\n" % project)
         os.environ["PATH"] = cwd_dir
         check("detect: a claude that only the project's own mise file starts is dead", detect().level == "WARN", detect())
-        said = io.StringIO()
-        with contextlib.redirect_stderr(said):
-            launch.say_if_dead("plasma start", 3, time.monotonic(), {"PATH": cwd_dir})
-        check("dead: a claude that runs in this folder only, and failed here, is not called dead", not said.getvalue(), said.getvalue())
         check("detect: the hint says that the official one comes before any other claude", "before any other claude" in detect().detail, detect())
         broken = os.path.join(top, "broken")
         os.makedirs(broken)

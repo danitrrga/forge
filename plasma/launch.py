@@ -56,7 +56,6 @@ CARRY_BOOL = ("--dangerously-skip-permissions",)
 PRINT_FLAGS = ("-p", "--print")
 RESUME_FLAGS = ("-r", "--resume")  # the relaunch has its own --resume: the one the user gave is neither repeated nor named as dropped
 POLL = 0.25  # seconds between two looks at the switch request while claude runs
-AT_ONCE = 10  # seconds within which a claude that failed is asked whether it runs at all
 KILL_AFTER = 15  # seconds a claude asked to end by a switch has before it is killed
 SESSION_ID = "NEW-SESSION-UUID"  # what --dry-run prints where a start puts a fresh uuid4
 
@@ -88,21 +87,6 @@ def cannot_exec(who, claude, error):
     print("! %s: cannot start %s: %s; fix the program named on its first line, or %s and run this again" % (
         who, claude, error.strerror or error, adapters.get("claude").install_hint()), file=sys.stderr)
     return 127
-
-
-def say_dead(who, env):
-    """The line for a claude that does not run in this folder, where the start runs it; nothing for one that does."""
-    claude = adapters.get("claude").detect(env.get("PATH", os.defpath), os.curdir)
-    if claude.level != "PASS":
-        print("! %s: %s" % (who, claude.detail), file=sys.stderr)
-
-
-def say_if_dead(who, code, began, env):
-    """`code`, the exit code of a claude started at `began` (time.monotonic()). One that failed within AT_ONCE seconds may be no claude at all
-    (the shim mise leaves behind): only then is it asked whether it runs, so a start that works waits for nothing."""
-    if code and time.monotonic() - began < AT_ONCE:
-        say_dead(who, env)
-    return code
 
 
 def _refuse(why, who="plasma start"):
@@ -524,10 +508,8 @@ def _profile(a):
         return _refuse(str(e))
     except OSError as e:
         return _refuse("cannot write the session's files under %s: %s%s" % (lib.STATE, e.strerror or e, profiles.state_hint()))
-    began = time.monotonic()
     try:
-        code = _session(claude, argv, env, sid, project, profile, flags, carry, dropped) if record else _run(claude, argv, env)
-        return say_if_dead("plasma start", code, began, env)
+        return _session(claude, argv, env, sid, project, profile, flags, carry, dropped) if record else _run(claude, argv, env)
     except OSError as e:  # claude passed `which` and still cannot start (a missing interpreter): the record says a session that never was
         if record:
             profiles.drop_session(sid)
@@ -681,10 +663,7 @@ def cmd(a):
     sys.stdout.flush()
     try:
         if sysutil.WINDOWS:  # os.execvpe there starts a new process and ends this one at once, so the terminal gets its prompt back under a running claude
-            began = time.monotonic()
-            return say_if_dead("plasma start", _run(claude, list(a.args), env), began, env)
-        if os.path.basename(os.path.realpath(claude)) == "mise":  # asked before: there is no after an exec, and only a shim, since asking slows the start
-            say_dead("plasma start", env)
+            return _run(claude, list(a.args), env)
         os.execvpe(claude, ["claude"] + a.args, env)
     except OSError as e:
         return cannot_exec("plasma start", claude, e)
