@@ -348,19 +348,19 @@ def _prune_hook(sl, c, slp_short):
     return 0
 
 
-def _prune_marketplace(sl, c, slp_short):
-    """Take the marketplace declaration claim `c` names out of extraKnownMarketplaces, when unchanged; an edited one
+def _prune_row(sl, c, slp_short):
+    """Take the row claim `c` names out of its object (extraKnownMarketplaces, or enabledPlugins), when unchanged; an edited one
     stays and is named on one '  ! ' line. Returns 1 for one removed, else 0. An object this empties goes with it."""
-    _, key = c["at"]
-    have = sl.get("extraKnownMarketplaces")
+    table, key = c["at"]
+    have = sl.get(table)
     if not isinstance(have, dict) or key not in have:
         return 0
     if not owned.removable(c, have[key]):
-        print("  ! %s: extraKnownMarketplaces.%s was edited by hand, left in place" % (slp_short, key))
+        print("  ! %s: %s.%s was edited by hand, left in place" % (slp_short, table, key))
         return 0
     del have[key]
     if not have:
-        del sl["extraKnownMarketplaces"]
+        del sl[table]
     return 1
 
 
@@ -400,10 +400,10 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     """What <project>/.claude/settings.local.json should hold, built in memory and written nowhere (write_settings_local
     writes it; the frozen drift row of `plasma doctor` compares it): everything the project says goes there, merged
     into the file. For a claude project carrying `plugins_keep` and/or `skills_keep`, that is:
-      * enabledPlugins -- full canonical map (kept=True, rest=False; whole-object,
-        because CC ignores per-key partial overrides). Written ONLY while `plugins_keep` is non-empty, and
+      * enabledPlugins -- the full map (kept=True, rest=False) while `plugins_keep` is non-empty, and
         for a project with `plugins_keep` [] that lists a Claude Code plugin, which is untrimmed: the user scope's map as it is, the
-        plugin on.
+        plugin on. Without `plugins_keep` only the row of each listed plugin: Claude Code merges the map by key across its
+        settings files, so every other plugin stays as the person has it.
       * skillOverrides -- every user-global standalone skill, and every project skill of an
         ancestor or nested project in the same git repository (neighbour_skills), set to
         "off", EXCEPT the project's own .claude/skills/ names AND any in `skills_keep` (an
@@ -461,7 +461,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
         where = os.path.realpath(slp)
         if where != os.path.join(os.path.realpath(ppath), ".claude", "settings.local.json"):
             return "   ! overrides -> %s NOT written: it resolves to %s" % (lib.short(slp), lib.short(where))
-    declared = (trim or prof.get("permissions") or prof.get("env") or prof.get("hooks") or prof.get("command_guard")
+    declared = (trim or plans or prof.get("permissions") or prof.get("env") or prof.get("hooks") or prof.get("command_guard")
                 or prof.get("worktree_guard") or prof.get("mcpjson_approved") is not None or prof.get("mcpjson_disabled") is not None
                 or prof.get("enableAllProjectMcpServers") is not None or prof.get("claude_md_excludes") is not None)
     # A project that declares none of it still owns the keys written only while declared: read
@@ -485,8 +485,20 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     written = []  # what this run writes into the file besides the project's lists and hooks: _claims
     pl_summary = "plugins unchanged"
     removed = []
-    untrimmed_fw = bool(plans) and keep == []  # untrimmed, as [] is without a plugin, plus the plugins it lists
-    if keep or untrimmed_fw:
+    untrimmed_fw = bool(plans) and not keep  # untrimmed, as it is without a plugin, plus the plugins it lists
+    whole = any(c["at"] == ["enabledPlugins"] for c in prev)  # the last run wrote the map whole, so all of it is plasma's
+    if keep is None and (plans or (prev and not whole)):  # the person's map: plasma owns the rows of the listed plugins and no other
+        if whole:
+            sl.pop("enabledPlugins", None)
+        have = sl.get("enabledPlugins")
+        if plans and (have is None or isinstance(have, dict)):
+            for pl in plans:
+                sl.setdefault("enabledPlugins", {})[pl.plugin] = True
+                written.append(("key", ["enabledPlugins", pl.plugin], True, None))
+            pl_summary = "plugin %s on, the others as they were" % ", ".join(pl.plugin for pl in plans)
+        elif plans and errors is not None:
+            errors.append("%s: enabledPlugins is not an object, left alone" % lib.short(slp))
+    elif keep or untrimmed_fw:
         if untrimmed_fw:  # listing a plugin never turns another off
             enabled = {p: v is True for p, v in _user_plugins().items()}
         else:
@@ -662,8 +674,8 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
             pruned += _prune_item(sl, c)
         elif c["kind"] == "hook" and len(c["at"]) == 3 and c["at"][0] == "hooks":
             pruned += _prune_hook(sl, c, slp_short)
-        elif c["kind"] == "key" and len(c["at"]) == 2 and c["at"][0] == "extraKnownMarketplaces":
-            pruned += _prune_marketplace(sl, c, slp_short)
+        elif c["kind"] == "key" and len(c["at"]) == 2 and (c["at"][0] == "extraKnownMarketplaces" or (c["at"][0] == "enabledPlugins" and keep is None)):
+            pruned += _prune_row(sl, c, slp_short)
         elif c["kind"] == "key" and c["at"] == ["worktree", "baseRef"]:
             pruned += _prune_base_ref(sl, c, slp_short)
         elif c["kind"] == "key" and c["at"] == ["claudeMdExcludes"]:

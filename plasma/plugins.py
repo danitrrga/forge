@@ -487,11 +487,8 @@ Plan = collections.namedtuple("Plan", "plugin name source worktrees")
 
 
 def plans(prof):
-    """The Plan of each plugin `prof` lists whose manifest says `claude` and whose folder is a directory marketplace; [] for a project with
-    no `plugins_keep` (enabledPlugins is written whole, and only with plugins_keep: write says so)."""
+    """The Plan of each plugin `prof` lists whose manifest says `claude` and whose folder is a directory marketplace."""
     from plasma import marketplace  # here: relink_skills.py loads this module in a toy root with lib alone
-    if prof.get("plugins_keep") is None:
-        return []
     out = []
     for n in prof.get("plugins") or []:
         spec, _ = load(n)
@@ -598,20 +595,13 @@ def write(ctx, name, prof, secrets=None):
     """The lines of the per-project step of every plugin the project lists: the settings file of one that asks for it
     (`<project>/.claude/<plugin>.json`, written whole at each sync, never through a link) and its ignore block, the secrets its `env`
     wants, and the marketplace registration of one loaded by Claude Code. What the project does not list is taken out: the files and the
-    ignore block an earlier run wrote (by claim, an edited one stays and is named). A plugin that turns on through `plugins_keep` in a project
-    without one writes nothing and says so."""
+    ignore block an earlier run wrote (by claim, an edited one stays and is named)."""
     from plasma import ignoreblock, marketplace  # here: relink_skills.py loads this module in a toy root with lib alone
     out, ppath, keep, ignore = [], prof["project_path"], set(), False
     for n in prof.get("plugins") or []:
         spec, _ = load(n)
         if spec is None:
             continue
-        owns = spec["settings"] or spec["ignore"]
-        if "claude" in spec["harness"]:
-            if prof.get("plugins_keep") is None and (owns or spec["worktrees"]):
-                out.append("   ! plugin %s -> nothing written: the project has no plugins_keep, and the plugin is turned on through enabledPlugins, "
-                           "which plasma writes whole and only with plugins_keep" % n)
-                continue
         file = os.path.join(ppath, ".claude", n + ".json")
         if spec["settings"] or spec["ignore"]:
             ignore = ignore or spec["ignore"]
@@ -674,8 +664,6 @@ def ignore_row(only=None):
         pp = prof.get("project_path")
         if prof.get("frozen"):
             skipped.append("%s (frozen: plasma writes nothing there)" % name)
-        elif prof.get("plugins_keep") is None:
-            skipped.append("%s (no plugins_keep: nothing is written there)" % name)
         elif not pp or not lib.in_git_repo(pp):
             skipped.append("%s (not a git repository)" % name)
         else:
@@ -703,18 +691,12 @@ def ignore_row(only=None):
 def fields_row(only=None):
     """The `framework fields` row: for each project that lists a plugin with a settings file (just `only`, when given), which of its
     UNARMED_FIELDS the project file leaves unset. All set in every project looked at is a PASS. Any unset is a SKIP, NOT RUN, NOT ARMED, which
-    says which (never a FAIL: the owner may leave them). A project that lists such a plugin but cannot be served (no plugins_keep, or the
-    plugin's manifest refused) is a FAIL naming that reason, since it asked for the plugin and gets none. No such project is a SKIP of the same
+    says which (never a FAIL: the owner may leave them). No such project is a SKIP of the same
     wording: nothing was looked at."""
     wanted = _asks("settings", only)
     if not wanted:
         why = "%s has framework off" % only if only else "no project lists a plugin with a settings file"
         return lib.Result("SKIP", "framework fields", lib.NOT_ARMED + "%s, so no field was looked at" % why)
-    here = {n: p for n, (p, _) in wanted.items() if os.path.isdir(p.get("project_path") or "")}  # a folder on another machine is not asked
-    off = ["%s: no plugins_keep (the plugin is turned on through enabledPlugins, which plasma writes whole and only with plugins_keep)" % n
-           for n, p in here.items() if p.get("plugins_keep") is None]
-    if off:
-        return lib.Result("FAIL", "framework fields", "the plugin is listed but off -- %s" % "; ".join(off))
     unset = {n: [k for k in UNARMED_FIELDS if not p.get(k)] for n, (p, _) in wanted.items()}
     unset = {n: ks for n, ks in unset.items() if ks}
     looked = "looked at %d framework project(s)" % len(wanted)
@@ -779,7 +761,7 @@ def tags_row(only=None):
     catalogue it reads there (its own `.github/tags.json` at the default branch, or the plugin's default), how many tags and globs it looked
     at, and how many `protected_paths` globs plasma's project file holds that the plugin counts as `area:protected`. Any failure that is not a
     named not-run cause (NOT_RUN_REASONS) is a FAIL naming the project, the reason and the file to edit. A project that could not be asked
-    (no plugins_keep, no git, no default branch) is named and not counted: PASS needs one project looked at; none looked at, or no such
+    (no git, no default branch) is named and not counted: PASS needs one project looked at; none looked at, or no such
     project, is a SKIP, NOT RUN, NOT ARMED."""
     wanted = _asks("catalogue", only)
     if not wanted:
@@ -790,9 +772,6 @@ def tags_row(only=None):
         pp = prof.get("project_path")
         if not pp or not os.path.isdir(pp):  # first: git runs in the folder, and a folder that is not here is never asked
             skipped.append("%s (not on this machine)" % name)
-            continue
-        if prof.get("plugins_keep") is None:
-            skipped.append("%s (no plugins_keep: the plugin is off)" % name)
             continue
         source, n_tags, n_globs, why = _catalogue(have[0], pp)
         if why is not None:

@@ -577,7 +577,7 @@ check("worktrees from a ~ project_path: the real folder, not one under the curre
 plan = plugins.plans(out["untrimmed"])
 check("plans: one Plan with the plugin, its marketplace name, a directory source and worktrees", [(x.plugin, x.name, x.source["source"], x.worktrees) for x in plan]
       == [("wt@wt", "wt", "directory", True)], plan)
-check("plans: none without plugins_keep (enabledPlugins is written whole, and only with it)", plugins.plans(out["nokeep"]) == [], plugins.plans(out["nokeep"]))
+check("plans: the same without plugins_keep, since listing the plugin is enough", plugins.plans(out["nokeep"]) == plan, plugins.plans(out["nokeep"]))
 check("with_env: the secret named by the project's field, else the variable's own name",
       plugins.with_env(dict(out["untrimmed"], wt_key="OTHER"), {"OTHER": "v"})["env"] == {"WT_KEY": "${OTHER}"}
       and plugins.with_env(out["untrimmed"], {"WT_KEY": "v"})["env"] == {"WT_KEY": "${WT_KEY}"}

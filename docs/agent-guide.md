@@ -409,7 +409,6 @@ exclude then keeps it out), or take `writes_tracked_files` out of the project fi
 
 ### doctor: framework fields
 For every project that lists a plugin with a settings file, which of the plugin's fields (`protected_paths`, `checks_quick`) the project file leaves unset. A SKIP, `NOT RUN, NOT ARMED`, names them: they need someone who knows the project.
-A FAIL names a project that lists the plugin but cannot be served (no `plugins_keep`, or the plugin's manifest was refused).
 
 ### doctor: framework tags
 For every project that lists a plugin with a `catalogue`, which tag catalogue it reads (the project's `.github/tags.json` on the default branch, or the plugin's) and how many tags and `protected_paths` globs it counted. A FAIL names the

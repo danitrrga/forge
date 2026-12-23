@@ -10,7 +10,7 @@ gave it before 14.1/T6, byte for byte, and `framework: true` is refused with the
     clone's history (a shallow clone) the case is NOT RUN, NOT ARMED.
   * refused: `framework: true` in a project file, or in a shared file, makes sync exit 1 and name `plugins: ["apex"]`; nothing is written.
   * delisted: a project that stops listing apex has the file and the ignore block taken out, an edited file stays and is named.
-  * no plugins_keep: one `!` line, and no settings file for the plugin (enabledPlugins is written whole, and only with plugins_keep).
+  * no plugins_keep: the plugin gets all of it, and its own row of enabledPlugins beside the person's, which plasma leaves alone.
   * the manifest drives it: the same plugin with `settings: false` and `ignore: false` writes neither.
 
 Everything runs against a toy HOME, a toy plasma.json and toy projects; `claude` is a fake on PATH.
@@ -53,7 +53,7 @@ lib.LINUX_ONLY_INTEGRATIONS = ()
 lib.SETTINGS = os.path.join(TOY, "plasma-base.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from plasma import owned, sync  # noqa: E402
+from plasma import owned, plugins, sync  # noqa: E402
 
 assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
@@ -339,13 +339,50 @@ code, out = run_head(cfg, ["toyapp"], fjson)
 check("delisted: a file edited by hand stays and is named", os.path.exists(apex_json) and "edited by hand" in out, out[-400:])
 
 # ---------------------------------------------------------------------------------------------------------- 4. no plugins_keep
+# Listing the plugin is enough: plasma writes its own row of enabledPlugins and leaves the person's. Claude Code merges the map by key across
+# its settings files (measured on 2.1.357: a local file that names one plugin leaves the user's other one on).
+# Red while the sync wrote nothing there: "FAIL no plugins_keep: exit 0, no `!`, and the plugin's settings file -- (1, ['   ! plugin apex ->
+# nothing written: the project has no plugins_keep, ...'], False)" and "... its row is added and the person's stay -- None".
+def settings_of(project):
+    return json.load(open(os.path.join(project, ".claude", "settings.local.json")))
+
+
+def bangs(out):
+    return [l for l in out.splitlines() if l.lstrip().startswith("!")]
+
+
 project = make_project(os.path.join(TOY, "toyproj-nokeep"))
-no_keep = {k: v for k, v in RICH.items() if k != "plugins_keep"}
-cfg = make_world(os.path.join(TOY, "world-nokeep"), fjson, {"toyapp": dict(no_keep, project_path=project, plugins=["apex"])})
+MINE = {"mine@mk": True, "off@mk": False}
+os.makedirs(os.path.join(project, ".claude"))
+with open(os.path.join(project, ".claude", "settings.local.json"), "w") as fh:
+    json.dump({"enabledPlugins": MINE}, fh)
+no_keep = dict({k: v for k, v in RICH.items() if k != "plugins_keep"}, project_path=project)
+world = os.path.join(TOY, "world-nokeep")
+cfg = make_world(world, fjson, {"toyapp": dict(no_keep, plugins=["apex"])})
 code, out = run_head(cfg, ["toyapp"], fjson)
-bang = [l for l in out.splitlines() if l.lstrip().startswith("!")]
-check("no plugins_keep: one `!` line naming plugins_keep", any("plugins_keep" in l for l in bang), out[-500:])
-check("no plugins_keep: no settings file for the plugin", not os.path.exists(os.path.join(project, ".claude", "apex.json")), out[-300:])
+apex_json = os.path.join(project, ".claude", "apex.json")
+check("no plugins_keep: exit 0, no `!`, and the plugin's settings file", code == 0 and not bangs(out) and os.path.exists(apex_json),
+      (code, bangs(out), os.path.exists(apex_json)))
+check("no plugins_keep: its row is added and the person's stay", settings_of(project).get("enabledPlugins") == dict(MINE, **{"apex@apex": True}),
+      settings_of(project).get("enabledPlugins"))
+check("no plugins_keep: its marketplace is declared", "apex" in settings_of(project).get("extraKnownMarketplaces", {}), sorted(settings_of(project)))
+lib.settings.cache_clear()
+row = plugins.fields_row("toyapp")
+check("no plugins_keep: the doctor does not call the plugin off", row.level == "PASS", row)
+make_world(world, fjson, {"toyapp": no_keep})
+for nth in ("the sync that takes it out", "the next one"):
+    run_head(cfg, ["toyapp"], fjson)
+    check("no plugins_keep, delisted, %s: its row goes and the person's stay" % nth, settings_of(project).get("enabledPlugins") == MINE,
+          settings_of(project).get("enabledPlugins"))
+# a project that stops trimming: the map plasma wrote whole goes, with every plugin it switched off, and only the listed plugin's row is left
+make_world(world, fjson, {"toyapp": dict(no_keep, plugins=["apex"], plugins_keep=["keep@toy"])})
+run_head(cfg, ["toyapp"], fjson)
+check("control: with plugins_keep the map is plasma's, whole", "keep@toy" in settings_of(project)["enabledPlugins"] and "mine@mk" not in settings_of(project)["enabledPlugins"],
+      settings_of(project)["enabledPlugins"])
+make_world(world, fjson, {"toyapp": dict(no_keep, plugins=["apex"])})
+run_head(cfg, ["toyapp"], fjson)
+check("plugins_keep taken out: only the listed plugin's row is left", settings_of(project).get("enabledPlugins") == {"apex@apex": True},
+      settings_of(project).get("enabledPlugins"))
 
 # ---------------------------------------------------------------------------------------------------------- 5. the manifest drives it
 # Control: the same plugin with `settings` and `ignore` off writes neither (a toy checkout holding a copy of the manifest only).
