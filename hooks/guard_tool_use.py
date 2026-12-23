@@ -881,7 +881,8 @@ def written(st, harness):
 KEYRING = {"secret-tool": ("search", "lookup"), "pass": ("show",), "security": ("find-generic-password",),
            "keyctl": ("print",), "kwallet-query": ("",),
            "gh": ("auth token", "auth status --show-token", "auth git-credential get", "config get oauth_token"),
-           "glab": ("auth status --show-token",), "git": ("credential fill",),
+           "glab": ("auth status --show-token",), "git-credential-manager": ("get",),
+           "git": ("credential fill", "credential-manager get", "credential-store get", "credential-osxkeychain get", "credential-libsecret get"),
            "gcloud": ("auth print-access-token", "auth print-identity-token", "auth application-default print-access-token"),
            "claude": ("mcp get",), "codex": ("mcp get --json", "mcp list --json")}
 # `-t`, alone or in a cluster, is `--show-token`; what follows an `h` or an `f` is that option's value.

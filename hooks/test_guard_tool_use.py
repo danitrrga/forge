@@ -511,6 +511,12 @@ BASH_ALLOW += ['gh auth -a status']
 # Red before: "SHOULD BLOCK but rc=0: 'codex mcp get x --json'".
 BASH_BLOCK += [('codex mcp get x --json', KEYRING), ('codex mcp get --json x', KEYRING), ('codex mcp list --json', KEYRING)]
 BASH_ALLOW += ['codex mcp get x', 'codex mcp list', 'codex mcp list --json > /tmp/f', 'codex exec --json x']
+# A credential helper's own `get` prints what `git credential fill` does. Red before: "SHOULD BLOCK but rc=0: 'git credential-manager get'".
+BASH_BLOCK += [('git credential-manager get', KEYRING), ('git-credential-manager get', KEYRING),
+               ('git credential-store --file x get', KEYRING), ('git credential-osxkeychain get', KEYRING),
+               ('git credential-libsecret get', KEYRING)]
+BASH_ALLOW += ['git credential-manager diagnose', 'git-credential-manager github list', 'git credential-store erase',
+               'git credential-osxkeychain erase', 'git credential-libsecret erase']
 
 # A refusal whose cause is in a heredoc body points at the Write tool; the others do not.
 # The second, unparseable for its apostrophe (the raw fallback), refused by K4: red before the hint was added to K4,
