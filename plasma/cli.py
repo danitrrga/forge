@@ -2193,11 +2193,66 @@ def check_and_tell():
     return notes
 
 
+# What a line puts in a command to paste comes from a project's own files: a plugin's id, and a repository as owner/repo or an https
+# address (one with a login in it does not match, so none is printed).
+PLUGIN_ID = re.compile(r"\w[\w.-]*@\w[\w.-]*", re.ASCII)
+REPOSITORY = re.compile(r"(https://)?\w[\w.-]*(/[\w.-]+)+(#\w[\w./-]*)?", re.ASCII)
+# What Claude Code reserves after the `@`: plugins of these come from no marketplace and are never installed.
+RESERVED = ("builtin", "inline", "skills-dir", "synced")
+
+
+def missing_plugins(project_path):
+    """One note per plugin the project's settings turn on and that is not installed for it: Claude Code loads nothing for it, and says
+    nothing either when its marketplace is not registered. The commands are of the scope whose file turns it on, so no other project
+    changes. A plugin of a local marketplace loads without an install (plasma/marketplace.py). Without both of Claude Code's records
+    there is no telling, so nothing is said."""
+    def read(*parts):
+        return lib.read_json(os.path.join(*parts), default=[], quiet=True)  # [] is no object, so a missing file is told from an empty record
+
+    def table(doc, key):
+        value = doc.get(key) if isinstance(doc, dict) else None
+        return value if isinstance(value, dict) else {}
+
+    def counts(install):  # one of local or project scope loads in its own project only
+        path = install.get("projectPath") if isinstance(install, dict) and install.get("scope") in ("local", "project") else None
+        return not isinstance(path, str) or sysutil.canonical(path) in here
+    here = [sysutil.canonical(p) for p in (project_path, os.path.realpath(project_path))]
+    records = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(lib.HOME, ".claude"), "plugins")
+    record, markets = read(records, "installed_plugins.json"), read(records, "known_marketplaces.json")
+    if not (isinstance(record, dict) and isinstance(record.get("plugins"), dict) and isinstance(markets, dict)):
+        return []
+    on, declared = {}, {}
+    for name, scope in (("settings.json", "project"), ("settings.local.json", "local")):  # the second wins, as in Claude Code
+        doc = read(project_path, ".claude", name)
+        on.update((p, scope if v is True else None) for p, v in table(doc, "enabledPlugins").items())
+        declared.update(table(doc, "extraKnownMarketplaces"))
+    notes = []
+    for plugin in sorted(p for p, scope in on.items() if scope and PLUGIN_ID.fullmatch(p)):
+        market = plugin.split("@")[1]
+        source = table(markets.get(market, declared.get(market)), "source")
+        if market in RESERVED or source.get("source") in ("directory", "file"):
+            continue
+        installs = record["plugins"].get(plugin, [])
+        if any(counts(i) for i in (installs if isinstance(installs, list) else [installs])):
+            continue
+        unknown, run = "", "`claude plugin install %s --scope %s`" % (plugin, on[plugin])
+        if market not in markets:
+            repo = "%s" % (source.get("repo") or source.get("url"))
+            if source.get("ref"):
+                repo += "#%s" % source["ref"]
+            if not REPOSITORY.fullmatch(repo):
+                unknown, repo = "plasma does not know the repository of the marketplace %s; " % market, "<repository>"
+            run = "`claude plugin marketplace add %s --scope %s`, then %s" % (repo, on[plugin], run)
+        notes.append("plugin %s is turned on in this project and not installed for it -- %srun in the project's folder: %s" % (plugin, unknown, run))
+    return notes
+
+
 def cmd_session_start(a):
     """Bring this session's own project up to date (lib.context scopes each generator by CLAUDE_PROJECT_DIR),
-    then say what is wrong with the machine without fixing it (check_and_tell). It says only what changed or
-    failed, as a systemMessage the user sees and the model's context never gets, and it always
-    exits 0: a broken sync must never block a session. What a step wrote comes from the write log
+    then say which of its plugins are not installed (missing_plugins) and what is wrong with the machine
+    (check_and_tell), fixing neither. It says only what changed or failed, as a systemMessage the user
+    sees and the model's context never gets, and it always exits 0: a broken sync must never block a
+    session. What a step wrote comes from the write log
     it is handed (PLASMA_WRITE_LOG, lib.record), and goes on into this process's own log when it
     has one, so a caller of session start sees every path too."""
     notes, seen, log = [], set(), None
@@ -2227,6 +2282,7 @@ def cmd_session_start(a):
                     notes += ["%s: %s" % (step, l) for l in new]
                     if r.returncode:
                         notes.append("%s: exit %d -- run `plasma sync` in plasma to see why" % (step, r.returncode))
+            notes += missing_plugins(profs[name].get("project_path") or "/nonexistent")
         notes += check_and_tell()
     except (Exception, SystemExit) as e:  # lib.settings() exits on a missing config/plasma.json
         notes.append("session-start: %s: %s" % (type(e).__name__, e))

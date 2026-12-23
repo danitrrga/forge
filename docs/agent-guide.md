@@ -193,6 +193,7 @@ prints the pins and the lock as they are, asking upstream nothing.
 
 ### plasma session-start
 `plasma session-start` is the SessionStart hook: it syncs only the project the session opened in, reports only what changed or failed and always exits 0.
+It also names each plugin the project turns on that is not installed for it, with the `claude plugin` commands that install it for this project alone; it runs none of them.
 
 ### plasma lint
 `plasma lint (--staged | --all | --range A..B | --message FILE | --issue FILE) [--root DIR] [--docs]` scans for personal data that must not be published: home paths, addresses, private IP ranges, tailnet names,
