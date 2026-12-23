@@ -6,7 +6,6 @@ pass, and on Windows one file held open leaves half of the files changed, which 
 
 An update that goes back runs this after the engine's files were replaced, so nothing here is imported inside a function.
 """
-import collections
 import contextlib
 import json
 import os
@@ -34,9 +33,9 @@ def _git(repo, *args, data=b"", **env):
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Refused("git %s in %s: %s" % (args[0], lib.short(repo), e))
     if r.returncode:
-        said = r.stderr.decode("utf-8", "replace").strip().splitlines()
-        raise Refused("git %s in %s failed: %s" % (args[0], lib.short(repo),
-                                                   " | ".join([l for l in said if l.startswith(("fatal:", "error:"))] or said[-2:])))
+        said = r.stderr.decode("utf-8", "replace").strip().splitlines() or ["exit %d" % r.returncode]
+        said = [l for l in said if l.startswith(("fatal:", "error:"))] or said[-2:]
+        raise Refused("git %s in %s: %s" % (args[0], lib.short(repo), " | ".join(said)))
     return os.fsdecode(r.stdout)
 
 
@@ -46,37 +45,19 @@ def newest(repo, fetch):
     old = None
     try:
         old = _git(repo, "rev-parse", "HEAD").strip()
-        branch = _git(repo, "rev-parse", "--symbolic-full-name", "HEAD").strip()
-        if branch == "HEAD":
-            raise Refused('%s is on no branch (`git -C "%s" switch BRANCH` puts it on one)' % (lib.short(repo), repo))
-        remote, theirs, tracking = _git(repo, "for-each-ref", "--format=%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)",
-                                        branch).rstrip("\n").split("\0")
-        if not remote:
-            name = branch[len("refs/heads/"):]
-            raise Refused('%s: its branch %s has no upstream (`git -C "%s" branch --set-upstream-to=origin/%s` sets it)'
-                          % (lib.short(repo), name, repo, name))
+        tracking = _git(repo, "rev-parse", "--symbolic-full-name", "@{u}").strip()  # git says it when there is no branch or no upstream
         if fetch:
-            _git(repo, "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "-q", remote)
-            new = known = _git(repo, "rev-parse", tracking).strip()
+            _git(repo, "fetch", "-q", "--no-auto-maintenance")
+            new = _git(repo, "rev-parse", tracking).strip()
         else:
-            new = next((l.split("\t")[0] for l in _git(repo, "ls-remote", remote, theirs).splitlines() if l.endswith("\t" + theirs)), None)
-            if new is None:
-                raise Refused("%s: %s has no %s any more" % (lib.short(repo), remote, theirs))
-            known = new if _has(repo, new) else tracking
-        ahead = _git(repo, "rev-list", "--count", "%s..%s" % (known, old)).strip()
-        if ahead != "0":
-            raise Refused('%s has local commits that its upstream lacks: %s (`git -C "%s" pull --rebase` puts them on top of it)'
-                          % (lib.short(repo), ahead, repo))
+            branch = _git(repo, "rev-parse", "--symbolic-full-name", "HEAD").strip()
+            remote, theirs = _git(repo, "for-each-ref", "--format=%(upstream:remotename) %(upstream:remoteref)", branch).split()
+            new = _git(repo, "ls-remote", "--exit-code", remote, theirs).split()[0]
+        if _git(repo, "rev-list", tracking + ".." + old):
+            raise Refused('%s has local commits that its upstream lacks (`git -C "%s" pull --rebase` puts them on top)' % (lib.short(repo), repo))
         return old, new if new != old else None, None
     except Refused as e:
-        return old, None, str(e)
-
-
-def _has(repo, commit):
-    with contextlib.suppress(Refused):
-        _git(repo, "cat-file", "-e", commit + "^{commit}")
-        return True
-    return False
+        return old, None, '%s. `git -C "%s" status` shows where it stands' % (e, repo)
 
 
 def move(repo, old, new, trial=None):
@@ -86,8 +67,7 @@ def move(repo, old, new, trial=None):
     room = None
     try:
         room = os.path.join(_git(repo, "rev-parse", "--absolute-git-dir").strip(), "plasma-swap")
-        if os.path.lexists(room):
-            sysutil.rmtree(room)
+        sysutil.rmtree(room, ignore_errors=True)
         os.makedirs(os.path.join(room, "was"))
         _move(repo, old, new, trial, room)
     except (Refused, OSError) as e:
@@ -105,12 +85,8 @@ def _move(repo, old, new, trial, room):
     _git(repo, "read-tree", new, GIT_INDEX_FILE=index)
     _git(repo, "checkout-index", "-a", "--prefix=%s/" % fresh.replace(os.sep, "/"), GIT_INDEX_FILE=index, GIT_ATTR_SOURCE=new)
 
-    # By the name without its case: where the disk is blind to it, a file that is renamed only in case is there under both names.
-    known, twins = collections.defaultdict(set), collections.Counter(p.casefold() for p in changes)
-    for p, sides in changes.items():
-        known[p.casefold()].update(sides)
     now = _blobs(repo, changes)
-    mine = [p for p in changes if now[p] not in known[p.casefold()]]
+    mine = [p for p in changes if now[p] not in changes[p]]
     if mine:
         raise Refused('%s has files of your own or local edits in the way: %s. Nothing changed. `git -C "%s" status` shows them; move them away, '
                       'or drop an edit with `git -C "%s" checkout -- FILE`, and run this again' % (lib.short(repo), ", ".join(mine), repo, repo))
@@ -121,11 +97,11 @@ def _move(repo, old, new, trial, room):
     def at(p):
         return os.path.join(repo, p)
 
-    there = [p for p in changes if now[p] is not None
-             and (twins[p.casefold()] == 1 or os.path.basename(p) in os.listdir(os.path.dirname(at(p))))]
+    there = [p for p in changes if now[p] is not None]
     for p in there:
         try:
-            _patient(os.rename, at(p), at(p))
+            if changes[p][0]:  # by its old name alone: where the disk is blind to case, a rename to the new one would change it
+                _patient(os.rename, at(p), at(p))
         except OSError as e:
             raise Refused("%s is held open by another program (%s). Nothing changed. Close that program and run this again" % (at(p), e.strerror))
     was = {p: os.path.join(room, "was", str(n)) for n, p in enumerate(there)}
@@ -137,7 +113,7 @@ def _move(repo, old, new, trial, room):
         for p in sorted(changes, key=lambda p: changes[p][1] is not None):
             begun.append(p)
             if changes[p][1] is None:
-                _remove(at(p), p in was)
+                _remove(at(p))
             else:
                 _put(os.path.join(fresh, p), at(p))
         _git(repo, "reset", "-q", new)
@@ -145,12 +121,9 @@ def _move(repo, old, new, trial, room):
         if isinstance(e, OSError):  # the last file refused, so it is as it was
             begun.pop()
         stuck = []
-        for p in sorted(begun, key=lambda p: p in was):
+        for p in sorted(reversed(begun), key=lambda p: p in was):
             try:
-                if p in was:
-                    _put(was[p], at(p))
-                elif os.path.isfile(at(p)) or os.path.islink(at(p)):
-                    _remove(at(p))
+                _put(was[p], at(p)) if p in was else _remove(at(p))
             except OSError:
                 stuck.append(p)
         if stuck:
@@ -208,15 +181,15 @@ def _put(src, dst):
     _patient(os.replace, src, dst)
 
 
-def _remove(path, there=True):
+def _remove(path):
     """The file, when it is still there, and the folders that are empty without it."""
-    if there:
+    if os.path.isfile(path) or os.path.islink(path):
         _patient(os.unlink, path)
     with contextlib.suppress(OSError):
         os.removedirs(os.path.dirname(path))
 
 
-def _hook(command, env, payload=""):
+def _hook(command, env=None, payload=""):
     """(exit code, last line of stderr) of a hook started as a session starts it; no code when it did not answer in time."""
     argv, shell = lib.hook_argv(command)
     try:
@@ -226,7 +199,7 @@ def _hook(command, env, payload=""):
     return r.returncode, (r.stderr.strip().splitlines() or [""])[-1]
 
 
-def guard_answers(command, env, own_words=False):
+def guard_answers(command, env=None, own_words=False):
     """Why the command guard started as `command` does not refuse CANARY and let BENIGN through, or None. Exit 2 is a refusal, and also
     what Python gives for a missing file and the guard for its own crash: with `own_words` the guard must say itself that it refuses."""
     for text, code in ((CANARY, 2), (BENIGN, 0)):
@@ -243,13 +216,12 @@ def guard_trial(folder):
     """Why the hooks of the version in `folder` would not guard this machine, or None. The command guard answers without a project, so no
     project's own file decides; the other hooks need a world of their own to answer in, so they are only loaded."""
     hooks = os.path.join(folder, "hooks")
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
-    why = guard_answers(lib.hook_command("python3", os.path.join(hooks, skills.GUARD_SCRIPT), isolate=True), env, own_words=True)
+    why = guard_answers(lib.hook_command("python3", os.path.join(hooks, skills.GUARD_SCRIPT), isolate=True), own_words=True)
     if why:
         return "its command guard, hooks/%s, does not work: %s" % (skills.GUARD_SCRIPT, why)
     for name in sorted(os.listdir(hooks)):
         if name.endswith(".py") and name != skills.GUARD_SCRIPT and not name.startswith("test_"):
-            code, said = _hook(lib.hook_command("python3", "-c", LOAD, os.path.join(hooks, name), isolate=True), env)
+            code, said = _hook(lib.hook_command("python3", "-c", LOAD, os.path.join(hooks, name), isolate=True))
             if code != 0:
                 return "its hooks/%s does not load: %s" % (name, said)
     return None

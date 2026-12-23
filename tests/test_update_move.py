@@ -34,7 +34,7 @@ sandbox.set_home(HOME)
 os.environ.update(sandbox.GIT_ENV)
 os.environ.pop("CLAUDE_PROJECT_DIR", None)
 sys.path.insert(0, sandbox.PLASMA)
-from plasma import lib, swap  # noqa: E402
+from plasma import lib, swap, sysutil  # noqa: E402
 
 sandbox.assert_toy_homes(lib, HOME)
 swap.PATIENCE = 0.3
@@ -57,7 +57,7 @@ V1 = {".gitattributes": ATTRIBUTES, ".gitignore": "*.local\n", "same.txt": "same
 V2 = {".gitattributes": ATTRIBUTES + "*.bat text eol=crlf\n", ".gitignore": "*.local\n", "same.txt": "same\n", "change.txt": "two\n",
       "run.cmd": "echo longer than one\necho two\necho end\n", "tool.sh": "#!/bin/sh\necho two\n", "becomes.sh": "#!/bin/sh\n",
       "new/deep/added.txt": "added\n", "a \u00f1.txt": "two\n", "file-then-folder/leaf.txt": "two\n", "folder-then-file": "two\n",
-      "case.txt": "two\n", "go.bat": "echo two\n", "kept.local": "tracked now\n"}
+      "case.txt": "one\n", "go.bat": "echo two\n", "kept.local": "tracked now\n"}
 RUNS1, RUNS2 = {"tool.sh"}, {"tool.sh", "becomes.sh"}
 
 
@@ -183,7 +183,7 @@ swap.move(*sys.argv[2:5])
 
 def killed(repo, old, new):
     """A move whose process dies at its fourth file."""
-    r = subprocess.run([sys.executable, "-c", KILLED, sandbox.PLASMA, repo, old, new], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-B", "-c", KILLED, sandbox.PLASMA, repo, old, new], capture_output=True, text=True)
     want("a killed move: exit code", (r.returncode, r.stderr), (9, ""))
     want("a killed move: half of the files changed", 0 < len(changed(on_disk(V1), files(repo))) < len(changed(on_disk(V1), on_disk(V2))), True)
 
@@ -324,10 +324,48 @@ def swap_group():
     is_at("a linked worktree", linked, new, V2, RUNS2)
     is_at("the repository GIT_DIR named", other, old, V1, RUNS1)
 
+    # The last step refuses, after every file was replaced.
+    repo = toys.repo()
+    before, lock = files(repo), os.path.join(repo, ".git", "index.lock")
+    open(lock, "w").close()
+    why = swap.move(repo, old, new)
+    os.unlink(lock)
+    refused("a locked index", repo, old, before, why, "index.lock")
+    is_at("a locked index", repo, old, V1, RUNS1)
+
+    links_and_submodules()
     repo = toys.repo()
     want("an unknown version: refused", "0" * 39 + "1" in (swap.move(repo, old, "0" * 39 + "1") or ""), True)
     is_at("an unknown version", repo, old, V1, RUNS1)
     newest_cases(toys)
+
+
+def links_and_submodules():
+    """A link moves as a link, one that the person aimed elsewhere is an edit, and a submodule's folder is left to git."""
+    if not sysutil.can_symlink():
+        notrun.append("links: this account may not make one")
+        return
+    repo, link, shas = os.path.join(TMP, "links"), os.path.join(TMP, "links", "link"), []
+    os.makedirs(os.path.join(repo, "sub"))
+    sandbox.git(repo, "init", "-q")
+    sandbox.git(repo, "config", "core.symlinks", "true")
+    put(repo, "f.txt", "f\n")
+    for target, sub in (("f.txt", "1" * 40), ("sub/none", "2" * 40)):
+        if os.path.lexists(link):
+            os.unlink(link)
+        sandbox.link(target, link)
+        sandbox.git(repo, "add", "link", "f.txt")
+        sandbox.git(repo, "update-index", "--add", "--cacheinfo", "160000,%s,sub" % sub)
+        sandbox.git(repo, "commit", "-q", "-m", target)
+        shas.append(head(repo))
+    for label, a, b, target in (("back", 1, 0, "f.txt"), ("forward", 0, 1, "sub/none")):
+        want("a link, %s: why not" % label, swap.move(repo, shas[a], shas[b]), None)
+        want("a link, %s" % label, (os.path.islink(link) and os.readlink(link).replace(os.sep, "/"), head(repo),
+                                    sandbox.git(repo, "status", "--porcelain")), (target, shas[b], ""))
+    os.unlink(link)
+    sandbox.link("mine", link)
+    want("a link of the person's: refused", "in the way: link." in (swap.move(repo, shas[1], shas[0]) or ""), True)
+    want("a link of the person's", (os.readlink(link), head(repo)), ("mine", shas[1]))
 
 
 @contextlib.contextmanager
@@ -365,7 +403,7 @@ def newest_cases(toys):
     sandbox.git(repo, "checkout", "-q", "-b", "lonely")
     nothing("no upstream", repo, "no upstream", "lonely")
     sandbox.git(repo, "checkout", "-q", "--detach")
-    nothing("no branch", repo, "no branch")
+    nothing("no branch", repo, "branch")
     repo = toys.repo(toys.behind)
     sandbox.git(repo, "remote", "set-url", "origin", os.path.join(TMP, "no-such-remote"))
     nothing("no remote there", repo, "no-such-remote")
