@@ -517,6 +517,29 @@ def t_symlink(tmp):
     check(os.path.islink(rlink) and os.path.isdir(rlink), "a relative link to a folder resolves from the link's folder")
 
 
+def t_rmtree(tmp):
+    """A folder with a read-only file, as git's objects are, is gone: Windows refuses to delete one, and shutil.rmtree(ignore_errors=True)
+    left the folder and said nothing. Red with that call as rmtree: "FAIL rmtree, ignore_errors=True: a folder with a read-only file
+    is still there". What cannot be removed raises, or is left in silence when errors are ignored."""
+    for ignore in (False, True):
+        d = os.path.join(tmp, "tree-%s" % ignore)
+        os.makedirs(os.path.join(d, "objects"))
+        blob = os.path.join(d, "objects", "blob")
+        open(blob, "w").close()
+        os.chmod(blob, 0o444)
+        try:
+            sysutil.rmtree(d, ignore_errors=ignore)
+        except OSError as e:
+            check(False, "rmtree, ignore_errors=%s: raised %r" % (ignore, e))
+        check(not os.path.exists(d), "rmtree, ignore_errors=%s: a folder with a read-only file is still there" % ignore)
+    try:
+        sysutil.rmtree(d)
+        check(False, "rmtree of a missing folder: want FileNotFoundError, got nothing")
+    except FileNotFoundError:
+        check(True, "")
+    sysutil.rmtree(d, ignore_errors=True)
+
+
 def t_interpreter(tmp):
     exe = sysutil.interpreter()
     check(os.path.isabs(exe) and os.path.isfile(exe), "interpreter is an absolute path to a file: got %r" % exe)
@@ -561,7 +584,7 @@ def t_rule_path(tmp):
 
 
 def main():
-    for t in (t_lock, t_pid_alive, t_pid_gone, t_group, t_real_home, t_inside, t_streams, t_spellings, t_private_sddl, t_private, t_symlink, t_interpreter, t_rule_path):
+    for t in (t_lock, t_pid_alive, t_pid_gone, t_group, t_real_home, t_inside, t_streams, t_spellings, t_private_sddl, t_private, t_symlink, t_rmtree, t_interpreter, t_rule_path):
         tmp = sandbox.mkdtemp("sysutil-")
         try:
             t(tmp)
