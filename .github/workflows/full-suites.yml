@@ -77,7 +77,7 @@ jobs:
             if [ -n "$open" ]; then
               echo "red ($RESULT): already open, nothing to do: $open"
             else
-              url=$(gh issue create --title "$TITLE" --label bug --body "The full suites ended in $RESULT: $RUN_URL. A failed job's log ends with the names of the failing test files; a job stopped by its time limit names none. The next green run on the default branch closes this issue.")
+              url=$(gh issue create --title "$TITLE" --body "The full suites ended in $RESULT: $RUN_URL. A failed job's log ends with the names of the failing test files; a job stopped by its time limit names none. The next green run on the default branch closes this issue.")
               echo "red ($RESULT): opened $url"
             fi
           elif [ -n "$open" ]; then
