@@ -76,6 +76,16 @@ without --text: "ci gitleaks, a PR that hides its own token with a NUL byte, the
 with 'leaks found: 1': ... no leaks found" (the same for the other two), and "a PR that hides its own token
 with a -diff attribute, githooks/ci-local: exit 0, want 1". Both ci.yml passed the attribute before --text:
 `git log` reads .gitattributes from the checkout, which their container is not given.
+Text typed while resolving a merge is scanned, in both ci.yml (new commits and full history) and ci-local. Seen failing first:
+"ci gitleaks, a token typed while resolving a merge, the kit's ci.yml: exit 0, want 1 with 'leaks found: 2'" (the same for the
+others). Control: a merge that brings an old token of the base stays clean, which `-m` and `--diff-merges=first-parent` failed
+("leaks found: 1", in the merge commit).
+A git that fails inside gitleaks fails the scan: gitleaks 8.30.1 prints git's error and exits 0. Seen failing first: "ci gitleaks, a
+git that fails inside gitleaks, the kit's ci.yml: exit 0, want 1 with 'git failed'" (the same for the others).
+A base that is no commit stops ci.yml's step before the scan. Seen failing first: "ci gitleaks, a base that is no commit, the kit's
+ci.yml: exit 0, want 128 with 'Invalid revision range': commits in range:  (1111...".
+The full history reads a file with a NUL byte. Seen failing first: "ci gitleaks, a token in a file with a NUL byte, full history, the
+kit's ci.yml: exit 0, want 1 with 'leaks found: 1'". Control: it still reads every ref, not only the checked-out one.
 githooks/ci-local scans with the base's rules, as both ci.yml do, over at least one commit.
 Not covered, and not tested: a `pull_request` run uses the PR's own ci.yml, so a PR that also rewrites
 this step is not bound by it; a base .gitleaks.toml that `extend`s a file in the repo no longer finds
@@ -418,6 +428,8 @@ while a[i].startswith("-"):
     else:
         sys.exit("docker stub: " + a[i])
 root = tempfile.mkdtemp(prefix="docker-stub-")
+if any(v.endswith((":/repo:ro", ":/repo/.git:ro")) for v in a):  # git reads such a mount but cannot write an object: an object folder that is a file does the same, for root too
+    os.environ.update(GIT_OBJECT_DIRECTORY=os.path.abspath(__file__), GIT_ALTERNATE_OBJECT_DIRECTORIES=root + "/repo/.git/objects")
 for host, cont in mounts:
     os.makedirs(os.path.dirname(root + cont), exist_ok=True)
     os.symlink(host, root + cont)
@@ -475,7 +487,7 @@ def test_ci_gitleaks():
         return
     ci = kit.render(kit.FILES, kit.variant("node"), "main")[".github/workflows/ci.yml"]
     new_commits, history = gitleaks_steps(ci)
-    own_new_commits, _ = gitleaks_steps(load(PLASMA, ".github/workflows/ci.yml"))
+    own_new_commits, own_history = gitleaks_steps(load(PLASMA, ".github/workflows/ci.yml"))
     bin_dir = sandbox.mkdtemp("kit-docker-")
     write(bin_dir, "docker", DOCKER_STUB)
     os.chmod(os.path.join(bin_dir, "docker"), 0o755)
@@ -498,6 +510,22 @@ def test_ci_gitleaks():
             shas.append(committed(d, "pr %d" % (len(shas) + 1)))
         return d, base, shas
 
+    def merged(main_files, typed):
+        """A PR whose last commit merges main, which gained main_files, with the files `typed` written while resolving it."""
+        d, _, _ = world({"a.txt": "one\n"}, {"a.txt": "pr\n", "pr.txt": "pr\n"})
+        run(["git", "-C", d, "switch", "-q", "main"])
+        for rel, text in main_files.items():
+            write(d, rel, text)
+        base = committed(d, "main moves on")
+        run(["git", "-C", d, "switch", "-q", "pr"])
+        run(["git", "-C", d, "merge", "-q", "--no-commit", "main"])
+        for rel, text in typed.items():
+            write(d, rel, text)
+        merge = committed(d, "merge main")
+        if len(run(["git", "-C", d, "rev-parse", merge + "^@"])[1].split()) != 2:
+            failures.append("ci gitleaks: the toy merge has not two parents")
+        return d, base, [merge]
+
     def findings(d, rng):
         """gitleaks' own json report of the commits in rng: a baseline, and every fingerprint."""
         out = sandbox.mkdtemp("kit-report-")
@@ -518,7 +546,7 @@ def test_ci_gitleaks():
         return d, base, [committed(d, "clear it")]
 
     def step(label, which, w, want, needle):
-        if os.name == "nt" and which is not local:  # the docker stand-in is a POSIX script
+        if os.name == "nt" and "docker run" in which["run"]:  # the docker stand-in is a POSIX script
             return
         d, base, shas = w
         rc, out = run_step(which, d, base, shas[-1], bin_dir)
@@ -547,6 +575,20 @@ mise() { case "$*" in *gitleaks*) command mise "$@" ;; esac; }
         w = world({}, files)
         for where, which in (("the kit's ci.yml", new_commits), ("plasma's own ci.yml", own_new_commits), ("githooks/ci-local", local)):
             step("%s, %s" % (label, where), which, w, 1, "leaks found: 1")
+    # Text that only a merge commit adds: in the conflict git asked about, and in a file neither side has.
+    typed = {"a.txt": "both\n" + secret, "z.txt": secret}
+    # The rest of the merge is main's, which the base's own scan read: an old token there is not this PR's.
+    no_noise = merged({"old.txt": secret}, {})
+    for where, which in (("the kit's ci.yml", new_commits), ("plasma's own ci.yml", own_new_commits), ("githooks/ci-local", local)):
+        step("a token typed while resolving a merge, %s" % where, which, merged({"a.txt": "main\n"}, typed), 1, "leaks found: 2")
+        step("control: a merge that brings the base's old token, %s" % where, which, no_noise, 0, "no leaks found")
+    # gitleaks exits 0 when its git fails, so the step has to look: here git cannot write the objects it redoes the merge with.
+    unwritable = "GIT_OBJECT_DIRECTORY=%s GIT_ALTERNATE_OBJECT_DIRECTORIES=$PWD/.git/objects command mise" % os.path.join(bin_dir, "docker").replace("\\", "/")
+    for where, which, old, new in (
+            ("the kit's ci.yml", new_commits, '/repo/.git"', '/repo/.git:ro"'),
+            ("plasma's own ci.yml", own_new_commits, '/repo/.git"', '/repo/.git:ro"'),
+            ("githooks/ci-local", local, "command mise", unwritable)):
+        step("a git that fails inside gitleaks, %s" % where, dict(which, run=which["run"].replace(old, new)), no_noise, 1, "git failed")
     # Controls: the scan still works, and what the base itself holds still applies.
     for label, w, want, needle in (
             ("control: a clean PR", world({}, {"a.txt": "hello\n"}), 0, "no leaks found"),
@@ -556,6 +598,8 @@ mise() { case "$*" in *gitleaks*) command mise "$@" ;; esac; }
             step("%s, %s" % (label, where), which, w, want, needle)
     d, base, shas = world({}, {"a.txt": "hello\n"})
     step("a base that is no commit, githooks/ci-local", local, (d, "nowhere", shas), 1, "nowhere is not a commit")
+    for where, which in (("the kit's ci.yml", new_commits), ("plasma's own ci.yml", own_new_commits)):
+        step("a base that is no commit, %s" % where, which, (d, "1" * 40, shas), 128, "Invalid revision range")
     step("a base with no commit after it, githooks/ci-local", local, (d, "HEAD", shas), 1, "no commit in HEAD..HEAD")
     # A base by its name, as a person types it: a rule that only the base has is in force.
     rule = "[extend]\nuseDefault = true\n[[rules]]\nid = 'toy'\nregex = 'toy-[0-9]{6}'\n"
@@ -578,6 +622,19 @@ mise() { case "$*" in *gitleaks*) command mise "$@" ;; esac; }
     step("control: the same PR, full history", history, baselined, 0, "changed: .github/gitleaks-baseline.json")
     step("control: a PR that changes a config and baselines nothing, full history", history,
          world({"secret.txt": secret}, {".gitleaksignore": "# nothing\n"}), 1, "leaks found: 1")
+    config = {".gitleaksignore": "# nothing\n"}
+    # git's own defaults end where --log-opts begins, so the refs are the step's to name.
+    d, base, shas = world({}, config)
+    run(["git", "-C", d, "switch", "-q", "-c", "other", base])
+    write(d, "secret.txt", secret)
+    committed(d, "on another ref")
+    run(["git", "-C", d, "switch", "-q", "pr"])
+    for where, which in (("the kit's ci.yml", history), ("plasma's own ci.yml", own_history)):
+        step("control: a token on another ref, full history, %s" % where, which, (d, base, shas), 1, "leaks found: 1")
+        step("a token in a file with a NUL byte, full history, %s" % where, which, world({"settings.txt": "\0\n" + secret}, config), 1, "leaks found: 1")
+        step("a token typed while resolving a merge, full history, %s" % where, which, merged({"a.txt": "main\n"}, dict(typed, **config)), 1, "leaks found: 2")
+        step("a git that fails inside gitleaks, full history, %s" % where, dict(which, run=which["run"].replace(':/repo"', ':/repo:ro"')),
+             merged({"old.txt": "old\n"}, config), 1, "git failed")
 
 
 def check_aggregate(ci_text):

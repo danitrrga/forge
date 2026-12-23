@@ -517,6 +517,71 @@ def t_symlink(tmp):
     check(os.path.islink(rlink) and os.path.isdir(rlink), "a relative link to a folder resolves from the link's folder")
 
 
+def t_rmtree(tmp):
+    """A folder with a read-only file, as git's objects are, is gone: Windows refuses to delete one, and shutil.rmtree(ignore_errors=True)
+    left the folder and said nothing. Red with that call as rmtree: "FAIL rmtree, ignore_errors=True: a folder with a read-only file
+    is still there". What cannot be removed raises, or is left in silence when errors are ignored."""
+    for ignore in (False, True):
+        d = os.path.join(tmp, "tree-%s" % ignore)
+        os.makedirs(os.path.join(d, "objects"))
+        blob = os.path.join(d, "objects", "blob")
+        open(blob, "w").close()
+        os.chmod(blob, 0o444)
+        try:
+            sysutil.rmtree(d, ignore_errors=ignore)
+        except OSError as e:
+            check(False, "rmtree, ignore_errors=%s: raised %r" % (ignore, e))
+        check(not os.path.exists(d), "rmtree, ignore_errors=%s: a folder with a read-only file is still there" % ignore)
+    try:
+        sysutil.rmtree(d)
+        check(False, "rmtree of a missing folder: want FileNotFoundError, got nothing")
+    except FileNotFoundError:
+        check(True, "")
+    sysutil.rmtree(d, ignore_errors=True)
+
+
+def t_rmtree_link(tmp):
+    """A tree with a link to a folder outside it is gone, and the outside folder keeps its file, content and modes. On Windows the link
+    is read-only, a junction and then a symbolic link: its removal is refused, so rmtree's lift runs on the link. Python 3.11 to 3.14
+    change the mark of the link itself there. Red with lift on os.path.realpath(p): "FAIL rmtree of a tree with a junction: the outside
+    folder changed: got (33060, 16895, 'kept'), want (33060, 16749, 'kept')". Red with a lift
+    that skips symbolic links: "FAIL rmtree of a tree with a symbolic link: raised PermissionError"."""
+    outside = os.path.join(tmp, "outside")
+    blob = os.path.join(outside, "blob")
+    os.mkdir(outside)
+    with open(blob, "w") as fh:
+        fh.write("kept")
+    os.chmod(blob, 0o444)
+    kinds = [("symbolic link", sysutil.symlink)]
+    if sysutil.WINDOWS:
+        import _winapi
+        os.chmod(outside, 0o555)
+        if not sysutil.can_symlink():
+            NOT_RUN.append("rmtree of a tree with a read-only symbolic link: this machine may not make one (Developer Mode is off)")
+            kinds = []
+        kinds.insert(0, ("junction", _winapi.CreateJunction))
+
+    def state():
+        with open(blob) as fh:
+            return os.stat(blob).st_mode, os.stat(outside).st_mode, fh.read()
+    before = state()
+    for kind, make in kinds:
+        d = os.path.join(tmp, "tree-" + kind)
+        link = os.path.join(d, "link")
+        os.mkdir(d)
+        make(outside, link)
+        if sysutil.WINDOWS:
+            os.chmod(link, 0o444)
+        try:
+            sysutil.rmtree(d)
+        except OSError as e:
+            check(False, "rmtree of a tree with a %s: raised %s" % (kind, type(e).__name__))
+        check(not os.path.lexists(d), "rmtree of a tree with a %s: it is still there" % kind)
+        after = state()
+        check(after == before, "rmtree of a tree with a %s: the outside folder changed: got %r, want %r" % (kind, after, before))
+    sysutil.rmtree(outside)
+
+
 def t_interpreter(tmp):
     exe = sysutil.interpreter()
     check(os.path.isabs(exe) and os.path.isfile(exe), "interpreter is an absolute path to a file: got %r" % exe)
@@ -561,7 +626,7 @@ def t_rule_path(tmp):
 
 
 def main():
-    for t in (t_lock, t_pid_alive, t_pid_gone, t_group, t_real_home, t_inside, t_streams, t_spellings, t_private_sddl, t_private, t_symlink, t_interpreter, t_rule_path):
+    for t in (t_lock, t_pid_alive, t_pid_gone, t_group, t_real_home, t_inside, t_streams, t_spellings, t_private_sddl, t_private, t_symlink, t_rmtree, t_rmtree_link, t_interpreter, t_rule_path):
         tmp = sandbox.mkdtemp("sysutil-")
         try:
             t(tmp)

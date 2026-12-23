@@ -936,6 +936,47 @@ check("linked json: both links are still links -- %s" % [os.path.islink(p) for p
 check("linked json: the targets hold no plasma row, and are {} -- %s" % [read(os.path.join(dots, n)) for n in ("hooks.json", "settings.local.json")],
       all(load(os.path.join(dots, n)) == {} for n in ("hooks.json", "settings.local.json")))
 
+# Two projects, the first one's settings.local.json a link to the second one's: uninstalling the first takes out the guard entries that name
+# it (the exec form and a shell line, the name quoted or not) and leaves the second's, named on a line; a run for everything takes them all,
+# and a file that is no such link loses every guard entry whatever name it carries. Red when every guard entry of the file went:
+# "FAIL shared settings: uninstall app --apply leaves the second project's guard entry alone -- []", and on Windows when a name kept its
+# quotes: "FAIL shared settings: uninstall app --apply leaves the second project's guard entry alone -- ['second', '"app"']".
+w = World("shared-settings", sync=False)
+second = os.path.join(w.top, "projects", "second")
+os.makedirs(second)
+second_slp = os.path.join(second, ".claude", "settings.local.json")
+pfs = [os.path.join(w.stack, "config", "projects", n + ".claude.json") for n in ("app", "second")]
+write_json(pfs[1], {"project": "second", "project_path": second, "servers": [], "command_guard": True})
+code, out = w.plasma("sync", "--all", "--apply")
+check("shared settings: the sync builds both projects", code == 0 and os.path.isfile(second_slp), sandbox.tail(out, 6))
+for pf in pfs:
+    write_json(pf, dict(load(pf), frozen=True))
+script = os.path.join(w.root, "hooks", "guard_tool_use.py")
+
+
+def guards():
+    """The guard entries left in the second project's file, each by the name after its --project."""
+    doc = load(second_slp) if os.path.exists(second_slp) else {}
+    return [lib.hook_text(lib.hook_fields(c)).split()[-1] for c in commands(doc) if "guard_tool_use.py" in c]
+
+
+sl = load(second_slp)
+sl["hooks"]["PreToolUse"] += load(w.slp)["hooks"]["PreToolUse"] + [
+    {"hooks": [{"type": "command", "command": line % script}]} for line in ("python3 %s --project app", 'python3 %s --project "app"')]
+write_json(second_slp, sl)
+os.remove(w.slp)
+sandbox.link(second_slp, w.slp)
+check("shared settings: the file holds an entry of each project (control) -- %s" % guards(), guards() == ["second", "app", "app", '"app"'])
+code, out = w.plasma("uninstall", "app", "--apply")
+check("shared settings: uninstall app --apply leaves the second project's guard entry alone -- %s" % guards(), code == 0 and guards() == ["second"], sandbox.tail(out, 6))
+check("shared settings: a line says the entry was left and whose it is", len(bang_lines(out, "settings.local.json", "guard entry", "second")) == 1, out)
+write_json(second_slp, sl)
+code, out = w.plasma("uninstall", "second", "--apply")
+check("shared settings: uninstall second --apply takes every guard entry of its own file (control) -- %s" % guards(), code == 0 and guards() == [], sandbox.tail(out, 6))
+write_json(second_slp, sl)
+code, out = w.plasma("uninstall", "--apply")
+check("shared settings: uninstall --apply takes both projects' guard entries (control) -- %s" % guards(), code == 0 and guards() == [], sandbox.tail(out, 6))
+
 # F5 and F7: SessionStart. An edited row of plasma's is named and never removed, by this run or the next; a user hook
 # whose command only starts like plasma's is not plasma's. Red on 34c191b: no '!' line, the row deleted by the
 # second run; and 'session-start-audit' deleted with no record.

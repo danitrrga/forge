@@ -37,7 +37,7 @@ import shlex
 import sys
 import time
 
-from plasma import lib, mcp, profiles, render, selector, skills, suggest
+from plasma import lib, mcp, plugins, profiles, render, selector, skills, suggest
 
 TYPES = ("skill", "set", "server", "option")
 ORDER = ("set", "skill", "server", "option")  # the order the flags are applied in: a set goes before the skills that were taken from it
@@ -103,10 +103,10 @@ def installed_skills():
     return set(skills.skill_dirs(os.path.join(lib.HOME, ".claude", "skills")))
 
 
-def origins(name, prof, sk):
-    """{skill: sorted layers it comes from} for each skill the project file keeps: `common`, `extras` (named in the row),
-    `set:NAME` (through a set of the row), `project` (the file's own list, for a project with no row); `unsynced` when
-    no layer explains it."""
+def origins(name, prof, sk, brought=None):
+    """{skill: sorted layers it comes from} for each skill the project file keeps, and each of `brought` (Plan.from_plugins): `common`,
+    `extras` (named in the row), `set:NAME` (through a set of the row), `project` (the file's own list, for a project with no row),
+    `plugin:NAME` (a plugin it lists brings it); `unsynced` when no layer explains it."""
     fn, extras, sets = name + ".claude.json", sk.get("extras") or {}, _groups()
     labels = {}
     if fn in extras:
@@ -121,7 +121,10 @@ def origins(name, prof, sk):
         for n in sk.get("common_skills") or []:
             if n not in opt:
                 labels.setdefault(n, set()).add("common")
-    return {n: sorted(labels.get(n) or ["unsynced"]) for n in prof.get("skills_keep") or [] if n != "*"}
+    brought = brought or {}
+    for n, (plugin, _) in brought.items():
+        labels.setdefault(n, set()).add("plugin:" + plugin)
+    return {n: sorted(labels.get(n) or ["unsynced"]) for n in [*(prof.get("skills_keep") or []), *brought] if n != "*"}
 
 
 def card(name, prof, full=False):
@@ -140,7 +143,8 @@ def card(name, prof, full=False):
         sk, fn = _skill_keep(), name + ".claude.json"
         out["skills"] = ["*"] if every else list(keep)
         if not every:
-            out["origins"] = origins(name, prof, sk)
+            p = Plan(name, None)  # `prof` has the plugins' skills in its list already: the file tells the two apart
+            out["origins"] = origins(name, skills.expand_keep(skills.merged(p.proj, fn)[0]), sk, p.from_plugins())
         plugins = prof.get("plugins_keep")
         out["plugins"] = ["*"] if plugins is None else list(plugins)
         out["sets"] = [i[1:] for i in (sk.get("extras") or {}).get(fn, []) if i.startswith("@")]
@@ -290,6 +294,24 @@ class Plan:
             names = [n for n in names if n not in opt] + [n for n in common if n not in opt]
         return set(names)
 
+    def from_plugins(self):
+        """{skill: (the plugin that keeps it on, the files whose `plugins` list that plugin)} for the project's own list and its shared
+        file's: what plugins.merge adds to a project that keeps nothing. No flag changes these, so kept() leaves them out. Of two plugins
+        the first by name has the skill, as in the skills folder."""
+        team = (lib.shared_fields(self.proj)[0] or {}) if "shared" in self.proj else {}
+        lists = {self.project_rel(): self.proj.get("plugins") or [], self.proj.get("shared"): team.get("plugins") or []}
+        out = {}
+        for plugin in sorted({n for names in lists.values() for n in names}):
+            listed = " and ".join(f for f, names in lists.items() if plugin in names)
+            for skill in plugins.merge({**self.proj, "skills_keep": []}, [plugin])["skills_keep"]:
+                out.setdefault(skill, (plugin, listed))
+        return out
+
+    def still_on(self, name):
+        """Why skill `name` is on whatever the flags say, or None when no plugin keeps it."""
+        plugin, listed = self.from_plugins().get(name, (None, None))
+        return "on anyway: plugin '%s' keeps it; `plugins` in %s lists the plugin" % (plugin, listed) if plugin else None
+
     def record(self, op, typ, name, layer="", changed=True, note=""):
         self.items.append({"op": op, "type": typ, "name": name, "layer": layer, "changed": changed, **({"note": note} if note else {})})
 
@@ -352,6 +374,9 @@ class Plan:
             text += ["  %s" % (off + "".join(" --on skill:%s" % n for n in dict.fromkeys(others))), "      (the set goes, its other members stay)"]
         else:
             text.append("(the skill is the set's only member, so the first is the one that works)")
+        why = self.still_on(name)
+        if why:
+            text.append("after either the skill is %s" % why)
         raise Refusal("\n".join(text))
 
     def skill_off(self, name):
@@ -360,7 +385,7 @@ class Plan:
             raise Refusal("project '%s' keeps every global skill (it has no skills_keep list), so one cannot be switched off alone" % self.name)
         if name not in kept:
             self.need_skill(name)
-            self.record("off", "skill", name, changed=False, note="already off")
+            self.record("off", "skill", name, changed=False, note=self.still_on(name) or "already off")
             return
         row = self.row()
         if name in (self.sk().get("common_skills") or []) and not self.excluded():
@@ -374,7 +399,7 @@ class Plan:
             layer = "skills_keep in %s" % self.project_rel()
         if name in (self.kept() or ()):
             self.via_set(name)
-        self.record("off", "skill", name, layer)
+        self.record("off", "skill", name, layer, note=self.still_on(name))
 
     def skill_on(self, name):
         self.need_skill(name)
@@ -396,7 +421,7 @@ class Plan:
             else:
                 self.proj["skills_keep"] = list(self.proj.get("skills_keep") or []) + [name]
                 layer = "skills_keep in %s" % self.project_rel()
-        self.record("on", "skill", name, layer)
+        self.record("on", "skill", name, layer, note=self.still_on(name))
 
     def registry(self):
         doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"), quiet=True)
@@ -483,7 +508,7 @@ class Plan:
     def profile_skill_off(self, name):
         if name not in self.resolved():
             self.need_skill(name)
-            self.record("off", "skill", name, changed=False, note="already off in this profile")
+            self.record("off", "skill", name, changed=False, note=self.still_on(name) or "already off in this profile")
             return
         row = self.profile_row()
         row["skills"] = [i for i in row.get("skills", []) if i != name]
@@ -495,18 +520,21 @@ class Plan:
             if name in d or any(i.startswith("@") and name in sets.get(i[1:], []) for i in d):
                 raise Refusal("skill '%s' arrives through the definition of profile '%s', config/profile-defs/%s.json, which every project shares; "
                               "edit that file to change it for all of them" % (name, self.profile, self.profile))
+            why = self.still_on(name)
+            if why:
+                raise Refusal("skill '%s' of profile '%s' is %s" % (name, self.profile, why))
             raise Refusal("skill '%s' arrives through the common layer every profile starts from; switch it off for the whole project: "
                           "plasma config %s --off skill:%s" % (name, self.name, name))
-        self.record("off", "skill", name, self.profile_where())
+        self.record("off", "skill", name, self.profile_where(), note=self.still_on(name))
 
     def profile_skill_on(self, name):
         self.need_skill(name)
         if name in self.resolved():
-            self.record("on", "skill", name, changed=False, note="already in this profile")
+            self.record("on", "skill", name, changed=False, note=self.still_on(name) or "already in this profile")
             return
         row = self.profile_row()
         row["skills"] = list(row.get("skills", [])) + [name]
-        self.record("on", "skill", name, self.profile_where())
+        self.record("on", "skill", name, self.profile_where(), note=self.still_on(name))
 
     # -- all of it
     def apply(self, changes):
@@ -522,8 +550,9 @@ class Plan:
             if why:  # no checkout on this machine: written here, the list could be in both files
                 raise Refusal("%s, and it may list the skills of project '%s': change them where its checkout is" % (why, self.name))
             if "skills_keep" in fields:  # the team's list is the whole list: the tables and the project file do not change it
+                plugged = ["; skill '%s' is %s" % (n, self.still_on(n)) for o, t, n in changes if (o, t) == ("off", "skill") and self.still_on(n)]
                 raise Refusal("the skills of project '%s' are listed in its shared file %s (skills_keep), the same for the whole team: "
-                              "change them there" % (self.name, self.proj["shared"]))
+                              "change them there%s" % (self.name, self.proj["shared"], "".join(plugged)))
         if self.profile:
             bad = [t for _, t, _ in changes if t not in ("skill", "set")]
             if bad:
@@ -770,7 +799,8 @@ def change(name, profile, changes, yes=False, as_json=False):
         else:
             out("plasma config %s%s: %d change(s)" % (name, " @" + profile if profile else "", len(changed)))
             for i in p.items:
-                out("  %-3s %-28s %s" % (i["op"], "%s:%s" % (i["type"], i["name"]), i["layer"] if i["changed"] else "no change (%s)" % i["note"]))
+                said = "; ".join(filter(None, (i["layer"], i.get("note")))) if i["changed"] else "no change (%s)" % i["note"]
+                out("  %-3s %-28s %s" % (i["op"], "%s:%s" % (i["type"], i["name"]), said))
             out("command: %s" % doc["command"])
             for k, cmd in enumerate(undo):
                 out("%s    %s" % ("undo:" if k == 0 else "then:", cmd))
@@ -814,9 +844,18 @@ NO_CHOICE = "plasma config: nothing was changed, nothing was written"
 
 
 def _skill_rows(p, on, groups, label):
-    """The skill rows: one group per set of `groups` (the sets that bring skills here), then every other installed skill. A row
-    is `skill:NAME`, on when `on` (None: every skill is) holds it; a skill in two groups is in the first only."""
+    """The skill rows: one group per set of `groups` (the sets that bring skills here), then every other installed skill, then one group per
+    plugin that keeps skills on here. A row is `skill:NAME`, on when `on` (None: every skill is) or a plugin holds it; a skill in two
+    groups is in the first only. A plugin's row is `plugin:SKILL`, read-only (screen() drops a toggle); a name that the person's own
+    skills/ holds too is theirs and stays a `skill:` row."""
     sets, have, seen, out = _groups(), installed_skills(), set(), []
+    by_plugin = {}
+    if on is not None:  # where every skill is on, a plugin switches none on
+        brought = p.from_plugins()
+        on = on | set(brought)
+        for n in sorted(have & set(brought) - set(skills.leaves(os.path.join(lib.STACK, "skills"))[0])):
+            by_plugin.setdefault(brought[n], []).append(n)
+            seen.add(n)
     for g in groups:
         members = [n for n in sets.get(g, []) if n in have and n not in seen]
         seen.update(members)
@@ -824,6 +863,9 @@ def _skill_rows(p, on, groups, label):
             out.append(("skills from set %s" % g, [("skill:" + n, label(n), on is None or n in on) for n in members]))
     rest = sorted(have - seen)
     out.append(("skills" if not out else "other skills", [("skill:" + n, label(n), on is None or n in on) for n in rest]))
+    for (plugin, listed), names in sorted(by_plugin.items()):
+        out.append(("skills from plugin %s (`plugins` in %s lists it: change it there)" % (plugin, listed),
+                    [("plugin:" + n, label(n), True) for n in names]))
     return out
 
 
@@ -872,7 +914,7 @@ def screen(name, profile, keys=None):
         typ, _, item = row.partition(":")
         if row == NEW_PROFILE_ROW:
             flags.append(("on", "profile", "+new"))
-        elif typ != "profile":
+        elif typ in TYPES:
             flags.append(("on" if now else "off", typ, item))
     return flags
 

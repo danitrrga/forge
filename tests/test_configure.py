@@ -81,6 +81,7 @@ Second round, after the external review (each assertion seen failing against fe9
 import hashlib
 import json
 import os
+import pathlib
 import re
 import shlex
 import shutil
@@ -849,13 +850,19 @@ def case_s():
 SECTIONS_DRIVER = """import json, sys
 sys.path.insert(0, sys.argv[1])
 from plasma import configure
-print(json.dumps([[title, rows] for title, rows in configure.sections(sys.argv[2], None)]))
+print(json.dumps([[title, rows] for title, rows in configure.sections(sys.argv[2], sys.argv[3] or None)]))
+"""
+KEYS_DRIVER = """import json, sys
+sys.path.insert(0, sys.argv[1])
+from plasma import configure
+print(json.dumps(configure.screen(sys.argv[2], None, keys=json.loads(sys.argv[3]))))
 """
 
 
-def screen_of(w, name):
-    """[(title, [(row id, label, ticked)])] of the `plasma config NAME` screen."""
-    r = subprocess.run([sys.executable, "-c", SECTIONS_DRIVER, w.plasma, name], cwd=w.plasma, env=w.env(), capture_output=True, text=True,
+def screen_of(w, name, arg="", driver=SECTIONS_DRIVER):
+    """[(title, [(row id, label, ticked)])] of the `plasma config NAME` screen (`arg`: of that profile); with KEYS_DRIVER the flags that the
+    key names in `arg` (a JSON list) give."""
+    r = subprocess.run([sys.executable, "-c", driver, w.plasma, name, arg], cwd=w.plasma, env=w.env(), capture_output=True, text=True,
                        stdin=subprocess.DEVNULL, timeout=120)
     if r.returncode:
         raise AssertionError("the screen of %s: %s" % (name, r.stderr[-400:]))
@@ -899,11 +906,140 @@ def case_t():
     check("t: a title over the skills says that the shared file cannot be read", any("team.json cannot be read" in t for t in shown()[1]), shown()[1])
 
 
+def case_u():
+    """The skills that a project's plugins bring (its own `plugins` and those of its shared file) are ticked as the sync leaves them, under a
+    heading that names the plugin and the file that lists it; a toggle there is dropped, and `--off` names the plugin. Seen failing: "FAIL u: the ticks are
+    the skills the sync leaves on -- ticked ['toy-a', 'toy-b', 'toy-c', 'toy-common'], want ['team-plug', 'toy-a', 'toy-b', 'toy-c',
+    'toy-common', 'toy-e', 'toy-plug']" and "FAIL u: multi --off skill:toy-plug says that the plugin keeps it on -- (0, 'plasma config
+    multi: nothing to change (skill:toy-plug already off)"."""
+    w = World()
+    linked = os.path.join(w.home, ".claude", "skills")
+    for plugin, brings in (("toy", ["toy-plug", "toy-e"]), ("team", ["team-plug"]), ("unlisted", ["unlisted-plug"])):
+        write_json(os.path.join(w.machine, "plugins", plugin, "plasma-plugin.json"), {"skills": brings})
+        for n in set(brings) - set(SKILLS):  # toy-e is the person's too: the set SOLO of their skills/
+            sandbox.make_skill(linked, n)
+    write_json(os.path.join(w.pp("multi"), "team.json"), {"plugins": ["team"]})
+    for name, more in (("multi", {"plugins": ["toy"], "shared": "team.json"}), ("bare", {"plugins": ["toy"]})):
+        write_json(os.path.join(w.stack, "config", "projects", name + ".claude.json"), dict(w.proj(name), **more))
+    code, out, err = w.plasma_cmd(["sync", "multi", "--apply"])
+    off = read_json(os.path.join(w.pp("multi"), ".claude", "settings.local.json"))["skillOverrides"]
+    want = sorted(set(os.listdir(linked)) - set(off))
+    check("u: (control) the sync leaves the plugins' skills on and an unlisted plugin's off",
+          code == 0 and {"toy-plug", "toy-e", "team-plug"} <= set(want) and "unlisted-plug" in off, (code, out, err, off))
+
+    def ticked(sections):
+        return sorted(n for _, rows in sections for key, _, on in rows for n in [key.partition(":")[2]] if on and n in os.listdir(linked))
+
+    def under(sections, plugin):
+        return [(title, [label for _, label, _ in rows]) for title, rows in sections if "plugin " + plugin in title]
+    shown = screen_of(w, "multi")
+    check("u: the ticks are the skills the sync leaves on", ticked(shown) == want, "ticked %s, want %s" % (ticked(shown), want))
+    for plugin, skill, listed in (("toy", "toy-plug", "config/projects/multi.claude.json"), ("team", "team-plug", "team.json")):
+        got = under(shown, plugin)
+        check("u: a heading names the plugin %s and the file that lists it, over its skill alone" % plugin,
+              len(got) == 1 and listed in got[0][0] and got[0][1] == [skill], got)
+    rows = [r for _, section in shown for r in section]
+    check("u: a skill that the person's own skills/ holds stays an ordinary row", "skill:toy-e" in [r[0] for r in rows], rows)
+    for skill, flags in (("toy-plug", []), ("toy-d", [["on", "skill", "toy-d"]])):  # toy-d is the control: an ordinary row that is off
+        at = [r[1] for r in rows].index(skill)
+        got = screen_of(w, "multi", json.dumps(["down"] * at + ["space", "enter"]), KEYS_DRIVER)
+        check("u: a toggle of %s gives the flags %s" % (skill, flags), got == flags, got)
+    before = w.tree()
+    for skill, plugin in (("toy-plug", "toy"), ("toy-e", "toy"), ("team-plug", "team")):
+        for target in (["multi"], ["multi", "@toy-b"]):
+            code, out, err = w.plasma_cmd(["config"] + target + ["--off", "skill:" + skill, "--apply"])
+            check("u: %s --off skill:%s says that the plugin keeps it on" % (" ".join(target), skill),
+                  "already off" not in out and "plugin '%s'" % plugin in out + err, (code, out, err))
+    code, out, err = w.plasma_cmd(["config", "multi", "--off", "skill:unlisted-plug", "--apply"])
+    check("u: (control) a skill that no listed plugin brings is already off", code == 0 and "already off" in out, (code, out, err))
+    check("u: none of them wrote a file", w.tree() == before, changed(before, w.tree()))
+    shown = screen_of(w, "multi", "toy-b")
+    check("u: the screen of a profile ticks them under the same headings",
+          {"toy-plug", "team-plug", "toy-e"} <= set(ticked(shown)) and [len(under(shown, p)) for p in ("toy", "team")] == [1, 1], shown)
+    shown = screen_of(w, "bare")
+    check("u: a project that keeps every global skill has no such heading: taking the plugin out of its list switches nothing off",
+          not under(shown, "toy") and ticked(shown) == sorted(os.listdir(linked)), shown)
+    case_u_both()
+
+
+def case_u_both():
+    """A skill that a plugin brings and a layer of the project keeps too: `--off` takes it out of the layer, `--on` writes it there, and
+    both say which plugin keeps it on anyway, with the sync's result as the control. Seen failing: "FAIL u: multi --off skill:toy-c changes its
+    layer and says that the plugin keeps it on -- (0, 'plasma config multi: 1 change(s)\\n  off skill:toy-c  skill_keep.extras[...] in
+    config/plasma.json\\n..."."""
+    w = World()
+    write_json(os.path.join(w.machine, "plugins", "both", "plasma-plugin.json"), {"skills": ["toy-a", "toy-c", "toy-common", "toy-d"]})
+    write_json(os.path.join(w.pp("profiled"), "team.json"), {"plugins": ["both"]})
+    for name, more in (("multi", {"plugins": ["both"]}), ("plain", {"plugins": ["both"]}), ("profiled", {"shared": "team.json"})):
+        write_json(os.path.join(w.stack, "config", "projects", name + ".claude.json"), dict(w.proj(name), **more))
+    case_u_origins(w)
+    code, out, err = w.plasma_cmd(["sync", "--apply", "--all"])
+    assert code == 0, "the sync of the plugin's world failed: %s%s" % (out, err)
+
+    def files(name):
+        paths = [os.path.join(w.stack, "config", "plasma.json"), os.path.join(w.stack, "config", "projects", name + ".claude.json"),
+                 os.path.join(w.pp(name), ".claude", "settings.local.json")]
+        return [pathlib.Path(p).read_bytes() for p in paths]
+    # The rows of --on and the undo, seen failing where --on of a plugin's skill wrote nothing: "FAIL u: multi --off skill:toy-c: the printed undo
+    # is a command and restores the files byte for byte -- (None, ['skill_keep.extras[multi.claude.json] in config/plasma.json'], ..."
+    for target, op, skill, layer in ((["multi"], "--off", "toy-c", "extras"), (["multi"], "--off", "toy-common", "common_opt_out"),
+                                     (["plain"], "--off", "toy-d", "skills_keep"), (["profiled", "@x"], "--off", "toy-c", "profiles.offered.x.skills"),
+                                     (["multi"], "--on", "toy-d", "extras"), (["plain"], "--on", "toy-a", "skills_keep"),
+                                     (["profiled", "@x"], "--on", "toy-d", "profiles.offered.x.skills")):
+        label = "%s %s skill:%s" % (" ".join(target), op, skill)
+        before = files(target[0])
+        code, out, err = w.plasma_cmd(["config"] + target + [op, "skill:" + skill, "--apply", "--json"])
+        check("u: %s changes its layer and says that the plugin keeps it on" % label,
+              code == 0 and "1 change(s)" in err and layer in err and "on anyway: plugin 'both' keeps it" in err and files(target[0]) != before,
+              (code, out, err))
+        if len(target) == 1:
+            off = read_json(os.path.join(w.pp(target[0]), ".claude", "settings.local.json"))["skillOverrides"]
+            check("u: (control) %s: the sync leaves it on" % label, skill not in off, off)
+        doc = json.loads(out) if code == 0 else {}
+        ran = [w.plasma_cmd(shlex.split(cmd)[1:] + ["--apply"]) for cmd in doc.get("undo") or []]
+        check("u: %s: the printed undo is a command and restores the files byte for byte" % label,
+              bool(ran) and all(r[0] == 0 for r in ran) and files(target[0]) == before,
+              (doc.get("undo"), [b["where"] for b in doc.get("undo_by_hand") or []], ran))
+    code, out, err = w.plasma_cmd(["config", "multi", "--off", "skill:toy-a"])
+    check("u: the refusal of a set's skill names the plugin that keeps it too", code == 2 and "set:TOYSET" in err and "plugin 'both'" in err, (code, out, err))
+    # Seen failing: "FAIL u: where the shared file lists the skills, --off of a plugin's skill names the plugin too -- (2, '', "plasma config: the
+    # skills of project 'bare' are listed in its shared file team.json (skills_keep), the same for the whole team: change them there\\n")"
+    write_json(os.path.join(w.pp("bare"), "team.json"), {"plugins": ["both"], "skills_keep": ["toy-b"]})
+    write_json(os.path.join(w.stack, "config", "projects", "bare.claude.json"), dict(w.proj("bare"), shared="team.json"))
+    code, out, err = w.plasma_cmd(["config", "bare", "--off", "skill:toy-c"])
+    check("u: where the shared file lists the skills, --off of a plugin's skill names the plugin too",
+          code == 2 and "team.json (skills_keep)" in err and "skill 'toy-c' is on anyway: plugin 'both'" in err, (code, out, err))
+    code, out, err = w.plasma_cmd(["config", "bare", "--off", "skill:toy-b"])
+    check("u: (control) and of a skill that no plugin brings names none", code == 2 and "plugin" not in err, (code, out, err))
+
+
+def case_u_origins(w):
+    """In case_u_both's world: `plasma list NAME` says `plugin:NAME` for a skill that a plugin brings, beside the project's own layers.
+    Seen failing: "FAIL u: list multi says which skills a plugin brings, beside the project's own layers -- {..., 'toy-d': ['unsynced']}"."""
+    def listed(name):
+        code, out, err = w.plasma_cmd(["list", name, "--json"])
+        return json.loads(out)["origins"] if code == 0 else (code, out, err)
+    both = "plugin:both"
+    want = {"multi": {"toy-a": [both, "set:TOYSET"], "toy-b": ["set:TOYSET"], "toy-c": ["extras", both], "toy-common": ["common", both], "toy-d": [both]},
+            "plain": {"toy-a": [both], "toy-c": [both], "toy-common": ["common", both, "project"], "toy-d": [both, "project"]}}
+    for name in sorted(want):
+        got = listed(name)
+        check("u: list %s says which skills a plugin brings, beside the project's own layers" % name, got == want[name], got)
+    code, out, err = w.plasma_cmd(["list", "multi"])
+    check("u: and so does the readable card", "toy-d (plugin:both)" in out, (code, out, err))
+    team = os.path.join(w.pp("profiled"), "team.json")
+    write_json(team, {"plugins": ["both"], "skills_keep": ["toy-e"]})
+    write_json(os.path.join(w.stack, "config", "projects", "profiled.claude.json"), {k: v for k, v in w.proj("profiled").items() if k != "skills_keep"})
+    got = listed("profiled")
+    check("u: (control) `unsynced` stays for a skill that no layer explains", got["toy-e"] == ["unsynced"] and got["toy-a"] == [both], got)
+    write_json(team, {"plugins": ["both"]})
+
+
 def main():
     w = World()
     for fn in (case_a, case_c, case_j, case_r):
         attempt(fn, w)
-    for fn in (case_differing, case_b, case_f, case_g, case_i, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t):
+    for fn in (case_differing, case_b, case_f, case_g, case_i, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t, case_u):
         attempt(fn)
     sandbox.cleanup()
     if failures:

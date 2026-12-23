@@ -1175,7 +1175,7 @@ for name in (".ssh/id_ed25519.pub", ".ssh/id_rsa.pub", ".ssh/known_hosts", ".ssh
 # 30. settings.local.json carries resolved secrets when `env` resolves `${VAR}` (from_secrets > 0).
 # lib.write_text replaces a symlink's target, so a planted settings.local.json link or a .claude
 # directory link would write secrets wherever it points. Refuse both when from_secrets is non-zero,
-# leaving target and link untouched; allow normal files (at 0600) and linked .claude with no secrets.
+# leaving target and link untouched; allow normal files (at 0600). A .claude that leads out of the project is refused with no secrets too.
 # Red on 7b560c1 (4 failure(s) over 346 checks) and with skills.py's resolve check mutated to
 # `if False:` (same 4 failure(s) over 346 checks; plant removed):
 #   FAIL settings.local.json with secrets through symlinked settings.local.json (dry-run): exit 0, ... lines ['   would write overrides -> .../settings.local.json ... (1 from secrets))']
@@ -1211,8 +1211,7 @@ if CAN_SYMLINK:
 
 else:
     UNARMED.append('settings.local.json with secrets through a symlink')
-# Negative controls for case 30: (a) a normal settings.local.json with secrets is still written at
-# 0600; (b) a deliberately symlinked .claude with NO secrets (from_secrets == 0) is still written.
+# Negative control for case 30: a normal settings.local.json with secrets is still written at 0600.
 os.umask(0o022)
 reset_home()
 code, out, dirs = case("sl-normal-secret", {"a": {"env": {"K": "${K}"}}}, secrets={"K": "fake-secret"})
@@ -1231,11 +1230,17 @@ if CAN_SYMLINK:
     os.symlink(os.path.join("..", "shared_claude"), os.path.join(d, ".claude"))
     code, out, _ = case("sl-link-nosecret", {"a": {"project_path": d, "env": {"PLAIN": "hello"}}})
     target_slp = os.path.join(shared, "settings.local.json")
-    check(code == 0 and os.path.islink(os.path.join(d, ".claude")) and os.path.exists(target_slp)
-          and json.loads(read(target_slp)).get("env") == dict(COMMON_ENV, PLAIN="hello") and "NOT written" not in out,
+    # Red when only a file with a secret was checked: "FAIL symlinked .claude with no secrets: exit 0, link kept True, target exists True, ...".
+    check(code == 1 and os.path.islink(os.path.join(d, ".claude")) and not os.path.exists(target_slp)
+          and "NOT written: it resolves to" in out,
           "symlinked .claude with no secrets: exit %r, link kept %s, target exists %s, output %r"
           % (code, os.path.islink(os.path.join(d, ".claude")), os.path.exists(target_slp),
              [l for l in out.splitlines() if "overrides ->" in l]))
+    # Red when a refusal was followed by them: "FAIL a refused settings file: 3 `+ deny` line(s) for rules it did not get".
+    added = [l for l in out.splitlines() if l.startswith("  + deny ")]
+    check(not added, "a refused settings file: %d `+ deny` line(s) for rules it did not get" % len(added))
+    code, out, _ = case("sl-normal-nosecret", {"a": {"env": {"PLAIN": "hello"}}})
+    check(code == 0 and "  + deny " in out, "a written settings file has its `+ deny` lines (control): exit %r, output %r" % (code, out))
 else:
     UNARMED.append('a symlinked .claude with no secrets')
 
