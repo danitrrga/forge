@@ -490,6 +490,16 @@ def drift_cases(tmp):
         res = drift(linked)
         want("a frozen file that resolves elsewhere", (res[0], "NOT written: it resolves to" in res[2]), ("FAIL", True))
 
+    # With no secret it is compared, wherever the link leads: plasma only reads a frozen project. Seen failing when the comparison refused
+    # it: "a frozen .claude that leads out of the project = ('FAIL', 'frozen drift', 'compared 0 frozen project(s), and a check that saw ...".
+    out = drift_world(tmp, "drift-out", {
+        "p": ({"frozen": True, "mcpjson_approved": []}, {"enabledMcpjsonServers": ["a", "b"]})})
+    inner = os.path.join(out, "projects", "p", ".claude")
+    os.rename(inner, os.path.join(tmp, "drift-out-claude"))
+    sandbox.link_dir(os.path.join(tmp, "drift-out-claude"), inner)
+    want("a frozen .claude that leads out of the project", drift(out), (
+        "WARN", "frozen drift", "p: enabledMcpjsonServers (2 on disk, 0 from plasma); compared 1 frozen project(s)"))
+
     # The generator's reason for stopping a project can be several lines (the memory invariant's header and one bullet per
     # error); the row stays one line, each of them a `; `-separated part. Seen failing on 3914df9: "a frozen project the
     # memory invariant stops = (True, False, False), want (True, True, True)".

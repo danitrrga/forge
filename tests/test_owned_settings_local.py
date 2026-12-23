@@ -314,6 +314,12 @@ for what in ("the folder", "the file"):
     else:
         sandbox.link(slp(other), slp(p))
     before = slurp(slp(other))
+    # Seen failing when the link was looked at before what the project declares: "FAIL the folder leads out of the project: a project that
+    # declares nothing gets no line --    ! overrides -> .../settings.local.json NOT written: it resolves to ...".
+    line = skills.write_settings_local(APPLY, {"project": "toy", "project_path": p}, {}, [])
+    check("%s leads out of the project: a project that declares nothing gets no line" % what, line is None, line)
+    line = skills.write_settings_local(DRY, dict({"project": "toy", "project_path": p}, **perms(allow=["Bash(ls)"])), {}, [])
+    check("%s leads out of the project: the dry-run says so too" % what, "NOT written: it resolves to" in line, line)
     line, errors = run_errors(p, **perms(allow=["Bash(ls)"]))
     check("%s leads out of the project: the line says where" % what,
           "NOT written: it resolves to %s" % lib.short(os.path.realpath(slp(other))) in line, line)

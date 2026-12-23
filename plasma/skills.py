@@ -425,7 +425,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
         the whole enabledPlugins map goes by declaration as ever. A plan with `worktrees` sets worktree.baseRef to "head", also
         an owned claim: without it a worktree starts from origin's default branch, not from the checkout's HEAD, and the
         plugin's wave refuses to run.
-    Returns a Settings; the `NOT written` line when a link takes the file out of the project, or anywhere else while secrets would go into it; or None if
+    Returns a Settings; the `NOT written` line when the file is a link elsewhere and secrets would go into it; or None if
     the project carries none of those keys and the
     file holds none of the three written only while declared (skillOverrides, enabledPlugins, env),
     which go when the project stops declaring them.
@@ -451,11 +451,12 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     refs = {k: v for k, v in prof_env.items() if isinstance(v, str) and mcp.VARRE.match(v)} if prof_env else {}
     got = mcp.resolve_secrets(refs, secrets or {}, [], "") if refs else {}
     from_secrets = len(got)
-    # lib.write_text replaces a link's target, so nothing goes through a settings.local.json, or a .claude, that leads out of
-    # the project; resolved secrets go through no link at all (write_codex_project_mcp).
-    where = os.path.realpath(slp)
-    if sysutil.leads_out(slp, ppath) or (from_secrets and where != os.path.join(os.path.realpath(ppath), ".claude", "settings.local.json")):
-        return "   ! overrides -> %s NOT written: it resolves to %s" % (lib.short(slp), lib.short(where))
+    if from_secrets:
+        # lib.write_text replaces a link's target, so a planted settings.local.json link, or a
+        # .claude that is one, would send the resolved secrets wherever it points (write_codex_project_mcp).
+        where = os.path.realpath(slp)
+        if where != os.path.join(os.path.realpath(ppath), ".claude", "settings.local.json"):
+            return "   ! overrides -> %s NOT written: it resolves to %s" % (lib.short(slp), lib.short(where))
     declared = (trim or prof.get("permissions") or prof.get("env") or prof.get("hooks") or prof.get("command_guard")
                 or prof.get("worktree_guard") or prof.get("mcpjson_approved") is not None or prof.get("mcpjson_disabled") is not None
                 or prof.get("enableAllProjectMcpServers") is not None or prof.get("claude_md_excludes") is not None)
@@ -717,11 +718,15 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
 
 def write_settings_local(ctx, prof, secrets=None, errors=None, plans=()):
     """Owns <project>/.claude/settings.local.json: writes settings_document's document there and records its claims
-    (plasma/owned.py). Returns a one-line summary string, or what settings_document returns instead of a document."""
+    (plasma/owned.py). Returns a one-line summary string, or what settings_document returns instead of a document; the `NOT written`
+    line too when a link takes the file out of the project, since lib.write_text replaces a link's target."""
     built = settings_document(prof, secrets, errors, plans)
     if not isinstance(built, Settings):
         return built
     slp, sl, sl_before, now, summary, from_secrets = built
+    where = sysutil.leads_out(slp, prof["project_path"])
+    if where:
+        return "   ! overrides -> %s NOT written: it resolves to %s" % (lib.short(slp), lib.short(where))
     keep_bak = False
     if ctx.apply:
         # Generated, with resolved secrets in it, and its once-ever .bak would be untracked in the project too (#485, #461: apex verify
