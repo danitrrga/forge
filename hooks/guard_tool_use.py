@@ -881,10 +881,12 @@ def written(st, harness):
 KEYRING = {"secret-tool": ("search", "lookup"), "pass": ("show",), "security": ("find-generic-password", "find-internet-password"),
            "keyctl": ("print",), "kwallet-query": ("",),
            "gh": ("auth token", "auth status --show-token", "auth git-credential get", "config get oauth_token"),
-           "glab": ("auth status --show-token",), "git-credential-manager": ("get",),
-           "git": ("credential fill", "credential-manager get", "credential-store get", "credential-osxkeychain get", "credential-libsecret get"),
+           "glab": ("auth status --show-token",),
+           "git": ("credential fill", "credential-* get"), "git-credential-*": ("get",),
            "gcloud": ("auth print-access-token", "auth print-identity-token", "auth application-default print-access-token"),
            "claude": ("mcp get",), "codex": ("mcp get --json", "mcp list --json")}
+# Git runs whatever credential helper is installed, as its subcommand or as a program: `credential-*` in the table is any of them.
+HELPER = re.compile(r"^(git-)?credential-.+")
 # `-t`, alone or in a cluster, is `--show-token`; what follows an `h` or an `f` is that option's value.
 SHOW_TOKEN = re.compile(r"^-[^-hf]*t", re.I)
 KEYRING_TEXT = ("this would print a stored credential (a keyring entry, a login token or an MCP server's environment) into the "
@@ -901,7 +903,7 @@ def runs(args, command):
         return False
     want, value = words.split(), False
     for a in args:
-        if want and a.lower() == want[0]:
+        if want and HELPER.sub(r"\1credential-*", a.lower()) == want[0]:
             want, value = want[1:], False
         elif a.startswith("-"):
             value = "=" not in a
@@ -913,7 +915,8 @@ def runs(args, command):
 
 
 def keyring_dump(st):
-    if not any(runs(st.words[i + 1:], c) for i, w in enumerate(st.words) for c in KEYRING.get(program(w), ())):
+    if not any(runs(st.words[i + 1:], c) for i, w in enumerate(st.words)
+               for c in KEYRING.get(HELPER.sub(r"\1credential-*", program(w)), ())):
         return False
     # Its stdout to a file is how a secret reaches a rotation tool; `2>` is not stdout, and /dev/ or /proc/ is no file.
     return not any(op in (">", ">>", ">|", "&>", "&>>") and fd in (None, "1") and target

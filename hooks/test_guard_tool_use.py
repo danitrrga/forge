@@ -517,6 +517,14 @@ BASH_BLOCK += [('git credential-manager get', KEYRING), ('git-credential-manager
                ('git credential-libsecret get', KEYRING)]
 BASH_ALLOW += ['git credential-manager diagnose', 'git-credential-manager github list', 'git credential-store erase',
                'git credential-osxkeychain erase', 'git credential-libsecret erase']
+# Every helper, as git's subcommand and as a program of its own. Red before: "SHOULD BLOCK but rc=0: 'git credential-wincred get'",
+# and the same for every other row.
+BASH_BLOCK += [('git credential-wincred get', KEYRING), ('git credential-cache --timeout 5 get', KEYRING),
+               ('git credential-anything get', KEYRING), ('git-credential-wincred.exe get', KEYRING),
+               ('/usr/lib/git-core/git-credential-store --file x get', KEYRING), ('git-credential-cache get', KEYRING)]
+BASH_ALLOW += ['git credential-wincred store', 'git credential-wincred erase', 'git credential-cache exit',
+               'git-credential-wincred store', 'git-credential-store erase', 'git-credential-cache exit',
+               'git-credential-cache get > /tmp/f']
 # The osxkeychain helper stores git's login as an internet password.
 # Red before: "SHOULD BLOCK but rc=0: 'security find-internet-password -s x -w'".
 BASH_BLOCK += [('security find-internet-password -s x -w', KEYRING)]
