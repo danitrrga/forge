@@ -35,6 +35,8 @@ and on the finished plasma/update.py with one thing taken out:
   the content put back            FAIL another local edit: files that changed = ['config/plasma.lock.json', 'config/toolchain.json'], want []
   a whole recipe for the rebase   FAIL pins committed and not pushed: the commands = [... 'pull --rebase', 'checkout --ours -- ...', 'add ...',
                                   'rebase --continue', 'push'], want [... 'pull --rebase', ... 'push']
+  three commands to finish by hand  FAIL a held engine: the commands = ([... 'reset -q ...', 'restore ...', 'reset -q ...'], False, False),
+                                  want ([... 'reset --hard ...'], True, True)
 Red of the group `update` before the command, and on the finished one with one thing changed:
   before                          FAIL everything moves: engine HEAD = <old>, want <new>
   the way back                    FAIL skills fails in the new version: engine HEAD = <new>, want <old>
@@ -1112,10 +1114,15 @@ def held_engine(m, old, news):
         fh.close()
     want("a held engine: (exit code, held, engine HEAD)", (code, len(held), head(m.engine)), (1, 1, m.new["engine"]))
     typed = [l.strip() for l in out.splitlines() if l.startswith("    git ")]
-    want("a held engine: the commands end", [subprocess.run(c, shell=True, env={**os.environ, **LEVEL}, capture_output=True).returncode for c in typed], [0] * 3)
+    want("a held engine: the commands", (typed, "    plasma update" in out.splitlines(), "drops" in out),
+         (['git -C "%s" reset --hard %s' % (m.engine, old["engine"])], True, True))
+    want("a held engine: the commands end", [subprocess.run(c, shell=True, env={**os.environ, **LEVEL}, capture_output=True).returncode for c in typed], [0])
+    # Only the person's edit is gone, as the words said, and the update it names goes on from there.
     after = whole(HOME)
-    want("a held engine: files that changed", [p for p in changed(before, after) if p != ".claude/setup.txt"], [])
+    want("a held engine: files that changed", [p for p in changed(before, after) if p != ".claude/setup.txt"], [".plasma/engine/same.txt"])
     want("a held engine: versions", m.heads(), old)
+    code, out = m.run("update")
+    went_back(m, "a held engine, the update after it", old, dict(before, **{".plasma/engine/same.txt": after[".plasma/engine/same.txt"]}), code, out, "no sync")
 
 
 # ---------------------------------------------------------------- real

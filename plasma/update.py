@@ -631,8 +631,8 @@ class Kept:
                 raise swap.Refused("the engine did not move")
 
     def restore(self):
-        """Everything as it was. (what did not go back and why, the commands that finish it when that is the engine)."""
-        stuck, by_hand = [], []
+        """Everything as it was. (what did not go back and why, the commit the engine still has to go back to, or None)."""
+        stuck, engine_left = [], None
 
         def tried(do, *args):
             try:
@@ -647,7 +647,7 @@ class Kept:
             tried(put_back, self.settings, self.files[self.settings])
         for repo, old, new, was, move in reversed(self.repos):
             if state(repo) != was and tried(move, new, old) and repo == lib.ROOT:
-                by_hand = finish_by_hand(repo, old, new)
+                engine_left = old
         for path in list(self.files)[1:]:
             tried(put_back, path, self.files[path])
         for n in plugin_names():
@@ -656,23 +656,15 @@ class Kept:
                 tried(plugins._link, n, self.links[n])
             elif n not in self.links and plugins._pin_link(link, n):
                 tried(lib.unlink, link)
-        return stuck, by_hand
-
-
-def finish_by_hand(repo, old, new):
-    """The commands that take a checkout back from any mix of `old` and `new`, once nobody holds its files; other files stay as they are."""
-    listed = os.path.join(swap._git(repo, "rev-parse", "--absolute-git-dir").strip(), "plasma-back")
-    swap._git(repo, "diff", "--name-only", "--no-renames", "--output=" + listed, old, new)
-    return ['git -C "%s" %s' % (repo, c) for c in (
-        "reset -q " + new, 'restore --staged --worktree --source=%s "--pathspec-from-file=%s"' % (old, listed), "reset -q " + old)]
+        return stuck, engine_left
 
 
 def go_back(kept, before):
     """The old version comes back, writes the setup and looks at it. The exit code, 1."""
-    stuck, by_hand = kept.restore()
-    if by_hand:
-        print("! the engine is not back: %s\nClose what holds it, then type:" % "\n".join(stuck))
-        print("\n".join("    " + c for c in by_hand + ["plasma " + " ".join(c) for c in CHECK]))
+    stuck, engine_left = kept.restore()
+    if engine_left:
+        print("! the engine is not back: %s\nClose what holds it, then type (the first drops every edit of yours in that folder):" % "\n".join(stuck))
+        print('    git -C "%s" reset --hard %s\n    plasma update' % (lib.ROOT, engine_left))
         return 1
     print("\n== the setup with the old version ==")
     stuck += worse(before, check())[0]
