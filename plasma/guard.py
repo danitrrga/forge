@@ -226,18 +226,18 @@ class Engine:
             raise GuardError("plugin %s provides the gate but has no recorded pin: `plasma plugin add OWNER/REPO` pins it, and the callers need that commit" % provider.name)
         return provider.sha
 
-    def own(self):
-        """The repositories that run the gate themselves and so get no caller: the provider's, when its repository is known."""
+    def runs_gate(self, repo):
+        """Whether `repo` runs the gate itself and so gets no caller: it is the provider's, when its repository is known."""
         try:
-            return {self.provider().slug} - {None}
+            return (self.provider().slug or "").lower() == repo.slug.lower()
         except GuardError:
-            return set()
+            return False
 
 
 class Repo:
     def __init__(self, slug, name, path, prof):
         self.slug, self.names, self.path, self.prof = slug, [name], path, prof
-        self.guard_pr = None  # the number of the guard's open pull request, when `plan` met it among the newest ones
+        self.guard_pr = None  # the number of the guard's open pull request: 0 when `plan` met none among the newest ones, None when it did not look
 
     @property
     def name(self):
@@ -288,11 +288,13 @@ def find(projects, plugins_root, gh, only=None):
         if slug is None:
             found.not_looked.append("%s (no github.com origin)" % name)
             continue
-        if slug in by_slug:
-            by_slug[slug].names.append(name)
+        key = slug.lower()  # GitHub ignores the case of a name, and a clone's URL may have any
+        if key in by_slug:
+            by_slug[key].names.append(name)
             continue
-        by_slug[slug] = Repo(slug, name, path, p)
-    for slug, r in by_slug.items():
+        by_slug[key] = Repo(slug, name, path, p)
+    for r in by_slug.values():
+        slug = r.slug
         found.looked.append(slug)
         try:
             info = gh("GET", "repos/" + slug)
@@ -381,8 +383,8 @@ def gate_seen(repo, gh, base):
     of the newest PRs, open or closed: a gate that crashed proves nothing, and requiring it would freeze the repository. Notes the guard's
     own open PR in `repo.guard_pr` on the way."""
     prs = gh("GET", "%s/pulls?state=all&sort=created&direction=desc&per_page=%d" % (base, NEWEST))
-    own = "%s:%s" % (repo.slug.split("/")[0], BRANCH)
-    repo.guard_pr = next((pr["number"] for pr in prs if pr["state"] == "open" and pr["head"].get("label") == own), None)
+    own = "%s:%s" % (repo.slug.split("/")[0].lower(), BRANCH)
+    repo.guard_pr = next((pr["number"] for pr in prs if pr["state"] == "open" and (pr["head"].get("label") or "").lower() == own), 0)
     for pr in prs:
         for s in gh("GET", "%s/commits/%s/statuses?per_page=30" % (base, pr["head"]["sha"])):
             if s.get("context") == GATE and s.get("state") in ("success", "pending") and (s.get("creator") or {}).get("login") == BOT:
@@ -540,7 +542,7 @@ def _build_catalogue(repo, gh, base, default, provider, tags, globs):
 
 
 def _pr_steps(repo, gh, base, default, eng, steps):
-    if repo.slug in eng.own():
+    if eng.runs_gate(repo):
         return
     if not BRANCH_NAME.match(default):
         raise GuardError("%s: the default branch %r cannot be written into the caller" % (repo.slug, default))

@@ -1371,12 +1371,12 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
             if any(n.startswith(guard.WAITS) for n in notes):  # stage 1 only: no gate status was ever seen, so Review gate is not required and apex tags arm skips
                 problems.append("Review gate is not required: the gate has not posted on a recent PR (startup_failure, no Actions minutes or a "
                                 "broken call?)")
-            if r.slug not in eng.own():
+            if not eng.runs_gate(r):
                 owed = _guard_pr_problems(guard, r, ask, eng)
                 problems += owed
                 if r.guard_pr and not steps:  # nothing is left for plasma guard to do before that merge
                     fix = "merge pull request %d" % r.guard_pr
-                elif owed and not r.guard_pr:
+                elif owed and r.guard_pr is None:  # nobody looked for an open one
                     fix += " (a guard pull request that is already open has to be merged first)"
             # an owner's policy that blocks the gate, or a gate not seen posting yet: the note carries its own fix, which plasma guard cannot do
             blocked = [n for n in notes if n.startswith((guard.POLICY_BLOCKED, guard.UNBOUND))]

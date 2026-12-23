@@ -173,7 +173,8 @@ class Hub:
             if method == "POST":
                 r["next"] += 1
                 sha = r["branches"][body["head"]]
-                pr = {"number": r["next"], "state": "open", "head": {"ref": body["head"], "label": slug.split("/")[0] + ":" + body["head"], "sha": sha},
+                # GitHub writes the owner its own way, whatever case the URL of the clone has: here in upper case
+                pr = {"number": r["next"], "state": "open", "head": {"ref": body["head"], "label": slug.split("/")[0].upper() + ":" + body["head"], "sha": sha},
                       "base": {"ref": body["base"]}}
                 r["prs"].insert(0, pr)
                 return pr
@@ -308,7 +309,7 @@ def case_find():
     projects = {
         "proj-a": prof(project_repo(top, "proj-a", "https://github.com/o/a.git")),
         "proj-b": prof(project_repo(top, "proj-b", "https://github.com/o/b.git")),
-        "proj-b2": prof(project_repo(top, "proj-b2", "https://github.com/o/b.git")),
+        "proj-b2": prof(project_repo(top, "proj-b2", "https://github.com/O/B.git")),  # the same repository: GitHub ignores the case
         "proj-nofw": prof(project_repo(top, "proj-nofw", "https://github.com/o/nofw.git"), plugins=[]),  # no plugin at all: guarded all the same
         "proj-off": prof(project_repo(top, "proj-off", "https://github.com/o/off.git"), default_branch_protected=False),
         "proj-na": prof(project_repo(top, "proj-na", "https://github.com/o/na.git")),
@@ -339,6 +340,7 @@ def case_find():
     # is not found: got ['plug'], want ['plug', 'proj-a', 'proj-b', 'proj-nofw']" (0 repositories of the projects).
     check(names == ["plug", "proj-a", "proj-b", "proj-nofw"],
           "a toy project with default_branch_protected and no framework is not found: got %s, want %s" % (names, ["plug", "proj-a", "proj-b", "proj-nofw"]))
+    # Red with the names compared as spelled (seen): "one repository counted twice: looked at 6, want 5"
     check(len(found.looked) == 5, "one repository counted twice: looked at %d, want 5 (a, b once, nofw, plug, na)" % len(found.looked))
     check(any("o/na" in s and "admin" in s for s in found.skipped), "a repository without admin is not a SKIP naming it: %s" % found.skipped)
     check(not any(r.slug == "o/na" for r in found.repos), "a repository the owner is not admin of is guarded")
@@ -572,12 +574,14 @@ def case_pr():
     # only the provider's repository runs the gate itself and gets no caller; plasma's own is a caller of the provider's gate like any other
     # (G2). Red on 1659d363: FAIL eng/plasma got no caller: [] (Engine.own() still held plasma's slug) and, after a new recorded pin,
     # FAIL eng/plasma's caller was not re-pinned
-    hub4 = Hub()
-    r4 = hub4.add(PROVIDER_SLUG)
-    ep = project_repo(top, "own-provider", "https://github.com/%s.git" % PROVIDER_SLUG)
-    run(top, hub4, {"f": prof(ep)}, apply=True)
-    check(read_branch(r4, ".github/workflows/review-gate.yml") is None and not r4["prs"],
-          "%s got a caller: %s" % (PROVIDER_SLUG, list(r4["files"].get(guard.BRANCH, {}))))
+    # Red with the names compared as spelled (seen): "PROV/GATES got a caller: ['.github/workflows/review-gate.yml', '.github/tags.json']"
+    for folder, spelled in (("own-provider", PROVIDER_SLUG), ("own-provider2", PROVIDER_SLUG.upper())):
+        hub4 = Hub()
+        r4 = hub4.add(spelled)
+        ep = project_repo(top, folder, "https://github.com/%s.git" % spelled)
+        run(top, hub4, {"f": prof(ep)}, apply=True)
+        check(read_branch(r4, ".github/workflows/review-gate.yml") is None and not r4["prs"],
+              "%s got a caller: %s" % (spelled, list(r4["files"].get(guard.BRANCH, {}))))
     hub7 = Hub()
     r7 = hub7.add("eng/plasma")
     fp = project_repo(top, "own-plasma", "https://github.com/eng/plasma.git")
@@ -934,8 +938,11 @@ def case_row_no_provider():
 
 def case_row_open_guard_pr():
     """While the guard's own pull request waits for its merge, `plasma guard` changes nothing, so the row's fix is the merge.
-    Red (seen): "an open guard PR: want fix: merge pull request 103, got ... -- fix: plasma guard a --apply".
-    Controls: the PR closed unmerged, the same branch name in a fork, and a setting `plasma guard` still has to change: each names `plasma guard`."""
+    Red (seen): "an open guard PR: want fix: merge pull request 103, got ... -- fix: plasma guard a --apply", and the same with the owner
+    compared as the clone's URL spells it.
+    Controls: the PR closed unmerged, the same branch name in a fork, and a setting `plasma guard` still has to change: each names `plasma guard`,
+    and none says that an open guard PR comes first, since the row looked. Red (seen): "control: a guard PR closed unmerged: got ... -- fix:
+    plasma guard a --apply (a guard pull request that is already open has to be merged first)"."""
     top, _, _ = toy()
     hub, r, projects = stage_world(top)
     name = next(iter(projects))
@@ -948,11 +955,11 @@ def case_row_open_guard_pr():
     lists = [p for _, p, _ in hub.calls[calls:] if "/pulls" in p]
     check(len(lists) == 1, "the row asked GitHub for pull requests %d times, want the one list the gate status needs: %s" % (len(lists), lists))
     for what, change, undo in (("closed unmerged", lambda: pr.update(state="closed"), lambda: pr.update(state="open")),
-                               ("of a fork", lambda: pr["head"].update(label="other:" + guard.BRANCH), lambda: pr["head"].update(label="o:" + guard.BRANCH)),
+                               ("of a fork", lambda: pr["head"].update(label="other:" + guard.BRANCH), lambda: pr["head"].update(label="O:" + guard.BRANCH)),
                                ("with auto-merge off", lambda: r.update(allow_auto_merge=False), lambda: r.update(allow_auto_merge=True))):
         change()
         res = row(top, hub, projects)
-        check("-- fix: plasma guard %s --apply" % name in res.detail and "merge pull request" not in res.detail, "control: a guard PR %s: got %s" % (what, res.detail))
+        check("-- fix: plasma guard %s --apply" % name in res.detail and "merge pull request" not in res.detail and "merged first" not in res.detail, "control: a guard PR %s: got %s" % (what, res.detail))
         undo()
 
 
