@@ -88,7 +88,10 @@ def skills_row():
         bad.append("not linked, something else has the name: %s -- move it away, then run plasma skills --apply" % ", ".join(lib.short(p) for p in blocked))
     if bad:
         return lib.Result("FAIL", "skills", "; ".join(bad))
-    return lib.Result("PASS", "skills", "looked at %d skill(s) in %d group(s), every name once" % (len(found), len(skills.groups(base))))
+    mirror = adapters.skill_dirs()["claude"]
+    return lib.Result("PASS", "skills", "looked at %d skill(s) in %d group(s), every name once%s" % (
+        len(found), len(skills.groups(base)),
+        "; %s is itself a link, which plasma leaves alone, so the links in it were not looked at" % lib.short(mirror) if os.path.islink(mirror) else ""))
 
 
 def skill_name_clashes(only=None):

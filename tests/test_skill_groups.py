@@ -162,6 +162,16 @@ else:
     os.rmdir(link)
     sandbox.link(os.path.join(SK, "marketing", "copy"), link)
     want("skills row with the link back", cli.skills_row().level, "PASS")
+    # ~/.claude/skills itself a link: relink_skills.py leaves it alone, so no link in it was looked at, and the row says so.
+    # Seen failing: "skills row, the folder of links is a link = ('PASS', False), want ('PASS', True)".
+    real = mirror + "-real"
+    os.rename(mirror, real)
+    sandbox.link(real, mirror)
+    res = cli.skills_row()
+    want("skills row, the folder of links is a link", (res.level, "links in it were not looked at" in res.detail), ("PASS", True))
+    os.unlink(mirror)
+    os.rename(real, mirror)
+    want("control: a real folder of links is looked at", "not looked at" in cli.skills_row().detail, False)
     skill("other", "defuddle")
     res = cli.skills_row()
     want("skills row with a second defuddle", (res.level, os.path.join("web", "defuddle") in res.detail, os.path.join("other", "defuddle") in res.detail),
