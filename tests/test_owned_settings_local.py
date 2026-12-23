@@ -297,6 +297,48 @@ privmode.loosen(slp(p))
 run(p, **perms(allow=["Bash(ls)"]))
 check("a file that now holds a secret is 0600", privmode.is_private(slp(p)), privmode.desc(slp(p)))
 
+# 16. A link inside the project that leads out of it: nothing is written, claimed or recorded, and the line says where it resolves to, with
+# no secret in the file too. Seen failing when only a file with a secret was checked:
+# "FAIL the folder leads out of the project: the other file is as it was, alone in its folder -- b'{ "permissions": { "allow": [ "Bash(other)", "Bash(ls)" ...".
+CAN_LINK = sandbox._sysutil().can_symlink()
+OTHER = {"permissions": {"allow": ["Bash(other)"]}}
+for what in ("the folder", "the file"):
+    if what == "the file" and not CAN_LINK:
+        print("NOT RUN, NOT ARMED: settings.local.json itself as a link (this system refuses symbolic links)")
+        continue
+    drop_registry()
+    p, other = project(), project(OTHER)
+    if what == "the folder":
+        os.rmdir(os.path.join(p, ".claude"))
+        sandbox.link_dir(os.path.join(other, ".claude"), os.path.join(p, ".claude"))
+    else:
+        sandbox.link(slp(other), slp(p))
+    before = slurp(slp(other))
+    line, errors = run_errors(p, **perms(allow=["Bash(ls)"]))
+    check("%s leads out of the project: the line says where" % what,
+          "NOT written: it resolves to %s" % lib.short(os.path.realpath(slp(other))) in line, line)
+    check("%s leads out of the project: the other file is as it was, alone in its folder" % what,
+          slurp(slp(other)) == before and os.listdir(os.path.join(other, ".claude")) == ["settings.local.json"], slurp(slp(other)))
+    check("%s leads out of the project: nothing is recorded" % what, not os.path.exists(REGISTRY), slurp(REGISTRY))
+
+# Controls: a project that is itself behind a link gets its settings, and a link that stays inside the project is written through (never
+# with a secret in the file, as before).
+drop_registry()
+real = project()
+p = real + "-link"
+sandbox.link_dir(real, p)
+line, errors = run_errors(p, **perms(allow=["Bash(ls)"]))
+check("a project behind a link gets its settings", os.path.exists(slp(real)) and doc(real)["permissions"]["allow"] == ["Bash(ls)"], line)
+line, _ = run(p, **perms(allow=["Bash(ls)"]))
+check("a project behind a link gets its secrets", doc(real).get("env", {}).get("TOKEN") == FAKE_TOKEN, line)
+p = project()
+os.rename(os.path.join(p, ".claude"), os.path.join(p, "conf"))
+sandbox.link_dir(os.path.join(p, "conf"), os.path.join(p, ".claude"))
+line, errors = run_errors(p, **perms(allow=["Bash(ls)"]))
+check("a .claude that links inside the project is written through", os.path.exists(slp(p)) and doc(p)["permissions"]["allow"] == ["Bash(ls)"], line)
+line, _ = run(p, **perms(allow=["Bash(ls)"]))
+check("a .claude that links inside the project gets no secret", "NOT written: it resolves to" in line and "TOKEN" not in doc(p)["env"], line)
+
 print("%d checks, %d failed" % (n_checks[0], len(failures)))
 sandbox.cleanup(bool(failures))
 sys.exit(1 if failures else 0)

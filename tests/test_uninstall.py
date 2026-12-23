@@ -181,6 +181,40 @@ run = uninstall.Run(False)
 n = uninstall._project_files(run, pp)
 check("the doc copy in a real .claude is queued (control)", n >= 1 and os.path.join(pp, ".claude", "AGENT-SYSTEM.md") in run.files, (n, sorted(run.files)))
 
+# settings.local.json itself as a link: one that leads out of the project is not read, and a line says where it resolves to; one that stays
+# inside is read as before, and so is the file of a project that is itself behind a link (the controls).
+# Red when only .claude was looked at: "FAIL settings.local.json as a link out of the project: not read ... -- (1, '... would remove 1 guard entry(ies)', ...".
+GUARD = json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+    {"type": "command", "command": "python3 %s" % os.path.join(root, "hooks", "guard_tool_use.py").replace(os.sep, "/")}]}]}})
+
+
+def guard_entries(pp):
+    """(how many items _project_files found, what it printed, the files it read)."""
+    run, said = uninstall.Run(False), []
+    run.say = said.append
+    return uninstall._project_files(run, pp), "\n".join(said), sorted(run.files)
+
+
+pp = os.path.join(work, "e-slp-real", "proj")
+write(os.path.join(pp, ".claude", "settings.local.json"), GUARD)
+got = guard_entries(pp)
+check("a real settings.local.json: its guard entry is found (control)", got[0] == 1, got)
+link_dir(pp, pp + "-link")
+got = guard_entries(pp + "-link")
+check("a project behind a link: its guard entry is found (control)", got[0] == 1, got)
+if can_link:
+    for what, target in (("out", os.path.join(work, "e-slp-out", "victim.json")), ("in", os.path.join(work, "e-slp-in", "proj", "conf.json"))):
+        pp = os.path.join(work, "e-slp-" + what, "proj")
+        write(target, GUARD)
+        os.makedirs(os.path.join(pp, ".claude"))
+        os.symlink(target, os.path.join(pp, ".claude", "settings.local.json"))
+        got = guard_entries(pp)
+        if what == "in":
+            check("settings.local.json as a link inside the project: its guard entry is found (control)", got[0] == 1, got)
+        else:
+            check("settings.local.json as a link out of the project: not read, and a line says where it resolves to",
+                  got[0] == 0 and os.path.join(pp, ".claude", "settings.local.json") not in got[2] and "resolves to " + lib.short(os.path.realpath(target)) in got[1], got)
+
 # NIT-2: the pointer block taken out of a CRLF file leaves CRLF throughout.
 # Red on 6f088c5: "FAIL CRLF AGENTS.md: the pointer block goes and CRLF stays throughout -- '# title\r\n\r\n\n\r\n\r\n# tail\r\n'".
 pp = os.path.join(work, "e-crlf", "proj")
@@ -231,7 +265,7 @@ def standalone_cases():
     for _, ok, label, detail in rows:
         check(label, ok == "1", detail)
     if not CAN_LINK:
-        print("NOT RUN, NOT ARMED: an emptied agy json that is a symlink (no symbolic link here; Windows needs Developer Mode)")
+        print("NOT RUN, NOT ARMED: settings.local.json and an emptied agy json as symlinks (no symbolic link here; Windows needs Developer Mode)")
 
 
 standalone_cases()
