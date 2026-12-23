@@ -22,6 +22,7 @@ under the Temp folder. Linux and macOS (the toy PATH linked no dirname): 'githoo
 Red in CI at 4457291a, Windows (cygpath ran in the runner's environment, not the hook's): "the stub's arguments = ['-P', 'C:/Users/<8.3 short
 name>/AppData/Local/Temp/a repo python/bin/plasma', ...], want ['-P', 'C:/Users/<long name>/AppData/Local/Temp/launchers-xxxx/a repo python/bin/plasma', ...]".
 """
+import concurrent.futures
 import json
 import os
 import shutil
@@ -151,6 +152,74 @@ def githook_cases(tmp):
     want("pre-commit, no Python: it names python3, python and py", "neither python3, python nor py" in r.stderr, True)
 
 
+def text_cases():
+    """What keeps bin/plasma.cmd right when an update replaces it while it runs, read from its text on every system."""
+    with open(os.path.join(PLASMA, "bin", "plasma.cmd"), "rb") as fh:
+        lines = fh.read().splitlines()
+    size = sum(len(l) + 2 for l in lines)
+    want("bin/plasma.cmd: size with CRLF = %d, under 990" % size, size < 990, True)
+    ends = [l.decode().partition(" %* ")[2] for l in lines if l.startswith((b"python -P ", b"py -3 -P "))]
+    want("bin/plasma.cmd: what follows the arguments on both run lines", ends, ["& call exit /b %%errorlevel%%"] * 2)
+
+
+# bin/plasma of the replaced checkout: one line per run, then the real swap to the longer version, then the exit code asked for.
+MOVES = """import os, sys
+sys.path.insert(0, os.environ["ENGINE"])
+from plasma import swap
+print("ran", flush=True)
+why = swap.move(os.environ["REPO"], os.environ["OLD"], os.environ["NEW"])
+if why:
+    print(why)
+sys.exit(int(sys.argv[1]))
+"""
+
+
+def replaced_cases(tmp, interpreters, system):
+    """bin/plasma.cmd replaced by a longer version while it runs, as `plasma update` does: the program runs once, nothing else is
+    printed and its exit code comes back."""
+    git_dirs = tool_path(tmp, ["git"])
+    if git_dirs is None:
+        return
+    first = os.path.join(tmp, "replaced")
+    os.makedirs(os.path.join(first, "bin"))
+    shutil.copy2(os.path.join(PLASMA, ".gitattributes"), first)
+    launcher = os.path.join(first, "bin", "plasma.cmd")
+    shutil.copy2(os.path.join(PLASMA, "bin", "plasma.cmd"), launcher)
+    with open(os.path.join(first, "bin", "plasma"), "w", newline="\n") as fh:
+        fh.write(MOVES)
+    sandbox.git(first, "init", "-q")
+    sandbox.git(first, "add", "-A")
+    sandbox.git(first, "commit", "-q", "-m", "old")
+    old = sandbox.git(first, "rev-parse", "HEAD").strip()
+    with open(launcher, "rb") as fh:
+        head, _, rest = fh.read().partition(b"\r\n")
+    longer = head + b"\r\n" + b"rem a longer text, as a newer version may have\r\n" * 8 + rest
+    with open(launcher, "wb") as fh:
+        fh.write(longer)
+    sandbox.git(first, "commit", "-q", "-a", "-m", "new")
+    new = sandbox.git(first, "rev-parse", "HEAD").strip()
+    sandbox.git(first, "checkout", "-q", "--detach", old)
+
+    def run(case):
+        py, code = case
+        repo = os.path.join(tmp, "replaced %s %d" % case)
+        shutil.copytree(first, repo)
+        env = sandbox.bare_env(os.path.join(tmp, "home"), tmp, PATH=os.pathsep.join([interpreters[py], system] + git_dirs),
+                               PATHEXT=".COM;.EXE;.BAT;.CMD", ENGINE=PLASMA, REPO=repo, OLD=old, NEW=new)
+        r = subprocess.run([os.path.join(repo, "bin", "plasma.cmd"), str(code)], env=env, capture_output=True, text=True, timeout=120)
+        with open(os.path.join(repo, "bin", "plasma.cmd"), "rb") as fh:
+            return r, fh.read() == longer
+
+    cases = [(py, code) for py in sorted(interpreters) for code in (0, 1, 2, 77)]
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for (py, code), (r, moved) in zip(cases, pool.map(run, cases)):
+            label = "bin/plasma.cmd, %s, exit %d, replaced while it ran: " % (py, code)
+            want(label + "the longer file is there", moved, True)
+            want(label + "runs", r.stdout.splitlines().count("ran"), 1)
+            want(label + "printed", (r.stdout, r.stderr), ("ran\n", ""))
+            want(label + "exit code", r.returncode, code)
+
+
 def cmd_cases(tmp):
     if not WINDOWS:
         notrun.append("bin/plasma.cmd cases: no cmd.exe here")
@@ -235,6 +304,7 @@ def cmd_cases(tmp):
             fh.write('@echo off\nif "%~1"=="-c" exit /b 0\nexit /b 2\n')
         got, code, made, err = launch(launcher, os.pathsep.join([old_py, interpreters["py"]]), ["doctor"])
         want("bin/plasma.cmd, pre-3.11 python + py: falls through to py -3 (stderr: %s)" % err, (got, code), (["doctor"], 3))
+    replaced_cases(tmp, interpreters, system)
 
 
 # Each lookup that is followed by a start, asked for a program by name: {place: whether it had one to start}.
@@ -349,6 +419,7 @@ def main():
     tmp = sandbox.mkdtemp("launchers-")
     os.makedirs(os.path.join(tmp, "home"))
     githook_cases(tmp)
+    text_cases()
     cmd_cases(tmp)
     path_cases(tmp)
     want("checks looked at", looked[0] >= 8, True)
