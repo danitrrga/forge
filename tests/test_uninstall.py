@@ -848,6 +848,52 @@ check("project at the home folder: the user-scope files and app's stay -- exit %
 now = contents(w, w.home)
 check("project at the home folder, control: its own settings and servers go", SETTINGS not in now and not now["servers"], out)
 
+# A settings.local.json that is a link is judged by the file it leads to: another project's and the user's own stay whole, one inside the
+# project is emptied, and the links plasma made (.agents/skills, whose targets are outside) go as before.
+# Seen failing with a file judged by the folder of its link: "settings linked to another project's: uninstall second leaves that project whole
+# -- exit 0 ['.claude\\settings.local.json']" and "settings linked to the user's own: uninstall touser leaves them whole -- exit 0 ['hooks']".
+if CAN_LINK:
+    w = shared_world("linked-settings")
+    ends = {n: folder(w, n) for n in ("second", "touser", "within")}
+    for n, d in ends.items():
+        project(w, n, d)
+    sync(w, "linked settings")
+    for n in ["app"] + list(ends):
+        project(w, n, frozen=True)
+    slps = {n: os.path.join(d, SETTINGS) for n, d in ends.items()}
+    user = dict(load(slps["touser"]), **load(w.settings))  # the user's file holds the same values, so only its place tells them apart
+    user["hooks"]["PreToolUse"] = user["hooks"].get("PreToolUse", []) + load(slps["touser"])["hooks"]["PreToolUse"]
+    write_json(w.settings, user)
+    inner = os.path.join(ends["within"], "settings-of-mine.json")
+    shutil.copy(slps["within"], inner)
+    for target, at in ((w.slp, slps["second"]), (w.settings, slps["touser"]), (inner, slps["within"])):
+        os.remove(at)
+        sandbox.link(target, at)
+    skill = os.path.join(".agents", "skills")
+    made = {n: [k for k in contents(w, d) if k.startswith(skill + os.sep)] for n, d in [("app", w.app)] + list(ends.items())}
+    had = contents(w, w.app)
+    check("linked settings, control: app has deny rules to lose, each project a skill link -- %s" % made,
+          load(w.slp)["permissions"]["deny"] and all(made.values()))
+    code, out = w.plasma("uninstall", "second", "--apply")
+    now = contents(w, w.app)
+    check("settings linked to another project's: uninstall second leaves that project whole -- exit %d %s" % (code, differ(had, now)), code == 0 and had == now, out)
+    check("settings linked to another project's: one line says the file is left", len(bang_lines(out, "settings.local.json", "leads out of")) == 1, out)
+    code, out = w.plasma("uninstall", "touser", "--apply")
+    now = load(w.settings)
+    check("settings linked to the user's own: uninstall touser leaves them whole -- exit %d %s" % (code, differ(user, now)), code == 0 and user == now, out)
+    code, out = w.plasma("uninstall", "within", "--apply")
+    check("settings linked to a file of the same project, control: its values go -- exit %d %s" % (code, load(inner)), code == 0 and load(inner) == {}, out)
+    left = [k for n, d in ends.items() for k in contents(w, d) if k.startswith(skill + os.sep)]
+    check("linked settings, control: the skill links plasma made in the three projects go -- %s" % left, not left)
+    # app's file is on record under second's link too, and holds a rule only app's claims name: both spellings are one file, written once.
+    # Seen failing with each spelling a file of its own: "uninstall app takes its values -- exit 0 {'permissions': {'allow':
+    # ['Bash(toy:*)']}, 'hooks': {'PreToolUse': [...]}}".
+    code, out = w.plasma("uninstall", "app", "--apply")
+    now = load(w.slp) if os.path.exists(w.slp) else {}
+    check("settings another project links to: uninstall app takes its values -- exit %d %s" % (code, now), code == 0 and now == {}, out)
+else:
+    print("NOT RUN, NOT ARMED: this system refuses symbolic links, so no settings.local.json that is a link was tested")
+
 # F2: an unreadable record is refused, and the record and the state directory stay for repair.
 # Red on 34c191b: exit 0 for --apply; '! could not read .../owned.json ... nothing will be removed', then
 # '~/.plasma/state -> remove', owned.json gone and every claimed value left in place.

@@ -73,6 +73,11 @@ def _clean_path(pp, *rel):
         return False
 
 
+def _place(path, link=False):
+    """Where what is claimed at `path` really is: the file a link leads to, or with `link` (a claim of the file or link itself) the link."""
+    return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)) if link else os.path.realpath(path)
+
+
 def _is_user_scope(path):
     """Whether `path` is one of USER_SCOPE or the .bak of one (lib.write_text puts it beside the real file)."""
     return any(_inside(path, u) or sysutil.same(path, os.path.realpath(u) + ".bak") for u in USER_SCOPE)
@@ -153,10 +158,9 @@ class Run:
     def verb(self, what):
         return what if self.apply else "would " + what
 
-    def key(self, path):
-        """The spelling `files` holds `path` under; a link at its last step is a file of its own."""
-        real = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
-        return self.spelling.setdefault(sysutil.canonical(real), path)
+    def key(self, path, link=False):
+        """The spelling `files` holds `path` under (`link` as for _place)."""
+        return self.spelling.setdefault(sysutil.canonical(_place(path, link)), path)
 
     def json(self, path):
         """The JSON object at `path`, loaded once, or None when there is none; lib.Unreadable for one that
@@ -179,7 +183,7 @@ class Run:
         self.files[self.key(path)]["doc"] = text
 
     def delete(self, path, tree=False):
-        self.files[self.key(path)] = {"kind": "tree" if tree else "delete"}
+        self.files[self.key(path, link=True)] = {"kind": "tree" if tree else "delete"}
 
     def commit(self):
         """Write or delete every file changed in memory; nothing for a dry-run. Returns nothing: a file that
@@ -275,15 +279,15 @@ class Scope:
         """Whether a by-construction item belonging to any of `what` (whole, codex, project) is in scope."""
         return (self.whole and "whole" in what) or (self.integration in what) or (bool(self.project) and "project" in what)
 
-    def theirs(self, path):
-        """Whether `path` is another project's: of the project folders it lies in, the deepest is another's."""
-        d = os.path.realpath(os.path.dirname(path))
+    def theirs(self, path, link=False):
+        """Whether `path` is another project's: of the project folders it lies in, the deepest is another's (`link` as for _place)."""
+        d = os.path.dirname(_place(path, link))
         mine = [p for p in self.real if _inside(d, p)]
         return any(_inside(d, o) and not any(_inside(p, o) for p in mine) for o in self.others.values())
 
-    def under(self, path):
-        d = os.path.realpath(os.path.dirname(path))
-        return any(_inside(d, p) for p in self.real) and not self.theirs(path) and not _is_user_scope(path)
+    def under(self, path, link=False):
+        d = os.path.dirname(_place(path, link))
+        return any(_inside(d, p) for p in self.real) and not self.theirs(path, link) and not _is_user_scope(path)
 
     def _takes(self, file, c):
         if self.whole:
@@ -307,7 +311,7 @@ class Scope:
                 # An integration's line (/.codex/, /.agents/: the owner is codex or agy): by the folder the line names, which
                 # must lie under this project and not under a nested one.
                 return self.under(named)
-            return self.under(file) or (file == CLAUDE_JSON and c.get("part") in self.keys)
+            return self.under(file, link=c["kind"] == "file") or (file == CLAUDE_JSON and c.get("part") in self.keys)
         # A row that several integrations share goes with the last of them: it is taken by any of them, only when none of
         # the others is still on (its claim names whichever was on when it was written).
         names = hooks.claim_integrations(c)
@@ -328,7 +332,7 @@ class Scope:
                 if _holds_user_servers(f):  # the user's own servers from before plasma: never deleted, named in the report
                     continue
                 whole_file = base in claims and taken.get(base) == sum(1 for x in claims[base] if x.get("part") != "bak")
-                if self.whole or (self.under(f) if self.project else whole_file and taken.get(base)):
+                if self.whole or (self.under(f, link=True) if self.project else whole_file and taken.get(base)):
                     out.append((f, c))
         return out
 
@@ -336,7 +340,7 @@ class Scope:
 def _found(run, file, c):
     """owned.current over the run's loaded copy of `file`."""
     if c["kind"] == "file":
-        if run.key(file) in run.files:  # already deleted by this run
+        if run.key(file, link=True) in run.files:  # already deleted by this run
             return False, None
         return owned.current(file, c)
     if owned.is_text(c):
@@ -440,7 +444,7 @@ def _by_construction(run, scope):
     for pp in scope.ppaths:
         if not scope.has("whole", "project"):
             continue
-        n += _project_files(run, pp)
+        n += _project_files(run, pp, scope.whole or scope.under(os.path.join(pp, SLP)))
     if scope.whole and os.path.isdir(CACHE):
         n += 1
         run.delete(CACHE, tree=True)
@@ -453,15 +457,17 @@ def _read(p):
         return fh.read()
 
 
-def _project_files(run, pp):
-    """A project's guard entries, its copy of AGENT-SYSTEM.md and its pointer block. Returns how many it found."""
+def _project_files(run, pp, slp_ours=True):
+    """A project's guard entries (`slp_ours`: whether its settings.local.json is in scope), its copy of AGENT-SYSTEM.md and its pointer block. Returns how many it found."""
     n = 0
     slp = os.path.join(pp, SLP)
     claude_ok = _clean_path(pp, ".claude")
     if not claude_ok and os.path.lexists(os.path.join(pp, ".claude")):
         run.say("  ! %s is a link or leads outside the project, left alone: nothing under it is read or removed" % lib.short(os.path.join(pp, ".claude")))
+    if claude_ok and not slp_ours:
+        run.say("  ! %s leads out of the project, left alone: nothing in it is removed" % lib.short(slp))
     try:
-        doc = run.json(slp) if claude_ok else None
+        doc = run.json(slp) if claude_ok and slp_ours else None
     except lib.Unreadable as e:
         run.fail("%s could not be read (%s): its guard entries are left in place" % (lib.short(slp), e.reason))
         doc = None
