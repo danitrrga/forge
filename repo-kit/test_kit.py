@@ -657,6 +657,42 @@ def test_aggregate():
     expect("aggregate, failure not read", check_aggregate(kits.replace("'failure'", "'nothing'")), "ended in failure: exit 0, want 1")
 
 
+def group_of(text, **github):
+    """The concurrency group of a workflow text for one run: each `${{ a || b }}` is its first name with a value in `github`, whose keys
+    are the names without `github.` and with `_` for a dot. A name that `github` lacks is a KeyError."""
+    line = re.search(r"^concurrency:\n  group: (.*)$", text, re.M).group(1)
+    return re.sub(r"\$\{\{ (.*?) \}\}", lambda m: next((v for v in (
+        github[n.strip().replace("github.", "", 1).replace(".", "_")] for n in m.group(1).split("||")) if v), ""), line)
+
+
+def check_groups(text):
+    """What is wrong with the concurrency groups of a ci.yml text: two pushes to the default branch have two, two pushes of one PR have one."""
+    def push(run):
+        return group_of(text, workflow="CI", event_pull_request_number="", ref="refs/heads/main", run_id=run)
+
+    def pr(number, run):
+        return group_of(text, workflow="CI", event_pull_request_number=number, ref="refs/pull/%s/merge" % number, run_id=run)
+    out = []
+    if push("101") == push("102"):
+        out.append("two pushes to the default branch share the group %s" % push("101"))
+    if pr("7", "103") != pr("7", "104"):
+        out.append("two pushes of one PR have the groups %s and %s" % (pr("7", "103"), pr("7", "104")))
+    if pr("7", "103") == pr("8", "105"):
+        out.append("two PRs share the group %s" % pr("7", "103"))
+    return out
+
+
+def test_groups():
+    """Each push to the default branch has a concurrency group of its own and a PR keeps one, in both ci.yml files. Controls: a group by the
+    ref, which every push shares, and one by the run alone, which two pushes of a PR do not share."""
+    kits = kit.render(kit.FILES, kit.variant("node"), "main")[".github/workflows/ci.yml"]
+    for label, text in (("the kit's ci.yml", kits), ("plasma's own ci.yml", load(PLASMA, ".github/workflows/ci.yml"))):
+        failures.extend("%s: %s" % (label, m) for m in check_groups(text))
+    for names, want in (("github.event.pull_request.number || github.ref", "two pushes to the default branch share the group CI-refs/heads/main"),
+                        ("github.run_id", "two pushes of one PR have the groups CI-103 and CI-104")):
+        expect("groups, by %s" % names, check_groups(re.sub(r"^(  group: .*-\$\{\{ ).*( \}\})$", lambda m: m.group(1) + names + m.group(2), kits, flags=re.M)), want)
+
+
 def test_tracked():
     """The kit is an engine file: the engine's own history tracks it, so `git archive HEAD repo-kit/files` (what init commits) holds it.
     Seen failing first, in a checkout whose .gitignore allowlist left repo-kit/ untracked: `repo-kit/files missing from the engine
@@ -1622,9 +1658,10 @@ def main():
     # archive failed "tar: This does not look like a tar archive".
     for k in [k for k in os.environ if k.startswith("GIT_")]:
         del os.environ[k]
+    test_groups()
     if os.name == "nt":
         test_ci_gitleaks() if shutil.which("sh") else not_run.append("NOT RUN, NOT ARMED: sh is not on PATH, so githooks/ci-local was not run")
-        not_run.append("NOT RUN, NOT ARMED: the other cases compare POSIX paths and start POSIX stand-ins, so on Windows only githooks/ci-local is looked at")
+        not_run.append("NOT RUN, NOT ARMED: the other cases compare POSIX paths and start POSIX stand-ins, so on Windows only the concurrency groups and githooks/ci-local are looked at")
         return report()
     test_tracked()
     fixtures = test_render()
