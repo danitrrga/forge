@@ -657,6 +657,49 @@ w_off.run()
 check("D1: the last one off leaves the exclude as git made it, plus proja's one settings line",
       text(ex) == ex0 + "/a/.claude/settings.local.json*\n", text(ex))
 
+# A gone project was in two folders of one repository, and the second is a frozen project's now: the block of its own folder goes, the one
+# tagged with the other's stays, whoever wrote it, also when its own folder is the repository's root.
+# Red on a477fe1: "gone project at '': its own block goes and the frozen project's stays -- exit 0, own left False, other's left False".
+# Red for 'a/' too, with the same words, once uninstall no longer looks at whose folder the tag names.
+for own in ("", "a"):
+    top = mono("node_modules/\n", "a", "b")
+    ex = os.path.join(top, ".git", "info", "exclude")
+    tag = own and own + "/"
+    for sub in ("b", own):
+        only("mover", os.path.join(top, sub) if sub else top, writes_tracked_files=False).run()
+    mine, others = btext(prefix=tag, tag=tag), btext(prefix="b/", tag="b/")
+    check("gone project at %r: control: the exclude file has the block of each folder" % tag, mine in text(ex) and others in text(ex), text(ex))
+    w = World()
+    w.put(project_file(os.path.join(top, "b"), name="stays", writes_tracked_files=False, frozen=True))
+    sync.CFG, lib.PROJECTS = w.cfg, w.pdir
+    o = io.StringIO()
+    with contextlib.redirect_stdout(o):
+        code = uninstall.main(argparse.Namespace(integration=None, project="mover", apply=True))
+    check("gone project at %r: its own block goes and the frozen project's stays -- exit %d, own left %s, other's left %s"
+          % (tag, code, mine in text(ex), others in text(ex)), code == 0 and mine not in text(ex) and others in text(ex), (o.getvalue(), text(ex)))
+
+# A project was in a repository nested below the folder it has now: its block and its line go from both exclude files.
+# Seen failing with only the repositories the folder sits in looked at: "nested repository: the project's block and line go from it and from
+# its own -- exit 0, (block, line) left [(True, True), (False, False)]".
+top = mono("node_modules/\n")
+nested = os.path.join(top, "sub")
+os.makedirs(nested)
+sandbox.git(nested, "init", "-q")
+for d in (nested, top):
+    only("mover", d, writes_tracked_files=False).run()
+exs = [os.path.join(d, ".git", "info", "exclude") for d in (nested, top)]
+LINE = "/.claude/settings.local.json*"
+held = lambda: [(btext() in text(f), LINE in text(f).splitlines()) for f in exs]  # noqa: E731
+check("nested repository: control: each exclude file has the block and the line -- %s" % held(), held() == [(True, True)] * 2)
+w = World()
+sync.CFG, lib.PROJECTS = w.cfg, w.pdir
+w.put(project_file(top, name="mover", writes_tracked_files=False, frozen=True))
+o = io.StringIO()
+with contextlib.redirect_stdout(o):
+    code = uninstall.main(argparse.Namespace(integration=None, project="mover", apply=True))
+check("nested repository: the project's block and line go from it and from its own -- exit %d, (block, line) left %s" % (code, held()),
+      code == 0 and held() == [(False, False)] * 2, o.getvalue())
+
 # the same two-projects-in-one-repository case with the repo's .gitignore written by plasma: each its own file
 top = mono("*.md\n", "b")
 tb_ = os.path.join(top, "b")
