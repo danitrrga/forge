@@ -140,6 +140,7 @@ class Run:
     def __init__(self, apply):
         self.apply, self.files, self.failed, self.changes = apply, {}, False, []
         self.spelling = {}
+        self.unwritten = set()  # the files commit had to leave as they were: their claims stay on record
         self.state_after_lock = False  # Windows: the state folder and its lock go once the lock is let go
 
     def say(self, line):
@@ -216,6 +217,7 @@ class Run:
                 if path == CLAUDE_JSON and os.path.exists(path) and os.stat(path).st_mtime_ns != f["mtime"]:
                     # Every open Claude Code session writes this file too (mcp.ClaudeJson.commit's rule).
                     self.fail("%s changed by another process while uninstalling; not written, run it again" % lib.short(path))
+                    self.unwritten.add(path)
                     continue
                 lib.write_json(path, f["doc"], mode="keep")
             else:
@@ -625,7 +627,7 @@ def _uninstall(run, scope, claims, had_state):
     items = _by_construction(run, scope)
     run.commit()
     if claims is not None and not (scope.whole and not run.failed) and handled and run.apply:
-        gone = {id(c) for _, c in handled}
+        gone = {id(c) for f, c in handled if run.key(f) not in run.unwritten}
         for f in dict.fromkeys(f for f, _ in handled):
             owned.record(f, [c for c in claims[f] if id(c) not in gone], True)
     if scope.whole and run.failed:

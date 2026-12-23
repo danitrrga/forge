@@ -743,6 +743,35 @@ now = contents(w, solo)
 check("gone project alone in its folder: its settings and servers go -- exit %d %s" % (code, now.get(SETTINGS)),
       code == 0 and SETTINGS not in now and not now["servers"], out)
 
+# Another process writes ~/.claude.json between uninstall's read and its write, as any open Claude Code session does: the file is not
+# written, so its claims stay on record and the second run, which the first one asks for, still knows the servers.
+# Red on a477fe1: "its claims alone stay on record -- []" and "the second run takes the servers -- exit 1 ['toy-py']", refused with "busy: no
+# project with a project_path and no claim of it in the record".
+busy = folder(w, "busy")
+project(w, "busy", busy)
+sync(w, "gone, a project whose ~/.claude.json is in use")
+project(w, "busy")
+driver = r"""
+import argparse, os, sys
+sys.path.insert(0, %r)
+from plasma import uninstall
+commit = uninstall.Run.commit
+def raced(run):
+    os.utime(%r, ns=(10**18, 10**18))
+    commit(run)
+uninstall.Run.commit = raced
+sys.exit(uninstall.main(argparse.Namespace(integration=None, project="busy", apply=True)))
+""" % (w.root, w.cj)
+r = subprocess.run([sys.executable, "-c", driver], cwd=w.root, env=w.env, capture_output=True, text=True, timeout=600)
+now = contents(w, busy)
+check("~/.claude.json in use, control: the first run fails, asks for another, leaves the servers and takes the files -- exit %d" % r.returncode,
+      r.returncode == 1 and bang_lines(r.stdout, ".claude.json", "run it again") and now["servers"] and SETTINGS not in now, r.stdout + r.stderr)
+left = [f for f, cs in load(w.registry)["claims"].items() if any(c["owner"] == "busy" for c in cs)]
+check("~/.claude.json in use: its claims alone stay on record -- %s" % [os.path.basename(f) for f in left], left == [w.cj])
+code, out = w.plasma("uninstall", "busy", "--apply")
+now = contents(w, busy)
+check("~/.claude.json in use: the second run takes the servers -- exit %d %s" % (code, sorted(now["servers"] or {})), code == 0 and not now["servers"], out)
+
 # Two folders of one repository share its .git/info/exclude: the line of the folder a frozen project has now stays, the gone project's own
 # goes. Red with the owner's lines taken whatever folder they name: "one repository: ... -- exit 0 ['/b/.claude/settings.local.json*']".
 mono = folder(w, "mono")
