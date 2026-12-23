@@ -262,8 +262,8 @@ def check():
         return [lib.Result("FAIL", "toolchain", why)], todo, ""
     tools = mise_tools(doc["tools"])
     have, mise_why = mise_state() if tools else ({}, None)  # mise is asked only when it has something to install
-    py = python_exe()
-    pip_have, pip_why = pip_state(py) if doc["pip"] else ({}, None)
+    py = python_exe() if doc["pip"] else None  # likewise: python_exe asks mise
+    pip_have, pip_why = pip_state(py) if py else ({}, None)
     results = []
     plasma_file_current = file_state(mise_file(), render_mise(tools)) == "current"
     for e in doc["tools"]:
@@ -330,7 +330,8 @@ def check():
         else:
             results.append(lib.Result("FAIL", label, "%s %s" % (path, "missing" if state == "missing" else "differs from config/toolchain.json")))
             todo["files"].append((label, path, text))
-    return results, todo, "mise: %s; python: %s" % (shutil.which("mise") or "(none)", (py if os.path.isabs(py) else shutil.which(py)) or "(none)")
+    python = "(not asked)" if py is None else py if os.path.isabs(py) else shutil.which(py) or "(none)"
+    return results, todo, "mise: %s; python: %s" % (shutil.which("mise") or "(none)", python)
 
 
 def write_files(files):
