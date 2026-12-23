@@ -156,19 +156,23 @@ def canonical_hook(command, timeout=GUARD_TIMEOUT):
     return dict({"type": "command"}, **lib.hook_fields(command), timeout=timeout)
 
 
+def shell_words(line):
+    """The words of a shell line, split as its system quotes them and without their quotes; [] when a quote is left open."""
+    try:
+        words = shlex.split(line, posix=not sysutil.WINDOWS)
+    except ValueError:
+        return []
+    return [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words]
+
+
 def _runs_plasma_guard(command, script=GUARD_SCRIPT):
     """Whether `command` runs plasma's own hooks/<script>, whatever its arguments. Another
     project's copy (a frozen project keeps one under .claude/hooks) and a relative path are not plasma's."""
     want = os.path.realpath(os.path.join(lib.ROOT, "hooks", script))
     if not isinstance(command, str):
         return False
-    words = lib.hook_parts(command)  # an exec form's identity (lib.hook_line)
-    if words is None:  # a shell line, its words split as its system quotes them, and split on spaces
-        try:
-            words = shlex.split(command, posix=not sysutil.WINDOWS)
-        except ValueError:
-            words = []
-        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words] + command.split()
+    # an exec form's identity (lib.hook_line), or a shell line's words, and the line split on spaces
+    words = lib.hook_parts(command) or shell_words(command) + command.split()
     def same(t):
         try:
             return sysutil.same(t, want)
@@ -718,11 +722,15 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
 
 def write_settings_local(ctx, prof, secrets=None, errors=None, plans=()):
     """Owns <project>/.claude/settings.local.json: writes settings_document's document there and records its claims
-    (plasma/owned.py). Returns a one-line summary string, or what settings_document returns instead of a document."""
+    (plasma/owned.py). Returns a one-line summary string, or what settings_document returns instead of a document; the `NOT written`
+    line too when a link takes the file out of the project, since lib.write_text replaces a link's target."""
     built = settings_document(prof, secrets, errors, plans)
     if not isinstance(built, Settings):
         return built
     slp, sl, sl_before, now, summary, from_secrets = built
+    where = sysutil.leads_out(slp, prof["project_path"])
+    if where:
+        return "   ! overrides -> %s NOT written: it resolves to %s" % (lib.short(slp), lib.short(where))
     keep_bak = False
     if ctx.apply:
         # Generated, with resolved secrets in it, and its once-ever .bak would be untracked in the project too (#485, #461: apex verify
