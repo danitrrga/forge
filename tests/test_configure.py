@@ -639,6 +639,8 @@ def case_l():
     check("l: --on server:X whose registry entry names a missing secret is exit 2 and writes nothing",
           code == 2 and w.tree() == before, "exit %d, wrote: %s; %s%s" % (code, changed(before, w.tree()), out, err))
     check("l: it names the secret variable and where secrets live", "NOPE_MISSING_SECRET" in err and "credentials/secrets.json" in err, err)
+    # A sync goes on without such a server. Seen failing: "FAIL l: it says a sync leaves the server out -- ... Every sync of project 'plain' would stop on it".
+    check("l: it says a sync leaves the server out", "leaves the server out" in err and "stop" not in err, err)
     # The control of the check itself: with the secret there (a toy value), the same call goes through. The world has no
     # config/secrets.json: configure and the generator read credentials/secrets.json directly. Red on master, which read only
     # the link: the world's first sync stopped, "AssertionError: the world's first sync failed: ... !! config/secrets.json is
@@ -647,6 +649,15 @@ def case_l():
     code, out, err = w.plasma_cmd(["config", "plain", "--on", "server:toy-sec", "--apply"])
     check("l: with the secret in credentials/secrets.json the same call writes", code == 0 and "toy-sec" in w.proj("plain")["servers"], (code, out, err))
     check("l: and no output carries the value", "toy-not-a-secret" not in out + err, "the secret's value was printed")
+    # A server whose program is not on this machine is written in the project file and left out by the sync: the sync's own line is passed on. Seen
+    # failing: "FAIL l: a server the sync leaves out here is named with the sync's line -- (0, '... synced: agent config\n', '')".
+    reg["toy-gone"] = {"type": "stdio", "command": "/nonexistent/toy-gone", "args": [], "env": {}}
+    write_json(os.path.join(w.stack, "config", "mcp-registry.json"), {"servers": reg})
+    code, out, err = w.plasma_cmd(["config", "plain", "--on", "server:toy-gone", "--apply"])
+    said = [l for l in w.plasma_cmd(["sync", "plain"])[1].splitlines() if "server toy-gone left out here: " in l]
+    check("l: a server the sync leaves out here is named with the sync's line", code == 0 and len(said) == 1 and said[0].strip() in out, (code, out, err, said))
+    code, out, err = w.plasma_cmd(["config", "plain", "--on", "server:toy-two", "--apply"])
+    check("l: another server's change does not repeat it", code == 0 and "left out" not in out, (code, out, err))
 
 
 # ---- m: the last skills --------------------------------------------------------------------------------------------------------

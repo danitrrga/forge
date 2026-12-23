@@ -454,13 +454,13 @@ class Plan:
             self.record("off", "server", name, changed=False, note="not in this project's servers")
 
     def need_secrets(self, name):
-        """Refusal when the registry entry of `name` names a secret that credentials/secrets.json lacks: the generator would stop on
-        it at every sync of the project. The check is the generator's own (mcp.resolved_server); only names are read, never printed."""
+        """Refusal when the registry entry of `name` names a secret that credentials/secrets.json lacks: a sync would leave
+        the server out. The check is the generator's own (mcp.resolved_server); only names are read, never printed."""
         secrets = mcp.load_secrets(quiet=True)
         errors = []
         mcp.resolved_server(name, self.registry()[name], secrets, errors)
         if errors:
-            raise Refusal("server '%s' cannot be switched on: %s. Every sync of project '%s' would stop on it. Put that secret in "
+            raise Refusal("server '%s' cannot be switched on: %s. A sync of project '%s' leaves the server out until the secret is there. Put that secret in "
                           "credentials/secrets.json (name it there, never in the registry), or give "
                           "the registry entry another one" % (name, "; ".join(errors), self.name))
 
@@ -715,6 +715,8 @@ def commit(p, undo):
         result["sync"]["agent config"] = r.returncode
         if r.returncode:
             raise Failure("written, but plasma sync %s --apply exits %d (%s); undo with: %s" % (p.name, r.returncode, _run_tail(r), undo))
+        turned_on = tuple("server %s left out" % n for o, t, n in p.forward() if (o, t) == ("on", "server"))
+        result["left_out"] = [l.strip() for l in r.stdout.splitlines() if l.strip().startswith(turned_on)]
     return result
 
 
@@ -838,6 +840,8 @@ def change(name, profile, changes, yes=False, as_json=False):
                 out("written: %s" % ", ".join(res["written"]))
                 if res["sync"]:
                     out("synced: %s" % ", ".join(res["sync"]))
+                for line in res["left_out"]:
+                    out("  %s" % line)
             elif has_terminal():
                 out("nothing written")
         if as_json:
