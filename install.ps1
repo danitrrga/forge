@@ -211,6 +211,11 @@ exit 1
     # A program started before this run (the agent that runs it, and every shell that agent opens) keeps the PATH it started with.
     $sessionHad = @(($env:Path -split ';') | Where-Object { $_ -and ($_.TrimEnd('\') -ieq $bin.TrimEnd('\')) }).Count -gt 0
     if (-not $sessionHad) { $env:Path = "$bin;$env:Path" }
+    $sayReach = {  # said at every end of the run that names bare `plasma` commands
+        if (-not $sessionHad) {
+            Say "this session started before $bin was on PATH, so its shells do not find plasma yet: a new terminal does, and so does the agent once restarted. Until then run it by its path: ~/.local/bin/plasma in Git Bash, $bin\plasma.cmd in PowerShell."
+        }
+    }
 
     # The proof, in each shell an agent types in.
     $bash = Find-GitBash
@@ -228,18 +233,16 @@ exit 1
         Say "the stack is already at $stack, kept"
         # A stack from a run whose plasma init failed partway is not a finished setup: the answer is plasma doctor's, not the folder's.
         & (Join-Path $bin 'plasma.cmd') doctor
-        if ($LASTEXITCODE -ne 0) { Stop-Install "plasma doctor fails (exit $LASTEXITCODE): the setup is not finished, its FAIL lines are above; fix them, then run install.ps1 again" }
+        if ($LASTEXITCODE -ne 0) { & $sayReach; Stop-Install "plasma doctor fails (exit $LASTEXITCODE): the setup is not finished, its FAIL lines are above; fix them, then run install.ps1 again" }
     } else {
         if ($From) { & (Join-Path $bin 'plasma.cmd') init --yes --from $From } else { & (Join-Path $bin 'plasma.cmd') init --yes }
-        if ($LASTEXITCODE -ne 0) { Stop-Install "plasma init failed (exit $LASTEXITCODE): its output is above; run plasma doctor" }
+        if ($LASTEXITCODE -ne 0) { & $sayReach; Stop-Install "plasma init failed (exit $LASTEXITCODE): its output is above; run plasma doctor" }
         Say "plasma init made the stack at $stack"
         $changed = $true
     }
 
     if (-not $changed) { Say 'nothing changed: plasma is already installed' }
-    if (-not $sessionHad) {
-        Say "this session started before $bin was on PATH, so its shells do not find plasma yet: a new terminal does, and so does the agent once restarted. Until then run it by its path: ~/.local/bin/plasma in Git Bash, $bin\plasma.cmd in PowerShell."
-    }
+    & $sayReach
     Write-Host @'
 install.ps1: next steps for the agent, each a run of plasma (none writes into ~/stack or ~/.plasma by the shell):
   plasma plugin add danitrrga/apex

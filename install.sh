@@ -151,6 +151,9 @@ case ":$PATH:" in
         export PATH
         ;;
 esac
+say_reach() { # said at every end of the run that names bare `plasma` commands
+    [ "$session_had" -eq 1 ] || say "this session started before $bin was on PATH, so its shells do not find plasma yet: a new terminal does, and so does the agent once restarted. Until then run it by its path: ~/.local/bin/plasma"
+}
 
 # The proof, in the shell an agent types in.
 [ "$(command -v plasma)" = "$bin/plasma" ] || stop "plasma does not resolve in sh: $(command -v plasma || echo nothing) is not $bin/plasma"
@@ -163,17 +166,17 @@ if [ -f "$HOME/stack/config/plasma.json" ]; then
     # A stack from a run whose plasma init failed partway is not a finished setup: the answer is plasma doctor's, not the folder's.
     plasma doctor
     code=$?
-    [ "$code" -eq 0 ] || stop "plasma doctor fails (exit $code): the setup is not finished, its FAIL lines are above; fix them, then run install.sh again"
+    [ "$code" -eq 0 ] || { say_reach; stop "plasma doctor fails (exit $code): the setup is not finished, its FAIL lines are above; fix them, then run install.sh again"; }
 else
     if [ -n "$from" ]; then plasma init --yes --from "$from"; else plasma init --yes; fi
     code=$?
-    [ "$code" -eq 0 ] || stop "plasma init failed (exit $code): its output is above; run plasma doctor"
+    [ "$code" -eq 0 ] || { say_reach; stop "plasma init failed (exit $code): its output is above; run plasma doctor"; }
     say "plasma init made the stack at $HOME/stack"
     changed=1
 fi
 
 [ "$changed" -ne 0 ] || say "nothing changed: plasma is already installed"
-[ "$session_had" -eq 1 ] || say "this session started before $bin was on PATH, so its shells do not find plasma yet: a new terminal does, and so does the agent once restarted. Until then run it by its path: ~/.local/bin/plasma"
+say_reach
 cat <<'EOF'
 install.sh: next steps for the agent, each a run of plasma (none writes into ~/stack or ~/.plasma by the shell):
   plasma plugin add danitrrga/apex
