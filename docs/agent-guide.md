@@ -412,7 +412,7 @@ For every project that declares `profiles`: each offered profile resolves, is no
 cause, or gives the official install command. A SKIP when no project declares profiles. A project whose folder is not on this machine is left out and named in the detail. It runs on Windows too.
 
 ### doctor: doctor_extra
-The `doctor_extra` rows of `config/plasma.json`: `[name, argv, fix]`, each a command that exits 0 when healthy, shown as a row of its own (the last line of its output, and its fix when it fails). A row that is not that shape is a FAIL,
+The `doctor_extra` rows of `config/plasma.json`: `[name, argv, fix]`, each a Python script with its arguments (`python3` before it may be written or left out) that exits 0 when healthy, shown as a row of its own (the last line of its output, and its fix when it fails). A row that is not that shape is a FAIL,
 never skipped; with an optional fourth element `needs` it is a SKIP where that program is missing. Fix: what the row's own fix says.
 
 ### doctor: local plugins

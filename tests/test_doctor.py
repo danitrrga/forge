@@ -1542,6 +1542,11 @@ def extra_cases(tmp):
         code, lines, err = doctor(extra_row)
         want("a toy doctor_extra row appears", (code, err, [fields(lines, 0), fields(lines, 1)]),
              (1, None, [["PASS", "toy", "toy ok"], ["FAIL", "bad", "toy broke -- fix bad | doc: docs/agent-guide.md#doctor-doctor_extra"]]))
+        # A call written as one types it. Red before: "FAIL toy python: can't open file '<engine>/python3': [Errno 2] No such file or directory".
+        for word in ("python3", "python"):
+            with toy_settings(settings_world(tmp, "extra-" + word, dict(integrations=OFF, doctor_extra=[["toy", [word] + toy_row[1], "fix toy"]]))):
+                code, lines, err = doctor(extra_row)
+                want("a doctor_extra call that begins with %s" % word, (code, err, fields(lines, 0)), (0, None, ["PASS", "toy", "toy ok"]))
         code, lines, err = doctor([])
         want("a doctor over other rows runs none of them", (code, summary(lines)), (0, "SUMMARY: 0 passed, 0 warnings, 0 failures"))
     with toy_settings(settings_world(tmp, "extra-none", dict(integrations=OFF))):

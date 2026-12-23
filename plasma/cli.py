@@ -1275,8 +1275,8 @@ def owned_row():
 
 
 def doctor_extra_row():
-    """config/plasma.json's `doctor_extra`: [name, argv, fix] rows, each a command run from ROOT that
-    exits 0 when healthy, shown as a row of its own named `name` (the last line of its output, and the
+    """config/plasma.json's `doctor_extra`: [name, argv, fix] rows, each a Python script and its arguments (a `python3` or
+    `python` before it is this interpreter), run from ROOT, that exits 0 when healthy, shown as a row of its own named `name` (the last line of its output, and the
     fix when it fails), exactly as a command row of CHECKS is. Each argv word has `<ROOT>` and a leading `~`
     expanded, so one shared file names this machine's paths. An optional fourth element, `needs` (a program or
     a path, plasma.hooks.missing_need), makes the row a SKIP (NOT RUN, NOT ARMED) where this machine lacks it: its
@@ -1291,6 +1291,8 @@ def doctor_extra_row():
                                   " -- fix config/plasma.json" % i))
             continue
         name, argv, fix = row[:3]
+        if argv[0] in ("python3", "python"):
+            argv = argv[1:] or argv  # never no argument at all: that is an interpreter waiting for input
         if name.lower() in lib.LINUX_ONLY_INTEGRATIONS and not sysutil.LINUX:  # the user's own check of a Linux-only integration
             out.append(lib.Result("SKIP", name, NOT_ARMED + "%s is Linux-only for now, not looked at on %s" % (name, sys.platform)))
             continue
