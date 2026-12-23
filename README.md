@@ -447,7 +447,8 @@ Secrets are kept from an agent by two layers:
   (`SECRET_DENY` in `plasma/hooks.py`); the harness itself refuses the read, whatever the agent typed.
 - **The guard is a second, weaker layer** (`hooks/guard_tool_use.py`, a `PreToolUse` hook for Claude Code, Codex
   and agy). It reads the words of a command or the path of a file tool and refuses a credential store, a git-hook
-  bypass, a write to the harness's own files and a keyring dump. A call it cannot read, or a crash, is refused.
+  bypass, a write to the harness's own files and a command that prints a stored credential (a keyring entry, a
+  login token as `gh auth token` does, or a server's environment as `claude mcp get` does). A call it cannot read, or a crash, is refused.
 
 The `Edit` deny rules are native to Claude Code and cover the built-in file tools only; a shell command is not one. K4 in `hooks/guard_tool_use.py`
 is the word-matching extra layer for Bash, on while a project's `command_guard` is true: the default for new projects, and
@@ -461,7 +462,7 @@ every Codex and agy call, and for the Windows stores that have no deny rule yet 
 On Windows the shell is Bash (Git for Windows). The guard refuses another shell started from any tool, Claude's Bash
 included (`powershell`, `pwsh`, `cmd`, `wsl`, `%COMSPEC%`), and Claude Code's PowerShell tool outright; the Claude
 adapter renders the native deny rule for that tool in every managed project, so there it has two layers. A command that Codex or agy runs, which goes to cmd or PowerShell there, is judged by coarse rules on its whole
-text: it is refused when it names a protected path or store anywhere, starts another shell (`cmd /c`, `powershell`,
+text: it is refused when it names a protected path or store anywhere, prints a stored credential, starts another shell (`cmd /c`, `powershell`,
 `pwsh`, `-EncodedCommand`) or carries a hook-bypass word (`--no-verify`, `core.hooksPath`, `HUSKY=0`).
 On Windows any 8.3-shaped word (`CLAUDE~1`, `MCP~1.JSO`) is refused, git revisions included (write `HEAD~~` or a hash): it opens a protected file
 under another spelling.
