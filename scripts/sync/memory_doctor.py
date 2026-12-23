@@ -418,7 +418,7 @@ def check_hindsight(name: str, prof: dict) -> None:
     have = {(event, lib.hook_line(h)) for event, _, _, h in entries}
     missing = [script for event, script, _, line in memory.hindsight_hooks() if (event, line) not in have]
     check(name, "hindsight-hooks", not missing, "both rows are in settings.local.json" if not missing
-          else "no row for %s in settings.local.json -- run plasma sync" % " and ".join(missing))
+          else "no row for %s in settings.local.json -- run plasma sync --apply %s" % (" and ".join(missing), name))
     why = health(url)
     check(name, "hindsight-server", why is None, "GET %s/health answered" % url.rstrip("/") if why is None else "GET %s/health: %s" % (url.rstrip("/"), why))
 

@@ -354,9 +354,10 @@ def consent_mode_row(name):
                 return "%s with a bad configuration: wanted rc=2 'CONSENT_ERROR:', got rc=%s %s" % (tool, rc, err.strip()[:100])
         return None
     if name == "message":
-        # The refusal names the file, the fix and the way back (1.1 section 4), on one line.
+        # The refusal names the file, the fix and the way back (1.1 section 4), on one line. plasma sync refuses --apply without a
+        # project or --all. Red before: "the CONSENT_ERROR names no 'plasma sync --apply --all': ...".
         rc, err = run_tool("Bash", {"command": "git status"}, None, bad_guard, ["--consent"])
-        for part in ("gateway.json", "integrations.consent", "plasma sync --apply", "instead"):
+        for part in ("gateway.json", "integrations.consent", "plasma sync --apply --all", "instead"):
             if part not in err:
                 return "the CONSENT_ERROR names no %r: %r" % (part, err.strip()[:200])
         return bad_message(err)

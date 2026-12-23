@@ -1232,7 +1232,7 @@ def consent_main():
         sys.stderr.write("CONSENT_ERROR: hooks/consent_guard.py could not be loaded (%s: %s). Every call is refused until "
                          "it is fixed; instead of retrying or going around it, tell the user what you wanted to run. Fix: "
                          "restore hooks/consent_guard.py (git checkout hooks/consent_guard.py). To switch the window off: "
-                         "set integrations.consent to false in config/plasma.json and run `plasma sync --apply`, which "
+                         "set integrations.consent to false in config/plasma.json and run `plasma sync --apply --all`, which "
                          "removes the hook row.\n" % (type(e).__name__, _one_line(str(e), 200)))
         sys.exit(2)
     return entry()
