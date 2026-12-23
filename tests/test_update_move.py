@@ -46,7 +46,7 @@ Red of the group `update` before the command, and on the finished one with one t
   git's variables for a child     FAIL a program the update started saw GIT_DIR = True, want False
   the rows judged apart           FAIL problems that undo nothing: (exit code, versions) = (1, <old>), want (0, <new>)
   the second question about runs  FAIL a run that opens meanwhile: (exit code, versions, named) = (0, <new>, False), want (1, <old>, True)
-  a stack that stayed is forgotten  FAIL a row with more FAILs: not said ... "the old version is back, but not as it was: ... in the way: note.txt"
+  the question about HEAD         FAIL a row with more FAILs: not said ... "the old version is back, but not as it was: ... in the way: note.txt"
 Red of the group `real`:
   before                          FAIL good version: the tool's pin = '1.0.0', want '2.0.0'
   the lock for names of tools too FAIL good version: the tool's pin = '1.0.0', want '2.0.0'

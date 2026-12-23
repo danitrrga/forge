@@ -595,14 +595,6 @@ def worse(before, now):
     return broken, other
 
 
-def state(repo):
-    """What tells a checkout that moved, or moved half way, from one that did not: its commit and what differs from it."""
-    try:
-        return swap._git(repo, "status", "--porcelain=v2", "--branch", "-uall")
-    except swap.Refused as e:
-        return str(e)
-
-
 class Kept:
     """What going back needs, taken once the old version has written the setup."""
 
@@ -610,23 +602,19 @@ class Kept:
         self.settings = os.path.join(lib.HOME, ".claude", "settings.json")
         self.files = {p: content(p) for p in [self.settings] + [os.path.join(lib.STACK, rel) for rel in (PINS, LOCK)]}
         self.links = {n: os.path.realpath(plugins.folder(n)) for n in plugin_names() if os.path.islink(plugins.folder(n))}
-        self.repos = []  # (its folder, old, new, its state before, its move), the last one the first to go back
+        self.repos = []  # (its folder, old, new, its move), the last one the first to go back
 
     def move_all(self, engine, stack, names):
-        """The stack, the plugins `names` and last the engine; swap.Refused when one of them did not get there."""
+        """The stack, the plugins `names` and last the engine; swap.Refused when a plugin or the engine did not move. A stack that stays is named,
+        and the rest moves."""
         if stack and stack[1]:
-            self.repos.append((lib.STACK, stack[0], stack[1], state(lib.STACK), move_stack))
+            self.repos.append((lib.STACK, stack[0], stack[1], move_stack))
             stack_step(True, stack)
-            now = state(lib.STACK)
-            if now == self.repos[-1][3]:
-                self.repos.pop()  # it stays where it is, named, and the rest moves
-            elif stack[1] not in now:
-                raise swap.Refused("the stack moved only half way")
         for n in names:
             if plugins.move_pin(n, True):
                 raise swap.Refused("plugin %s did not move" % n)
         if engine and engine[1]:
-            self.repos.append((lib.ROOT, engine[0], engine[1], state(lib.ROOT), lambda old, new: swap.move(lib.ROOT, old, new)))
+            self.repos.append((lib.ROOT, engine[0], engine[1], lambda old, new: swap.move(lib.ROOT, old, new)))
             if engine_step(True, engine):
                 raise swap.Refused("the engine did not move")
 
@@ -645,8 +633,8 @@ class Kept:
 
         if not lib.may_write()[0]:
             tried(put_back, self.settings, self.files[self.settings])
-        for repo, old, new, was, move in reversed(self.repos):
-            if state(repo) != was and tried(move, new, old) and repo == lib.ROOT:
+        for repo, old, new, move in reversed(self.repos):
+            if swap._git(repo, "rev-parse", "HEAD").strip() != old and tried(move, new, old) and repo == lib.ROOT:
                 engine_left = old
         for path in list(self.files)[1:]:
             tried(put_back, path, self.files[path])
