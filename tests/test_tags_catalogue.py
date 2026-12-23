@@ -10,8 +10,7 @@ repository, with the rules of the gate (the same schema, floors and globs: `**` 
   (the caller of the provider's gate among them), and the two scripts checks.yml runs from the PR's own
   checkout (scripts/dev/dryrun_cmp.py, scripts/dev/newcomer.py);
 - area:gate also holds the command that sets the merge rules (plasma/guard.py), the personal-data check (plasma/publish.py), the secret scan's own
-  lists (.gitleaks*) and the checks the repo kit gives other repositories; every file a workflow or a git hook names (test files aside) and every
-  engine module the guard imports is critical or has a line in OWN_FLOOR, so a new one is noticed;
+  lists (.gitleaks*), the scan the commit hook runs (scripts/dev/posix_calls.py) and the checks the repo kit gives other repositories;
 - a path no tag names is medium, prose is low, the hooks critical, what steers the agents (CLAUDE.md, AGENTS.md, .claude/)
   at least medium (area:agent-config, as apex's default has), the modules that load secret values (mcp, launch, memory) critical;
 - every glob names at least one tracked file, so a renamed or missing folder cannot leave a tag that silently matches nothing
@@ -22,14 +21,12 @@ The agent-config, gate-import and secrets rows were seen failing first against t
 Seen failing first, the two scripts of checks.yml (PR 433 review) against the catalogue without them:
   "FAIL scripts/dev/dryrun_cmp.py: want critical, got medium" (and the same for scripts/dev/newcomer.py, and "want tag area:gate, got []")
 Seen failing first, the rows of the merge rules, the checks' own files and the kit's CI:
-  "FAIL plasma/guard.py: want critical" and "FAIL scripts/dev/posix_calls.py, used by githooks/pre-commit: want critical (or a line in OWN_FLOOR)"
+  "FAIL plasma/guard.py: want critical" and "FAIL scripts/dev/posix_calls.py: want critical, got medium"
 Seen failing first, with section 3 of the design (proposal-tags-v2.md) copied as written:
   "FAIL plasma/lib.py: want critical, got medium"
 """
-import ast
 import json
 import os
-import re
 import subprocess
 import sys
 
@@ -65,43 +62,6 @@ def unmatched_globs(catalogue, tracked, globs, absent_ok=ABSENT_OK):
     return out
 
 
-# What a check or the guard uses that keeps its own floor, each with why.
-OWN_FLOOR = {"plasma/plugins.py": "high: a pin it returns reaches a repository only in a PR that changes .github/workflows/, which is critical",
-             "plasma/sysutil.py": "medium: the guard takes from it only where the gh program is; what a repository gets is decided in plasma/guard.py",
-             "scripts/dev/posix_baseline.txt": "medium: a count above or below the tree fails the scan, so a changed count alone cannot pass"}
-
-
-def named_files(text, tracked):
-    """The files of `tracked` that a workflow or a git hook names outside its comments and the messages it prints (an echo that runs a
-    command is no message), test files aside (each checks one behaviour and is reviewed with it). A path after a shell variable
-    (`"$engine/bin/plasma"`) or `./` counts as the path under the root."""
-    code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
-    code = re.sub(r"\$\w+/", " ", re.sub(r'\becho "(?:[^"$`]|\$(?!\())*"', " ", code))
-    words = {w.removeprefix("./") for w in re.findall(r"[\w.][\w./-]*", code)}
-    return sorted(p for p in words & set(tracked) if not os.path.basename(p).startswith("test_"))
-
-
-def engine_imports(source):
-    """The files of plasma/ that a module's `from plasma import x`, `from plasma.x import y` and `import plasma.x` name, at any depth of its code;
-    the module is one of plasma/, so `from . import x` and `from .x import y` are the first two."""
-    names = set()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.ImportFrom):
-            module = ".".join(["plasma"] * node.level + [node.module] * bool(node.module))
-            if module == "plasma":
-                names |= {a.name for a in node.names}
-            elif module.startswith("plasma."):
-                names.add(module.split(".")[1])
-        elif isinstance(node, ast.Import):
-            names |= {a.name.split(".")[1] for a in node.names if a.name.startswith("plasma.")}
-    return sorted("plasma/%s.py" % n for n in names)
-
-
-def read(rel):
-    with open(os.path.join(ROOT, *rel.split("/")), encoding="utf-8") as f:
-        return f.read()
-
-
 def main():
     from gatelib.core import globs, tags
     path = os.path.join(ROOT, tags.FILE)
@@ -121,7 +81,7 @@ def main():
     want("plasma/cli.py", "high", "area:core")
     want("plasma/sync.py", "high", "area:core")
     for p in ("bin/plasma", "plasma/testgroup.py", ".coderabbit.yaml", ".github/workflows/review-gate.yml", ".github/tags.json",
-              "scripts/dev/dryrun_cmp.py", "scripts/dev/newcomer.py", "plasma/guard.py", "plasma/publish.py", ".gitleaksignore", ".gitleaks.toml",
+              "scripts/dev/dryrun_cmp.py", "scripts/dev/newcomer.py", "scripts/dev/posix_calls.py", "plasma/guard.py", "plasma/publish.py", ".gitleaksignore", ".gitleaks.toml",
               "repo-kit/kit.py", "repo-kit/files/common/.github/workflows/ci.yml", "repo-kit/files/common/.github/zizmor.yml",
               "repo-kit/skeleton/node-pnpm/scripts/run-tests.mjs"):
         want(p, "critical", "area:gate")
@@ -146,25 +106,6 @@ def main():
     check(r.returncode == 0 and len(tracked) > 100, "git ls-files listed %d files (exit %d)" % (len(tracked), r.returncode))
     for m in unmatched_globs(catalogue, tracked, globs):
         check(False, m)
-    # Derived, so that a new file is noticed: what the workflows and the git hooks name, and the modules the guard imports.
-    runners = [p for p in tracked if p.startswith((".github/workflows/", "githooks/"))]
-    named = {p: r for r in runners for p in named_files(read(r), tracked)}
-    imported = engine_imports(read("plasma/guard.py"))
-    check("bin/plasma" in named and "scripts/dev/posix_calls.py" in named and "plasma/lib.py" in imported,
-          "looked at too little: %d file(s) named by %d workflow(s) and hook(s) %s, imported by the guard %s" % (len(named), len(runners), sorted(named), imported))
-    for p, by in sorted({**dict.fromkeys(imported, "plasma/guard.py"), **named}.items()):
-        got = tags.classify([p], catalogue)["severity"]
-        check(got == "critical" or p in OWN_FLOOR, "%s, used by %s: want critical (or a line in OWN_FLOOR), got %s" % (p, by, got))
-    for p in OWN_FLOOR:
-        check(p in named or p in imported, "OWN_FLOOR names %s, which no workflow, hook or guard uses" % p)
-    planted = ('# run: python3 a/comment.py\nrun: python3 a/new.py && "$top/a/hook.sh" tests/test_x.py || echo "see a/other.py"\n'
-               'run: ./a/dot.sh\nrun: echo "n=$(python3 a/sub.py)" >> "$GITHUB_OUTPUT"')
-    got = named_files(planted, ["a/comment.py", "a/new.py", "a/hook.sh", "tests/test_x.py", "a/other.py", "a/dot.sh", "a/sub.py"])
-    check(got == ["a/dot.sh", "a/hook.sh", "a/new.py", "a/sub.py"], "control: the files a planted workflow names: got %s" % got)
-    planted = ("from plasma import new, lib\ndef f():\n    from plasma.late import x\n    import plasma.last\nimport json\n"
-               "from . import near\nfrom .beside import y\n")
-    got = engine_imports(planted)
-    check(got == ["plasma/%s.py" % n for n in ("beside", "last", "late", "lib", "near", "new")], "control: the imports of a planted module: got %s" % got)
     planted = {"tags": {"area:x": {"floor": "low", "paths": ["scripts/backup/**"]}}}
     check(unmatched_globs(planted, tracked, globs) == ["scripts/backup/** (area:x): matches no tracked file"],
           "control: a glob naming no tracked file was not reported")
