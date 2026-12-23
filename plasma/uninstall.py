@@ -644,14 +644,15 @@ def _leftovers(run):
     link = os.path.join(home, ".local", "bin", "plasma")
     if os.path.islink(link):
         found.append((lib.short(link), "install.sh's link to the engine (it dangles once the checkout is gone)", "rm %s" % link))
-    profile = os.path.join(home, ".profile")
-    try:
-        with open(profile, encoding="utf-8", errors="replace") as fh:
-            has_block = "plasma: ~/.local/bin on PATH" in fh.read()
+    for name in (".profile", ".bashrc", ".zshrc"):
+        rc = os.path.join(home, name)
+        try:
+            with open(rc, encoding="utf-8", errors="replace") as fh:
+                has_block = "plasma: ~/.local/bin on PATH" in fh.read()
+        except OSError:
+            continue
         if has_block:
-            found.append((lib.short(profile), "install.sh's PATH block (two lines headed `# plasma: ~/.local/bin on PATH`)", "edit it and delete those two lines"))
-    except OSError:
-        pass
+            found.append((lib.short(rc), "install.sh's PATH block (two lines headed `# plasma: ~/.local/bin on PATH`)", "edit it and delete those two lines"))
     for path, what in ((os.path.join(home, ".config", "mise", "conf.d", "plasma.toml"), "the toolchain plasma.toml of mise (`plasma toolchain --fix` wrote it)"),
                        (os.path.join(home, ".default-python-packages"), "mise's default python packages (check it before removing: it may hold your own)")):
         if os.path.lexists(path):
