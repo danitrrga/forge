@@ -184,8 +184,8 @@ def settings_plasma_would_write(name, prof, registry, secrets=None):
     when it would write nothing because the file is already what it says. Built by the generator's own two steps
     (sync.settings_inputs, skills.settings_document), in memory and as a dry-run: no byte reaches the project, its
     memory store or the ownership record. Raises lib.Unreadable, its reason the generator's own line, when the
-    generator would stop the project or leave its file unwritten (a file that resolves elsewhere while an env value
-    comes from a secret): then there is nothing to compare, and taking the file as current would pass it."""
+    generator would stop the project or leave its file unwritten (a file that resolves out of the project, or elsewhere
+    in it while an env value comes from a secret): then there is nothing to compare, and taking the file as current would pass it."""
     from plasma import sync  # not at import: it reads config/plasma.json through hooks
     from plasma import mcp
     sel = mcp.runnable([s for s in prof.get("servers", []) if s in registry], registry)[0]  # what the generator writes here

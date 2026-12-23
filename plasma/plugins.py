@@ -541,6 +541,9 @@ def _write_file(ctx, prof, n, name, file):
     short = lib.short(file)
     spec, _ = load(n)
     block = []
+    where = sysutil.leads_out(file, ppath) if spec["settings"] else None
+    if where:
+        return ["   ! plugin %s -> %s NOT written: it resolves to %s" % (n, short, lib.short(where))]
     if spec["ignore"]:
         if prof.get("framework_ignore_block") is False:  # kept out of this git on purpose: nothing to write, nothing to ask git
             ignored, block = True, ignoreblock.switched_off(ctx.apply, ppath, owner)
