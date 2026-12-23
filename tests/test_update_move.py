@@ -19,6 +19,15 @@ Red on the finished swap with one thing taken out:
   the question about the disk     FAIL a git folder on another disk: refused = False, want True
   GIT_ATTR_SOURCE                 FAIL forward: files that differ = ['go.bat'], want []   (its CRLF rule is new in that version)
   the question about links        FAIL a folder that is a link: the file behind it is there = False, want True
+Red of the group `stack`, with the engine and the stack moved by `git pull --ff-only`:
+  FAIL pins not committed: stack HEAD = <old>, want <new>
+  FAIL the engine with a bad guard: engine HEAD = <new>, want <old>
+  FAIL the engine: stack HEAD moved = True, want False
+and on the finished plasma/update.py with one thing taken out:
+  the engine's trial              FAIL the engine with a bad guard: engine HEAD = <new>, want <old>
+  `frozen` in by_hand             FAIL a frozen entry edited by hand: HEAD = <new>, want <old>
+  the question in only_ours       FAIL an entry the person added: HEAD = <new>, want <old>
+  the content put back            FAIL another local edit: files that changed = ['config/plasma.lock.json', 'config/toolchain.json'], want []
 """
 import concurrent.futures
 import contextlib
@@ -627,20 +636,22 @@ def rebased(worlds):
     stack, old, new = worlds["pushed late"]
     add(stack, MINE, "pins of this machine")
     mine = add(stack, {PINS: pinned("2.1.0", "d"), LOCK: locked("2.1"), "other.txt": "mine\n"}, "more pins of this machine")
+    put(stack, LOCK, locked("2.2"))
     code, out = said_by(update.stack_step, True, STACK=stack)
     want(label + ": (exit code, stack HEAD)", (code, head(stack)), (0, mine))
 
     def typed(command):
         return subprocess.run(command, shell=True, env={**os.environ, **LEVEL}, capture_output=True, text=True).returncode
 
-    pull, *stopped, push = [l.strip() for l in out.splitlines() if l.startswith("    git ")] or ["exit 1", "exit 1"]
+    commit_open, pull, *stopped, push = [l.strip() for l in out.splitlines() if l.startswith("    git ")] or ["exit 1"] * 3
+    typed(commit_open)
     typed(pull)
     rounds = 0
     while os.path.isdir(os.path.join(stack, ".git", "rebase-merge")) and rounds < 5:
         rounds += 1
         for command in stopped:
             typed(command)
-    want(label + ": times the rebase stopped", rounds, 2)
+    want(label + ": times the rebase stopped", rounds, 3)
     want(label + ": push", typed(push), 0)
     want(label + ": HEAD is the remote's", head(stack), head(os.path.join(TMP, "pushed late-remote.git")))
     want(label + ": files that differ", changed({p: t.encode() for p, t in {**BASE, **THEIRS, "other.txt": "mine\n"}.items()}, files(stack)), [])

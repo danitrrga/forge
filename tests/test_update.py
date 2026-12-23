@@ -111,11 +111,6 @@ if len(a) == 3 and a[0] == "ls-remote" and a[2] == "HEAD":
         sys.exit(0)
     sys.stderr.write("fatal: repository not found\\n")
     sys.exit(128)
-# Only what the code under test runs in a repository of this world goes to the real git (-C <folder of the world> rev-parse | pull | log):
-# a clone, a fetch or any other argv would leave the toy, so it is the fake's 99.
-if os.environ.get("FAKE_REAL_GIT") and len(a) > 2 and a[0] == "-C" and a[2] in ("rev-parse", "pull", "log") and \\
-        os.path.realpath(a[1]).startswith(os.path.realpath(os.environ["FAKE_WORLD"]) + os.sep):
-    os.execv(os.environ["FAKE_REAL_GIT"], [os.environ["FAKE_REAL_GIT"]] + a)
 sys.stderr.write("fake git: unexpected argv %%r\\n" %% (a,))
 sys.exit(99)
 """
@@ -666,7 +661,7 @@ KEY = "toy-key-not-a-secret"
 
 
 def git(cwd, *args):
-    """The real git, in a toy repository (setup and what a case reads back; the command under test reaches a fake whose other calls pass through)."""
+    """The real git, in a toy repository: setup and what a case reads back. The command under test reaches the fake."""
     r = subprocess.run([REAL_GIT, "-C", cwd] + list(args), capture_output=True, text=True, env=GITENV)
     if r.returncode:
         raise SystemExit("test setup: git %s in %s: %s" % (" ".join(args), cwd, r.stderr.strip()))
@@ -705,7 +700,6 @@ def plugin_world(tmp, name, pinned=True, linked=False, pips=False):
     if pinned:
         d["tools"].append(plugins.pin_entry("apex", "o/apex", PIN_OLD))
     w = World(tmp, name, d)
-    w.env["FAKE_REAL_GIT"], w.env["FAKE_WORLD"] = REAL_GIT, w.base
     # the old pin as mise installed it before plasma unpacked pins itself (<installs>/http-apex/<commit>); the new one is where plasma unpacks it
     old, new = os.path.join(w.base, "installs", "http-apex", PIN_OLD), os.path.join(w.home, ".plasma", "data", "plugins", "apex", PIN_NEW)
     os.makedirs(old)
@@ -729,27 +723,6 @@ def norm(w, out):
 
 def pin_version(w):
     return next(t["version"] for t in json.load(open(w.manifest)).get("tools", []) if t.get("plugin") == "apex")
-
-
-def fake_git_cases(tmp):
-    """The fake git hands the real one only `-C <folder of the world> rev-parse|pull|log`; anything else is its 99, so a regression that ran
-    `git clone https://...` or a fetch could not reach a network. Red on 23b4453b (every unexpected argv went to the real git):
-    "fake git: a clone of an https URL: exit = 128, want 99" (the real git tried to resolve the host)."""
-    w = plugin_world(tmp, "fakegit")
-    repo = os.path.join(w.base, "somerepo")
-    os.makedirs(repo)
-    git(repo, "init", "-q", "-b", "main")
-    fake = os.path.join(w.base, "bin", "git")
-    env = dict(w.env)
-    outside = os.path.join(os.path.dirname(w.base), "outside-repo")
-    os.makedirs(outside, exist_ok=True)
-    git(outside, "init", "-q", "-b", "main")
-    for label, argv, rc in (("a clone of an https URL", ["clone", "https://example.test/o/r.git", os.path.join(w.base, "c")], 99),
-                            ("a fetch in the world", ["-C", repo, "fetch", "origin"], 99),
-                            ("a pull outside the world", ["-C", outside, "pull", "--ff-only"], 99),
-                            ("a rev-parse in the world (control: it passes through)", ["-C", repo, "rev-parse", "--git-dir"], 0)):
-        r = subprocess.run([fake] + argv, env=env, capture_output=True, text=True)
-        want("fake git: %s: exit" % label, r.returncode, rc)
 
 
 def plugin_cases(tmp):
@@ -793,9 +766,9 @@ def plugin_cases(tmp):
     want("failed install: the key is not in what it printed", KEY in out, False)
 
     # a checkout lib.may_write refuses (a linked worktree, a copy) moves nothing: the pin, the install, the link, the engine and the stack
-    # are the person's real ones. Control (seen): with the may_write check of update.plugin_part removed, "plasma update apex --apply, may_write
-    # refuses: no mise install, ls-remote or pull, nothing fetched = (['git ls-remote https://github.com/o/apex.git HEAD', 'mise install http:apex@dddd...',
-    # 'git -C <world>/root pull --ff-only'], []), want ([], [])" (6 failures over the three spellings).
+    # are the person's real ones. Control (seen): with the may_write check of update.cmd removed, "plasma update apex --apply, may_write
+    # refuses: no mise install, ls-remote or git in a checkout, nothing fetched = (['git ls-remote https://github.com/o/apex.git HEAD'],
+    # [('https://github.com/o/apex/archive/dddd....tar.gz', ...)]), want ([], [])", and a failure for each of the three spellings.
     for spelling in (("update", "apex", "--apply"), ("plugin", "update", "apex", "--apply"), ("update", "plasma", "--apply")):
         w = plugin_world(tmp, "refused")
         eng = os.path.join(w.home, ".plasma", "engine")
@@ -812,8 +785,8 @@ def plugin_cases(tmp):
         after = (w.read(w.manifest), os.path.realpath(w.link), git(eng, "rev-parse", "HEAD"), git(w.root, "rev-parse", "HEAD"))
         label = "plasma %s, may_write refuses" % " ".join(spelling)
         want("%s: (exit, refusal printed, manifest, link and both HEADs unchanged)" % label, (code, refusal in out, after), (1, True, before))
-        want("%s: no mise install, ls-remote or pull, nothing fetched" % label,
-             ([l for l in w.calls() if "install" in l or "ls-remote" in l or " pull" in l], seen["fetched"] + seen["downloads"]), ([], []))
+        want("%s: no mise install, ls-remote or git in a checkout, nothing fetched" % label,
+             ([l for l in w.calls() if "install" in l or "ls-remote" in l or l.startswith("git -C")], seen["fetched"] + seen["downloads"]), ([], []))
 
     # a linked (--edit) plugin is left alone with one line
     w = plugin_world(tmp, "linked", pinned=False, linked=True)
@@ -846,7 +819,6 @@ def main():
     tmp = sandbox.mkdtemp("update-test-")
     wheel_cases()
     cases(tmp)
-    fake_git_cases(tmp)
     plugin_cases(tmp)
     for msg in failures:
         print("FAIL", msg)
