@@ -50,6 +50,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -154,9 +155,28 @@ def named_python_case():
     return bad
 
 
+def nothing_to_ask_case():
+    """A manifest that lists nothing for mise here and no library runs no program: a plugin pin alone never needs mise (#454, #457).
+    Red before: "nothing for mise or pip: (checked, programs run) = ([...], [['mise', 'which', 'python3']]), want ([...], [])"."""
+    calls, saved = [], (toolchain.tool_run, lib.sysutil.WINDOWS, toolchain.MANIFEST)
+    lib.sysutil.WINDOWS = False
+    toolchain.tool_run = lambda argv, timeout, cwd=None, env=None: (calls.append(argv) or (1, "", ""))
+    with tempfile.TemporaryDirectory() as tmp:
+        toolchain.MANIFEST = os.path.join(tmp, "toolchain.json")
+        with open(toolchain.MANIFEST, "w", encoding="utf-8") as fh:
+            json.dump({"tools": [{"name": "windows-only-tool", "version": "1.0.0", "why": "w", "os": ["windows"]}], "pip": []}, fh)
+        try:
+            results, _, _ = toolchain.check()
+        finally:
+            toolchain.tool_run, lib.sysutil.WINDOWS, toolchain.MANIFEST = saved
+    got = ([r.name for r in results], calls)
+    expected = (["windows-only-tool", "file:mise", "file:pip"], [])
+    return [] if got == expected else ["nothing for mise or pip: (checked, programs run) = %r, want %r" % (got, expected)]
+
+
 windows_interpreter_case()
 windows_case()
-failures = named_python_case()
+failures = named_python_case() + nothing_to_ask_case()
 if sys.platform == "win32":
     for msg in failures:
         print("FAIL", msg)
