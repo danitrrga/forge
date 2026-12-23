@@ -223,18 +223,36 @@ project, and `plasma doctor NAME` checks it.
 ### Updating Plasma
 
 ```sh
-plasma update --all --apply
+plasma update
+```
+
+It brings the engine (`~/.plasma/engine`), your plugins, your stack (when `~/stack` is a git repository) and the tools of
+`config/toolchain.json` to their newest version, writes the setup of every project again and checks it with `plasma doctor`. With nothing
+new it still writes and checks, so running it again finishes an update that was cut off. `plasma update --dry-run` shows what would move and
+writes nothing.
+
+- **It goes back by itself.** When the new version is broken, the engine, the plugins and the stack return to the version you had, and the
+  command prints the checks that failed and exits 1. A problem you had before the update does not count. A tool that does not install is
+  named with what to run and undoes nothing.
+- **An open run stops it.** Before it touches anything it asks your plugins whether work is running. An open run is named, and so is a plugin
+  that does not answer, with what repairs it. A plugin that cannot be asked is named and stops nothing: Apex is asked only once its own
+  version has the key for it (`busy`), so until then finish your Apex runs before you update.
+- **What is yours stays.** An engine or a plugin that is a folder of your own does not move, and the command says so first. A stack with
+  commits or edits of yours in the way stays as it is, with the commands to type. New pins are written into the stack and never committed:
+  the end of the update names the files to commit and push.
+
+Sessions that are open go on working; restart them to give them everything that is new.
+
+The first update from an older version still runs that version's code, so it needs the old commands once:
+
+```sh
+plasma update --apply --all
 plasma skills --apply
 plasma sync --apply --all
 plasma doctor
 ```
 
-`plasma update --all --apply` runs `git pull --ff-only` in the engine's clone (`~/.plasma/engine`) and in `~/stack` when that is a git
-repository, moves the pins of your plugins and of `config/toolchain.json`, and then runs what makes the machine match
-(`plasma toolchain --fix`, `plasma skills --apply` when an archive changed, `plasma lock --apply`), stopping at the first failure. Without
-`--apply` it only lists what would move; `plasma update plasma --apply` moves the engine alone.
-
-Your setup is in two homes, outside the engine's checkout, so a pull never touches it: the stack `~/stack` holds your `config/`
+Your setup is in two homes, outside the engine's checkout, so an update of the engine never touches it: the stack `~/stack` holds your `config/`
 (`plasma.json`, the project files, the registry) and `skills/`; the machine folder `~/.plasma` holds `credentials/`, `data/`, `logs/`,
 `state/` and the Plasma plugins you installed (`plugins/`). Both are yours; the engine's own git never sees either. To keep the stack
 elsewhere (say with your other clones), make `~/stack` a symbolic link to that folder: Plasma and its guard follow the link.
@@ -354,7 +372,7 @@ Plasma ships **no skills**. Put yours in `~/stack/skills/<name>/SKILL.md` and ru
 `plasma skills --apply`. Plasma links each one into `~/.claude/skills`, and each project's `skills_keep` decides
 which of them a project loads (`["*"]` for all). With two skills, `review` and `release`, a project that lists only `review` gets
 `"release": "off"` in its `.claude/settings.local.json`. A project without the key loads every skill; with a `plugins_keep`, and
-common skills named in your setup, it gets only those. Your skills live in `~/stack`, outside the engine's checkout, so `git pull` never
+common skills named in your setup, it gets only those. Your skills live in `~/stack`, outside the engine's checkout, so an update of the engine never
 touches them, and you can put `~/stack` under a git history of your own.
 
 Third-party skills come from their own repositories, for example Anthropic's `skill-creator`,
@@ -457,8 +475,9 @@ plasma run @NAME "PROMPT" [--model M] [--cwd DIR] [--permission-mode MODE] [--ti
 plasma shim [--shell fish|zsh|bash] | --check @NAME         print a shell function `claude`: `claude @NAME` runs `plasma start @NAME` when this project offers that profile (or it is the default label); any other `claude`, `claude @notes.md` (a file mention) included, is the real one, and a plain `claude` is never wrapped nor probed (the probe costs about 33 ms), so in a project with profiles it starts the default as before
 plasma completion fish|zsh|bash                          print the completion script of a shell (nothing is installed): commands and flags from the parser, and the projects, this directory's `@` profiles and the `--on`/`--off` values (`plasma config --names`) asked of `plasma` at each tab; `claude @` completes too, every other `claude` word is left to what completed it before
 plasma lock [--apply]                                        record the versions mise does not install (plugins, outside skills, MCP packages)
+plasma update [--dry-run]                                    everything to its newest version (the engine, the plugins, the stack and the tools), the setup written and checked, and back to the old version when the new one is broken; `--dry-run` shows what would move and writes nothing (see Updating Plasma)
+plasma update NAME... [--apply]                              only these: an entry of config/toolchain.json, a plugin or `plasma` (the engine); a dry-run unless `--apply`
 plasma update --check [--md]                                 the toolchain pins and the lock as they are now, for release notes (asks upstream nothing)
-plasma update [NAME... | --all] [--apply]                    what each `track: latest` entry of config/toolchain.json would move to (tools by `mise latest`, online-skill archives by `git ls-remote`, pip libraries by PyPI, only with a wheel for the pinned python); NAME may also be a plugin or `plasma` (the engine, `git pull --ff-only` of a clone under `~/.plasma`), and `--all` covers the entries, the plugins, the engine and the stack; `--apply` needs a NAME or `--all`, writes the file, then runs `plasma toolchain --fix`, `plasma skills --apply` (when an archive changed) and `plasma lock --apply`, stopping at the first failure; a frozen entry is skipped with its why
 plasma lint [--root DIR] --all                               personal data in the files the engine publishes (--root: another repository's)
 plasma lint --issue FILE                                     the text of an issue before it is published, its title on the first line; exit 2 means it was not checked
 plasma metrics NAME [--baseline]                             a project's harness cost, from its Claude Code transcripts
