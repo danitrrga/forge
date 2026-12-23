@@ -800,6 +800,10 @@ def case_j(w):
     check("j: a project that keeps every skill refuses --off skill", code == 2 and "every global skill" in err, (code, err))
     code, out, err = w.plasma_cmd(["config", "bare", "--on", "skill:toy-a"])
     check("j: and --on is nothing to do", code == 0 and "nothing to change" in out, (code, out, err))
+    # The help's first example, on a project that has no list, as a new one has none. Seen failing: "FAIL j: ... -- (2, ... keeps every global skill".
+    example = re.search(r"plasma (config myapp --.*)", w.plasma_cmd(["config", "--help"])[1]).group(1).split()
+    code, out, err = w.plasma_cmd([example[0], "bare"] + example[2:])
+    check("j: the first example of plasma config --help works on a new project", code == 0 and "1 change(s)" in out, (example, code, out, err))
     code, out, err = w.plasma_cmd(["config", "frozen-p", "--off", "skill:toy-common"])
     check("j: a frozen project is refused", code == 2 and "frozen" in err, (code, err))
     code, out, err = w.plasma_cmd(["config", "plain", "--off", "skill:toy-d", "--on", "skill:toy-d"])
@@ -827,6 +831,10 @@ def case_j(w):
     code, out, err = w.plasma_cmd(["list", "@", "--json"], cwd=w.pp("multi"))
     check("j: plasma list @ --json is what master printed", code == 0 and [r["name"] for r in json.loads(out)] == ["code", "toy-b", "list"], (code, out, err))
     check("j: no read changed a file of the world", w.tree() == before, "changed: %s" % changed(before, w.tree()))
+    # A list that is `["*"]` is a list: seen failing with "... keeps every global skill (it has no skills_keep list), so one ...".
+    write_json(os.path.join(w.stack, "config", "projects", "bare.claude.json"), dict(w.proj("bare"), skills_keep=["*"]))
+    code, out, err = w.plasma_cmd(["config", "bare", "--off", "skill:toy-a"])
+    check("j: a list of `*` is not called no list", code == 2 and "every global skill" in err and '["*"]' in err and "no skills_keep" not in err, (code, err))
 
 
 def attempt(fn, *args):

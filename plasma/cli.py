@@ -2868,7 +2868,7 @@ def build_parser():
                    "when it has none) as `current`; inside a session started by plasma start, PLASMA_SESSION is the default")
     t.set_defaults(fn=configure.cmd_list)
     t = sub.add_parser("config", help="change a project's skills, groups, servers and options, each in the layer that owns it: by --on/--off flags, or, with none and a terminal, on a selector screen",
-                       formatter_class=RAW, epilog=examples("plasma config myapp --off skill:grilling --on server:neon", "plasma config --off option:ui",
+                       formatter_class=RAW, epilog=examples("plasma config myapp --on option:ui", "plasma config --off option:ui",
                                                             "plasma config myapp @marketing --off skill:grilling --apply", "plasma config --names"))
     t.add_argument("targets", nargs="*", metavar="[NAME] [@PROFILE]", help="the project (default: this directory's) and, after it, one of its profiles, "
                    "whose row is then the one changed; both come before the flags")

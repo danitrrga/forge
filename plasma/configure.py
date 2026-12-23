@@ -397,7 +397,8 @@ class Plan:
     def skill_off(self, name):
         kept = self.kept()
         if kept is None:
-            raise Refusal("project '%s' keeps every global skill (it has no skills_keep list), so one cannot be switched off alone" % self.name)
+            raise Refusal("project '%s' keeps every global skill (%s), so one cannot be switched off alone" % (
+                self.name, 'its skills_keep is ["*"]' if self.proj.get("skills_keep") else "it has no skills_keep list"))
         if name not in kept:
             self.need_skill(name)
             self.record("off", "skill", name, changed=False, note=self.still_on(name) or "already off")
@@ -698,11 +699,12 @@ def _run_tail(r):
 
 
 def commit(p, undo):
-    """Write what `p` changed and run `plasma sync` on the project. Returns {"written": [paths], "sync": {step: exit code}}.
+    """Write what `p` changed and run `plasma sync` on the project. Returns {"written": [paths], "sync": {step: exit code},
+    "left_out": [the sync's line for each server switched on here that it left out on this machine]}.
     Failure (exit 1) when a file is not what the plan read (nothing written), when the second file cannot be written (the first is put back), or when the sync fails after the write
     (the change stands; `undo` is the command that reverses it). change() has asked may_write() before it comes here."""
     keys = p.changed_files()
-    result = {"written": [], "sync": {}}
+    result = {"written": [], "sync": {}, "left_out": []}
     try:
         with lib.lock():
             _write(p, keys, result)
