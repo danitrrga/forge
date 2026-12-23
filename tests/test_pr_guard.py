@@ -906,6 +906,23 @@ def case_row():
     check("pr guard" in names, "plasma doctor NAME has no pr guard row: %s" % names)
 
 
+def case_row_no_provider():
+    """No installed plugin brings the review gate: the row is a SKIP that says so, and offers no `plasma guard`, which would only refuse.
+    Red (seen): "no gate provider: want SKIP NOT RUN, NOT ARMED, got FAIL looked at 1 repository: o/a (a): cannot be read: no installed
+    plugin provides the gate: ... -- fix: plasma guard a --apply".
+    Control: two providers, which the guard cannot choose between, stay a FAIL."""
+    top, _, _ = toy()
+    hub, r, projects = guarded_world(top)
+    provider_plugin(top, name="second")
+    res = row(top, hub, projects)
+    check(res.level == "FAIL" and "more than one" in res.detail, "control: two gate providers: want FAIL, got %s %s" % (res.level, res.detail))
+    for name in (PROVIDER, "second"):
+        write(os.path.join(top, "plugins", name, "plasma-plugin.json"), "{}\n")
+    res = row(top, hub, projects)
+    check(res.level == "SKIP" and res.detail.startswith(lib.NOT_ARMED) and "no installed plugin brings one" in res.detail and "plasma guard" not in res.detail,
+          "no gate provider: want SKIP NOT RUN, NOT ARMED, got %s %s" % (res.level, res.detail))
+
+
 def case_unreadable():
     """r1-F1: a guarded repository GitHub will not show is not a SKIP (only a missing admin right is): `plasma guard` exits 1 and the
     row FAILs. Red before the fix: `row with one unreadable guarded repository: want FAIL naming o/gone, got PASS looked at 1
@@ -1243,7 +1260,7 @@ def case_catalogue_path():
     check(ctl.stdout.strip() == "imported", "control: a module beside the package is not importable once its folder is on sys.path: %s" % ctl.stderr[-200:])
 
 
-for case in (case_find, case_stages, case_pr, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
+for case in (case_find, case_stages, case_pr, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where

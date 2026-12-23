@@ -1327,7 +1327,7 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
     at its stage (`plan` has nothing to change there), the caller on the default branch with one pin in `uses:` and in its input, and a
     catalogue holding the protected paths and `owner_merges` its project file implies, and, for a public repository, the Actions policy that
     allows `pull_request_target`, `issue_comment` and `workflow_call` for the caller (GitHub refuses the first there without one). A FAIL names `plasma guard NAME --apply`. No
-    repository with the flag, or no gh, login or network, is a SKIP, NOT RUN, NOT ARMED; checkouts that are not here are named, not counted."""
+    repository with the flag, no plugin that provides the gate, or no gh, login or network, is a SKIP, NOT RUN, NOT ARMED; checkouts that are not here are named, not counted."""
     from plasma import guard
     projects = lib.projects() if projects is None else projects
     plugins_root = plugins_root or os.path.join(lib.MACHINE, "plugins")
@@ -1348,6 +1348,12 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
         return lib.Result("SKIP", "pr guard", NOT_ARMED + "GitHub could not be asked (%s), so no repository was looked at" % dead[0])
     if not found.looked and not found.not_looked:
         return lib.Result("SKIP", "pr guard", NOT_ARMED + "no repository has default_branch_protected, so none was looked at")
+    try:
+        eng.provider()
+    except guard.NoProvider:
+        return lib.Result("SKIP", "pr guard", NOT_ARMED + "the review gate comes with a plugin and no installed plugin brings one, so no repository was looked at")
+    except guard.GuardError:  # a provider that is there and wrong: each repository's line below says how
+        pass
     skipped = found.not_looked + found.skipped
     note = "; not looked at: %s" % ", ".join(skipped) if skipped else ""
     if found.unreadable:

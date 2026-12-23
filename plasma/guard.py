@@ -92,6 +92,10 @@ class GuardError(Exception):
     """Something the guard cannot go on from, said in one line."""
 
 
+class NoProvider(GuardError):
+    """No installed plugin provides the gate, so there is nothing to guard with."""
+
+
 def gh_api(method, path, body=None):
     """The real `gh api`: JSON in, JSON out, GhError on a failed call or a missing gh."""
     exe = sysutil.which("gh")  # Windows resolves a bare name to an .exe only, never a .cmd on PATH
@@ -181,7 +185,7 @@ def find_provider(plugins_root):
         if isinstance(doc, dict) and "gate" in doc:
             found.append((n, doc["gate"]))
     if not found:
-        raise GuardError("no installed plugin provides the gate: none has a `gate` section in its plasma-plugin.json (`plasma plugin add OWNER/REPO` installs one)")
+        raise NoProvider("no installed plugin provides the gate: none has a `gate` section in its plasma-plugin.json (`plasma plugin add OWNER/REPO` installs one)")
     if len(found) > 1:
         raise GuardError("more than one installed plugin has a `gate` section (%s): the guard cannot tell which one the callers run" % ", ".join(n for n, _ in found))
     name, gate = found[0]
