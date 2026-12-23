@@ -75,6 +75,27 @@ def expand_groups(names, table):
     return list(dict.fromkeys(out))
 
 
+def unknown_names(prof, here):
+    """(line, elsewhere, none) for the names of `prof`'s skills_keep that nothing answers to: not `here` (the skills this project can meet), not a skill
+    of skills/ that has no link yet, not one of a plugin the project lists. `line` names each `@group`, each name close to a real one (a typo) and, when
+    no name at all resolves (`none`), every one; `elsewhere` are the others, which may be skills of another machine that shares the config."""
+    from plasma import plugins, suggest  # here, not at the top: plasma/plugins.py imports this module's neighbours
+    base = os.path.join(lib.STACK, "skills")
+    keep = [n for n in prof.get("skills_keep") or [] if n != "*"]
+    known = set(here) | set(leaves(base)[0])
+    for p in prof.get("plugins") or []:
+        known.update((plugins.load(p)[0] or {}).get("skills") or [])
+    lost = [n for n in keep if n not in known]
+    none = bool(lost) and len(lost) == len(keep) and "*" not in prof["skills_keep"]
+    options = known | {"@" + g for g in groups(base)}
+    near = {n: suggest.closest(n, [o for o in options if o.startswith("@") == n.startswith("@")]) for n in lost}
+    said = [n for n in lost if none or near[n] or n.startswith("@")]
+    line = "skills_keep names no skill or group of this machine: %s%s" % (
+        ", ".join("'%s'%s" % (n, " (did you mean '%s'?)" % near[n] if near[n] else "") for n in said),
+        "; nothing else is in the list, so the skill switches stay as they were" if none else "") if said else ""
+    return line, [n for n in lost if n not in said], none
+
+
 @functools.lru_cache(maxsize=None)
 def global_skills():
     """~/.claude/skills, read once per run rather than once per project (20 x ~140 stats)."""
@@ -480,6 +501,10 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     proj_skills = set(skill_dirs(os.path.join(ppath, ".claude", "skills")))
     overrides = ({} if all_skills
                  else {s: "off" for s in sorted(on_machine - proj_skills - skills_keep)})
+    # with no global skill here nothing goes off, whatever the list says
+    lost, elsewhere, none_known = unknown_names(prof, on_machine | proj_skills) if on_machine else ("", [], False)
+    if lost and errors is not None:
+        errors.append(lost)
 
     sl_before = lib.dumps(sl)
     written = []  # what this run writes into the file besides the project's lists and hooks: _claims
@@ -525,7 +550,9 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
             market_summary += ", worktree.baseRef head"
         elif errors is not None:
             errors.append("%s: worktree is not an object, left alone" % lib.short(slp))
-    if trim and not all_skills:
+    if none_known:
+        pass  # a list of wrong names would switch every skill off: what the file has stays, with its claim (carried forward below)
+    elif trim and not all_skills:
         sl["skillOverrides"] = overrides
         written.append(("key", ["skillOverrides"], overrides, None))
     elif sl.pop("skillOverrides", None) is not None and not trim:
@@ -710,8 +737,9 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     # permissions keys are never taken out), so its claim is carried forward while the file still holds exactly
     # what plasma wrote; an edited or removed one is the user's and drops out.
     now += [c for c in owned.stale(prev, now) if c["kind"] == "key" and owned.unchanged(slp, c, sl)]
-    skill_summary = ("%s, skills off %d, kept-global %s"
-                     % (pl_summary, len(overrides), "ALL (*)" if all_skills else len(skills_keep))
+    skill_summary = ("%s, skills %s, kept-global %s%s"
+                     % (pl_summary, "left as they were" if none_known else "off %d" % len(overrides), "ALL (*)" if all_skills else len(skills_keep),
+                        ", not on this machine: %s" % " ".join(elsewhere) if elsewhere else "")
                      if trim else "%s, skills untrimmed" % pl_summary if untrimmed_fw else "untrimmed (pass-through only)")
     removed_summary = ", %s removed" % " and ".join(removed) if removed else ""
     summary = "overrides -> %s (%s%s%s%s%s%s%s)" % (

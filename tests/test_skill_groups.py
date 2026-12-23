@@ -87,6 +87,31 @@ second, refused_second = one.claude_projects([prof])
 want("claude_projects: a caller's edit does not reach the next caller", ("edited-by-a-step" in second[prof]["skills_keep"], "x" in refused_second), (False, False))
 want("claude_projects: the next caller still reads the file's list", second[prof]["skills_keep"], loaded)
 
+# A name of skills_keep that nothing here answers to: `!` with the closest name when it looks like a typo or is a group, a word in the summary when it
+# may be a skill of another machine; with no name that resolves the skill switches stay. Seen failing, `errors` empty and every skill off:
+#   an unknown group = ([], {'copy': 'off', 'defuddle': 'off', 'openseo-a': 'off', 'research': 'off', 'solo': 'off'}), want ...
+def switches(keep, before=None):
+    pp = os.path.join(top, "proj")
+    slp = os.path.join(pp, ".claude", "settings.local.json")
+    put(slp, json.dumps({"skillOverrides": before} if before is not None else {}))
+    errors = []
+    built = skills.settings_document({"project_path": pp, "skills_keep": keep}, {}, errors)
+    return errors, built.doc.get("skillOverrides"), built.summary
+
+
+skills.global_skills.cache_clear()
+errors, off, _ = switches(["solo", "@wev", "reserch"])
+want("a wrong group and a typo beside a good name: one line with the closest names",
+     (len(errors), "'@wev' (did you mean '@web'?)" in errors[0] if errors else "", "'reserch' (did you mean 'research'?)" in errors[0] if errors else ""), (1, True, True))
+want("... and the good name holds", sorted(off), ["copy", "defuddle", "openseo-a", "research"])
+errors, off, _ = switches(["@wev"], {"copy": "off"})
+want("an unknown group alone: said, and the switches stay", (len(errors), off), (1, {"copy": "off"}))
+errors, off, _ = switches(["@wev"])
+want("an unknown group alone, no switches yet: none is written", (len(errors), off), (1, None))
+errors, off, summary = switches(["solo", "zzz-elsewhere"])
+want("a name like nothing here is a word in the summary, not a failure", (errors, "zzz-elsewhere" in summary), ([], True))
+want("control: names that resolve say nothing", switches(["solo", "copy"])[0], [])
+
 # the walker: leaves flat by their own name, groups by folder path, nested ones too
 if not hasattr(skills, "leaves"):
     failures.append("skills.leaves: the shared walker does not exist")

@@ -49,7 +49,7 @@ lib.SETTINGS = os.path.join(lib.STACK, "config", "plasma.json")
 write(lib.SETTINGS, json.dumps({"integrations": {}}))
 lib.settings.cache_clear()
 profiles.SKILLS_DIR = os.path.join(HOME, ".claude", "skills")
-for name in ("toy-skill", "other-skill"):
+for name in ("toy-skill", "other-skill", "mine"):
     sandbox.make_skill(os.path.join(HOME, ".claude", "skills"), name)
 
 failures = []
