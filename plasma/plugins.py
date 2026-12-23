@@ -1325,30 +1325,44 @@ def _projects_listing(name):
     return sorted(n for n, p in lib.projects().items() if name in (p.get("plugins") or []))
 
 
-def move_pin(name, apply):
-    """One plugin's lines of `plasma update NAME` and `plasma plugin update NAME`; the exit code. A pin moves to its repository's newest
-    commit: the pin is written, plasma downloads it with the key as at `plugin add`, the link follows the install; an install that
-    fails puts the old pin back, so nothing is half moved. A link to a folder of the person's own (`--edit`) is left alone, pinned or not."""
-    from plasma import toolchain
+def newest(name):
+    """What an update would do with plugin `name`, asked without printing or writing: (the commit it is pinned at, the newest commit of its
+    repository, None), the second None when the pin is already there; (that commit, None, why) when the newest one could not be read; and
+    (None, None, what it is) for a folder or an `--edit` link of the person's own, pinned or not, which an update leaves alone."""
     entry, link = pins().get(name), folder(name)
-    if entry is None:
-        if os.path.islink(link):
-            print("plugin %s: linked to %s (plasma plugin add --edit), left alone" % (name, lib.short(os.path.realpath(link))))
-        else:
-            print("plugin %s: plugins/%s is a folder of its own, left alone" % (name, name))
-        return 0
-    if os.path.isdir(link) and os.path.islink(link) and not _pin_link(link, name):  # a pin kept after `add --edit`: its link is the person's clone
-        print("plugin %s: linked to %s (plasma plugin add --edit), left alone" % (name, lib.short(os.path.realpath(link))))
-        return 0
+    if entry is None or (os.path.isdir(link) and os.path.islink(link) and not _pin_link(link, name)):  # a pin is kept after `add --edit`
+        return None, None, ("linked to %s (plasma plugin add --edit)" % lib.short(os.path.realpath(link)) if os.path.islink(link) else
+                            "plugins/%s is a folder of its own" % name)
     code, out, err = _run(["git", "ls-remote", "https://github.com/%s.git" % entry["repo"], "HEAD"], CALL_TIMEOUT, env=lib.git_env(GIT_TERMINAL_PROMPT="0"))
     sha = out.split()[0] if code == 0 and out.split() else ""
-    if not re.fullmatch(r"[0-9a-f]{40}", sha):
-        print("! plugin %s: could not read the newest commit of %s (%s)" % (name, entry["repo"], err or "no answer"))
-        return 1
-    old = entry["version"]
-    if sha == old:
-        print("plugin %s: up to date at %s" % (name, old[:7]))
+    if not SHA.match(sha):
+        return entry["version"], None, "could not read the newest commit of %s (%s)" % (entry["repo"], err or "no answer")
+    return entry["version"], sha if sha != entry["version"] else None, None
+
+
+def move_pin(name, apply):
+    """One plugin's lines of `plasma update NAME` and `plasma plugin update NAME`; the exit code. A pin moves to its repository's newest
+    commit (`newest`): the pin is written, plasma downloads it with the key as at `plugin add`, the link follows the install; an install that
+    fails puts the old pin back, so nothing is half moved. A pin that is already the newest is still installed and linked (`ensure`): one that
+    came with the stack, or an update that went back, leaves the link on an older install. What is the person's own is left alone."""
+    from plasma import toolchain
+    old, sha, why = newest(name)
+    if old is None:
+        print("plugin %s: %s, left alone" % (name, why))
         return 0
+    if why:
+        print("! plugin %s: %s" % (name, why))
+        return 1
+    entry = pins()[name]
+    if sha is None:
+        before = os.path.realpath(folder(name))
+        why = ensure(entry) if apply else None
+        if why:
+            print("! plugin %s: %s" % (name, why))
+            return 1
+        now = os.path.realpath(folder(name))
+        print("plugin %s: up to date at %s%s" % (name, old[:7], "; plugins/%s -> %s" % (name, lib.short(now)) if now != before else ""))
+        return _commands() if now != before else 0
     move = "plugin %s: %s -> %s (%s)" % (name, old[:7], sha[:7], entry["repo"])
     if not apply:
         print(move + ", would move; pass --apply")
@@ -1369,7 +1383,7 @@ def move_pin(name, apply):
         print("! plugin %s: %s" % (name, why))
         return 1
     print("%s; plugins/%s -> %s" % (move, name, lib.short(path)))
-    return _commands()  # a shim holds a copy of the plugin's .cmd text, so a moved pin rewrites it
+    return _commands()  # a shim holds a copy of the plugin's .cmd text, so a moved link rewrites it
 
 
 def cmd(a):
