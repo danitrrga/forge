@@ -883,6 +883,33 @@ try:
           os.path.realpath(link3) == os.path.realpath(os.path.join(lib.MACHINE, "data", "plugins", "pinned3", SHA)), os.path.realpath(link3))
     run_cli("plugin", "remove", "pinned3")
 
+    # a pin that is current while its link names an older install (the pin came with the stack, or an update went back): --apply links it.
+    # Seen failing: "FAIL pin current, link old: plugins/toy2 -> ddddddd, want c0ffeec -- (0, 'plugin toy2: up to date at c0ffeec\n')".
+    run_cli("plugin", "add", "owner/toy2@" + old)
+    run_cli("plugin", "add", "owner/toy2@" + SHA)
+    link5, store5 = os.path.join(lib.MACHINE, "plugins", "toy2"), os.path.join(lib.MACHINE, "data", "plugins", "toy2")
+    lib.replace_symlink(os.path.join(store5, old), link5)
+    code, out = run_cli("update", "toy2")
+    check("pin current, link old: a dry-run leaves the link", code == 0 and os.path.basename(os.path.realpath(link5)) == old, (code, out))
+
+    def moved_to(label):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = plugins.move_pin("toy2", True)
+        at = os.path.basename(os.path.realpath(link5))
+        check("%s: plugins/toy2 -> %s, want %s" % (label, at[:7], SHA[:7]), code == 0 and at == SHA and os.path.isdir(link5), (code, out.getvalue()))
+    moved_to("pin current, link old")
+    shutil.rmtree(os.path.join(store5, SHA), ignore_errors=True)
+    moved_to("pin current, its install gone")
+    lib.replace_symlink(os.path.join(store5, old), link5)
+    shutil.rmtree(os.path.join(store5, SHA), ignore_errors=True)
+    ARCHIVES["https://github.com/owner/toy2/archive/%s.tar.gz" % SHA] = b"not a gzip archive"
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = plugins.move_pin("toy2", True)
+    check("pin current, its install cannot be made: exit 1 saying why", code == 1 and "! plugin toy2: the archive cannot be unpacked" in out.getvalue(), (code, out.getvalue()))
+    run_cli("plugin", "remove", "toy2")
+
     # PR 458 review: a machine upgraded from mise-installed pins is not told a working plugin is missing; a commit-named folder of the
     # person's own (an --edit link) is never taken for a pin. Seen failing before: "FAIL toolchain: a pin mise installed, still linked at
     # this commit, PASSes" ('FAIL', 'http:pinned4', 'missing, pinned ...') and "FAIL a commit-named --edit folder is not a pin link" (True).
