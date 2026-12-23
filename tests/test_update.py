@@ -55,7 +55,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from plasma import cli, lib, plugins, sysutil, toolchain, update  # noqa: E402
 import sandbox  # noqa: E402
 if sys.platform == "win32":  # it passes on macOS, so it runs there
-    sandbox.not_run("toolchain and update stay Linux-only (doctor SKIPs them off Linux): the suite drives a fake mise as shell scripts")
+    sandbox.not_run("the suite drives a fake mise, git and python3 as scripts on PATH, which Windows does not start")
 
 failures = []
 OLD, NEW = "a" * 40, "b" * 40
