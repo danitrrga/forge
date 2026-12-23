@@ -112,6 +112,23 @@ errors, off, summary = switches(["solo", "zzz-elsewhere"])
 want("a name like nothing here is a word in the summary, not a failure", (errors, "zzz-elsewhere" in summary), ([], True))
 want("control: names that resolve say nothing", switches(["solo", "copy"])[0], [])
 
+
+# The same through the real merge: the common skill `solo` joins the project's own list when it is read, and is no name the person wrote for it.
+# Seen failing: "a wrong group beside a common skill: said, and the switches stay = (1, {'copy': 'off', 'defuddle': 'off', 'openseo-a': 'off',
+# 'research': 'off'}), want (1, {'copy': 'off'})".
+def read_switches(keep):
+    pp = os.path.join(top, "proj")
+    put(os.path.join(pp, ".claude", "settings.local.json"), json.dumps({"skillOverrides": {"copy": "off"}}))
+    put(prof, json.dumps({"skills_keep": keep, "project_path": pp}))
+    errors = []
+    return errors, skills.settings_document(lib.projects()["app"], {}, errors).doc.get("skillOverrides")
+
+
+errors, off = read_switches(["@wev"])
+want("a wrong group beside a common skill: said, and the switches stay", (len(errors), off), (1, {"copy": "off"}))
+errors, off = read_switches(["@wev", "solo"])
+want("control: the person wrote the common skill too, so the list holds", (len(errors), sorted(off)), (1, ["copy", "defuddle", "openseo-a", "research"]))
+
 # the walker: leaves flat by their own name, groups by folder path, nested ones too
 if not hasattr(skills, "leaves"):
     failures.append("skills.leaves: the shared walker does not exist")

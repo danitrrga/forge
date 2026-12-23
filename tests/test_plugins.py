@@ -131,6 +131,11 @@ raw = lib.projects(raw=True)
 check("raw read: the plugin's lines are not in the file's lists", "permissions" not in raw["listing"] and raw["listing"]["skills_keep"] == ["mine"],
       raw["listing"])
 
+# 4b. a wrong name alone in the project's own list: the plugin's skill is no name the person wrote, so the switches are left alone. Seen failing:
+# "FAIL a wrong name beside a plugin's skill switches nothing off -- {'mine': 'off', 'other-skill': 'off'}".
+wrong, _ = projects_of(wrong={"skills_keep": ["@nope"], "plugins": ["toy"]})
+check("a wrong name beside a plugin's skill switches nothing off", "skillOverrides" not in document(wrong["wrong"]), document(wrong["wrong"]).get("skillOverrides"))
+
 # 5. a profile session of the project gets the plugin's lines, a project that does not list it gets none
 write(os.path.join(lib.STACK, "config", "profile-defs", "alt.json"), json.dumps({"description": "alt"}))
 PROFILES = {"default": "code", "offered": {"alt": {}}}

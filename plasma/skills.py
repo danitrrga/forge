@@ -78,7 +78,8 @@ def expand_groups(names, table):
 def unknown_names(prof, here):
     """(line, elsewhere, none) for the names of `prof`'s skills_keep that nothing answers to: not `here` (the skills this project can meet), not a skill
     of skills/ that has no link yet, not one of a plugin the project lists. `line` names each `@group`, each name close to a real one (a typo) and, when
-    no name at all resolves (`none`), every one; `elsewhere` are the others, which may be skills of another machine that shares the config."""
+    no name of the project's own list resolves (`none`; layered() keeps that list in `skills_written`, since a common skill or a plugin's always resolves),
+    every one; `elsewhere` are the others, which may be skills of another machine that shares the config."""
     from plasma import plugins, suggest  # here, not at the top: plasma/plugins.py imports this module's neighbours
     base = os.path.join(lib.STACK, "skills")
     keep = [n for n in prof.get("skills_keep") or [] if n != "*"]
@@ -86,13 +87,14 @@ def unknown_names(prof, here):
     for p in prof.get("plugins") or []:
         known.update((plugins.load(p)[0] or {}).get("skills") or [])
     lost = [n for n in keep if n not in known]
-    none = bool(lost) and len(lost) == len(keep) and "*" not in prof["skills_keep"]
+    own = [n for n in expand_groups(prof.get("skills_written"), groups(base)) if n in keep] or keep
+    none = bool(own) and set(own) <= set(lost) and "*" not in prof["skills_keep"]
     options = known | {"@" + g for g in groups(base)}
     near = {n: suggest.closest(n, [o for o in options if o.startswith("@") == n.startswith("@")]) for n in lost}
     said = [n for n in lost if none or near[n] or n.startswith("@")]
     line = "skills_keep names no skill or group of this machine: %s%s" % (
         ", ".join("'%s'%s" % (n, " (did you mean '%s'?)" % near[n] if near[n] else "") for n in said),
-        "; nothing else is in the list, so the skill switches stay as they were" if none else "") if said else ""
+        "; the project's own list has no other name, so the skill switches stay as they were" if none else "") if said else ""
     return line, [n for n in lost if n not in said], none
 
 
@@ -1308,13 +1310,18 @@ def resolve_lists(prof, skill_keep, fn, extras=True, table=None):
 def layered(prof, fn):
     """`prof` (a project file's dict, as written) with the layers of config/plasma.json's skill_keep on it, computed here at every load and
     never written back. A project with a shared file is resolved with the fields that file sets and only its own keys keep the result:
-    a key the shared file sets is the team's, whole (the shared file's merge overrides it afterwards)."""
+    a key the shared file sets is the team's, whole (the shared file's merge overrides it afterwards). `skills_written` is the list a person
+    wrote for this project (its extras row, else its skills_keep), before the common skills joined it: unknown_names reads it."""
     shared, why = lib.shared_fields(prof) if "shared" in prof else (None, None)
     if why:  # a refused shared file: the loader names why, on the project as it is written
         return prof
     shared = shared or {}
     shared = {k: v for k, v in shared.items() if k != "plugins"}  # the member's own plugins add to the team's (lib.with_shared)
-    d, _ = resolve_lists({**prof, **shared}, lib.settings().get("skill_keep"), fn)
+    table, written = lib.settings().get("skill_keep") or {}, {**prof, **shared}
+    d, _ = resolve_lists(written, table, fn)
+    own = (table.get("extras") or {}).get(fn) or written.get("skills_keep")
+    if own:
+        d["skills_written"] = own
     return {k: v for k, v in d.items() if k not in shared}
 
 
