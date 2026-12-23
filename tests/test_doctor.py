@@ -1232,7 +1232,7 @@ def ponytail_cases(tmp):
     # wording change: "FAIL framework ignore scoped to a project without the framework = ('SKIP', False), want ('SKIP', True)".
     with toy(root):
         r = cli.framework_ignore_row("scoped")
-    want("framework ignore scoped to a project without the framework", (r.level, "scoped has framework off" in r.detail), ("SKIP", True))
+    want("framework ignore scoped to a project without the framework", (r.level, "scoped lists no plugin with an ignore block" in r.detail), ("SKIP", True))
     want("the row is in plasma doctor", "ponytail" in [n for n, _, _ in cli.CHECKS], True)
     # The `gsd isolation guard` row left with GSD's hook rows. Red before the row was removed:
     # "plasma doctor has no gsd isolation guard row = ['gsd isolation guard', 'gsd_isolation_guard_row'], want []".

@@ -638,8 +638,11 @@ def _asks(key, only=None):
 
 
 def _none(row, only, what, why):
-    return lib.Result("SKIP", row, lib.NOT_ARMED + "%s lists no plugin with %s, so %s" % (only, what, why) if only else
-                      lib.NOT_ARMED + "no project lists a plugin with %s, so %s" % (what, why))
+    """The SKIP of a row that found no plugin with `what`. A listed plugin that cannot be read here is named: it may have it."""
+    lost = ["%s lists %s, which %s" % (name, n, "has a file plasma refuses" if os.path.isdir(folder(n)) else "is not installed here")
+            for name, p in sorted(lib.projects().items()) if only in (None, name) for n in p.get("plugins") or [] if load(n)[0] is None]
+    return lib.Result("SKIP", row, lib.NOT_ARMED + "%s, so %s" % (
+        "; ".join(lost) or ("%s lists no plugin with %s" % (only, what) if only else "no project lists a plugin with %s" % what), why))
 
 
 def ignore_row(only=None):
@@ -665,8 +668,7 @@ def ignore_row(only=None):
                           % ", ".join(off)] if off else []) + (["%s not on this machine" % ", ".join(away)] if away else []))
         if why:
             return lib.Result("SKIP", "framework ignore", lib.NOT_ARMED + "%s, so no project's ignore rules were looked at" % why)
-        return _none("framework ignore", only, "an ignore block", "no project's ignore rules were looked at") if only is None else lib.Result(
-            "SKIP", "framework ignore", lib.NOT_ARMED + "%s has framework off, so no project's ignore rules were looked at" % only)
+        return _none("framework ignore", only, "an ignore block", "no project's ignore rules were looked at")
     looked, bad, skipped = [], [], []
     for name, (prof, have) in wanted.items():
         pp = prof.get("project_path")
@@ -703,8 +705,7 @@ def fields_row(only=None):
     wording: nothing was looked at."""
     wanted = _asks("settings", only)
     if not wanted:
-        why = "%s has framework off" % only if only else "no project lists a plugin with a settings file"
-        return lib.Result("SKIP", "framework fields", lib.NOT_ARMED + "%s, so no field was looked at" % why)
+        return _none("framework fields", only, "a settings file", "no field was looked at")
     unset = {n: [k for k in UNARMED_FIELDS if not p.get(k)] for n, (p, _) in wanted.items()}
     unset = {n: ks for n, ks in unset.items() if ks}
     looked = "looked at %d framework project(s)" % len(wanted)
@@ -773,8 +774,7 @@ def tags_row(only=None):
     project, is a SKIP, NOT RUN, NOT ARMED."""
     wanted = _asks("catalogue", only)
     if not wanted:
-        why = "%s has framework off" % only if only else "no project lists a plugin with a tag catalogue"
-        return lib.Result("SKIP", "framework tags", lib.NOT_ARMED + "%s, so no catalogue was looked at" % why)
+        return _none("framework tags", only, "a tag catalogue", "no catalogue was looked at")
     looked, bad, skipped = [], [], []
     for name, (prof, have) in wanted.items():
         pp = prof.get("project_path")

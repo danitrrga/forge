@@ -53,7 +53,7 @@ lib.LINUX_ONLY_INTEGRATIONS = ()
 lib.SETTINGS = os.path.join(TOY, "plasma-base.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from plasma import owned, plugins, sync  # noqa: E402
+from plasma import cli, owned, plugins, sync  # noqa: E402
 
 assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
@@ -422,6 +422,14 @@ try:
     code, out = run_head(cfg, ["toyapp"], agy_json)
     said = plugin_bangs(out)
     check("missing: exit 1 and one `!` line naming `plasma plugin add`", code == 1 and len(said) == 1 and "plugin apex" in said[0] and "plasma plugin add" in said[0], (code, said))
+    # The doctor of the project says it too. Red before: "FAIL missing: plasma doctor NAME has a FAIL naming `plasma plugin add` -- no row plugins" and
+    # "FAIL missing: framework fields says the plugin is not installed -- ... toyapp has framework off, so no field was looked at".
+    checks = {n: fn for n, fn, _ in cli.project_checks("toyapp", lib.projects()["toyapp"], None)}
+    row = checks["plugins"]() if "plugins" in checks else None
+    check("missing: plasma doctor NAME has a FAIL naming `plasma plugin add`", row and row.level == "FAIL" and "plasma plugin add" in row.detail, row or "no row plugins")
+    for name in ("framework ignore", "framework fields", "framework tags"):
+        row = checks[name]()
+        check("missing: %s says the plugin is not installed" % name, row.level == "SKIP" and "toyapp lists apex, which is not installed here" in row.detail, row)
 finally:
     os.rename(installed_apex + ".away", installed_apex)
 
