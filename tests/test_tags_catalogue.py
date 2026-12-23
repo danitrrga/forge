@@ -7,8 +7,8 @@ repository, with the rules of the gate (the same schema, floors and globs: `**` 
 - it loads through the reader without error;
 - the keystones carry the owner's classes: plasma/lib.py critical (area:keystone), plasma/cli.py high (area:core);
 - area:gate is critical and holds the gate's own files: the check runners (bin/plasma, plasma/testgroup.py), .coderabbit.yaml and .github/**
-  (the caller of the provider's gate among them), and the two scripts checks.yml runs from the PR's own
-  checkout (scripts/dev/dryrun_cmp.py, scripts/dev/newcomer.py);
+  (the caller of the provider's gate among them), and the three scripts checks.yml runs from the PR's own
+  checkout (scripts/dev/dryrun_cmp.py, scripts/dev/newcomer.py, scripts/dev/installer_run.py);
 - area:gate also holds the command that sets the merge rules (plasma/guard.py), the personal-data check (plasma/publish.py), the secret scan's own
   lists (.gitleaks*), the scan the commit hook runs (scripts/dev/posix_calls.py) and the checks the repo kit gives other repositories;
 - a path no tag names is medium, prose is low, the hooks critical, what steers the agents (CLAUDE.md, AGENTS.md, .claude/)
@@ -20,6 +20,8 @@ The agent-config, gate-import and secrets rows were seen failing first against t
   "FAIL CLAUDE.md steers the agents: want at least medium [area:agent-config], got low [area:docs]: CLAUDE.md is area:docs"
 Seen failing first, the two scripts of checks.yml (PR 433 review) against the catalogue without them:
   "FAIL scripts/dev/dryrun_cmp.py: want critical, got medium" (and the same for scripts/dev/newcomer.py, and "want tag area:gate, got []")
+Seen failing first, the installer run, against the catalogue without it:
+  "FAIL scripts/dev/installer_run.py: want critical, got medium"
 Seen failing first, the rows of the merge rules, the checks' own files and the kit's CI:
   "FAIL plasma/guard.py: want critical" and "FAIL scripts/dev/posix_calls.py: want critical, got medium"
 Seen failing first, with section 3 of the design (proposal-tags-v2.md) copied as written:
@@ -81,7 +83,7 @@ def main():
     want("plasma/cli.py", "high", "area:core")
     want("plasma/sync.py", "high", "area:core")
     for p in ("bin/plasma", "plasma/testgroup.py", ".coderabbit.yaml", ".github/workflows/review-gate.yml", ".github/tags.json",
-              "scripts/dev/dryrun_cmp.py", "scripts/dev/newcomer.py", "scripts/dev/posix_calls.py", "plasma/guard.py", "plasma/publish.py", ".gitleaksignore", ".gitleaks.toml",
+              "scripts/dev/dryrun_cmp.py", "scripts/dev/newcomer.py", "scripts/dev/installer_run.py", "scripts/dev/posix_calls.py", "plasma/guard.py", "plasma/publish.py", ".gitleaksignore", ".gitleaks.toml",
               "repo-kit/kit.py", "repo-kit/files/common/.github/workflows/ci.yml", "repo-kit/files/common/.github/zizmor.yml",
               "repo-kit/skeleton/node-pnpm/scripts/run-tests.mjs"):
         want(p, "critical", "area:gate")
