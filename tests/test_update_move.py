@@ -1,0 +1,415 @@
+#!/usr/bin/env python3
+"""How `plasma update` moves a repository to a newer version and back. All groups, or the one named:
+
+  swap    plasma/swap.py `newest` and `move`, on toy repositories whose remote is a folder
+  trial   plasma/swap.py `guard_trial`: which command guards a new version may arrive with
+
+Runs on Windows, macOS and Linux. The held file is a Windows case (elsewhere an open file stops nobody): it says NOT RUN there.
+
+Red before plasma/swap.py, with a stand-in that moves by `git merge --ff-only`, goes back by `git reset --keep` and takes exit 2 alone
+for a refusal:
+  FAIL held file: files that changed = ['.gitattributes', 'Case.txt', ..., 'run.cmd'], want []   (Windows)
+  FAIL a cut-off move, back: added file still there = True, want False
+  FAIL a folder that is a link: the file behind it is there = False, want True
+  FAIL newest, only asked = ('<old>', None, None), want ('<old>', '<new>', None)
+  FAIL a guard that crashes on each call: accepted = True, want False
+  FAIL a guard that is not there: accepted = True, want False
+"""
+import contextlib
+import os
+import shutil
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sandbox  # noqa: E402
+
+TMP = sandbox.mkdtemp("update-move-")
+HOME = os.path.join(TMP, "home")
+os.makedirs(HOME)
+sandbox.set_home(HOME)
+os.environ.update(sandbox.GIT_ENV)
+os.environ.pop("CLAUDE_PROJECT_DIR", None)
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib, swap  # noqa: E402
+
+sandbox.assert_toy_homes(lib, HOME)
+swap.PATIENCE = 0.3
+
+WINDOWS = os.name == "nt"
+failures, notrun, looked = [], [], [0]
+
+
+def want(label, got, expected):
+    looked[0] += 1
+    if got != expected:
+        failures.append("%s = %r, want %r" % (label, got, expected))
+
+
+# ---------------------------------------------------------------- swap
+ATTRIBUTES = "* text=auto eol=lf\n*.cmd text eol=crlf\n"
+V1 = {".gitattributes": ATTRIBUTES, ".gitignore": "*.local\n", "same.txt": "same\n", "change.txt": "one\n", "run.cmd": "echo one\necho end\n",
+      "tool.sh": "#!/bin/sh\necho one\n", "becomes.sh": "#!/bin/sh\n", "gone/deep/old.txt": "old\n", "a \u00f1.txt": "one\n",
+      "file-then-folder": "one\n", "folder-then-file/leaf.txt": "one\n", "Case.txt": "one\n"}
+V2 = {".gitattributes": ATTRIBUTES + "*.bat text eol=crlf\n", ".gitignore": "*.local\n", "same.txt": "same\n", "change.txt": "two\n",
+      "run.cmd": "echo longer than one\necho two\necho end\n", "tool.sh": "#!/bin/sh\necho two\n", "becomes.sh": "#!/bin/sh\n",
+      "new/deep/added.txt": "added\n", "a \u00f1.txt": "two\n", "file-then-folder/leaf.txt": "two\n", "folder-then-file": "two\n",
+      "case.txt": "two\n", "go.bat": "echo two\n", "kept.local": "tracked now\n"}
+RUNS1, RUNS2 = {"tool.sh"}, {"tool.sh", "becomes.sh"}
+
+
+def put(repo, rel, text):
+    p = os.path.join(repo, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8", newline="") as fh:
+        fh.write(text)
+
+
+def on_disk(version):
+    """The bytes each file of `version` has in a checkout: a rule of its own .gitattributes gives .cmd (and later .bat) CRLF."""
+    crlf = tuple(l.split()[0][1:] for l in version[".gitattributes"].splitlines() if "crlf" in l)
+    return {p: (t.replace("\n", "\r\n") if p.endswith(crlf) else t).encode() for p, t in version.items()}
+
+
+def files(repo):
+    out = {}
+    for d, dirs, names in os.walk(repo):
+        dirs[:] = [x for x in dirs if x != ".git"]
+        for n in names:
+            if os.path.join(d, n) != os.path.join(repo, ".git"):  # a linked worktree's
+                with open(os.path.join(d, n), "rb") as fh:
+                    out[os.path.relpath(os.path.join(d, n), repo).replace(os.sep, "/")] = fh.read()
+    return out
+
+
+def folders(repo):
+    return sorted(os.path.relpath(os.path.join(d, x), repo).replace(os.sep, "/") for d, dirs, _ in os.walk(repo) for x in dirs
+                  if ".git" not in os.path.relpath(os.path.join(d, x), repo).split(os.sep))
+
+
+def changed(before, after):
+    return sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
+
+
+def head(repo):
+    return sandbox.git(repo, "rev-parse", "HEAD").strip()
+
+
+def commit(repo, version, runs):
+    """`version` and nothing else as a new commit of `repo`; the index starts empty, so a name that changes only its case is seen."""
+    for p in os.listdir(repo):
+        if p != ".git":
+            full = os.path.join(repo, p)
+            shutil.rmtree(full) if os.path.isdir(full) else os.unlink(full)
+    for rel, text in version.items():
+        put(repo, rel, text)
+    sandbox.git(repo, "read-tree", "--empty")
+    sandbox.git(repo, "add", "-A", "-f")
+    for rel in runs:
+        sandbox.git(repo, "update-index", "--chmod=+x", rel)
+    sandbox.git(repo, "commit", "-q", "-m", "a version")
+    return head(repo)
+
+
+class Toys:
+    """The remote with two versions, a clone that stopped at the first and has not heard of the second (`behind`), and one that has
+    fetched it (`fetched`). `repo` hands out a copy, so no case sees another's."""
+
+    def __init__(self):
+        self.remote, self.behind, self.fetched = (os.path.join(TMP, n) for n in ("remote", "behind", "fetched"))
+        os.makedirs(self.remote)
+        sandbox.git(self.remote, "init", "-q")
+        self.old = commit(self.remote, V1, RUNS1)
+        subprocess.run(["git", "clone", "-q", self.remote, self.behind], check=True, capture_output=True)
+        self.new = commit(self.remote, V2, RUNS2)
+        shutil.copytree(self.behind, self.fetched, symlinks=True)
+        sandbox.git(self.fetched, "fetch", "-q")
+        self.n = 0
+
+    def repo(self, template=None):
+        self.n += 1
+        dst = os.path.join(TMP, "repo %d" % self.n)
+        shutil.copytree(template or self.fetched, dst, symlinks=True)
+        return dst
+
+
+def is_at(label, repo, sha, version, runs, extra=()):
+    """The repository is whole at `sha`: HEAD, every file byte for byte, no empty folder, the index, the executable bits, and nothing
+    left in the git folder. `extra`: files of the person's own, with their bytes."""
+    want(label + ": HEAD", head(repo), sha)
+    mine = dict(extra)
+    want(label + ": files that differ", changed({**on_disk(version), **mine}, files(repo)), [])
+    want(label + ": folders", folders(repo), sorted({"/".join(p.split("/")[:n]) for p in {**version, **mine} for n in range(1, p.count("/") + 1)}))
+    status = [l for l in sandbox.git(repo, "-c", "core.quotePath=false", "status", "--porcelain", "-uall").splitlines() if l[3:] not in mine]
+    want(label + ": git status", status, [])
+    if not WINDOWS:
+        want(label + ": executable", {p for p in version if os.access(os.path.join(repo, p), os.X_OK)}, runs)
+    gitdir = sandbox.git(repo, "rev-parse", "--absolute-git-dir").strip()
+    want(label + ": left in the git folder", [n for n in os.listdir(gitdir) if n.startswith("plasma")], [])
+
+
+def refused(label, repo, sha, before, why, *names):
+    """The move said why, named what is in the way, and changed nothing."""
+    want(label + ": files that changed", changed(before, files(repo)), [])
+    want(label + ": HEAD", head(repo), sha)
+    want(label + ": the reason names", [n for n in names if n not in (why or "")], [])
+    want(label + ": refused", bool(why), True)
+
+
+def half(repo):
+    """What a move that was cut off leaves: some files deleted, replaced and added, others not yet, HEAD still at the old version."""
+    os.unlink(os.path.join(repo, "gone/deep/old.txt"))
+    for rel in ("change.txt", "run.cmd", "new/deep/added.txt"):
+        put(repo, rel, on_disk(V2)[rel].decode())
+
+
+KILLED = """
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from plasma import swap
+real, n = os.replace, [0]
+def replace(a, b):
+    n[0] += 1
+    if n[0] == 4:
+        os._exit(9)
+    return real(a, b)
+os.replace = replace
+swap.move(*sys.argv[2:5])
+"""
+
+
+def killed(repo, old, new):
+    """A move whose process dies at its fourth file."""
+    r = subprocess.run([sys.executable, "-c", KILLED, sandbox.PLASMA, repo, old, new], capture_output=True, text=True)
+    want("a killed move: exit code", (r.returncode, r.stderr), (9, ""))
+    want("a killed move: half of the files changed", 0 < len(changed(on_disk(V1), files(repo))) < len(changed(on_disk(V1), on_disk(V2))), True)
+
+
+def swap_group():
+    toys = Toys()
+    old, new = toys.old, toys.new
+
+    repo = toys.repo()
+    want("forward: why not", swap.move(repo, old, new), None)
+    is_at("forward", repo, new, V2, RUNS2)
+    want("back: why not", swap.move(repo, new, old), None)
+    is_at("back", repo, old, V1, RUNS1)
+
+    # The person's own work that is not in the way stays, an edit of a tracked file included.
+    repo = toys.repo()
+    mine = {"same.txt": b"mine\n", "notes/mine.txt": b"mine\n", "x.local": b"mine\n"}
+    for rel, text in mine.items():
+        put(repo, rel, text.decode())
+    want("own work beside it: why not", swap.move(repo, old, new), None)
+    is_at("own work beside it", repo, new, V2, RUNS2, mine)
+    want("own work beside it, back: why not", swap.move(repo, new, old), None)
+    is_at("own work beside it, back", repo, old, V1, RUNS1, mine)
+
+    # In the way: an edit of a file that changes, of one that goes, a deletion, and files of the person's where new ones go.
+    for label, rel in (("a local edit", "change.txt"), ("an edit of a file that goes", "gone/deep/old.txt"),
+                       ("an untracked file", "new/deep/added.txt"), ("an ignored file", "kept.local")):
+        repo = toys.repo()
+        put(repo, rel, "mine\n")
+        before = files(repo)
+        refused(label, repo, old, before, swap.move(repo, old, new), rel)
+    repo = toys.repo()
+    os.unlink(os.path.join(repo, "change.txt"))
+    before = files(repo)
+    refused("a file the person deleted", repo, old, before, swap.move(repo, old, new), "change.txt")
+
+    # A folder of the repository that the person replaced by a link: nothing is written or deleted through it.
+    repo, outside = toys.repo(), os.path.join(TMP, "outside")
+    shutil.move(os.path.join(repo, "gone"), outside)
+    try:
+        sandbox.link_dir(outside, os.path.join(repo, "gone"))
+    except OSError as e:
+        notrun.append("a folder that is a link: this account may not make one (%s)" % e)
+    else:
+        before = files(repo)
+        refused("a folder that is a link", repo, old, before, swap.move(repo, old, new), "gone/deep/old.txt")
+        want("a folder that is a link: the file behind it is there", os.path.exists(os.path.join(outside, "deep", "old.txt")), True)
+
+    # A move that was cut off half way: back to the old version, or on to the new one.
+    for label, cut in (("a cut-off move", half), ("a killed move", lambda repo: killed(repo, old, new))):
+        repo = toys.repo()
+        cut(repo)
+        want(label + ", back: why not", swap.move(repo, new, old), None)
+        want(label + ", back: added file still there", os.path.exists(os.path.join(repo, "new/deep/added.txt")), False)
+        is_at(label + ", back", repo, old, V1, RUNS1)
+        repo = toys.repo()
+        cut(repo)
+        want(label + ", finished: why not", swap.move(repo, old, new), None)
+        is_at(label + ", finished", repo, new, V2, RUNS2)
+
+    # One file held open by another program: nothing moves, and the same call works when the file is free.
+    if WINDOWS:
+        repo = toys.repo()
+        before = files(repo)
+        with open(os.path.join(repo, "tool.sh"), "rb"):
+            why = swap.move(repo, old, new)
+        refused("held file", repo, old, before, why, "tool.sh")
+        want("held file, free again: why not", swap.move(repo, old, new), None)
+        is_at("held file, free again", repo, new, V2, RUNS2)
+    else:
+        notrun.append("held file: an open file stops no rename on this system")
+
+    # A file that refuses in the middle, after others were replaced: those go back.
+    repo = toys.repo()
+    before, real, done = files(repo), os.replace, []
+
+    def replace(src, dst):
+        if dst.endswith("tool.sh") and not done:
+            done.append(sorted(changed(before, files(repo))))
+            raise OSError(13, "refused by the test", dst)
+        return real(src, dst)
+
+    with patched(os, "replace", replace):
+        why = swap.move(repo, old, new)
+    want("refused in the middle: something had changed by then", bool(done and done[0]), True)
+    refused("refused in the middle", repo, old, before, why, "tool.sh")
+    is_at("refused in the middle", repo, old, V1, RUNS1)
+
+    # The trial sees the whole new version before anything moves, and its no is the answer.
+    repo, seen = toys.repo(), []
+    before = files(repo)
+
+    def trial(folder):
+        seen.append((changed(on_disk(V2), files(folder)), changed(before, files(repo))))
+        return "the trial says no"
+
+    why = swap.move(repo, old, new, trial)
+    want("a trial that refuses: what it saw", seen, [([], [])])
+    refused("a trial that refuses", repo, old, before, why, "the trial says no")
+    is_at("a trial that refuses", repo, old, V1, RUNS1)
+    want("a trial that accepts: why not", swap.move(repo, old, new, lambda folder: None), None)
+    is_at("a trial that accepts", repo, new, V2, RUNS2)
+
+    # A linked worktree, whose git folder is elsewhere, with a git hook's GIT_DIR aimed at another repository.
+    repo, other = toys.repo(), toys.repo()
+    linked = os.path.join(TMP, "linked worktree")
+    sandbox.git(repo, "worktree", "add", "-q", "-b", "linked", linked, old)
+    os.environ["GIT_DIR"] = os.path.join(other, ".git")
+    try:
+        why = swap.move(linked, old, new)
+    finally:
+        del os.environ["GIT_DIR"]
+    want("a linked worktree: why not", why, None)
+    is_at("a linked worktree", linked, new, V2, RUNS2)
+    is_at("the repository GIT_DIR named", other, old, V1, RUNS1)
+
+    repo = toys.repo()
+    want("an unknown version: refused", "0" * 39 + "1" in (swap.move(repo, old, "0" * 39 + "1") or ""), True)
+    is_at("an unknown version", repo, old, V1, RUNS1)
+    newest_cases(toys)
+
+
+@contextlib.contextmanager
+def patched(obj, name, value):
+    real = getattr(obj, name)
+    setattr(obj, name, value)
+    try:
+        yield
+    finally:
+        setattr(obj, name, real)
+
+
+def newest_cases(toys):
+    old, new = toys.old, toys.new
+    repo = toys.repo(toys.behind)
+    gitdir = os.path.join(repo, ".git")
+    before = sandbox.manifest(gitdir)
+    want("newest, only asked", swap.newest(repo, False), (old, new, None))
+    want("newest, only asked: files of .git that changed", changed(before, sandbox.manifest(gitdir)), [])
+    want("newest, fetched", swap.newest(repo, True), (old, new, None))
+    want("newest, fetched: why the move did not", swap.move(repo, old, new), None)
+    for fetch in (False, True):
+        want("newest, nothing new, fetch %s" % fetch, swap.newest(repo, fetch), (new, None, None))
+
+    def nothing(label, repo, *names):
+        for fetch in (False, True):
+            at, to, why = swap.newest(repo, fetch)
+            want("%s, fetch %s" % (label, fetch), (at, to, [n for n in names if n not in (why or "")]), (head(repo), None, []))
+
+    repo = toys.repo(toys.behind)
+    put(repo, "mine.txt", "mine\n")
+    sandbox.git(repo, "add", "mine.txt")
+    sandbox.git(repo, "commit", "-q", "-m", "mine")
+    nothing("local commits, the remote moved", repo, "local commits")
+    sandbox.git(repo, "checkout", "-q", "-b", "lonely")
+    nothing("no upstream", repo, "no upstream", "lonely")
+    sandbox.git(repo, "checkout", "-q", "--detach")
+    nothing("no branch", repo, "no branch")
+    repo = toys.repo(toys.behind)
+    sandbox.git(repo, "remote", "set-url", "origin", os.path.join(TMP, "no-such-remote"))
+    nothing("no remote there", repo, "no-such-remote")
+
+
+# ---------------------------------------------------------------- trial
+GUARD = """import json, sys
+command = json.load(sys.stdin)["tool_input"]["command"]
+def refuse(why):
+    sys.stderr.write("guard_tool_use: BLOCKED - " + why + "\\n")
+    sys.exit(2)
+%s
+"""
+REFUSES = 'if "npmrc" in command: refuse("a credential store")'
+CRASHED = 'refuse("the guard crashed on this call (NameError: x), so it is refused")'
+
+
+def trial_group():
+    n = [0]
+
+    def accepted(label, expected, guard, *names, **beside):
+        n[0] += 1
+        folder = os.path.join(TMP, "trial %d" % n[0])
+        os.makedirs(os.path.join(folder, "hooks"))
+        for name, text in dict(beside, **({"guard_tool_use": guard} if guard is not None else {})).items():
+            put(folder, "hooks/%s.py" % name, text)
+        why = swap.guard_trial(folder)
+        want("%s: accepted" % label, why is None, expected)
+        want("%s: the reason names" % label, [x for x in names if x not in (why or "")], [])
+
+    accepted("a guard that works", True, GUARD % REFUSES)
+    accepted("a guard with a missing import", False, "import no_such_module_here\n" + GUARD % REFUSES, "no_such_module_here")
+    accepted("a guard that crashes on each call", False, GUARD % CRASHED, "crashed")
+    accepted("a guard that crashes only on the command it must refuse", False, GUARD % ('if "npmrc" in command: ' + CRASHED), "crashed")
+    accepted("a guard that is not there", False, None, "guard_tool_use.py")
+    accepted("a guard that lets everything pass", False, GUARD % "", "npmrc")
+    accepted("a guard that refuses everything", False, GUARD % 'refuse("no")', "git status")
+    accepted("another hook that does not load", False, GUARD % REFUSES, "worktree_guard.py", "no_such_module_here",
+             worktree_guard="import no_such_module_here\n")
+    accepted("a test beside the hooks is not loaded", True, GUARD % REFUSES, test_hook="raise SystemExit(1)\n")
+    accepted("a hook is loaded and not run", True, GUARD % REFUSES, other='if __name__ == "__main__":\n    raise SystemExit(1)\n')
+
+    # The real hooks, on a machine where one project's own guard file is broken: the trial reads no project's.
+    folder = os.path.join(TMP, "the real hooks")
+    shutil.copytree(os.path.join(sandbox.PLASMA, "hooks"), os.path.join(folder, "hooks"))
+    put(lib.STACK, "config/guard/toy.json", "{")
+    want("the real hooks: why not", swap.guard_trial(folder), None)
+
+
+GROUPS = {"swap": swap_group, "trial": trial_group}
+
+
+def main(argv):
+    unknown = [a for a in argv if a not in GROUPS]
+    if unknown:
+        print("unknown group %s (the groups: %s)" % (", ".join(unknown), ", ".join(GROUPS)))
+        return 2
+    for name in argv or GROUPS:
+        at = looked[0]
+        GROUPS[name]()
+        print("%s: %d check(s)" % (name, looked[0] - at))
+        want("checks of the group " + name, looked[0] > at, True)
+    for n in notrun:
+        print("NOT RUN " + n)
+    for f in failures:
+        print("FAIL " + f)
+    print("%d check(s), %d failure(s)" % (looked[0], len(failures)))
+    sandbox.cleanup()
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
