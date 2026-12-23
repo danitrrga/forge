@@ -189,7 +189,7 @@ jobs:
         if: ${{ runner.os == 'Windows' }}
         run: python tests/test_plugin_pin_mise.py
       # The suite's in-process Windows cases (the toolchain row, mise's file, the pip interpreter) run here; the part that drives a fake mise as
-      # a shell script is Linux-only and ends the file with NOT RUN, NOT ARMED (exit 77), which is neither a pass nor a fail.
+      # a shell script runs on Linux and macOS, and on Windows ends the file with NOT RUN, NOT ARMED (exit 77), neither a pass nor a fail.
       - name: the toolchain's Windows cases
         if: ${{ runner.os == 'Windows' }}
         shell: bash
@@ -259,6 +259,29 @@ jobs:
         if: ${{ runner.os == 'Windows' }}
         shell: pwsh
         run: python scripts/dev/newcomer.py "$env:RUNNER_TEMP\newcomer-app"
+
+  # install.sh as a person runs it on a clean Mac (scripts/dev/installer_run.py): the installer in a throwaway home, a second run that
+  # changes nothing, then new zsh sessions with plasma --help, plasma doctor and the hooks as Claude Code starts them; its control takes
+  # the PATH line out and wants plasma not found. Only mise is downloaded here. The pinned tools come from more servers, whose bad moment
+  # must not stop a pull request, so they are installed at night (full-suites.yml, `--toolchain`), on an Intel Mac too.
+  installer:
+    name: Installer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the installer clones the engine from this checkout
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: install, a second run, new sessions
+        run: python scripts/dev/installer_run.py
 
   # Linux output cannot change unnoticed: the `plasma sync` and `plasma skills` dry-runs of the pull request's base and of its merge,
   # each in the same toy world (scripts/dev/dryrun_cmp.py), compared byte for byte; red on any difference, with the diff in the log.
