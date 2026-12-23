@@ -447,8 +447,10 @@ Secrets are kept from an agent by two layers:
   (`SECRET_DENY` in `plasma/hooks.py`); the harness itself refuses the read, whatever the agent typed.
 - **The guard is a second, weaker layer** (`hooks/guard_tool_use.py`, a `PreToolUse` hook for Claude Code, Codex
   and agy). It reads the words of a command or the path of a file tool and refuses a credential store, a git-hook
-  bypass, a write to the harness's own files and a command that prints a stored credential (a keyring entry, a
-  login token as `gh auth token` does, or a server's environment as `claude mcp get` does). A call it cannot read, or a crash, is refused.
+  bypass, a write to the harness's own files, a command that prints a stored credential (a keyring entry, a
+  login token as `gh auth token` does, or a server's environment as `claude mcp get` does) and a Plasma command that switches a
+  guard off (`plasma config --off option:command_guard` and `plasma uninstall`, with `--apply`): a person runs those two in
+  their own terminal. A call it cannot read, or a crash, is refused.
 
 The `Edit` deny rules are native to Claude Code and cover the built-in file tools only; a shell command is not one. K4 in `hooks/guard_tool_use.py`
 is the word-matching extra layer for Bash, on while a project's `command_guard` is true: the default for new projects, and

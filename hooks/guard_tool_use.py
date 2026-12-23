@@ -15,7 +15,9 @@ The rules, each one on the words of a command (one shlex tokenizer, no model of 
   K4  a shell write to the guard's wiring or the git hooks, or into the engine checkout, ~/stack or ~/.plasma, judged by write
       intent (a `>` redirect or a write verb);
   K5  a stored credential printed to stdout: a keyring entry, a login token (`gh auth token`) or an MCP server's
-      environment (`claude mcp get`); KEYRING lists the commands.
+      environment (`claude mcp get`); KEYRING lists the commands;
+  K6  plasma's own commands that take a guard away, `plasma config --off option:command_guard` and `plasma uninstall`, when
+      they write: with --apply or --yes. Switching a guard on, and a dry-run, pass.
 
 This is an EXTRA layer that steers agents, not the boundary. The credential stores have real boundaries elsewhere:
 Claude Code's native deny rules for the file tools (plasma/hooks.py SECRET_DENY) and, on Linux, a sandbox that hides
@@ -923,6 +925,28 @@ def keyring_dump(st):
                    and not re.match(r"^/(?:dev|proc)/", target) for op, fd, target in st.redirects)
 
 
+# ------------------------------------------------------------------ K6: a guard switched off by plasma's own command
+# As plasma's parser reads them: an option by any prefix that names no other, its value in the same word or in the next.
+GUARD_OFF = re.compile(r"(?:^|\s)--off?[=\s]option:command_guard(?!\S)")
+PLASMA_WRITES = re.compile(r"^--(?:a|ap|app|appl|apply|y|ye|yes)$")
+
+
+def guard_off(st):
+    """The refusal of a plasma command that takes a guard away and writes, or None. It holds the command as a person types it: with the
+    variables set in front of it (HOME says whose setup it changes), without the single-dash words, which are PowerShell's."""
+    for i, w in enumerate(st.words):
+        if program(w) != "plasma":
+            continue
+        args = [a for a in st.words[i + 1:] if a.startswith("--") or not a.startswith("-")]
+        if any(PLASMA_WRITES.match(a) for a in args) and (
+                runs(args, "uninstall") or (runs(args, "config") and GUARD_OFF.search(" ".join(args)))):
+            env = [a for a in st.words[:i] if re.match(r"^[A-Za-z_]\w*=", a)]
+            return ("this command switches off a guard that watches agents, which only a person does, in their own terminal, in the same "
+                    "folder: `%s`. Instead, run it without --apply or --yes to see what it would change, and ask the person."
+                    % shlex.join(env + ["plasma"] + args))
+    return None
+
+
 # ------------------------------------------------------------------ evaluate: the rules, without the wiring
 SHELL_TOOLS = {"Bash", "run_shell_command", "shell"}
 # Claude Code's PowerShell tool is refused whatever it runs: the tokenizer models bash, and PowerShell's forms got past
@@ -981,11 +1005,15 @@ def coarse_refusal(cmd, secrets, harness):
         return "windows_shell", ("this command runs under cmd or PowerShell, which the guard does not parse, and it "
                                  "changes git config, which every worktree shares. Instead, read a value with `git "
                                  "config --get KEY` from Claude Code's Bash tool, or ask the user to change it.")
-    # K5 on each command of the flat text: a `=` or `,` ends a word (`$x=gh auth token`, `-ArgumentList auth,token`). Read again
+    # K5 and K6 on each command of the flat text: a `=` or `,` ends a word (`$x=gh auth token`, `-ArgumentList auth,token`). Read again
     # with only the assignment in front cut off, for an option's value that holds a `=` (`$x=git -c a.b=c credential fill`).
-    if any(keyring_dump(Stage(re.findall(r"[<>]+|[^\s,<>]+", t))) for c in re.split(r"[;&|(){}\n]+", flat(cmd))
-           for t in (c.replace("=", " "), re.sub(r"^[^-]*=", "", c))):
+    stages = [Stage(re.findall(r"[<>]+|[^\s,<>]+", t)) for c in re.split(r"[;&|(){}\n]+", flat(cmd))
+              for t in (c.replace("=", " "), re.sub(r"^[^-]*=", "", c))]
+    if any(map(keyring_dump, stages)):
         return "keyring_dump_blocked", KEYRING_TEXT
+    off = next(filter(None, map(guard_off, stages)), None)
+    if off:
+        return "guard_off", off
     why = None
     m = COARSE_SHELL.search(text)
     if m:
@@ -1070,6 +1098,9 @@ def shell_refusal(cmd, secrets, harness):
     for st in stages + extra:
         if keyring_dump(st):
             return "keyring_dump_blocked", KEYRING_TEXT + heredoc
+    off = next(filter(None, map(guard_off, stages + extra)), None)
+    if off:
+        return "guard_off", off + heredoc
     if windows_shells():
         for st in stages + extra:
             words = [t for _, _, t in st.redirects if t] + [w for i, w in enumerate(st.words) if i not in st.messages]
