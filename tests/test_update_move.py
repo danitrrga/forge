@@ -14,6 +14,10 @@ for a refusal:
   FAIL newest, only asked = ('<old>', None, None), want ('<old>', '<new>', None)
   FAIL a guard that crashes on each call: accepted = True, want False
   FAIL a guard that is not there: accepted = True, want False
+Red on the finished swap with one thing taken out:
+  the question about the disk     FAIL a git folder on another disk: refused = False, want True
+  GIT_ATTR_SOURCE                 FAIL forward: files that differ = ['go.bat'], want []   (its CRLF rule is new in that version)
+  the question about links        FAIL a folder that is a link: the file behind it is there = False, want True
 """
 import concurrent.futures
 import contextlib
