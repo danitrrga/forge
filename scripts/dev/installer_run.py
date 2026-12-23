@@ -16,6 +16,10 @@ history: a shallow one cannot be cloned), through a local repository.
 - the control, last: with the installer's PATH block taken out of the startup files, `plasma` is not found.
 
 Each command is printed with its output and exit code.
+
+Seen failing, on runners:
+  plasma/cli.py without init's toolchain step, --toolchain, at `--from`: `! plasma init: failed -- doctor (exit 1)`, FAIL install.sh exits 0 -- exit 1
+  the Linux-only install.sh, on macOS: `install.sh: this script is for Linux`, FAIL install.sh exits 0 -- exit 1
 """
 import argparse
 import getpass
