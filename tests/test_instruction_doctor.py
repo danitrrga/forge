@@ -170,6 +170,16 @@ def doc_checks():
     pos = [install.find(x) for x in ("install.sh", "install.ps1")]
     check("Quickstart names install.sh and install.ps1, each followed by plasma plugin add",
           min(pos) >= 0 and all(install.find("plasma plugin add", p) > p for p in pos), pos)
+    # The installer is a child process: the PATH it sets never reaches the shell it was typed in, so the plasma commands need a new one.
+    # Red before: "FAIL Quickstart says to open a new terminal between install.sh and plasma plugin add", the same for install.ps1, and "FAIL the macOS
+    # steps put the new terminal right after `sh install.sh`, before the plasma commands -- 2. Run the commands, then open a new terminal.".
+    for run in ("\nsh install.sh", "-File install.ps1"):
+        start = install.find(run)
+        between = install[start:install.find("\nplasma plugin add", start)] if start >= 0 else ""
+        check("Quickstart says to open a new terminal between %s and plasma plugin add" % run.split()[-1], "open a new terminal" in between, between)
+    mac = " ".join(section_of(readme, "### macOS").split())
+    check("the macOS steps put the new terminal right after `sh install.sh`, before the plasma commands",
+          re.search(r"`sh install\.sh`, open a new terminal and run the `plasma` commands there", mac), mac[mac.find("2. "):][:160])
     check("Quickstart has no git clone and no bin\\plasma.cmd step", "git clone" not in install and "plasma.cmd" not in install, install[:300])
 
     linux = re.findall(r"[^.]*Linux-only[^.]*\.", readme)

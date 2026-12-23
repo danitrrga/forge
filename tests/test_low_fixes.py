@@ -6,6 +6,8 @@
   471 uninstall leftovers                 -> `uninstall._leftovers` did not exist on master; on the PR's first head it named the plugin installs
                                              of mise whenever ~/.local/share/mise/installs existed, with no http-* entry in it
                                              (control: with one it is named)
+  the PATH block in every shell file      -> `uninstall names every shell file that holds the PATH block -- ['.profile']`, and with the block
+                                             in ~/.zshrc alone `uninstall names no shell file without the PATH block -- []`
   473 plasma shim --help                   -> showed the fish line only
   476 plasma --version                     -> printed the usage (exit 2)
 Controls: the version check also demands the commit be the checkout's own, so an empty answer never passes."""
@@ -84,6 +86,23 @@ os.makedirs(os.path.join(installs, "http-toy-plugin"))
 lines = leftovers()
 check("471 control: with an http-* entry the plugin installs are named, with the command that removes them",
       any("plugin installs under `http-*`" in l and "rm -rf" in l and "http-*" in l for l in lines), lines)
+
+# The PATH block of install.sh: every shell file that holds it is named, and one that does not is not.
+BLOCK = '\n# plasma: ~/.local/bin on PATH (install.sh)\nexport PATH="$HOME/.local/bin:$PATH"\n'
+
+
+def path_block_files(**holds):
+    """The shell files the leftovers name for the PATH block, when each of `holds` (name without its dot) is there with the block or without it."""
+    for name, has in holds.items():
+        with open(os.path.join(HOME, "." + name), "w", encoding="utf-8") as fh:
+            fh.write("alias ll='ls -l'\n" + (BLOCK if has else ""))
+    return sorted(os.path.basename(l.split()[0]) for l in leftovers() if "PATH block" in l)
+
+
+named = path_block_files(profile=True, bashrc=True, zshrc=True)
+check("uninstall names every shell file that holds the PATH block", named == [".bashrc", ".profile", ".zshrc"], named)
+named = path_block_files(profile=False, bashrc=False, zshrc=True)
+check("uninstall names no shell file without the PATH block", named == [".zshrc"], named)
 
 # 466: a repo-owned project whose .gitignore lacks the doc line: the doc copy is not written, and that is no change.
 def doc_sync():
