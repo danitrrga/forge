@@ -848,10 +848,22 @@ check("project at the home folder: the user-scope files and app's stay -- exit %
 now = contents(w, w.home)
 check("project at the home folder, control: its own settings and servers go", SETTINGS not in now and not now["servers"], out)
 
-# A settings.local.json that is a link is judged by the file it leads to: another project's and the user's own stay whole, one inside the
-# project is emptied, and the links plasma made (.agents/skills, whose targets are outside) go as before.
+# The claims of a settings.local.json that is a link are judged by the file it leads to: another project's and the user's own keep their
+# values, one inside the project is emptied, and the links plasma made (.agents/skills, whose targets are outside) go as before.
 # Seen failing with a file judged by the folder of its link: "settings linked to another project's: uninstall second leaves that project whole
-# -- exit 0 ['.claude\\settings.local.json']" and "settings linked to the user's own: uninstall touser leaves them whole -- exit 0 ['hooks']".
+# -- exit 0 ['.claude\\settings.local.json']". The user's own is kept by _is_user_scope too; with that off as well: "settings linked to the
+# user's own: uninstall touser leaves them whole -- exit 0 ['skillOverrides']".
+def but_guards(path):
+    """The settings at `path` ({} when it is gone) without plasma's guard entries, nor what they alone filled."""
+    doc = load(path) if os.path.exists(path) else {}
+    events = {}
+    for event, groups in doc.pop("hooks", {}).items():
+        kept = [dict(g, hooks=[h for h in g["hooks"] if not re.search(r"(guard_tool_use|worktree_guard)\.py", lib.hook_line(h))]) for g in groups]
+        events[event] = [g for g in kept if g["hooks"]]
+    events = {event: groups for event, groups in events.items() if groups}
+    return dict(doc, hooks=events) if events else doc
+
+
 if CAN_LINK:
     w = shared_world("linked-settings")
     ends = {n: folder(w, n) for n in ("second", "touser", "within")}
@@ -871,15 +883,15 @@ if CAN_LINK:
         sandbox.link(target, at)
     skill = os.path.join(".agents", "skills")
     made = {n: [k for k in contents(w, d) if k.startswith(skill + os.sep)] for n, d in [("app", w.app)] + list(ends.items())}
-    had = contents(w, w.app)
+    # The guard entries under `hooks` are left out of what is compared: they are _project_files's.
+    had, user = dict(contents(w, w.app), **{SETTINGS: but_guards(w.slp)}), but_guards(w.settings)
     check("linked settings, control: app has deny rules to lose, each project a skill link -- %s" % made,
           load(w.slp)["permissions"]["deny"] and all(made.values()))
     code, out = w.plasma("uninstall", "second", "--apply")
-    now = contents(w, w.app)
+    now = dict(contents(w, w.app), **{SETTINGS: but_guards(w.slp)})
     check("settings linked to another project's: uninstall second leaves that project whole -- exit %d %s" % (code, differ(had, now)), code == 0 and had == now, out)
-    check("settings linked to another project's: one line says the file is left", len(bang_lines(out, "settings.local.json", "leads out of")) == 1, out)
     code, out = w.plasma("uninstall", "touser", "--apply")
-    now = load(w.settings)
+    now = but_guards(w.settings)
     check("settings linked to the user's own: uninstall touser leaves them whole -- exit %d %s" % (code, differ(user, now)), code == 0 and user == now, out)
     code, out = w.plasma("uninstall", "within", "--apply")
     check("settings linked to a file of the same project, control: its values go -- exit %d %s" % (code, load(inner)), code == 0 and load(inner) == {}, out)

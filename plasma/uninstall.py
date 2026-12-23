@@ -73,14 +73,14 @@ def _clean_path(pp, *rel):
         return False
 
 
-def _place(path, link=False):
-    """Where what is claimed at `path` really is: the file a link leads to, or with `link` (a claim of the file or link itself) the link."""
-    return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)) if link else os.path.realpath(path)
-
-
 def _is_user_scope(path):
     """Whether `path` is one of USER_SCOPE or the .bak of one (lib.write_text puts it beside the real file)."""
     return any(_inside(path, u) or sysutil.same(path, os.path.realpath(u) + ".bak") for u in USER_SCOPE)
+
+
+def _place(path, link=False):
+    """Where what is claimed at `path` really is: the file a link leads to, or with `link` (a claim of the file or link itself) the link."""
+    return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)) if link else os.path.realpath(path)
 
 
 def _session_start(entry):
@@ -444,7 +444,7 @@ def _by_construction(run, scope):
     for pp in scope.ppaths:
         if not scope.has("whole", "project"):
             continue
-        n += _project_files(run, pp, scope.whole or scope.under(os.path.join(pp, SLP)))
+        n += _project_files(run, pp)
     if scope.whole and os.path.isdir(CACHE):
         n += 1
         run.delete(CACHE, tree=True)
@@ -457,17 +457,15 @@ def _read(p):
         return fh.read()
 
 
-def _project_files(run, pp, slp_ours=True):
-    """A project's guard entries (`slp_ours`: whether its settings.local.json is in scope), its copy of AGENT-SYSTEM.md and its pointer block. Returns how many it found."""
+def _project_files(run, pp):
+    """A project's guard entries, its copy of AGENT-SYSTEM.md and its pointer block. Returns how many it found."""
     n = 0
     slp = os.path.join(pp, SLP)
     claude_ok = _clean_path(pp, ".claude")
     if not claude_ok and os.path.lexists(os.path.join(pp, ".claude")):
         run.say("  ! %s is a link or leads outside the project, left alone: nothing under it is read or removed" % lib.short(os.path.join(pp, ".claude")))
-    if claude_ok and not slp_ours:
-        run.say("  ! %s leads out of the project, left alone: nothing in it is removed" % lib.short(slp))
     try:
-        doc = run.json(slp) if claude_ok and slp_ours else None
+        doc = run.json(slp) if claude_ok else None
     except lib.Unreadable as e:
         run.fail("%s could not be read (%s): its guard entries are left in place" % (lib.short(slp), e.reason))
         doc = None
