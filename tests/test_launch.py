@@ -354,15 +354,7 @@ def profile_cases():
     want("1: a resume among other flags is a resume", d and "--session-id" not in d["argv"], True)
     code, so, se, d, _ = start(["@toy-b"], extra=dict(FAKE_EXIT="7"))
     want("1: claude's exit code is the launcher's, and plasma has nothing to say of a claude that works", (code, se), (7, ""))
-    # A claude that is on PATH and does not run (the shim mise leaves), and one planted in the project's folder with none on PATH.
-    dead_dir = os.path.join(w.root, "deadbin")
-    fakebin.script(dead_dir, "claude", "import sys\nsys.exit('mise ERROR No version is set for shim: claude')\n")
-    dead_env = env()
-    dead_env["PATH"] = fakebin.path_with(dead_dir)
-    r = subprocess.run([sys.executable, os.path.join(w.plasma, "bin", "plasma"), "start", "@toy-b"], cwd=multi, env=dead_env,
-                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
-    want("1: a claude that does not run: its exit code, and the official install command after its own error",
-         (r.returncode, "No version is set" in r.stderr, "https://claude.ai/install." in r.stderr), (1, True, True))
+    # A claude planted in the project's folder, with none on PATH.
     before_p = {n for n in os.listdir(multi)}
     fakebin.script(multi, "claude", FAKE_PROFILE)
     code, so, se, d, _ = start(["@toy-b"], fake=False)

@@ -126,7 +126,6 @@ def cmd(a):
         if not late and time.monotonic() - began > a.timeout:  # the child ended between two looks of the watch, after the deadline
             late.append(True)
         if not late:
-            launch.say_if_dead(WHO, code, began, env)
             fout.seek(0)
             text = fout.read().decode("utf-8", "replace")
     if late:

@@ -21,16 +21,16 @@ def install_hint():
     return "install the official Claude Code, which updates itself: %s (it goes in ~/.local/bin, which has to be on PATH before any other claude), then open a new terminal" % how
 
 
-def detect(path=None, cwd=None):
-    """PASS with the path of a `claude` (on `path`, else PATH) that runs. Being on PATH is not enough: mise leaves its shim behind when nothing
-    requests claude any more, and that shim only exits 1. Asked from HOME, so that a project's own mise file does not answer for the machine; a start
-    asks from its own folder (`cwd`), where that file counts. No pipes: on Windows a shim's hung child would hold them past the limit."""
+def detect():
+    """PASS with the path of a `claude` on PATH that runs. Being on PATH is not enough: mise leaves its shim behind when nothing
+    requests claude any more, and that shim only exits 1. Asked from HOME, so that a project's own mise file does not answer for the machine.
+    No pipes: on Windows a shim's hung child would hold them past the limit."""
     import subprocess
     from plasma import lib, sysutil, toolchain
-    found = sysutil.which(TOOL, path)
+    found = sysutil.which(TOOL)
     if not found:
         return lib.Result("WARN", "claude", "claude is not on PATH: " + install_hint())
-    code, _, why = toolchain.tool_run([found, "--version"], 30, cwd=cwd or lib.HOME, pipe=subprocess.DEVNULL)
+    code, _, why = toolchain.tool_run([found, "--version"], 30, cwd=lib.HOME, pipe=subprocess.DEVNULL)
     if code != 0:
         return lib.Result("WARN", "claude", "%s does not run (`claude --version`: %s): %s" % (
             lib.short(found), why if code is None else "exit %s" % code, install_hint()))

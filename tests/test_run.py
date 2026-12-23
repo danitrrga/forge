@@ -238,10 +238,6 @@ def cases():
     want("4: a claude planted in the current folder is not run: exit 127", (code, d), (127, None))
     for name in set(os.listdir(multi)) - before_p:
         os.remove(os.path.join(multi, name))
-    deadbin = os.path.join(w.root, "deadbin")  # the shim mise leaves once nothing requests claude: on PATH, and it only exits 1
-    fakebin.script(deadbin, "claude", "import sys\nsys.exit('mise ERROR No version is set for shim: claude')\n")
-    code, so, se, d = run(["@toy-b", "hi"], fake=fakebin.path_with(deadbin))
-    want("4: a claude that does not run: its exit code and the official install command", (code, "https://claude.ai/install." in se), (1, True))
     badbin = os.path.join(w.root, "badbin")  # a claude that is found on PATH and cannot start: a script whose interpreter is not there, an .exe that is no program
     os.makedirs(badbin)
     bad = os.path.join(badbin, "claude.exe" if os.name == "nt" else "claude")

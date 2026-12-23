@@ -153,13 +153,11 @@ downloads and unpacks it itself (no mise), then makes its `bin/` commands reacha
 
 ### plasma toolchain
 `plasma toolchain [--fix]` checks the third-party tools that `config/toolchain.json` pins (mise installs the tools, plasma itself the plugin pins, pip the libraries; mise's `plasma.toml` and the pip file are needed only when
-the list holds something for them). `--fix` installs what is missing at its pinned version and never upgrades what is present; neither uninstalls anything. A machine without a `claude` that runs gets a WARN with the
-official install command. The `toolchain` row runs the same check, less that WARN, which is in the `integrations` row.
+the list holds something for them). `--fix` installs what is missing at its pinned version and never upgrades what is present; neither uninstalls anything. The `toolchain` row runs the same check.
 
 ### plasma start
 `plasma start NAME [ARGS...]` starts `claude` with the environment of the launcher NAME of `config/plasma.json`; `plasma start @NAME [--dry-run]` starts it with a profile of this
-project, by flags alone. `--dry-run` prints the arguments, the environment and the files and starts nothing. An unknown name exits 2, no `claude` on PATH exits 127. A `claude` that is there and does not run (the shim mise leaves)
-keeps its own exit code, and plasma adds the official install command; a launcher on Linux and macOS, which becomes `claude`, asks a mise shim (`claude --version`) before and says it then; it asks no other `claude`.
+project, by flags alone. `--dry-run` prints the arguments, the environment and the files and starts nothing. An unknown name exits 2, no `claude` on PATH exits 127.
 
 ### plasma list
 `plasma list [NAME | @ | @NAME] [--json] [--names] [--session ID]` shows every project with a short card, one project's full card (where each skill comes from), the profiles this
@@ -203,9 +201,8 @@ the hooks pick it for the branch `apex-docs` (a push to that ref, a commit on th
 bare date is not flagged. Exit 0 is clean, 1 a hit, and 2 a text that was not checked, never a pass: no private list (`NOT RUN, NOT ARMED`), a file that is empty or one that is not UTF-8.
 
 ### plasma init
-`plasma init [--yes] [--with a,b] [--without a,b] [--from REPO [--path DIR]]` is the first run. It checks python, git, `claude`, `pnpm` and `codex`, then writes the two homes: `~/stack` (`config/plasma.json`,
-a project file for the engine's checkout, an empty registry, `config/AGENT-SYSTEM.md`, an empty `skills/`; `--from REPO` clones a repository there as the stack, refused when `~/stack` holds anything; `--path DIR` clones into DIR and makes `~/stack` a symbolic link to it, refused without `--from`, when DIR exists and is not empty, when `~/stack` exists, and
-when the process may not make a link, as on Windows without Developer Mode) and
+`plasma init [--yes] [--with a,b] [--without a,b] [--from REPO]` is the first run. It checks python, git, `claude`, `pnpm` and `codex`, then writes the two homes: `~/stack` (`config/plasma.json`,
+a project file for the engine's checkout, an empty registry, `config/AGENT-SYSTEM.md`, an empty `skills/`; `--from REPO` clones a repository there as the stack, refused when `~/stack` holds anything) and
 `~/.plasma` (`credentials/secrets.json`, mode 600). Then it runs `plasma skills --apply`, `plasma sync --apply --all` and exits with `plasma doctor`'s status.
 On a machine that is already initialised it refuses (exit 1, `already initialised -- run plasma doctor`), except when the `git hooks` row FAILs: it then sets `core.hooksPath` and nothing else (exit 0).
 
