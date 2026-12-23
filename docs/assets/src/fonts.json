@@ -10,21 +10,12 @@
    "sha256": "3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62"
   },
   {
-   "family": "Mona Sans",
-   "package": "@fontsource-variable/mona-sans",
-   "version": "5.3.0",
-   "file": "mona-sans-latin-standard-normal.woff2",
-   "weight": "200 900",
-   "sha256": "5ea3740633e5ac7af56c13d7e8ec32bcae12e7723e53d34284469a8947ccb2f3"
-  },
-  {
-   "family": "Martian Mono",
-   "package": "@fontsource-variable/martian-mono",
-   "version": "5.3.0",
-   "file": "martian-mono-latin-standard-normal.woff2",
-   "weight": "100 800",
-   "sha256": "f9c1655c2c9d1ed5bb8b301a57d1169a1123ffef1a588dc50a7a487810f7d732",
-   "stretch": "75% 112.5%"
+   "family": "Geist",
+   "package": "@fontsource-variable/geist",
+   "version": "5.3.1",
+   "file": "geist-latin-wght-normal.woff2",
+   "weight": "100 900",
+   "sha256": "19f9c92546aa300c312235e3125af1b81394d8db9a4bc4a425cd5b641d2d54e1"
   },
   {
    "family": "Commit Mono",

@@ -265,7 +265,7 @@ def frozen_drift(only=None):
 
 
 # Tools that write their own block into AGENTS.md or CLAUDE.md when they detect an agent: an
-# instruction to every agent that nobody reviewed (docs: research/21-para-plasma/07). turbo from
+# instruction to every agent that nobody reviewed (docs: research/21-para-forge/07). turbo from
 # 2.11.5 (root AGENTS.md, again on every run; older turbo refuses the key below) and `next dev`
 # (AGENTS.md and CLAUDE.md beside the app). Markers: node_modules/turbo/docs/reference/
 # configuration.mdx (agentGuidance) and node_modules/next/dist/server/lib/generate-agent-files.d.ts.
@@ -675,7 +675,7 @@ def command_guard_smoke(only=None):
                               else "no project turns it on")
 
 
-# The worktree guard's smoke check (W3 of research/21-para-plasma/04-guarda-de-worktrees.md): for
+# The worktree guard's smoke check (W3 of research/21-para-forge/04-guarda-de-worktrees.md): for
 # every project that turns it on (lib.worktree_guard_on, not frozen), its settings.local.json holds
 # exactly the canonical group, matcher included, and the wired command, run from a toy linked
 # worktree, refuses a Write into the toy's main checkout and allows one inside the worktree. Unlike

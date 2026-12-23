@@ -506,7 +506,7 @@ def private_cases():
 #   FAIL ignored by .gitignore, plugins/apex = False, want True
 # apex's documents (.apex/) are tracked here (ADR 0001), all but the machine's own file, which .apex/.gitignore keeps out.
 # Red with .apex/.gitignore emptied: FAIL ignored by .gitignore, .apex/AGENTS.local.md = False, want True
-DATA_HISTORY = j("plasma", "-data")  # the name of the second history's folder, never spelled in an engine file
+DATA_HISTORY = j("forge", "-data")  # the name of the second history's folder (it kept its old name), never spelled in an engine file
 
 
 def plain_gitignore_cases():

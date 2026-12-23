@@ -179,7 +179,7 @@ Each stands on its own sentence so a planner can check a design against it.
   ccstatusline}`. ccstatusline is an npm global pinned in `config/toolchain.json`.
 - **Memory today**: Hindsight (one bank per project, via `hindsight-coding-agents` +
   `hindsight-recall`) for most coding projects; claude-mem-lite still in use in some (this one:
-  `CLAUDE_MEM_DIR=.../data/memory-lite/plasma`); claude-mem retired (archive in `~/archive/plasma-claude-mem`).
+  `CLAUDE_MEM_DIR=.../data/memory-lite/plasma`); claude-mem retired (archive in `~/archive/forge-claude-mem`).
   Doctors: `hindsight_doctor.py`, `memory_doctor.py`, known-empty stores in
   `config/memory-known-empty.json`.
 - **Codex** is optional (`integrations`, `codex_harness`): plasma writes `.codex/config.toml` MCP

@@ -1,13 +1,14 @@
 # Plasma
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png"><img src="docs/assets/banner.png" alt="plasma: the word plasma drawn as block letters on a grid of characters taken from the real project files, beside the tagline One source of truth for the Claude Code and Codex setup of every project on your machine, and what each project gets: ~/code/api gets the playwright MCP server with review on and release off; ~/code/site gets docs with both skills; ~/stack has no MCP server and both skills. Below, plasma sync --apply --all reports 2 change(s) applied and plasma doctor reports 9 passed, 0 warnings, 0 failures." width="100%"></picture>
+<img src="docs/assets/banner.png" alt="Plasma: the logo, a ring of fine white dust bent into three lobes, beside the name on a dark ground" width="100%">
 
 **An agentic development platform for Claude Code: it sets up every project from one checkout (skills, MCP servers, hooks, project files) and takes each change from discuss to plan, parallel worktree execution and review.**
 
 [![ci](https://github.com/danitrrga/plasma/actions/workflows/ci.yml/badge.svg)](https://github.com/danitrrga/plasma/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Plasma does two jobs, and they are one product.
+Plasma is the power: it gives your agents their tools in every project. Apex is the rules that hold that power: the tightest
+point of a corner, where you hold the line at speed. They are two jobs of one product.
 
 **It sets up the agents of every project.** Every project you work on with an agent grows its own skills, MCP servers,
 hooks and permissions. Copy them by hand and they drift: one project has the new server, another still has the old
@@ -136,7 +137,7 @@ source in a `referent:` line.
 - **Planned, not built:** the factory's unattended runner and the weekly improvement.
 
 ```sh
-apex --help                                      # every command, one line each
+apex --help                                     # every command, one line each
 ```
 
 Apex's own README has the command list, the configuration file and the install steps.
@@ -154,9 +155,9 @@ second run changes nothing and says so. `--from REPO` (Windows: `-From REPO`) cl
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/danitrrga/plasma/master/install.sh
 sh install.sh                      # ends by saying what it set up and what is missing
-plasma plugin add danitrrga/apex     # apex, the agentic workflow, is a repository of its own
-plasma project add <dir>            # register a project; `plasma new @NAME` then makes a profile for `plasma start @NAME`
-plasma doctor                       # what is broken, and how to fix it
+plasma plugin add danitrrga/apex   # apex, the agentic workflow, is a repository of its own
+plasma project add <dir>           # register a project; `plasma new @NAME` then makes a profile for `plasma start @NAME`
+plasma doctor                      # what is broken, and how to fix it
 ```
 
 macOS: the installer does not support it yet.
@@ -174,8 +175,8 @@ macOS: the installer does not support it yet.
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/danitrrga/plasma/master/install.ps1 -OutFile install.ps1
 powershell -ExecutionPolicy Bypass -File install.ps1
-plasma plugin add danitrrga/apex     # with agy or codex on, it also puts `apex` in ~/.local/bin
-plasma project add <dir>            # register a project; `plasma new @NAME` then makes a profile for `plasma start @NAME`
+plasma plugin add danitrrga/apex   # with agy or codex on, it also puts `apex` in ~/.local/bin
+plasma project add <dir>           # register a project; `plasma new @NAME` then makes a profile for `plasma start @NAME`
 plasma doctor
 ```
 
@@ -188,9 +189,9 @@ agent's file tools, from a session of the Plasma project (`~/.plasma/engine`): t
 Then, per project:
 
 ```sh
-plasma project add ~/code/myproject --apply                          # adopts an existing project: registers it, syncs it
-plasma project add myproject --template generic --apply              # or makes one in projects_dir, then syncs it
-plasma doctor myproject                                              # each check scoped to it
+plasma project add ~/code/myproject --apply                         # adopts an existing project: registers it, syncs it
+plasma project add myproject --template generic --apply             # or makes one in projects_dir, then syncs it
+plasma doctor myproject                                             # each check scoped to it
 ```
 
 `plasma project add` on a clone that holds `.claude/plasma-project.json` reads the team's setup from that file (it says so and registers the
@@ -212,7 +213,7 @@ writes the file with its Write tool instead (from a session of the Plasma projec
 
 ```sh
 mkdir -p ~/stack/skills/hello && printf -- '---\nname: hello\ndescription: Say hello.\n---\nSay hello.\n' > ~/stack/skills/hello/SKILL.md
-plasma skills --apply                    # links skills/hello into ~/.claude/skills
+plasma skills --apply                   # links skills/hello into ~/.claude/skills
 ```
 
 A server is one entry in `config/mcp-registry.json` (a secret as `${NAME}`, its value in `credentials/secrets.json`), listed in the
@@ -249,7 +250,7 @@ itself, an empty MCP registry, `credentials/secrets.json` (mode 600), `config/AG
 `skills/`. Then it runs `plasma skills --apply`, then `plasma sync --apply --all`, which installs the SessionStart hook, and
 exits with `plasma doctor`'s status.
 
-`Plasma project add DIR|NAME [--template T] [--path DIR] [--name NAME] [--writes-tracked-files] [--team] [--plugin P] [--no-guard
+`plasma project add DIR|NAME [--template T] [--path DIR] [--name NAME] [--writes-tracked-files] [--team] [--plugin P] [--no-guard
 --no-guard-reason WHY] [--no-git] [--apply]` sets a project up to the whole system, new or already there. Without `--apply` it prints
 the plan (the sections project file, instructions, plugins, `.apex/`, hooks and guards, repository, plugin setup, missing and doctor) and
 writes nothing. A step another program refuses (GitHub, a plugin's setup command) is listed under `missing` with its words and the
@@ -278,16 +279,16 @@ no file of the project is written and two windows can run two profiles at once. 
 and in its `--help`.
 
 ```sh
-plasma project add myapp --template generic --apply   # once: the project
-cd ~/code/myapp && plasma new @code --apply            # then a profile (asks what no flag answers, in a terminal)
+plasma project add myapp --template generic --apply  # once: the project
+cd ~/code/myapp && plasma new @code --apply           # then a profile (asks what no flag answers, in a terminal)
 cd ~/code/myapp
-plasma list @                         # the profiles this project offers; `plasma list @docs` is one, with its difference from the default
+plasma list @                        # the profiles this project offers; `plasma list @docs` is one, with its difference from the default
 claude @docs                         # a session with profile docs; plain `claude` starts the default as before
-plasma switch @code                   # inside that session: claude restarts as code and resumes the conversation
-plasma run @code "list your skills"   # from a session or script: one headless run in another profile, only its answer on stdout
-plasma config @docs --off skill:grilling --on server:neon       # change one profile's skills, sets, servers or options (dry-run without a terminal; --apply writes)
-plasma new @review --apply            # add a profile to the project of this folder (asks what no flag answers, in a terminal)
-plasma doctor myapp                   # where to look when something fails: each check, scoped to the project
+plasma switch @code                  # inside that session: claude restarts as code and resumes the conversation
+plasma run @code "list your skills"  # from a session or script: one headless run in another profile, only its answer on stdout
+plasma config @docs --off skill:grilling --on server:neon      # change one profile's skills, sets, servers or options (dry-run without a terminal; --apply writes)
+plasma new @review --apply           # add a profile to the project of this folder (asks what no flag answers, in a terminal)
+plasma doctor myapp                  # where to look when something fails: each check, scoped to the project
 ```
 
 `claude @docs` needs the shell function `plasma shim` prints; without it, `plasma start @docs` does the same. The completion
@@ -303,7 +304,14 @@ To undo either, delete the file: `claude` is the binary again.
 
 ## How it works
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/fig-sync-dark.png"><img src="docs/assets/fig-sync.png" alt="What plasma writes: the projects, the MCP registry and the git-ignored secrets file feed plasma sync, which a SessionStart hook runs for the project you open and which writes each project's .claude/settings.local.json, its MCP servers in ~/.claude.json and, with Codex on, its .codex/config.toml; skills/ feeds plasma skills, which links each skill into ~/.claude/skills; plasma doctor checks both sides." width="100%"></picture>
+You edit the sources. Every run rewrites the outputs, so a hand edit there is lost.
+
+| You write | Command | Plasma writes |
+|---|---|---|
+| `config/projects/<name>.claude.json`, `config/mcp-registry.json` (a secret as `${VAR}`), `credentials/secrets.json` (git-ignored) | `plasma sync`, also run by a SessionStart hook for the project you open | the project's `.claude/settings.local.json`, its MCP servers in `~/.claude.json` and, with Codex on, its `.codex/config.toml` |
+| `skills/<name>/SKILL.md` | `plasma skills` | a link per skill in `~/.claude/skills` |
+
+`plasma doctor` checks both sides.
 
 A project file, `config/projects/<name>.claude.json`, holds the project's path, the MCP servers it gets from
 `config/mcp-registry.json`, the skills and plugins it keeps, permissions, env and hooks. The accepted fields
@@ -344,13 +352,13 @@ installed another way.
 
 Plasma ships **no skills**. Put yours in `~/stack/skills/<name>/SKILL.md` and run
 `plasma skills --apply`. Plasma links each one into `~/.claude/skills`, and each project's `skills_keep` decides
-which of them a project loads (`["*"]` for all). They live in `~/stack`, outside the engine's checkout, so `git pull` never
+which of them a project loads (`["*"]` for all). With two skills, `review` and `release`, a project that lists only `review` gets
+`"release": "off"` in its `.claude/settings.local.json`. A project without the key loads every skill; with a `plugins_keep`, and
+common skills named in your setup, it gets only those. Your skills live in `~/stack`, outside the engine's checkout, so `git pull` never
 touches them, and you can put `~/stack` under a git history of your own.
 
 Third-party skills come from their own repositories, for example Anthropic's `skill-creator`,
 `kepano/obsidian-skills` and `Panniantong/Agent-Reach`.
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/fig-trim-dark.png"><img src="docs/assets/fig-trim.png" alt="Which skills each project loads: the api project keeps only review, so plasma writes release off into ~/code/api/.claude/settings.local.json; site and the plasma checkout have no skills_keep and load both review and release." width="100%"></picture>
 
 ## Measure a skill: skill-bench
 
@@ -519,9 +527,9 @@ Plasma is a per-machine registry. If you want configuration that travels with ea
 [`CONTRIBUTING.md`](CONTRIBUTING.md) says how to propose a change and `AGENTS.md` is the guide for working on the engine. Commit with plain git. Before you open a pull request:
 
 ```sh
-python3 bin/plasma test                    # every test, in sandboxes that never touch your HOME (apex's suite runs in apex's own repository)
-python3 bin/plasma lint --all      # no personal data in the engine
-python3 bin/plasma init                    # sets core.hooksPath to this checkout's githooks (absolute): the personal-data guard on every commit and push
+python3 bin/plasma test                   # every test, in sandboxes that never touch your HOME (apex's suite runs in apex's own repository)
+python3 bin/plasma lint --all     # no personal data in the engine
+python3 bin/plasma init                   # sets core.hooksPath to this checkout's githooks (absolute): the personal-data guard on every commit and push
 ```
 
 `plasma init` sets `core.hooksPath` for you, also on a machine that is already initialised (it then sets only that path). CI runs `lint`, a fresh-install test and the tests that read the documentation

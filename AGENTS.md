@@ -10,8 +10,8 @@ FAIL: a section for every command and every doctor row, which each FAIL line poi
 ## Layout
 
 ```
-bin/plasma            the one entry point
-plasma/               the engine: lib, cli, sync, hooks, mcp, memory, skills, publish, render (the terminal look)
+bin/plasma           the one entry point
+plasma/              the engine: lib, cli, sync, hooks, mcp, memory, skills, publish, render (the terminal look)
 scripts/sync/        the generators, each derives its root from __file__; scripts/metrics/ harness metrics
 scripts/bench/       skill-bench, its tasks in benchmarks/skill-bench/ (the one public directory of benchmarks/)
 scripts/maintenance/ prune_worktrees.py (`plasma prune`): removes the worktrees whose PR merged and Orca's hidden throwaway rows; a user systemd timer runs it hourly with --apply; exit 77 when orca or gh is missing or Orca's list failed
@@ -26,16 +26,16 @@ tests/               the suites; tests/sandbox.py builds a toy world
 ## Verifying a change
 
 ```bash
-python3 bin/plasma sync          # dry-run of every generator; --apply writes; NAME or --all set the scope
-python3 bin/plasma skills        # dry-run of the user-scope steps (online skills, skill links, plugin CLIs in ~/.local/bin); --apply writes
-python3 bin/plasma doctor        # one PASS/FAIL/SKIP line per check, exit 1 on a FAIL; `doctor NAME` scopes it to a project
-python3 bin/plasma test          # every tracked test_*.py, min(4, CPUs) files at once at nice 19 (`--jobs 1`: one after the other); `--mutants` runs only the on-demand guard mutants
+python3 bin/plasma sync         # dry-run of every generator; --apply writes; NAME or --all set the scope
+python3 bin/plasma skills       # dry-run of the user-scope steps (online skills, skill links, plugin CLIs in ~/.local/bin); --apply writes
+python3 bin/plasma doctor       # one PASS/FAIL/SKIP line per check, exit 1 on a FAIL; `doctor NAME` scopes it to a project
+python3 bin/plasma test         # every tracked test_*.py, min(4, CPUs) files at once at nice 19 (`--jobs 1`: one after the other); `--mutants` runs only the on-demand guard mutants
                                 # `--expect-not-run PATH[,PATH]`: exit 0 all passed, 77 a test could not run, 1 a failure, 2 a usage error (a GROUP argument too:
                                 # apex's suite runs in apex's own repository)
                                 # the files start through one runner (`plasma/testgroup.py`, `execute`): each file is its own
                                 # process group at nice 19 without GIT_*, and SIGINT or SIGTERM ends them all (exit 128 + the signal)
 python3 tests/test_<name>.py    # one suite: each is a plain script (no pytest) that prints its FAILs and exits 1 on any
-python3 bin/plasma lint --all   # personal data in the engine files
+python3 bin/plasma lint --all  # personal data in the engine files
 python3 scripts/bench/skill_bench.py validate   # every skill-bench task: its oracle fails at base and on the naive answer, passes the ideal and alt ones
 ```
 

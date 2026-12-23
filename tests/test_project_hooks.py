@@ -434,7 +434,7 @@ for label, bad in (("hooks not an object", ["x"]), ("PreToolUse not a list", {"P
     check("guard on, %s: left as it is" % label, hooks_of(p) == bad, "hooks were %r" % hooks_of(p))
     check("guard on, %s: the line says not merged" % label, "guard not merged" in (line or ""), "line was %r" % line)
 
-# 11. `worktree_guard` (W2 of research/21-para-plasma/04-guarda-de-worktrees.md): the same ownership
+# 11. `worktree_guard` (W2 of research/21-para-forge/04-guarda-de-worktrees.md): the same ownership
 #     as the command guard, through one table of two rows. Its canonical entry is a PreToolUse group
 #     WITH the matcher, so a group running the right command behind another matcher (Bash
 #     unguarded) is not the canonical one. `true` or an object turns it on; an object's

@@ -1,7 +1,6 @@
-/* The README images' one visual language: the name drawn in its own config characters, ink knockouts, hairlines,
-   and one pink cursor as the only accent. Tokens first; every page reads these and nothing else, so the dark copy
-   build.py renders (<html data-theme="dark">) only swaps the values. Type: Inter for statements, Commit Mono for
-   anything that is code or output, Martian Mono only as the character field (field.js draws the wordmark in Mona Sans). */
+/* The figures' one visual language: ink on a quiet ground, hairlines, and one pink accent. Tokens first; every figure reads these
+   and nothing else, so the dark copy build.py renders (<html data-theme="dark">) only swaps the values. Type: Inter for statements,
+   Commit Mono for anything that is code or output. The banner is not a figure and has its own few rules. */
 :root{
   --ground:oklch(96.5% 0.004 350); --ink:oklch(19% 0.01 350); --ink2:oklch(42% 0.012 350); --dim:oklch(89% 0.005 350);
   --rule:oklch(84% 0.006 350); --pink:oklch(64% 0.19 352);
@@ -15,12 +14,6 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--ground)}
 .stage{position:relative;overflow:hidden;background:var(--ground);color:var(--ink);font-family:"Inter"}
 .m,pre,code{font-family:"Commit Mono";font-variant-ligatures:none}
 pre{margin:0;white-space:pre}
-
-/* the character field and the wordmark knocked out of it (field.js fills it) */
-.field{position:absolute;display:grid;font:500 10.5px/13.3333px "Martian Mono";font-stretch:75%;font-variant-ligatures:none;color:var(--dim);overflow:hidden}
-.field span{text-align:center}
-.field b{background:var(--ink);color:var(--ground);font-weight:700;text-align:center}
-.field .cur{background:var(--pink);color:var(--pink)}
 
 /* statements and labels */
 .say{font:600 38px/1.14 "Inter";letter-spacing:-.022em;color:var(--ink)}

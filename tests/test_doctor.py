@@ -55,7 +55,7 @@ False), want ('FAIL', True)". Added after the simplify pass: exit 1 only on a FA
 it (the default rows ran) and on cmd_doctor mutated to exit 1 for any NAME: "doctor NAME with only a WARN
 = 1, want 0".
 
-6. The `instruction files` row (research/21-para-plasma/07): a block another tool wrote into an
+6. The `instruction files` row (research/21-para-forge/07): a block another tool wrote into an
 AGENTS.md or CLAUDE.md (turbo, next dev, any `<!-- BEGIN:name -->`) is a WARN; reading none is a FAIL
 (non-negotiable 7). Seen failing on the code before it, every case on "AttributeError: module 'plasma.cli'
 has no attribute 'instruction_file_blocks'": "2 turbo's block in AGENTS.md = [('raised', ...)], want
@@ -69,7 +69,7 @@ build dirs walked "8 a block in node_modules, a build dir or a hidden dir does n
 project(s), ...')], want [('FAIL', ...)]". `only` first filtered before the attribution: "only: the outer
 project alone = [('WARN', 'outer:vault/CLAUDE.md:4 ...')...], want [('PASS', 'read 1 ...')]".
 
-7. The `worktree guard` row (W3 of research/21-para-plasma/04-guarda-de-worktrees.md): per guarded
+7. The `worktree guard` row (W3 of research/21-para-forge/04-guarda-de-worktrees.md): per guarded
 project, exactly the canonical group (matcher included) and a toy-worktree probe of the wired command; zero
 guarded projects, unscoped, is a FAIL. Seen failing on the code before it, 22 cases, every smoke case on
 "AttributeError" ("worktree guard: no project turns it on = (['raised'], 'AttributeError', False), want
@@ -89,7 +89,7 @@ fz:gsd-fast'), want ('WARN', 'skill names', 'a:gsd-fast, b:design-taste')", "a f
 skip removed, 4 cases fail ("a frozen clash beside a clean project = ('WARN', 'skill names', 'fz:gsd-fast'), want
 ('PASS', ...)").
 
-9. The `frozen drift` row (a frozen project's audit, ENTREGA-A-PLASMA.md): per frozen project, the
+9. The `frozen drift` row (a frozen project's audit, ENTREGA-A-FORGE.md): per frozen project, the
 settings.local.json keys that differ from what plasma would write there if it were not frozen, computed in
 memory (skills.write_settings_local with lib.write_json swapped for a recorder), never written. Seen failing on
 the code before it, 15 cases, every one on "('raised', 'AttributeError', \"module 'plasma.cli' has no attribute
@@ -440,7 +440,7 @@ def drift(root, only=None):
 
 
 def drift_cases(tmp):
-    """The `frozen drift` row (a frozen project's audit, ENTREGA-A-PLASMA.md, point 9 and the closing list): what plasma would write into a frozen project's settings.local.json, computed in memory,
+    """The `frozen drift` row (a frozen project's audit, ENTREGA-A-FORGE.md, point 9 and the closing list): what plasma would write into a frozen project's settings.local.json, computed in memory,
     against what is on disk."""
     # A frozen project's real case in miniature: the project approves no .mcp.json server, the file approves two.
     portal = drift_world(tmp, "drift-portal", {
@@ -845,7 +845,7 @@ def guard_cases(tmp):
          ([["FAIL", "guard", "viadoctor"], ["PASS", "guard", "viadoctor2"]], "SUMMARY: 1 passed, 0 warnings, 1 failures"))
 
 
-# 7. The worktree guard smoke check (W3 of research/21-para-plasma/04-guarda-de-worktrees.md). A
+# 7. The worktree guard smoke check (W3 of research/21-para-forge/04-guarda-de-worktrees.md). A
 # stand-in for hooks/worktree_guard.py, so this does not wait on that hooks/ commit: it refuses
 # (exit 2, the hook's own stderr prefix) a Write outside the payload's cwd, and only when that cwd
 # is a real linked worktree (a `.git` file) and WORKTREE_GUARD_SCRATCH is empty. A check that

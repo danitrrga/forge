@@ -49,7 +49,7 @@ BANNERS = (_banner("config"), _banner("docs"))
 
 BEGIN = "<!-- BEGIN PLASMA-SYSTEM-POINTER (managed by sync_system_doc.py) -->"
 END = "<!-- END PLASMA-SYSTEM-POINTER -->"
-# The pair plasma wrote before the rename. Still read, never written: a file that carries it is migrated to
+# The pair written before the pointer was renamed. Still read, never written: a file that carries it is migrated to
 # BEGIN/END on the next sync, and uninstall strips it.
 OLD_BEGIN = "<!-- BEGIN LIFEOS-SYSTEM-POINTER (managed by sync_system_doc.py) -->"
 OLD_END = "<!-- END LIFEOS-SYSTEM-POINTER -->"
