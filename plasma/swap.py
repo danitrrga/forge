@@ -88,12 +88,18 @@ def _move(repo, old, new, trial, room):
     def at(p):
         return os.path.join(repo, p)
 
+    here = {p: (st.st_dev, st.st_ino) for p in changes if _is_file(at(p)) for st in [os.lstat(at(p))]}
+    # A name that changes only its case: a disk blind to case answers for both names with one file, which goes back under the old one.
+    goes = {here[p]: p for p in here if changes[p] == "D"}
+    comes = {p: goes[here[p]] for p in here if changes[p] == "A" and here[p] in goes}
+    twin = {**comes, **{d: a for a, d in comes.items()}}
+
     # A file is the person's own when it is neither what `old` has there nor what `new` has: a move that was cut off left some of `new`.
     mine = set(changes)
     for version, lacks in ((old, "A"), (new, "D")):
         _git(repo, "read-tree", version, GIT_INDEX_FILE=index)
         edited = _git(repo, "diff", "-z", "--name-only", GIT_INDEX_FILE=index).split("\0")
-        mine = {p for p in mine if (_is_file(at(p)) if changes[p] == lacks else p in edited)}
+        mine = {p for p in mine if (p in here and p not in twin if changes[p] == lacks else p in edited) or twin.get(p) in edited}
     mine = sorted(mine | {p for p in changes if sysutil.leads_out(os.path.dirname(at(p)), repo)})
     if mine:
         raise Refused('%s has files of your own or local edits in the way: %s. Nothing changed. `git -C "%s" status` shows them; move them away, '
@@ -103,11 +109,10 @@ def _move(repo, old, new, trial, room):
     if why:
         raise Refused(why)
 
-    there = [p for p in changes if _is_file(at(p))]
+    there = [p for p in here if p not in comes]
     for p in there:
         try:
-            if changes[p] != "A":  # by its old name alone: where the disk is blind to case, a rename to the new one would change it
-                _patient(os.rename, at(p), at(p))
+            _patient(os.rename, at(p), at(p))
         except OSError as e:
             raise Refused("%s is held open by another program (%s). Nothing changed. Close that program and run this again" % (at(p), e.strerror))
     was = {p: os.path.join(room, "was", str(n)) for n, p in enumerate(there)}

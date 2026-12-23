@@ -18,6 +18,9 @@ Red on the finished swap with one thing taken out:
   the question about the disk     FAIL a git folder on another disk: refused = False, want True
   GIT_ATTR_SOURCE                 FAIL forward: files that differ = ['go.bat'], want []   (its CRLF rule is new in that version)
   the question about links        FAIL a folder that is a link: the file behind it is there = False, want True
+  the two names of one file       FAIL an edit of a name that changes its case: refused = False, want True   (Windows and macOS)
+Red before those two names were one file for the swap, on macOS, where a rename onto `case.txt` keeps that name:
+  FAIL refused in the middle: files that changed = ['Case.txt', 'case.txt'], want []
 """
 import concurrent.futures
 import contextlib
@@ -63,7 +66,7 @@ V1 = {".gitattributes": ATTRIBUTES, ".gitignore": "*.local\n", "same.txt": "same
 V2 = {".gitattributes": ATTRIBUTES + "*.bat text eol=crlf\n", ".gitignore": "*.local\n", "same.txt": "same\n", "change.txt": "two\n",
       "run.cmd": "echo longer than one\necho two\necho end\n", "tool.sh": "#!/bin/sh\necho two\n", "becomes.sh": "#!/bin/sh\n",
       "new/deep/added.txt": "added\n", "a \u00f1.txt": "two\n", "file-then-folder/leaf.txt": "two\n", "folder-then-file": "two\n",
-      "case.txt": "one\n", "go.bat": "echo two\n", "kept.local": "tracked now\n"}
+      "case.txt": "two\n", "go.bat": "echo two\n", "kept.local": "tracked now\n"}
 RUNS1, RUNS2 = {"tool.sh"}, {"tool.sh", "becomes.sh"}
 
 
@@ -235,6 +238,7 @@ def in_the_way(toys):
     """An edit of a file that changes, of one that goes, a deletion, and files of the person's where new ones go."""
     old, new = toys.old, toys.new
     for label, rel in (("a local edit", "change.txt"), ("an edit of a file that goes", "gone/deep/old.txt"),
+                       ("an edit of a name that changes its case", "Case.txt"),
                        ("an untracked file", "new/deep/added.txt"), ("an ignored file", "kept.local")):
         repo = toys.repo()
         put(repo, rel, "mine\n")
@@ -326,7 +330,7 @@ def two_disks(toys):
     """A git folder on another disk: the files could be deleted and not replaced, so nothing starts."""
     repo, old, new, real_stat = toys.repo(), toys.old, toys.new, os.stat
     before = files(repo)
-    with patched(os, "stat", lambda p, *a, **k: types.SimpleNamespace(st_dev=-1) if str(p).endswith("plasma-swap") else real_stat(p, *a, **k)):
+    with patched(os, "stat", lambda p, *a, **k: types.SimpleNamespace(st_dev=-1) if p == repo else real_stat(p, *a, **k)):
         why = swap.move(repo, old, new)
     refused("a git folder on another disk", repo, old, before, why, "two disks")
 
