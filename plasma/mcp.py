@@ -1019,8 +1019,8 @@ class ClaudeJson:
         if top:
             kept, ok = self.keep_user_scope(top)
             if ok:
-                print("   ! clearing user-scope (top-level) mcpServers -- leak into ALL projects: %s (a copy is kept in %s; give a server "
-                      "to a project through config/mcp-registry.json)" % (sorted(top.keys()), lib.short(kept)))
+                print("   %s the user-scope MCP servers %s out of ~/.claude.json, where they reach ALL projects (a copy is kept in %s; give a "
+                      "server to a project through config/mcp-registry.json)" % ("moved" if self.apply else "would move", sorted(top.keys()), lib.short(kept)))
                 self.doc["mcpServers"] = {}
         projects = self.doc.setdefault("projects", {})
         # INVARIANT: exactly one canonical forward-slash project key. Fold in any duplicate path
@@ -1031,7 +1031,7 @@ class ClaudeJson:
         twins = [k for k in projects if k == drive_twin(fk)]
         dups = [k for k in projects if k != fk and k not in twins and os.path.normcase(written_key(k)) == os.path.normcase(fk)]
         for dk in dups:
-            print("   ! removing duplicate project key:", dk)
+            print("   %s the duplicate project key %s into %s" % ("folded" if self.apply else "would fold", dk, fk))
             merge_project_entry(projects.setdefault(fk, {}), projects.pop(dk))
         proj = projects.setdefault(fk, {})
         old = list((proj.get("mcpServers") or {}).keys())

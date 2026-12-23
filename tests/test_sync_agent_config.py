@@ -43,7 +43,7 @@ UNARMED = []  # the sections a system that refuses symbolic links did not run (W
 # of plasma.hooks).
 FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "fixtures", "config")
 lib.SETTINGS = os.path.join(FIXTURES, "plasma.json")
-from plasma import hooks, mcp, memory, skills, sync, sysutil  # noqa: E402
+from plasma import cli, hooks, mcp, memory, skills, sync, sysutil  # noqa: E402
 import privmode  # noqa: E402
 
 assert hooks.HOME == HOME and hooks.USER_SETTINGS.startswith(HOME + os.sep), "the import saw the real HOME"
@@ -286,6 +286,25 @@ got = json.loads(read(CJ))["projects"]
 want = dict(entry, allowedTools=["canonical wins"])
 check(key(a) + "/" not in got and all(got.get(key(a), {}).get(k) == v for k, v in want.items()),
       "folding the duplicate key lost part of its entry: %r" % got)
+# A repair that worked is no failure, and a session start still shows its line (cli.CHANGED). Red before, when both were '!' lines:
+# "a folded duplicate key: exit 1, shown [...], ABORTED True" and "user-scope servers moved: exit 1, shown [...], ABORTED True": the
+# first `plasma init` of a person with a user-scope server ended in "failed -- sync (exit 1)", with everything written.
+shown = [l.strip() for l in out.splitlines() if cli.CHANGED.search(l)]
+check(code == 0 and len(shown) == 1 and shown[0].startswith("folded the duplicate project key") and "ABORTED" not in out,
+      "a folded duplicate key: exit %r, shown %r, ABORTED %s" % (code, shown, "ABORTED" in out))
+for apply in (False, True):
+    reset_home()
+    seed(CJ, json.dumps({"mcpServers": {"mine": {"command": "x", "env": {"K": "fake-inline"}}}}))
+    run_ctx = run_ctx._replace(apply=apply)
+    code, out, _ = case("user-scope-%s" % apply, {"a": {}})
+    shown = [l.strip() for l in out.splitlines() if (cli.CHANGED.search(l) if apply else "user-scope MCP" in l)]
+    copy = mcp.user_scope_copy()
+    kept = json.loads(read(copy)) if os.path.exists(copy) else {}
+    check(code == 0 and len(shown) == 1 and shown[0].startswith("moved the user-scope" if apply else "would move the user-scope")
+          and "mine" in shown[0] and "user-scope-mcp-servers.json" in shown[0] and "fake-inline" not in out and "ABORTED" not in out,
+          "user-scope servers moved: exit %r, shown %r, ABORTED %s" % (code, shown, "ABORTED" in out))
+    check(("mine" in kept, not json.loads(read(CJ)).get("mcpServers")) == (apply, apply),
+          "user-scope servers, apply %s: kept %r, still there %r" % (apply, sorted(kept), json.loads(read(CJ)).get("mcpServers")))
 
 # Claude Code (2.1.348, Windows) writes a folder under two keys that differ only in the drive letter's case,
 # `C:/x` and `c:/x`, and reads the folder's trust from the lowercase one. Folding that twin in deleted Claude

@@ -2160,6 +2160,7 @@ CHANGED = re.compile(r"""
     # means a settings.json nobody can parse, and a session start that silently writes nothing
     # would read as up to date.
     | ^plasma:\ .*nothing\ written
+    | ^\s*(moved\ the\ user-scope|folded\ the\ duplicate)\   # plasma/mcp.py: a repair of ~/.claude.json, which no step fails on
 """, re.X)
 
 # Shown one note per step, never one line per path: the first few and a count.

@@ -203,12 +203,11 @@ def _unreadable(e, what="not written"):
 def agent_config(argv, world=None):
     """One generator run: every step in its order, printing what it did or would do. Returns the
     exit code, by one rule: a line whose first non-space character is '!' means the run exits 1,
-    and no other line does. A '!' line says something was not done, or was found wrong and
-    repaired -- a write skipped, a project skipped, a server missing from the registry, a file unreadable, a foreign write undone (the user-scope mcpServers cleared, a
-    duplicate project key folded in: exit 1 for the one run that repairs it). The run still goes
+    and no other line does. A '!' line says something was not done: a write skipped, a project
+    skipped, a server missing from the registry, a file unreadable. The run still goes
     on past it wherever the rest can be done. Since then; before it, nine hand-set flags
-    decided, and a missing server, a skipped mirror, an unwritten codex config, a
-    settings.json warning and both repairs printed '!' and exited 0.
+    decided, and a missing server, a skipped mirror, an unwritten codex config and a
+    settings.json warning printed '!' and exited 0.
 
     The rule is applied to everything the run prints (lib.Rule wraps its stdout), not per call site:
     lib.read_json prints its own '! could not read' line, and so does every component that reaches
@@ -217,6 +216,8 @@ def agent_config(argv, world=None):
 
     A line that deliberately carries no '!' and exits 0:
       * `~/.claude.json -> changed by another process ... next run retries`: a retry.
+      * `moved the user-scope MCP servers ...` and `folded the duplicate project key ...`: a repair
+        that worked. A session start still shows both (plasma/cli.py's CHANGED).
     The other steps keep the same rule in their own process: relink_skills.py and
     sync_system_doc.py exit 1 exactly when they printed a '!' line."""
     rule = lib.Rule(sys.stdout)
@@ -339,9 +340,7 @@ def _run(argv, rule, world):
         print("== user-scope files: not this run's scope (%s) ==\n" % ("project " + ", ".join(sorted(ctx.only)) if ctx.only else "no project"))
 
     if rule.failed:
-        # Not "writes were skipped": a repaired foreign write (user-scope mcpServers) is written
-        # and still exits 1 for that run.
-        print("ABORTED: each '!' line above names a failure or a repair, and what it left unwritten. "
+        print("ABORTED: each '!' line above names a failure, and what it left unwritten. "
               "Fix what they name -- credentials/secrets.json, a project or an unreadable file -- and rerun.")
     else:
         print("OK." + ("" if ctx.apply else "  (dry-run — rerun with --apply after a clean Claude restart)"))
