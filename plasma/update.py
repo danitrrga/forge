@@ -352,8 +352,8 @@ def step_pips(pips, python_ver=None):
     """Install each changed library at its new pin (`plasma toolchain --fix` leaves a library that is present at
     another version alone), then check the manifest again: the verdict is the check, and a library that is
     still at its old version is a failure the check only calls a WARN. Both run in the python3 that mise names
-    from HOME (toolchain.python_exe). With `python_ver` (python itself moved) the moved python decides only when mise names none, and the
-    check runs even when no library changed: the python that is asked must hold every pin."""
+    from HOME, on Windows in the one plasma runs in (toolchain.python_exe). With `python_ver` (python itself moved) the moved python
+    decides only when mise names none, and the check runs even when no library changed: the python that is asked must hold every pin."""
     with with_python(python_ver) as why:
         if why:
             print("! " + why)

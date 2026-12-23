@@ -368,7 +368,7 @@ def test_sh_probe():
     # the wrong archive stops the run, and only a run that passed the probe gets that far
     one_line_stop(label + ": past the probe", w, out, rc, "mise archive: SHA-256")
     check(label + ": not run", not os.path.exists(marker), "the probe ran it")
-    w = ShWorld("oldpy", tools=[t for t in SH_TOOLS if t != "python3"], extra={"apt-get": "", "python3": OLD_PYTHON})
+    w = ShWorld("oldpy", tools=[t for t in SH_TOOLS if t != "python3"], uname="Linux x86_64", extra={"apt-get": "", "python3": OLD_PYTHON})
     rc, out = w.run()
     one_line_stop("install.sh with a Python that does not know -P", w, out, rc, "Python 3.11.4 or newer is missing: run `apt install python3`")
 
