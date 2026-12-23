@@ -835,13 +835,19 @@ def case_row():
         mutate()
         for only in (None, "a"):
             res = row(top, hub, projects, only)
-            check(res.level == "FAIL" and "plasma guard a --apply" in res.detail and "Actions minutes" in res.detail,
+            check(res.level == "FAIL" and "-- fix: plasma guard a --apply" in res.detail and "Actions minutes" in res.detail,
                   "%s: want FAIL ... plasma guard a --apply (and the Actions minutes), got %s %s" % (what, res.level, res.detail))
         r["rulesets"] = {int(k): v for k, v in json.loads(saved[0]).items()}
         r["files"]["main"] = dict(saved[1])
         r["allow_auto_merge"] = saved[2]
         res = row(top, hub, projects)
         check(res.level == "PASS", "control: after undoing %s the row is %s %s" % (what, res.level, res.detail))
+    # `Review gate` is required, so the row lists no pull requests and cannot know whether the guard's is open: it says what comes first.
+    # Red (seen): "a caller owed by the guard PR: got ... -- fix: plasma guard a --apply | a private repository ..."
+    gone = r["files"]["main"].pop(".github/workflows/review-gate.yml")
+    res = row(top, hub, projects)
+    check("a guard pull request that is already open has to be merged first" in res.detail, "a caller owed by the guard PR: got %s" % res.detail)
+    r["files"]["main"][".github/workflows/review-gate.yml"] = gone
     # a stricter owner_merges (low) is not a lack (red before the fix: FAIL the catalogue lacks owner_merges: medium)
     r["files"]["main"][".github/tags.json"] = json.dumps(dict(cat, owner_merges="low"))
     res = row(top, hub, projects)

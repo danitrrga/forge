@@ -1326,7 +1326,7 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
     """The `pr guard` row: every guarded repository (plasma/guard.py `find`) is read through GitHub and must have auto-merge on, a ruleset
     at its stage (`plan` has nothing to change there), the caller on the default branch with one pin in `uses:` and in its input, and a
     catalogue holding the protected paths and `owner_merges` its project file implies, and, for a public repository, the Actions policy that
-    allows `pull_request_target`, `issue_comment` and `workflow_call` for the caller (GitHub refuses the first there without one). A FAIL names `plasma guard NAME --apply`. No
+    allows `pull_request_target`, `issue_comment` and `workflow_call` for the caller (GitHub refuses the first there without one). A FAIL names `plasma guard NAME --apply`, or the guard's own pull request while only its merge is owed. No
     repository with the flag, no plugin that provides the gate, or no gh, login or network, is a SKIP, NOT RUN, NOT ARMED; checkouts that are not here are named, not counted."""
     from plasma import guard
     projects = lib.projects() if projects is None else projects
@@ -1363,21 +1363,27 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
         return lib.Result("SKIP", "pr guard", NOT_ARMED + "looked at 0 repositories%s" % note)
     bad, good = [], []
     for r in found.repos:
+        fix = "plasma guard %s --apply" % r.name
         try:
             steps, notes = guard.plan(r, ask, eng, pr=False)
             problems = [s.text for s in steps]
-            if guard.WAITS in notes:  # stage 1 only: no gate status was ever seen, so Review gate is not required and apex tags arm skips
+            if any(n.startswith(guard.WAITS) for n in notes):  # stage 1 only: no gate status was ever seen, so Review gate is not required and apex tags arm skips
                 problems.append("Review gate is not required: the gate has not posted on a recent PR (startup_failure, no Actions minutes or a "
                                 "broken call?)")
             if r.slug not in eng.own():
-                problems += _guard_pr_problems(guard, r, ask, eng)
+                owed = _guard_pr_problems(guard, r, ask, eng)
+                problems += owed
+                if r.guard_pr and not steps:  # nothing is left for plasma guard to do before that merge
+                    fix = "merge pull request %d" % r.guard_pr
+                elif owed and not r.guard_pr:
+                    fix += " (a guard pull request that is already open has to be merged first)"
             # an owner's policy that blocks the gate, or a gate not seen posting yet: the note carries its own fix, which plasma guard cannot do
             blocked = [n for n in notes if n.startswith((guard.POLICY_BLOCKED, guard.UNBOUND))]
         except (guard.GhError, guard.GuardError, ValueError) as e:
             problems, blocked = ["cannot be read: %s" % e], []
         (bad if problems or blocked else good).append("%s (%s)%s" % (r.slug, ", ".join(r.names), ": " + "; ".join(problems + blocked) if problems or blocked else ""))
         if problems:
-            bad[-1] += " -- fix: plasma guard %s --apply" % r.name
+            bad[-1] += " -- fix: " + fix
     if bad:
         return lib.Result("FAIL", "pr guard", "looked at %d repositor%s%s: %s | a private repository out of Actions minutes holds every PR "
                           "(the gate never runs, so nothing merges): check the account's Actions minutes before blaming the guard"
