@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`forge doctor` off Linux: the one row of a feature that runs on Linux only for now (cli.LINUX_ONLY: the consent window) is a
+"""`plasma doctor` off Linux: the one row of a feature that runs on Linux only for now (cli.LINUX_ONLY: the consent window) is a
 SKIP row saying so, and its check never runs; on Linux it runs. Every other row runs everywhere, the `memory` and `profiles` rows
 included (the memory row prints memory_doctor.py's own line: a toy world that grants no backend is NOT RUN, never the Linux-only SKIP).
 
@@ -28,17 +28,17 @@ TOY = sandbox.mkdtemp("doctor-platform-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib, sysutil  # noqa: E402
-lib.SETTINGS = os.path.join(TOY, "forge.json")
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib, sysutil  # noqa: E402
+lib.SETTINGS = os.path.join(TOY, "plasma.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import cli  # noqa: E402
+from plasma import cli  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 failures, looked = [], [0]
 EXPECT = ("consent",)  # the one row that stays Linux-only; toolchain, memory and profiles run everywhere
@@ -82,7 +82,7 @@ def main():
     want("cli.LINUX_ONLY names the Linux-only rows", sorted(cli.LINUX_ONLY), sorted(EXPECT))
     # Seen failing: "FAIL the newcomer run's Linux-only rows are cli.LINUX_ONLY -- got ['consent', 'memory', 'profiles', 'toolchain'], want ['consent', 'memory', 'profiles']"
     # (CI Newcomer on macOS and Windows: "off Linux, doctor does not SKIP the Linux-only row(s) toolchain").
-    sys.path.insert(0, os.path.join(sandbox.FORGE, "scripts", "dev"))
+    sys.path.insert(0, os.path.join(sandbox.PLASMA, "scripts", "dev"))
     import newcomer  # noqa: E402
     want("the newcomer run's Linux-only rows are cli.LINUX_ONLY", sorted(newcomer.LINUX_ONLY_ROWS), sorted(cli.LINUX_ONLY))
     want("every Linux-only row is a row of the real doctor", sorted(n for n in cli.LINUX_ONLY if n not in [r[0] for r in cli.CHECKS]), [])
@@ -108,10 +108,10 @@ def main():
 
 
 def toy_stack():
-    """The toy HOME's stack with a forge.json (every integration off) and no project: the world a child process of this file reads."""
+    """The toy HOME's stack with a plasma.json (every integration off) and no project: the world a child process of this file reads."""
     cfg = os.path.join(sandbox.stack_of(HOME), "config")
     os.makedirs(os.path.join(cfg, "projects"), exist_ok=True)
-    with open(os.path.join(cfg, "forge.json"), "w", encoding="utf-8") as fh:
+    with open(os.path.join(cfg, "plasma.json"), "w", encoding="utf-8") as fh:
         json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
 
 
@@ -157,7 +157,7 @@ def profiles_row():
 def codex_hook_source():
     """memory_doctor.resolve_codex_hook_source takes a Windows absolute path, in both spellings. Runs where the file can exist under a
     C: path (the Windows CI job); the control (a missing absolute path is None) runs everywhere."""
-    sys.path.insert(0, os.path.join(sandbox.FORGE, "scripts", "sync"))
+    sys.path.insert(0, os.path.join(sandbox.PLASMA, "scripts", "sync"))
     import memory_doctor  # noqa: E402
     folder = os.path.join(TOY, "hooks")
     os.makedirs(folder)

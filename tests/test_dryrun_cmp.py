@@ -51,14 +51,14 @@ spec.loader.exec_module(dryrun_cmp)
 
 failures = []
 checks = [0]  # how many things this file looked at: zero would be a failure
-ADDED = "would write <forge>/.mcp.json (new server example)"
-GONE = "would write <forge>/.mcp.json (old server example)"
+ADDED = "would write <plasma>/.mcp.json (new server example)"
+GONE = "would write <plasma>/.mcp.json (old server example)"
 
 
 def fake(lines):
-    """What dryrun_cmp.outputs returns: each step's text and `exit 0`, with `lines` in `forge sync`."""
+    """What dryrun_cmp.outputs returns: each step's text and `exit 0`, with `lines` in `plasma sync`."""
     body = "\n".join(["== toy =="] + lines) + "\nexit 0\n"
-    return {"forge sync": body.encode(), "forge skills": b"nothing to do\nexit 0\n"}
+    return {"plasma sync": body.encode(), "plasma skills": b"nothing to do\nexit 0\n"}
 
 
 def run(body, base, head):

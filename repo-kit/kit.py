@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""forge's repo kit: CI, git hooks, Dependabot and the PR template, copied into a repo once.
+"""plasma's repo kit: CI, git hooks, Dependabot and the PR template, copied into a repo once.
 
 A scaffold, not an update channel (the owner's decision on what a kit propagates): it is run when a project is created, and from then on the project owns every file it wrote.
 Nothing records which kit a repo took and nothing brings a later kit change to it.
@@ -12,7 +12,7 @@ Nothing records which kit a repo took and nothing brings a later kit change to i
   kit.py deps                                      install the packages the design-tokens add-on's own test runs against
 
 An add-on (--with, repeatable) is an optional set of files a project opts into, under addons/NAME/
-of the design plugin (~/.forge/plugins/design/addons/, a repository of its own) and published at the
+of the design plugin (~/.plasma/plugins/design/addons/, a repository of its own) and published at the
 same relative path: design-tokens is the design-token lint (ESLint, Tailwind
 v4). `render` and `init` refuse a path the repo already has (a file, a
 dangling symlink, a directory), naming it, and write nothing. design-tokens also adds a design-lint
@@ -33,11 +33,11 @@ import tarfile
 import tempfile
 
 KIT = os.path.dirname(os.path.realpath(__file__))
-FORGE = os.path.dirname(KIT)
+PLASMA = os.path.dirname(KIT)
 FILES = os.path.join(KIT, "files")
-sys.path.insert(0, FORGE)
-from forge import lib  # noqa: E402  (NOT_RUN)
-# The add-ons live in the design plugin, a repository of its own cloned into the machine's plugins/ (`forge plugin add`).
+sys.path.insert(0, PLASMA)
+from plasma import lib  # noqa: E402  (NOT_RUN)
+# The add-ons live in the design plugin, a repository of its own cloned into the machine's plugins/ (`plasma plugin add`).
 ADDONS_DIR = lib.machine_dir("plugins", "design", "addons")
 TOKEN = "__DEFAULT_BRANCH__"
 BRANCH_OK = re.compile(r"[A-Za-z0-9._/-]+\Z")
@@ -50,20 +50,20 @@ ADDON_RUNTIMES = {"design-tokens": ("node",)}
 # The variants an add-on works with, when the runtime alone does not say: the design-lint job's
 # `pnpm install --frozen-lockfile` has no lockfile to read in a node-npm repo.
 ADDON_VARIANTS = {"design-tokens": ("node-pnpm",)}
-# Directories under an add-on that are forge's own and never published into a repo: a package.json
+# Directories under an add-on that are plasma's own and never published into a repo: a package.json
 # there would land at the project's root. `ci` holds the job the add-on adds to ci.yml.
-ADDON_FORGE_ONLY = {"design-tokens": ("lint-deps", "ci")}
+ADDON_PLASMA_ONLY = {"design-tokens": ("lint-deps", "ci")}
 # The ci.yml the kit renders, and the job each add-on adds to it: addons/NAME/ci/JOB.yml is spliced
 # in before `all-checks` and JOB joins its `needs`, so the one required check covers it. Without
 # the add-on ci.yml is the kit's text, byte for byte.
 CI = ".github/workflows/ci.yml"
 ADDON_CI_JOBS = {"design-tokens": "design-lint"}
 # What the add-on's own test links its toy repo's node_modules to: lint-deps' packages, installed
-# by pnpm at the lockfile's versions into a forge-owned cache, so forge depends on no project.
+# by pnpm at the lockfile's versions into a plasma-owned cache, so plasma depends on no project.
 LINT_DEPS = os.path.join(ADDONS_DIR, "design-tokens", "lint-deps")
 LINT_NEEDED = ("eslint", "eslint-plugin-tailwindcss", "tailwindcss")
 REGISTRY = ("registry.npmjs.org", 443)
-# The exit code of a run that could not happen (no pnpm, no registry): `forge test` shows a WARN.
+# The exit code of a run that could not happen (no pnpm, no registry): `plasma test` shows a WARN.
 NOT_RUN = lib.NOT_RUN
 LEFTHOOK_INSTALL = ["mise", "x", "lefthook@2.1.17", "--", "lefthook", "install"]
 # What `init` adds so the first CI run has a project to test: skeleton/<variant>/, written once into
@@ -93,7 +93,7 @@ ORIGIN = {
     "node-npm/.github/dependabot.yml": (".github/dependabot.yml", "caaa062c"),
 }
 # Written for the kit, from no file of the source project.
-FORGE_AUTHORED = {
+PLASMA_AUTHORED = {
     "node-npm/.github/workflows/checks.yml",
     "node-pnpm/.github/workflows/checks.yml",
     "python-uv/.github/workflows/checks.yml",
@@ -169,7 +169,7 @@ def render_addons(addons_dir, names):
     """{published path: text} for each named add-on under addons_dir."""
     out = {}
     for name in names:
-        out.update(read_tree(os.path.join(addons_dir, name), ADDON_FORGE_ONLY.get(name, ())))
+        out.update(read_tree(os.path.join(addons_dir, name), ADDON_PLASMA_ONLY.get(name, ())))
     return out
 
 
@@ -177,7 +177,7 @@ def add_ci_jobs(kit_files, addons_dir, names):
     """kit_files with each named add-on's ci job spliced into ci.yml before `all-checks` and added
     to its `needs`. An add-on with no registered job adds none; a registered job whose file is
     missing is an exit naming it (the skip served only the removed `pr` path, which read the add-on
-    directory of an older forge commit); a ci.yml with no all-checks needs list to join is an exit,
+    directory of an older plasma commit); a ci.yml with no all-checks needs list to join is an exit,
     never a job outside the aggregate."""
     jobs = []
     for name in names:
@@ -219,18 +219,18 @@ def render_kit(files_dir, addons_dir, var, branch, addons):
                        render_addons(addons_dir, addons))
 
 
-def forge_git(*args, text=True):
+def plasma_git(*args, text=True):
     """git over the engine's history, which holds this kit (repo-kit/ is an engine file)."""
-    return subprocess.run(["git", "-C", FORGE] + list(args), capture_output=True, text=text)
+    return subprocess.run(["git", "-C", PLASMA] + list(args), capture_output=True, text=text)
 
 
 def render_at(sha, var, branch, addons=()):
-    """render() of repo-kit/files as forge commit `sha` holds it, so what init commits is what its
+    """render() of repo-kit/files as plasma commit `sha` holds it, so what init commits is what its
     subject names, whatever the working tree holds: the repo holds no other record of which kit it
     took. Each add-on's directory comes from ADDONS_DIR, the design plugin's folder as it is: the
-    plugin is a repository of its own, outside forge's histories."""
+    plugin is a repository of its own, outside plasma's histories."""
     paths = ["repo-kit/files"]
-    r = forge_git("archive", sha, *paths, text=False)
+    r = plasma_git("archive", sha, *paths, text=False)
     if r.returncode:
         sys.exit("git archive %s %s: exit %d: %s" % (sha, " ".join(paths), r.returncode, r.stderr.decode().strip()))
     with tempfile.TemporaryDirectory(prefix="repo-kit-") as tmp:
@@ -372,7 +372,7 @@ def cmd_render(a):
 
 
 def cmd_init(a):
-    """Render the kit at forge HEAD, make the repo's first commit, then install the hook. The
+    """Render the kit at plasma HEAD, make the repo's first commit, then install the hook. The
     order is the point: the hook refuses commits to the default branch, so the first commit has
     to land before the hook exists."""
     check_addon_runtimes(a.runtime, a.addons)
@@ -390,9 +390,9 @@ def cmd_init(a):
         sys.exit("init writes a project skeleton and a .gitignore, and %s has none: use render --into %s --runtime %s "
                  "--package-manager %s on a repo that has its own project -- nothing written"
                  % (var, a.into, a.runtime, var.split("-", 1)[1]))
-    r = forge_git("rev-parse", "HEAD")
+    r = plasma_git("rev-parse", "HEAD")
     if r.returncode:
-        sys.exit("git rev-parse HEAD in %s: exit %d: %s" % (FORGE, r.returncode, r.stderr.strip()))
+        sys.exit("git rev-parse HEAD in %s: exit %d: %s" % (PLASMA, r.returncode, r.stderr.strip()))
     sha = r.stdout.strip()
     rendered = render_at(sha, var, branch, addons=a.addons)
     project = skeleton(var, a.into)
@@ -404,7 +404,7 @@ def cmd_init(a):
     if ignore is not None:
         put(os.path.join(a.into, GITIGNORE), ignore)
     git(a.into, "add", "-A")
-    git(a.into, "commit", "-q", "-m", "chore: initial commit with forge repo kit %s" % sha[:12])
+    git(a.into, "commit", "-q", "-m", "chore: initial commit with plasma repo kit %s" % sha[:12])
     try:
         r = subprocess.run(LEFTHOOK_INSTALL, cwd=a.into, capture_output=True, text=True)
     except FileNotFoundError:
@@ -412,7 +412,7 @@ def cmd_init(a):
     if r.returncode:
         sys.exit("first commit made, but %s exited %d: %s" % (" ".join(LEFTHOOK_INSTALL), r.returncode,
                                                              (r.stdout + r.stderr).strip()))
-    print("%s: forge repo kit %s (%s), first commit on %s, lefthook installed"
+    print("%s: plasma repo kit %s (%s), first commit on %s, lefthook installed"
           % (a.into, sha[:12], a.runtime, branch))
     print("project skeleton: %s" % (("wrote %s, so the first CI run has something to test; replace them"
                                      % ", ".join(sorted(project))) if project else
@@ -424,7 +424,7 @@ def cmd_init(a):
 
 
 def lint_cache():
-    return os.environ.get("FORGE_DESIGN_LINT_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "forge", "design-lint")
+    return os.environ.get("PLASMA_DESIGN_LINT_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "plasma", "design-lint")
 
 
 def registry_reachable():
@@ -490,7 +490,7 @@ def cmd_deps(a):
 def parser():
     p = argparse.ArgumentParser(prog="kit.py", description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name, fn, what in (("init", cmd_init, "a new repo: the kit at forge HEAD, its first commit, the hook"),
+    for name, fn, what in (("init", cmd_init, "a new repo: the kit at plasma HEAD, its first commit, the hook"),
                            ("render", cmd_render, "the working tree's kit into a git repo, no commit")):
         r = sub.add_parser(name, help=what)
         r.add_argument("--into", required=True, help="the target repo")
@@ -500,7 +500,7 @@ def parser():
         r.add_argument("--with", dest="addons", action="append", default=[], choices=ADDONS,
                        help="an optional add-on, repeatable")
         r.set_defaults(fn=fn)
-    sub.add_parser("deps", help="the design-tokens add-on's test packages, installed into forge's cache").set_defaults(fn=cmd_deps)
+    sub.add_parser("deps", help="the design-tokens add-on's test packages, installed into plasma's cache").set_defaults(fn=cmd_deps)
     return p
 
 

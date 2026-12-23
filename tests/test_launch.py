@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""`forge start NAME [ARGS...]` (forge/launch.py): claude started with the environment a named launcher declares in
-config/forge.json (`launchers`: {name: {"env": {VAR: value}}}), so one kind of session can carry a variable (the
+"""`plasma start NAME [ARGS...]` (plasma/launch.py): claude started with the environment a named launcher declares in
+config/plasma.json (`launchers`: {name: {"env": {VAR: value}}}), so one kind of session can carry a variable (the
 keepwarm switch of an orchestrator) without every session carrying it.
 
-The command was `forge launch` until it was renamed `forge start`; the red below is from when it was written.
+The command was `plasma launch` until it was renamed `plasma start`; the red below is from when it was written.
 Written first and run against the code that did not yet have the subcommand: 24 FAIL lines, the first "FAIL exit of a
-launch (the fake exits 0): (2, \"usage: forge [-h] ... forge: error: argument cmd: invalid choice: 'launch'", then "env
+launch (the fake exits 0): (2, \"usage: plasma [-h] ... plasma: error: argument cmd: invalid choice: 'launch'", then "env
 reaches claude: CACHE_TAX_AUTOWARM: None, want on" and "claude not on PATH: (exit, says so): (2, False), want (127, True)"
 (the cases that expect exit 2 pass by accident there, which is why each also checks the message). Negative control: with
-the env merge in forge/launch.py broken (`env = dict(os.environ)`) the run fails "FAIL env reaches claude:
+the env merge in plasma/launch.py broken (`env = dict(os.environ)`) the run fails "FAIL env reaches claude:
 CACHE_TAX_AUTOWARM: None, want on" and "FAIL the other launcher: its variable: None, want x". The mutation is not kept.
 
-The world is a toy: a forge.json under a temp dir that lib.SETTINGS points at (in the child process only), a fake
+The world is a toy: a plasma.json under a temp dir that lib.SETTINGS points at (in the child process only), a fake
 `claude` that writes its argv and two variables to a file, and a PATH that holds only the fake's directory (ORDERS 10: a
 "claude missing" case behind /usr/bin would find the real one). The command runs in a child because it replaces the process.
 Cases: the launcher's variable reaches claude; the caller's own variables stay; a variable of another launcher is not
 added; every argument after NAME, flags included, arrives untouched and in order; no name lists the launchers (and says
 so when there are none); an unknown name is exit 2 naming the known ones; a malformed `launchers` (not an object, a
-launcher not an object, `env` not an object, a value that is not a string, a key forge does not know) is exit 2 naming
+launcher not an object, `env` not an object, a value that is not a string, a key plasma does not know) is exit 2 naming
 the key; claude not on PATH is exit 127."""
 import json
 import os
@@ -27,17 +27,17 @@ import tempfile
 import time
 
 if sys.platform == "darwin":  # Linux and Windows run it (14.5); macOS is listed in full-suites.yml as not run
-    print("NOT RUN, NOT ARMED: forge start (profiles) is not ported to macOS: its fakes and its parent-death cases were written for Linux and Windows")
+    print("NOT RUN, NOT ARMED: plasma start (profiles) is not ported to macOS: its fakes and its parent-death cases were written for Linux and Windows")
     sys.exit(77)
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fakebin  # noqa: E402
 import sandbox  # noqa: E402
-from forge import sysutil  # noqa: E402
+from plasma import sysutil  # noqa: E402
 
 failures = []
-CHILD = ("import sys; from forge import cli, lib; lib.SETTINGS = sys.argv[1]; sys.exit(cli.main(sys.argv[2:]))")
+CHILD = ("import sys; from plasma import cli, lib; lib.SETTINGS = sys.argv[1]; sys.exit(cli.main(sys.argv[2:]))")
 FAKE = "import json, os, sys\njson.dump({'argv': sys.argv[1:], 'orq': os.environ.get('CACHE_TAX_AUTOWARM'), " \
        "'other': os.environ.get('OTHER_VAR'), 'kept': os.environ.get('CALLER_VAR')}, " \
        "open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), 'claude.out'), 'w'))\n"
@@ -51,7 +51,7 @@ def want(label, got, expected):
 
 
 def launch(tmp, launchers, args, with_claude=True, win=False):
-    """(exit code, stdout, stderr, what the fake claude recorded or None); with `win`, a fifth: what forge/launch.py used of POSIX
+    """(exit code, stdout, stderr, what the fake claude recorded or None); with `win`, a fifth: what plasma/launch.py used of POSIX
     on a host that is not Windows with the platform faked as Windows (WIN32_CHILD), or None."""
     bin_dir = os.path.join(tmp, "bin")
     os.makedirs(bin_dir, exist_ok=True)
@@ -61,17 +61,17 @@ def launch(tmp, launchers, args, with_claude=True, win=False):
     doc = {"integrations": {}}
     if launchers is not None:
         doc["launchers"] = launchers
-    settings = os.path.join(tmp, "forge.json")
+    settings = os.path.join(tmp, "plasma.json")
     with open(settings, "w") as fh:
         json.dump(doc, fh)
     env = sandbox.bare_env(tmp, tmp, PATH=bin_dir, CALLER_VAR="mine")
     win_log = os.path.join(tmp, "win.log")
     if win:
-        argv = [sys.executable, "-c", WIN32_CHILD, sandbox.FORGE, win_log] + args
-        env["FORGE_TEST_SETTINGS"] = settings
+        argv = [sys.executable, "-c", WIN32_CHILD, sandbox.PLASMA, win_log] + args
+        env["PLASMA_TEST_SETTINGS"] = settings
     else:
         argv = [sys.executable, "-c", CHILD, settings] + args
-    r = subprocess.run(argv, cwd=sandbox.FORGE, env=env, capture_output=True, text=True, timeout=60)
+    r = subprocess.run(argv, cwd=sandbox.PLASMA, env=env, capture_output=True, text=True, timeout=60)
     out = None
     if os.path.exists(out_file):
         with open(out_file) as fh:
@@ -82,14 +82,14 @@ def launch(tmp, launchers, args, with_claude=True, win=False):
     return r.returncode, r.stdout, r.stderr, out
 
 
-# ---- forge start @NAME: a session with a profile (4.3 U4) -------------------------------------------------------------------
+# ---- plasma start @NAME: a session with a profile (4.3 U4) -------------------------------------------------------------------
 # The world is test_profiles' (an engine copy, a toy HOME, the project `multi` with the profiles `toy-b` and `list`, `errs`
 # whose profiles each fail to resolve, `none` without `profiles`, `frozen-p`), and a PATH that holds only a fake directory
 # (claude, python3, git): the fake claude dumps what it was started with, reads the two files the profile gave it (they must
 # exist when claude starts).
 FAKE_PROFILE = """import json, os, sys
 argv = sys.argv[1:]
-if argv == ["--version"]:  # forge asks it of a claude that ended at once with an error
+if argv == ["--version"]:  # plasma asks it of a claude that ended at once with an error
     print("2.1.300 (Claude Code)")
     sys.exit(0)
 def take(flag):
@@ -108,15 +108,15 @@ sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 """
 SECRET = "fake-secret-value-123"
 # Windows faked on a POSIX host: the child runs the command with sysutil.WINDOWS set and every POSIX way of ending or replacing a process
-# watched, and writes down each use of one by forge/launch.py or forge/run.py themselves (a call from sysutil is the platform module's
+# watched, and writes down each use of one by plasma/launch.py or plasma/run.py themselves (a call from sysutil is the platform module's
 # own, which the Windows job of CI runs for real): the file named by argv[2] holds the list, empty when the code is clean.
 WIN32_CHILD = r"""
 import json, os, signal, subprocess, sys
 sys.path.insert(0, sys.argv[1])
-from forge import cli, lib, sysutil
+from plasma import cli, lib, sysutil
 log = sys.argv[2]
-if os.environ.get("FORGE_TEST_SETTINGS"):
-    lib.SETTINGS = os.environ["FORGE_TEST_SETTINGS"]
+if os.environ.get("PLASMA_TEST_SETTINGS"):
+    lib.SETTINGS = os.environ["PLASMA_TEST_SETTINGS"]
 sysutil.WINDOWS = True
 host_which = sysutil.which
 def which(*a, **k):  # the PATH and the files are this host's, not Windows'
@@ -126,7 +126,7 @@ def which(*a, **k):  # the PATH and the files are this host's, not Windows'
     finally:
         sysutil.WINDOWS = True
 sysutil.which = which
-MINE = ("forge.launch", "forge.run")
+MINE = ("plasma.launch", "plasma.run")
 bad = []
 
 def spy(mod, name):
@@ -209,9 +209,9 @@ def profile_cases():
     fakebin.script(fake_dir, "claude", FAKE_PROFILE)
     fake_path = fakebin.path_with(fake_dir)
     import shutil
-    state = os.path.join(home, ".forge", "state")
+    state = os.path.join(home, ".plasma", "state")
     outs = [0]
-    dumps = sandbox.mkdtemp("forge-dumps-")  # what the fake claude dumps stays out of the world the tests compare
+    dumps = sandbox.mkdtemp("plasma-dumps-")  # what the fake claude dumps stays out of the world the tests compare
 
     def env(extra=None, fake=True):
         outs[0] += 1
@@ -225,9 +225,9 @@ def profile_cases():
         e = env(extra, fake)
         if win:
             win_logs.append(os.path.join(dumps, "win-%d.log" % len(win_logs)))
-            argv = [sys.executable, "-c", WIN32_CHILD, w.forge, win_logs[-1], "start"] + args
+            argv = [sys.executable, "-c", WIN32_CHILD, w.plasma, win_logs[-1], "start"] + args
         else:
-            argv = [sys.executable, os.path.join(w.forge, "bin", "forge"), "start"] + args
+            argv = [sys.executable, os.path.join(w.plasma, "bin", "plasma"), "start"] + args
         return subprocess.Popen(argv, cwd=cwd, env=e, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True), e["FAKE_OUT"]
 
@@ -280,7 +280,7 @@ def profile_cases():
     want("1: --settings: env (the definition's wins over the common layer's)", (env_s.get("TOY_B"), env_s.get("TOY_ENV")), ("1", "from-def"))
     want("1: the servers file holds the profile's server and nothing else",
          d and json.loads(d["mcp"]) if d and d["mcp"] else None, {"mcpServers": {"toy-echo": {"type": "stdio", "command": "toy-echo", "args": []}}})
-    want("1: FORGE_PROFILE and FORGE_PROJECT reach claude", d and (d["env"].get("FORGE_PROFILE"), d["env"].get("FORGE_PROJECT")), ("toy-b", "multi"))
+    want("1: PLASMA_PROFILE and PLASMA_PROJECT reach claude", d and (d["env"].get("PLASMA_PROFILE"), d["env"].get("PLASMA_PROJECT")), ("toy-b", "multi"))
     want("1: claude runs in the directory the command ran in", d and d["cwd"], os.path.realpath(multi))
     under_state = [x for x in (flag(argv, "--settings"), flag(argv, "--mcp-config")) if x]
     want("1: both files are under lib.STATE, regenerated per project and profile",
@@ -290,7 +290,7 @@ def profile_cases():
     rec = tp.read_json(rec_path) if os.path.exists(rec_path) else None
     want("1: a session record, keyed by the session id", rec and (rec["profile"], rec["project"], rec["launcher_pid"], "parent" in rec),
          ("toy-b", "multi", pid, False))
-    want("1: the record's launcher is the pid claude is told it runs under", d and d["env"].get("FORGE_LAUNCHER_PID"), str(pid))
+    want("1: the record's launcher is the pid claude is told it runs under", d and d["env"].get("PLASMA_LAUNCHER_PID"), str(pid))
     if os.name != "nt":  # the Windows fake runs behind a .cmd, so its parent is cmd.exe
         want("1: the record's launcher is claude's parent", d and d["ppid"], pid)
     want("1: the record has a time", rec and isinstance(rec.get("at"), (int, float)), True)
@@ -300,13 +300,13 @@ def profile_cases():
     world_after = tree_of()
     changed = sorted(k for k in set(world_after) | set(world_before) if world_after.get(k) != world_before.get(k))
     want("2: the only files the launch wrote are under lib.STATE/profile-settings and profile-sessions",
-         [c for c in changed if not c.startswith("home/.forge/state/profile-")], [])
+         [c for c in changed if not c.startswith("home/.plasma/state/profile-")], [])
     for x in under_state:
         want("2: %s is private (only the user), it can hold a secret" % os.path.basename(x), sysutil.is_private(x), True)
 
     want("1: a profile without instructions adds no --append-system-prompt-file", argv and [a for a in argv if a.startswith("--append-system-prompt")], [])
     # (7) A profile's instructions reach that session only, as one --append-system-prompt: the lines joined, `~` as this machine's home.
-    # Written first, against the code without the field: "FAIL 7: toy-ins: exit: (2, \"! forge start: profile 'toy-ins' of project 'multi':
+    # Written first, against the code without the field: "FAIL 7: toy-ins: exit: (2, \"! plasma start: profile 'toy-ins' of project 'multi':
     # config/profile-defs/toy-ins.json: instructions is not a key of a definition ...\")". The file form, against the argv form of 7a3c905:
     # "FAIL 7: toy-ins: --append-system-prompt-file names a file under lib.STATE: None" and "FAIL 7: toy-ins: the text is in no argument:
     # ['- Line one.\nTools are in <home>/toy-tools.'], want []".
@@ -323,8 +323,8 @@ def profile_cases():
     want("7: toy-ins: the file holds the instructions, joined, `~/` as the home", d and d.get("prompt"), ins + "\n")
     want("7: toy-ins: the file is private (only the user)", pfile and os.path.exists(pfile) and sysutil.is_private(pfile), True)
     want("7: toy-ins: the text is in no argument", argv and [a for a in argv if "Line one" in a], [])
-    # Every resume or continue through forge start rebuilds the system prompt (review of PR 419): the conversation's recorded one may
-    # hold another profile's instructions, whatever this one has, the default label included (and the fork of a `forge switch` with no
+    # Every resume or continue through plasma start rebuilds the system prompt (review of PR 419): the conversation's recorded one may
+    # hold another profile's instructions, whatever this one has, the default label included (and the fork of a `plasma switch` with no
     # launcher above it is such a start). A new session keeps claude's snapshot.
     code, so, se, d, _ = start(["@toy-ins", "--resume", "abc"])
     want("7: toy-ins --resume: the system prompt is rebuilt", d and flag(d["argv"], "--system-prompt-snapshot"), "off")
@@ -342,7 +342,7 @@ def profile_cases():
     n_records = len(lists("profile-sessions"))
     for flags in (["--resume", "abc"], ["--resume=abc"], ["-c"], ["--continue"], ["-r"], ["--session-id", "mine"], ["--session-id=mine"]):
         code, so, se, d, _ = start(["@toy-b"] + flags)
-        want("1: %s: no --session-id of forge's own" % flags, (code, d and [a for a in d["argv"] if a.startswith("--session-id")]),
+        want("1: %s: no --session-id of plasma's own" % flags, (code, d and [a for a in d["argv"] if a.startswith("--session-id")]),
              (0, [f for f in flags if f.startswith("--session-id")]))
         want("1: %s: the user's flags arrive, the profile's too" % flags, d and (d["argv"][-len(flags):] == flags, "--settings" in d["argv"]), (True, True))
     # A prompt at the head of a resume's arguments: no --session-id of ours stands behind --mcp-config's value.
@@ -353,13 +353,13 @@ def profile_cases():
     code, so, se, d, _ = start(["@toy-b", "--model", "haiku", "--resume", "abc"])
     want("1: a resume among other flags is a resume", d and "--session-id" not in d["argv"], True)
     code, so, se, d, _ = start(["@toy-b"], extra=dict(FAKE_EXIT="7"))
-    want("1: claude's exit code is the launcher's, and forge has nothing to say of a claude that works", (code, se), (7, ""))
+    want("1: claude's exit code is the launcher's, and plasma has nothing to say of a claude that works", (code, se), (7, ""))
     # A claude that is on PATH and does not run (the shim mise leaves), and one planted in the project's folder with none on PATH.
     dead_dir = os.path.join(w.root, "deadbin")
     fakebin.script(dead_dir, "claude", "import sys\nsys.exit('mise ERROR No version is set for shim: claude')\n")
     dead_env = env()
     dead_env["PATH"] = fakebin.path_with(dead_dir)
-    r = subprocess.run([sys.executable, os.path.join(w.forge, "bin", "forge"), "start", "@toy-b"], cwd=multi, env=dead_env,
+    r = subprocess.run([sys.executable, os.path.join(w.plasma, "bin", "plasma"), "start", "@toy-b"], cwd=multi, env=dead_env,
                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     want("1: a claude that does not run: its exit code, and the official install command after its own error",
          (r.returncode, "No version is set" in r.stderr, "https://claude.ai/install." in r.stderr), (1, True, True))
@@ -417,10 +417,10 @@ def profile_cases():
     # A non-dict "servers" value in mcp-registry.json (e.g. a list holding the server's name) must raise ProfileError, not TypeError.
     with open(reg_path, "w", encoding="utf-8") as fh:
         fh.write('{"servers": ["toy-sec"]}')
-    check_sf = ("import sys; sys.path.insert(0, sys.argv[1]); from forge import launch, lib, profiles; "
+    check_sf = ("import sys; sys.path.insert(0, sys.argv[1]); from plasma import launch, lib, profiles; "
                 "p = lib.projects()['multi']; "
                 "launch.session_files('multi', p, 'toy-sec', {'skills_keep': [], 'plugins_keep': [], 'servers': ['toy-sec'], 'permissions': {}, 'env': {}})")
-    r_sf = subprocess.run([sys.executable, "-c", check_sf, w.forge], env=env(), capture_output=True, text=True, timeout=60)
+    r_sf = subprocess.run([sys.executable, "-c", check_sf, w.plasma], env=env(), capture_output=True, text=True, timeout=60)
     want("1: non-dict servers in mcp-registry.json raises ProfileError (not TypeError)",
          (r_sf.returncode != 0, "ProfileError" in r_sf.stderr and "not in config/mcp-registry.json" in r_sf.stderr, "TypeError" in r_sf.stderr),
          (True, True, False))
@@ -431,7 +431,7 @@ def profile_cases():
     code, so, se, d, pid = start(["@list"], cwd=tree)
     want("3: from a linked worktree: exit", (code, se), (0, ""))
     want("3: it resolves the main checkout's project and runs where it was called",
-         d and (d["env"].get("FORGE_PROJECT"), d["cwd"]), ("multi", os.path.realpath(tree)))
+         d and (d["env"].get("PLASMA_PROJECT"), d["cwd"]), ("multi", os.path.realpath(tree)))
     sk = json.loads(d["settings"])["skillOverrides"] if d and d["settings"] else None
     want("3: and the profile's skills (list: toy-a only)", sk, {"toy-a": "on", "toy-common": "on", "toy-b": "off", "toy-c": "off", "toy-other": "off"})
 
@@ -446,7 +446,7 @@ def profile_cases():
         before_r = tree_of()
         code, so, se, d, _ = start(args, cwd=cwd)
         want("4: %s: (exit, claude not run, nothing written)" % label, (code, d, tree_of() == before_r), (2, None, True))
-        want("4: %s: one line with the reason %r" % (label, why), (len(se.strip().splitlines()), why in se, se.startswith(("forge start", "! forge start"))),
+        want("4: %s: one line with the reason %r" % (label, why), (len(se.strip().splitlines()), why in se, se.startswith(("plasma start", "! plasma start"))),
              (1, True, True))
     code, so, se, d, _ = start(["@toy-"])
     want("4: an unknown name proposes the closest", (code, "did you mean '@toy-b'" in se), (2, True))
@@ -457,17 +457,17 @@ def profile_cases():
     want("4: claude not on PATH is exit 127 naming it, and nothing is written", (code, "claude" in se and "PATH" in se, tree_of() == before_r),
          (127, True, True))
     code, so, se, d, _ = start(["@"])
-    want("4: forge start @ lists the project's profiles, as forge list @ does", (code, d, all(x in so for x in ("code", "toy-b", "list", "toy-sec"))),
+    want("4: plasma start @ lists the project's profiles, as plasma list @ does", (code, d, all(x in so for x in ("code", "toy-b", "list", "toy-sec"))),
          (0, None, True))
     code, so, se, d, _ = start(["@"], cwd=w.pp("none"))
-    want("4: forge start @ with none says so, as forge list @ does (exit 1)", (code, "no profiles" in so, d), (1, True, None))
+    want("4: plasma start @ with none says so, as plasma list @ does (exit 1)", (code, "no profiles" in so, d), (1, True, None))
     code, so, se, d, _ = start(["@code"])
-    want("4: the default's label starts claude with no profile flags, FORGE_PROFILE set",
-         (code, d and [f for f in ("--settings", "--mcp-config", "--strict-mcp-config") if f in d["argv"]], d and d["env"].get("FORGE_PROFILE")),
+    want("4: the default's label starts claude with no profile flags, PLASMA_PROFILE set",
+         (code, d and [f for f in ("--settings", "--mcp-config", "--strict-mcp-config") if f in d["argv"]], d and d["env"].get("PLASMA_PROFILE")),
          (0, [], "code"))
 
     # The profile's own flags are not the user's to repeat: with two --settings claude keeps the last, so the user's would silently
-    # replace the profile (skills, plugins, env, denied tools) while FORGE_PROFILE and the record still say it is active. Red on
+    # replace the profile (skills, plugins, env, denied tools) while PLASMA_PROFILE and the record still say it is active. Red on
     # 2f85ddd: "FAIL 4: ['--settings', 'X']: refused, claude not run, nothing written: (0, {'argv': [...'--settings', '.../toy-b.json',
     # ..., '--settings', 'X'], ...}, False), want (2, None, True)" (the fake claude received both flags and the launch exited 0).
     for given in (["--settings", "X"], ["--settings=X"], ["--mcp-config", "X"], ["--mcp-config=X"], ["--strict-mcp-config"],
@@ -478,7 +478,7 @@ def profile_cases():
                                                                                 "--append-system-prompt-file"))
         want("4: %s: refused, claude not run, nothing written" % given, (code, d, tree_of() == before_s), (2, None, True))
         want("4: %s: one line naming %s and saying the profile sets it" % (given, flag_name),
-             (se.strip() == "! forge start: %s is set by the profile: a profile start refuses it in ARGS; run `forge start @toy-b` without it"
+             (se.strip() == "! plasma start: %s is set by the profile: a profile start refuses it in ARGS; run `plasma start @toy-b` without it"
               % flag_name), True)  # 4.4 U2: the refusal names the command that fixes it
     # The inline form stays the user's: claude (2.1.283 on) applies it after the profile's file, so neither replaces the other.
     code, so, se, d, _ = start(["@toy-ins", "--append-system-prompt", "mine"])
@@ -504,7 +504,7 @@ def profile_cases():
         code, so, se, d, _ = start(args)
         want("6: %s: exit 0, claude not run, nothing written" % args, (code, se, d, tree_of() == before_d), (0, "", None, True))
         for label, parts in (("the arguments", ("--settings", "--strict-mcp-config", "--mcp-config", "--session-id", "--model haiku")),
-                             ("the environment it would set", ("FORGE_PROFILE=toy-sec", "FORGE_PROJECT=multi")),
+                             ("the environment it would set", ("PLASMA_PROFILE=toy-sec", "PLASMA_PROJECT=multi")),
                              ("the files it would write", ("profile-settings/multi/toy-sec.json", "profile-settings/multi/toy-sec.mcp.json", "profile-sessions/"))):
             want("6: %s: %s" % (args, label), [x for x in parts if x not in so.replace(os.sep, "/")], [])
         want("6: %s: no secret printed" % args, SECRET in so + se, False)
@@ -526,12 +526,12 @@ def profile_cases():
             code, so, se, d, _ = start(args, extra=extra, win=True)
             used = json.load(open(win_logs[-1])) if os.path.exists(win_logs[-1]) else None
             want("8: win32 faked, %s: exit, arguments reach claude" % label, (code, bool(d) and all(a in d["argv"] for a in args[1:])), (exit_want, True))
-            want("8: win32 faked, %s: no POSIX call of forge/launch.py (killpg, exec, preexec_fn, a session, SIGHUP)" % label, used, [])
+            want("8: win32 faked, %s: no POSIX call of plasma/launch.py (killpg, exec, preexec_fn, a session, SIGHUP)" % label, used, [])
         code, so, se, d, _ = start(["@toy-b", "--dry-run"], win=True)
         want("8: win32 faked, --dry-run: exit 0, claude not run", (code, d), (0, None))
 
-    # (9) `forge switch @NAME` in a session no launcher started opens a terminal that runs the resume command, and prints that command.
-    # The terminal is the default of the system when config/forge.json names none: Windows Terminal (`wt`) on Windows, `xdg-terminal-exec`
+    # (9) `plasma switch @NAME` in a session no launcher started opens a terminal that runs the resume command, and prints that command.
+    # The terminal is the default of the system when config/plasma.json names none: Windows Terminal (`wt`) on Windows, `xdg-terminal-exec`
     # elsewhere; the fake one records what it was started with. Red on the code that had the one default: "FAIL 9: Windows default
     # terminal: ... (2, False)": `the terminal xdg-terminal-exec is not on PATH`.
     term_dir = os.path.join(w.root, "term")
@@ -547,21 +547,21 @@ def profile_cases():
         extra = dict(FAKE_TERM_OUT=term_out, CLAUDE_CODE_SESSION_ID=session)
         e = env(extra)
         e["PATH"] = fakebin.path_with(term_dir) + os.pathsep + e["PATH"]
-        argv = ([sys.executable, "-c", WIN32_CHILD, w.forge, os.path.join(dumps, "win-term.log"), "switch"] if win
-                else [sys.executable, os.path.join(w.forge, "bin", "forge"), "switch"]) + ["@toy-b"]
+        argv = ([sys.executable, "-c", WIN32_CHILD, w.plasma, os.path.join(dumps, "win-term.log"), "switch"] if win
+                else [sys.executable, os.path.join(w.plasma, "bin", "plasma"), "switch"]) + ["@toy-b"]
         r = subprocess.run(argv, cwd=multi, env=e, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=60)
         deadline = time.time() + 30
         while not os.path.exists(term_out) and time.time() < deadline:
             time.sleep(0.05)
         time.sleep(0.2)  # the fake closes the file after the last byte
         got = json.load(open(term_out)) if os.path.exists(term_out) else None
-        again = "forge start @toy-b --resume %s --fork-session" % session
+        again = "plasma start @toy-b --resume %s --fork-session" % session
         want("9: %s: exit 0 and the resume command printed" % label, (r.returncode, again in r.stdout), (0, True))
         want("9: %s: the terminal gets the resume command as its program's words" % label,
              got and got["argv"][-5:], ["start", "@toy-b", "--resume", session, "--fork-session"])
         want("9: %s: the terminal opens in the session's folder" % label, got and os.path.realpath(got["cwd"]), os.path.realpath(multi))
         # Windows Terminal starts in the profile's folder (%USERPROFILE%), not in its caller's, so its default says the folder itself.
-        # Red on `("wt",)`: "FAIL 9: this system's default terminal: wt is told the folder with -d: ['<python>', '<forge>/bin/forge'], want ['-d', '.']".
+        # Red on `("wt",)`: "FAIL 9: this system's default terminal: wt is told the folder with -d: ['<python>', '<plasma>/bin/plasma'], want ['-d', '.']".
         if name == "wt":
             want("9: %s: wt is told the folder with -d" % label, got and got["argv"][:2], ["-d", "."])
         else:
@@ -581,7 +581,7 @@ def main():
 
 def run_all():
     profile_cases()
-    with tempfile.TemporaryDirectory(prefix="forge-launch-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="plasma-launch-") as tmp:
         n = [0]
 
         def run(*a, **k):
@@ -620,7 +620,7 @@ def run_all():
                ("env not an object", {"orq": {"env": ["A"]}}, "orq"),
                ("a value that is not a string", {"orq": {"env": {"CACHE_TAX_AUTOWARM": True}}}, "CACHE_TAX_AUTOWARM"),
                ("a key with =", {"orq": {"env": {"A=B": "1"}}}, "A=B"),
-               ("a key forge does not know", {"orq": {"envs": {}}}, "envs"))
+               ("a key plasma does not know", {"orq": {"envs": {}}}, "envs"))
         for label, launchers, key in bad:
             for args in (["start", "orq"], ["start"]):
                 code, _, err, out = run(launchers, args)
@@ -633,7 +633,7 @@ def run_all():
             code, _, err, out, used = run(LAUNCHERS, ["start", "orq"] + argv, win=True)
             want("8: win32 faked, a named launcher: exit, its variable, the caller's, the arguments untouched",
                  (code, err, out and (out["orq"], out["kept"], out["argv"])), (0, "", ("on", "mine", argv)))
-            want("8: win32 faked, a named launcher: no POSIX call of forge/launch.py (exec among them)", used, [])
+            want("8: win32 faked, a named launcher: no POSIX call of plasma/launch.py (exec among them)", used, [])
             code, _, err, out, used = run(LAUNCHERS, ["start", "orq"], with_claude=False, win=True)
             want("8: win32 faked, claude not on PATH: (exit, says so)", (code, "claude" in err and "PATH" in err), (127, True))
     if failures:

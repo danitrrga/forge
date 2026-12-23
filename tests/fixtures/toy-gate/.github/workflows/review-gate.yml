@@ -1,5 +1,5 @@
 name: Review gate
-# A toy gate provider's reusable workflow: what forge guard needs of it is the workflow_call trigger.
+# A toy gate provider's reusable workflow: what plasma guard needs of it is the workflow_call trigger.
 on:
   workflow_call:
     inputs:

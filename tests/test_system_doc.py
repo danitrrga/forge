@@ -3,7 +3,7 @@
 frozen projects below it. Claude Code loads a parent directory's CLAUDE.md in every session below
 it, so every session in a frozen project reads ~/dev/CLAUDE.md, the dev project's pointer. That pointer says
 the generated files "here" are "overwritten on every SessionStart" and sends the agent to
-.claude/AGENT-SYSTEM.md, and for a frozen project both are false: forge writes nothing there, and
+.claude/AGENT-SYSTEM.md, and for a frozen project both are false: plasma writes nothing there, and
 the frozen project's copy is a stale one (research study 19, section
 1.3 point 3; plan step 4).
 
@@ -16,9 +16,9 @@ Seen failing before the fix: "dev's CLAUDE.md names its frozen project frozen-ap
 its project: got '<!-- BEGIN <pointer marker> (managed by sync_system_doc.py) -->\\n\\n##
 Shared agent-config system...'" -- the plain pointer, with no note.
 
-The constants the script and forge/uninstall.py share (banner, canonical doc, markers, marker_error) live in
-forge/system_doc.py, so uninstall imports them instead of running the script. Seen failing on 813e597, where
-the module does not exist: "FileNotFoundError: [Errno 2] No such file or directory: '.../forge/system_doc.py'"
+The constants the script and plasma/uninstall.py share (banner, canonical doc, markers, marker_error) live in
+plasma/system_doc.py, so uninstall imports them instead of running the script. Seen failing on 813e597, where
+the module does not exist: "FileNotFoundError: [Errno 2] No such file or directory: '.../plasma/system_doc.py'"
 from this file's own read of the markers."""
 import json
 import os
@@ -31,8 +31,8 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
 SCRIPT = os.path.join("scripts", "sync", "sync_system_doc.py")
-MODULE = os.path.join("forge", "system_doc.py")
-END = re.search(r'^END = "(.*)"$', open(os.path.join(sandbox.FORGE, MODULE), encoding="utf-8").read(), re.M).group(1)
+MODULE = os.path.join("plasma", "system_doc.py")
+END = re.search(r'^END = "(.*)"$', open(os.path.join(sandbox.PLASMA, MODULE), encoding="utf-8").read(), re.M).group(1)
 
 
 def read(p):
@@ -44,21 +44,21 @@ def read(p):
 
 
 def main():
-    tmp = sandbox.mkdtemp("forge-sysdoc-")
-    root, home, dev = (os.path.join(tmp, d) for d in ("forge", "home", "dev"))
+    tmp = sandbox.mkdtemp("plasma-sysdoc-")
+    root, home, dev = (os.path.join(tmp, d) for d in ("plasma", "home", "dev"))
     portal, app = os.path.join(dev, "Projects", "frozen-app"), os.path.join(dev, "Projects", "app")
     prof_app = os.path.join(dev, "Projects", "prof-app")
     ui_app = os.path.join(dev, "Projects", "ui-app")
     # The doc is the fixture's, not config/AGENT-SYSTEM.md of this checkout: a copy_engine copy has none. Red there
     # before (M1): "FileNotFoundError" copying .../docs/AGENT-SYSTEM.md (its path before it moved to config/) from sandbox.mini_root.
     stack = sandbox.stack_of(home)  # the canonical doc and the projects are the stack's (lib.STACK), not the checkout's
-    sandbox.mini_root(root, SCRIPT, os.path.join("forge", "mcp.py"), os.path.join("forge", "owned.py"),
-                      MODULE, os.path.join("forge", "profiles.py"), os.path.join("forge", "suggest.py"), stack=stack)  # the script claims what it creates
+    sandbox.mini_root(root, SCRIPT, os.path.join("plasma", "mcp.py"), os.path.join("plasma", "owned.py"),
+                      MODULE, os.path.join("plasma", "profiles.py"), os.path.join("plasma", "suggest.py"), stack=stack)  # the script claims what it creates
     os.makedirs(os.path.join(stack, "config"), exist_ok=True)
-    shutil.copy(os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "AGENT-SYSTEM.md"),
+    shutil.copy(os.path.join(sandbox.PLASMA, "tests", "fixtures", "config", "AGENT-SYSTEM.md"),
                 os.path.join(stack, "config", "AGENT-SYSTEM.md"))
     os.makedirs(os.path.join(root, "bin"))
-    open(os.path.join(root, "bin", "forge"), "w").close()  # lib.installed_root() wants it a file
+    open(os.path.join(root, "bin", "plasma"), "w").close()  # lib.installed_root() wants it a file
     projects = os.path.join(stack, "config", "projects")
     os.makedirs(projects)
     declared = ', "profiles": {"default": "toy-a", "offered": {"toy-b": {}}}'
@@ -90,19 +90,19 @@ def main():
         cwd=tmp, env=env, capture_output=True, text=True, encoding="utf-8", timeout=60).stdout
     check("the toy checkout's POINTER can be read", plain.endswith(END), plain)
 
-    # forge/system_doc.py holds what the script and uninstall share; the script re-exports it, same objects.
+    # plasma/system_doc.py holds what the script and uninstall share; the script re-exports it, same objects.
     probe = ("import sys; sys.argv = ['x']; sys.path.insert(0, %r); sys.path.insert(0, %r); import sync_system_doc as s; "
-             "from forge import system_doc as m; "
+             "from plasma import system_doc as m; "
              "sys.stdout.write(repr([getattr(s, n) is getattr(m, n) for n in ('CANON', 'GEN_BANNER', 'BEGIN', 'END', 'marker_error')]"
              " + [m.marker_error(m.BEGIN + m.BEGIN + m.END + m.END) is not None, m.marker_error(m.END + m.BEGIN) is not None,"
              " m.marker_error(m.BEGIN + m.END) is None, m.marker_error('') is None]))"
              % (root, os.path.dirname(os.path.join(root, SCRIPT))))
     r = subprocess.run([sys.executable, "-c", probe], cwd=tmp, env=env, capture_output=True, text=True, timeout=60)
-    check("forge.system_doc is what the script uses, and marker_error names the bad pairs",
+    check("plasma.system_doc is what the script uses, and marker_error names the bad pairs",
           r.stdout == repr([True] * 9), r.stdout + r.stderr)
     # The canonical doc is the owner's own setup, so it lives in config/, not in docs/ (engine documents only).
     # Seen failing on 4c4b33c: "FAIL the canonical doc is config/AGENT-SYSTEM.md and the banner names it: got ('docs/AGENT-SYSTEM.md', False)".
-    probe = ("import sys, os; sys.path.insert(0, %r); from forge import system_doc as m; "
+    probe = ("import sys, os; sys.path.insert(0, %r); from plasma import system_doc as m; "
              "sys.stdout.write(repr((os.path.relpath(m.CANON, %r).replace(os.sep, '/'), '/config/AGENT-SYSTEM.md by ' in m.GEN_BANNER)))" % (root, stack))
     r = subprocess.run([sys.executable, "-c", probe], cwd=tmp, env=env, capture_output=True, text=True, timeout=60)
     check("the canonical doc is config/AGENT-SYSTEM.md and the banner names it",
@@ -151,7 +151,7 @@ def main():
     check("with both docs/ and config/AGENT-SYSTEM.md, the canonical doc is config/'s",
           r.stdout == repr(("config/AGENT-SYSTEM.md", True)), "got " + r.stdout + r.stderr)
     os.replace(os.path.join(stack, "config", "AGENT-SYSTEM.md"), os.path.join(root, "docs", "AGENT-SYSTEM.md"))
-    probe = ("import sys, os; sys.path.insert(0, %r); from forge import system_doc as m; "
+    probe = ("import sys, os; sys.path.insert(0, %r); from plasma import system_doc as m; "
              "sys.stdout.write(repr((os.path.relpath(m.CANON, %r).replace(os.sep, '/'), '/docs/AGENT-SYSTEM.md by ' in m.GEN_BANNER)))" % (root, root))
     r = subprocess.run([sys.executable, "-c", probe], cwd=tmp, env=env, capture_output=True, text=True, timeout=60)
     check("with only docs/AGENT-SYSTEM.md, the canonical doc is that one and the banner names it",

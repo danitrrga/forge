@@ -2,12 +2,12 @@
 // The three harness metrics of a project, read from its Claude Code session transcripts:
 // context loaded before the first user message, tokens per commit, wall time of the gate
 // before each commit. Every metric prints how many items it processed and the run fails if
-// one processed zero (forge's rule: a control that saw nothing is not a PASS).
+// one processed zero (plasma's rule: a control that saw nothing is not a PASS).
 //
 // Reads ~/.claude/projects/<transcript key>/*.jsonl (top-level session files only for
 // metric 1; metrics 2 and 3 also read the matching subfolder's subagents/*.jsonl, whose
 // tokens metric 2 labels separately), plus the sibling folders of the project's worktrees.
-// The key is derived once, by `forge metrics` (forge/cli.py transcript_key), and passed in.
+// The key is derived once, by `plasma metrics` (plasma/cli.py transcript_key), and passed in.
 //
 // Usage:
 //   node scripts/metrics/harness-metrics.mjs --transcript-key=KEY --repo=DIR
@@ -170,7 +170,7 @@ function commitHashFromText(text) {
  * { sha, time } (full SHA, committer time in epoch seconds) if `hash` names a commit in `repo`,
  * else null. This is the repo
  * scope: a commit made from one of this project's sessions in another repository (a
- * forge agent's `cd ~/dev/Projects/forge && git commit`) has a hash this repo
+ * plasma agent's `cd ~/dev/Projects/plasma && git commit`) has a hash this repo
  * does not contain. An amended or gc'd commit can also vanish from
  * the object store, and would then be dropped too, which is why reproducing
  * the recorded baseline is the real control for this check, not the check.

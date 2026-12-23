@@ -6,10 +6,10 @@ which is the engine's own script;
 everything else passes. The rules, the window and the log are described where they start, below.
 
 consent_config() and production_error() are the one definition of a valid gateway.json and `production`:
-forge/lib.py (`_production_error`) and `forge doctor` (`_consent_guard`) load this file by path for them.
+plasma/lib.py (`_production_error`) and `plasma doctor` (`_consent_guard`) load this file by path for them.
 
 Moved out of guard_tool_use.py byte for byte, with a byte-for-byte copy of the guard's helpers it calls (the shell
-parsers, the prose and heredoc blanking, ROOT/FORGE/PROJECT/HOME); neither file imports the other, and an ordinary
+parsers, the prose and heredoc blanking, ROOT/PLASMA/PROJECT/HOME); neither file imports the other, and an ordinary
 guard call never reads this one. Its tests: test_consent_guard.py, and test_consent_mutants.py on demand.
 """
 import bisect
@@ -28,11 +28,11 @@ import subprocess
 import sys
 import tempfile
 
-# forge: this file lives in <forge>/hooks/, and its alert log in <forge>/logs/.
+# plasma: this file lives in <plasma>/hooks/, and its alert log in <plasma>/logs/.
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FORGE = os.path.realpath(ROOT)
+PLASMA = os.path.realpath(ROOT)
 # The repository this guard protects: CLAUDE_PROJECT_DIR, which Claude Code sets for hooks,
-# else the directory the hook was started in. Never this file's location, which is forge.
+# else the directory the hook was started in. Never this file's location, which is plasma.
 PROJECT = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
 HOME = os.path.realpath(os.path.expanduser("~"))
 
@@ -49,10 +49,10 @@ HOME = os.path.realpath(os.path.expanduser("~"))
 #   * grep or rg in the name-only or count-only form, or with the secret's name only in
 #     the search pattern;
 #   * a move, copy or link whose destination keeps a secret name, so any later
-#     dump of the destination still matches here (forge: a move INTO ~/.secrets/ is how a
+#     dump of the destination still matches here (plasma: a move INTO ~/.secrets/ is how a
 #     secret is put away);
-#   * awk reading stdin with a program that can open nothing (forge);
-#   * ssh whose one quoted remote command is itself inert (forge).
+#   * awk reading stdin with a program that can open nothing (plasma);
+#   * ssh whose one quoted remote command is itself inert (plasma).
 SEGMENT_SPLIT = re.compile(r"&&|\|\||;|(?<![>&])&(?![>&])|\n")
 
 # Commands whose quoted argument is prose (a message, a title, a body) to be
@@ -72,7 +72,7 @@ ONE_WORD_MESSAGE = re.compile(
     r"\s+(?:-m|--message)\s+)(?:%s|'%s'|\"%s\")(?=\s|$)" % (_WORD, _WORD, _WORD))
 # A heredoc body is prose only when the whole line that opens it is one of three idioms,
 # with nothing else on the line: a commit or PR message through `"$(cat <<'EOF'` or
-# `-F - <<'EOF'` (in forge also with a pathspec after the `-`), or text fed to grep or rg. What
+# `-F - <<'EOF'` (in plasma also with a pathspec after the `-`), or text fed to grep or rg. What
 # they read is a message or a pattern, which they do not write to a file, with one known exception
 # that is not handled: after `exec >/tmp/r.sh`, `grep . <<EOF` prints its body into that file. A heredoc that WRITES a
 # file (`cat > path <<'EOF'`) is not on the list: its body is matched like any other text. Hiding
@@ -558,7 +558,7 @@ SHELL_TOOLS = {"Bash", "run_shell_command", "shell"}
 # project the call runs in, validates both, and refuses EVERY call with CONSENT_ERROR when either is
 # invalid, as `--project` does for a bad config/guard/NAME.json. It never decides to ask a human on its
 # own authority from a half-read file. consent_config() and production_error() are the one definition of
-# what is valid: forge's lib.project_error and `forge doctor` import them by path.
+# what is valid: plasma's lib.project_error and `plasma doctor` import them by path.
 CONSENT_TOP_KEYS = ("_doc", "consent", "notify")  # notify is the notice gateway's: not looked at here
 CONSENT_KEYS = ("adapter", "timeout_s", "rules")
 CONSENT_RULE_KEYS = ("id", "match", "label", "risks")
@@ -594,7 +594,7 @@ def production_error(value):
 
 def consent_adapter(root, value):
     """The adapter's real path. Only "omarchy" (scripts/consent/omarchy) or a path that, once its links
-    and `..` are resolved, lies inside <forge>/scripts/consent/ counts: Write and Edit do not pass through
+    and `..` are resolved, lies inside <plasma>/scripts/consent/ counts: Write and Edit do not pass through
     the Bash guard, so any other path would let `adapter: /usr/bin/true` switch the window off."""
     if not isinstance(value, str) or not value.strip():
         raise ValueError("consent.adapter is not a non-empty string")
@@ -608,7 +608,7 @@ def consent_adapter(root, value):
 
 
 def expand_project_path(p, root, stack=None):
-    """A project_path as forge's lib.expand reads it: `<ROOT>` and `<ROOT>/...` are the forge checkout `root`, `<STACK>` and
+    """A project_path as plasma's lib.expand reads it: `<ROOT>` and `<ROOT>/...` are the plasma checkout `root`, `<STACK>` and
     `<STACK>/...` the stack `stack` (default ~/stack), `~` and `~/...` this HOME, an expanded path is normalised.
     Anything else is returned as written (an absolute path unchanged; a value that cannot be expanded stays non-absolute, which consent_config refuses)."""
     if p == "<ROOT>" or p.startswith(("<ROOT>/", "<ROOT>\\")):
@@ -620,14 +620,14 @@ def expand_project_path(p, root, stack=None):
     return p
 
 
-def consent_config(forge_root, stack=None):
-    """The validated consent configuration of the engine at forge_root (its adapter) and the stack (default ~/stack: its
+def consent_config(plasma_root, stack=None):
+    """The validated consent configuration of the engine at plasma_root (its adapter) and the stack (default ~/stack: its
     config/gateway.json and config/projects/): {"adapter": real path, "timeout_s",
     "rules", "notify", "projects": [{"file", "project_path", "production"?}, ...]}. ValueError, with the
     file in the message, when config/gateway.json is missing, unreadable or invalid, and when a project file
     cannot be read or has no project_path string. The projects are otherwise only loaded: a project's
     `production` is checked by production_error for the project that uses it."""
-    root = os.path.realpath(forge_root)
+    root = os.path.realpath(plasma_root)
     stack = stack or os.path.join(HOME, "stack")
     path = os.path.join(stack, "config", "gateway.json")
     try:
@@ -1156,15 +1156,15 @@ def consent_match(cfg, payload):
 def consent_error(why):
     """Refuses the call: stderr starts with CONSENT_ERROR, on one line, with the way back."""
     sys.stderr.write("CONSENT_ERROR: %s. Every call is refused until it is fixed; instead of retrying or going "
-                     "around it, tell the user what you wanted to run. Fix: edit that file in forge (the Edit "
+                     "around it, tell the user what you wanted to run. Fix: edit that file in plasma (the Edit "
                      "tool is free). To switch the window off: set integrations.consent to false in "
-                     "config/forge.json and run `forge sync --apply`, which removes the hook row.\n" % why)
+                     "config/plasma.json and run `plasma sync --apply`, which removes the hook row.\n" % why)
     sys.exit(2)
 
 
 def consent_main():
     try:
-        cfg = consent_config(FORGE)
+        cfg = consent_config(PLASMA)
     except ValueError as e:
         consent_error(str(e))
     raw = sys.stdin.read()
@@ -1193,7 +1193,7 @@ def consent_main():
 
 
 # ------------------------------------------------------------------ the window itself (1.1 U1c)
-# A call that matches a rule is asked about: FORGE_CONSENT=unattended blocks it with no window; otherwise
+# A call that matches a rule is asked about: PLASMA_CONSENT=unattended blocks it with no window; otherwise
 # the request is written, the adapter runs with a cap of consent.timeout_s and only its exit 0 lets the call
 # through. Every decision, and every failure to get one, is one line of consent.log and one stderr line that
 # says not to retry or go around it. The adapter is the only thing that talks to a person.
@@ -1235,8 +1235,8 @@ def consent_log(decision, digest, request, rule_ids):
     fields = [request["requested_at"], decision, digest, request["project"], rule_ids]
     line = "\t".join([_one_line(f) for f in fields] + [_one_line(request["command"], CONSENT_COMMAND_LOG)]) + "\n"
     try:
-        os.makedirs(os.path.join(HOME, ".forge", "state"), exist_ok=True)
-        fd = os.open(os.path.join(HOME, ".forge", "state", "consent.log"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        os.makedirs(os.path.join(HOME, ".plasma", "state"), exist_ok=True)
+        fd = os.open(os.path.join(HOME, ".plasma", "state", "consent.log"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
             os.write(fd, line.encode("utf-8"))
         finally:
@@ -1284,7 +1284,7 @@ def consent_decide(cfg, payload, matches):
         if prefix:
             sys.exit(2)
 
-    if os.environ.get("FORGE_CONSENT") == "unattended":
+    if os.environ.get("PLASMA_CONSENT") == "unattended":
         finish("unattended", "CONSENT_UNATTENDED:", "%s needs the user's approval and nobody is here to give it" % request["what"])
     adapter, runtime = cfg["adapter"], os.environ.get("XDG_RUNTIME_DIR")
     if not (os.path.isfile(adapter) and os.access(adapter, os.X_OK)):
@@ -1295,7 +1295,7 @@ def consent_decide(cfg, payload, matches):
                "private to go" % runtime)
     folder = answer = reason = None
     try:
-        folder = tempfile.mkdtemp(prefix="forge-consent-", dir=runtime)  # mode 700
+        folder = tempfile.mkdtemp(prefix="plasma-consent-", dir=runtime)  # mode 700
         path = os.path.join(folder, "request.json")
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:

@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
 TOY = sandbox.mkdtemp("agy-deny-test-")
-sys.path.insert(0, sandbox.FORGE)
+sys.path.insert(0, sandbox.PLASMA)
 failures, looked = [], [0]
 RULES = ["Read(//**/.agents/mcp_config.json)", "Read(~/.gemini/config/mcp_config.json)"]
 
@@ -25,12 +25,12 @@ def check(label, ok, detail=""):
 
 
 def import_with(agy):
-    """hooks.SECRET_DENY of a fresh process whose config/forge.json has the agy integration on or off."""
-    cfg = os.path.join(TOY, "forge-%s.json" % agy)
+    """hooks.SECRET_DENY of a fresh process whose config/plasma.json has the agy integration on or off."""
+    cfg = os.path.join(TOY, "plasma-%s.json" % agy)
     with open(cfg, "w", encoding="utf-8") as fh:
         json.dump({"integrations": {"agy": agy}}, fh)
-    code = ("import sys, json; sys.path.insert(0, %r); from forge import lib; lib.SETTINGS = %r; from forge import hooks; "
-            "print(json.dumps(hooks.SECRET_DENY))" % (sandbox.FORGE, cfg))
+    code = ("import sys, json; sys.path.insert(0, %r); from plasma import lib; lib.SETTINGS = %r; from plasma import hooks; "
+            "print(json.dumps(hooks.SECRET_DENY))" % (sandbox.PLASMA, cfg))
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=TOY)
     try:
         return json.loads(r.stdout.strip().splitlines()[-1])
@@ -38,15 +38,15 @@ def import_with(agy):
         return "no output: rc %s %s" % (r.returncode, (r.stderr or r.stdout)[-300:])
 
 
-from forge import lib  # noqa: E402
-lib.SETTINGS = os.path.join(TOY, "forge.json")
+from plasma import lib  # noqa: E402
+lib.SETTINGS = os.path.join(TOY, "plasma.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import hooks  # noqa: E402
+from plasma import hooks  # noqa: E402
 
 for windows in (False, True):
-    base = hooks.secret_deny("C:/src/forge" if windows else "/srv/forge", windows)
-    with_agy = hooks.secret_deny("C:/src/forge" if windows else "/srv/forge", windows, agy=True)
+    base = hooks.secret_deny("C:/src/plasma" if windows else "/srv/plasma", windows)
+    with_agy = hooks.secret_deny("C:/src/plasma" if windows else "/srv/plasma", windows, agy=True)
     check("agy off: the default list is unchanged (windows=%s)" % windows, not any(r in base for r in RULES), base)
     check("agy on: the two rules are added after the default ones (windows=%s)" % windows,
           [r for r in with_agy if r not in base] == RULES, with_agy)

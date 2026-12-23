@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""forge doctor row `project roots`: a project that lives inside another project's git repository and has skills of its
-own is a FAIL. Why: forge switches an enclosing project's neighbours' skills off in its settings (skills.neighbour_skills),
+"""plasma doctor row `project roots`: a project that lives inside another project's git repository and has skills of its
+own is a FAIL. Why: plasma switches an enclosing project's neighbours' skills off in its settings (skills.neighbour_skills),
 Claude Code applies those settings inside the nested directory too, and an inner "on" does not override an outer "off"
 (tested with claude -p on a toy tree: parent off + child on, in settings.local.json and in settings.json, the
 child's skill stayed hidden). A vault nested inside another project's repository lost six of its skills that way. The standard is one
@@ -10,7 +10,7 @@ Toy projects under /tmp with real `git init`s. The row is the function cli.neste
 Controls: with the nested-without-own-skills case turned into a FAIL, or the own-repository case into a FAIL, the matching
 case below fails; an outer repository that no project owns is not a problem (nothing hides the inner skills); reading zero
 projects is a FAIL, never a PASS.
-Seen failing before the row existed: "AttributeError: module 'forge.cli' has no attribute 'nested_project_roots'"."""
+Seen failing before the row existed: "AttributeError: module 'plasma.cli' has no attribute 'nested_project_roots'"."""
 import os
 import subprocess
 import sys
@@ -18,7 +18,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import sandbox  # noqa: E402
-from forge import cli  # noqa: E402
+from plasma import cli  # noqa: E402
 
 failures = []
 

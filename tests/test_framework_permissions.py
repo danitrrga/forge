@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""A plugin's permissions file (forge/plugins.py `permission_errors`, `load`, `merge`, called through forge/sync.py), 3.6 U2a and 14.1/T6.
+"""A plugin's permissions file (plasma/plugins.py `permission_errors`, `load`, `merge`, called through plasma/sync.py), 3.6 U2a and 14.1/T6.
 
 A plugin's manifest names a `permissions_file` (schema 1: `allow` rows with `rule` and `roles`, `not_allowed`, `owner_only` prefixes; an
-unknown key is refused). forge lints it when it reads the manifest, and writes its `allow` rules into the settings.local.json
+unknown key is refused). plasma lints it when it reads the manifest, and writes its `allow` rules into the settings.local.json
 `permissions.allow` of every project that lists the plugin by the path the project's own permissions take (so the owned claims of
-forge/skills.py write them and take them out); with `worktrees` the main checkout goes to `permissions.additionalDirectories` too, so a session in a linked
+plasma/skills.py write them and take them out); with `worktrees` the main checkout goes to `permissions.additionalDirectories` too, so a session in a linked
 worktree may reach it (3.6 Appendix B).
   * listed: exactly the union of the project's own allow rules and the list's, then the main checkout; not listed: nothing.
   * delisted: only what the list wrote goes (owned item claims); a rule put by hand stays.
@@ -40,20 +40,20 @@ os.makedirs(BIN)
 sandbox.set_home(HOME)
 os.environ["PATH"] = fakebin.path_with(BIN)  # order 10: only the fake directory on PATH
 fakebin.script(BIN, "claude", "import sys\nsys.exit(0)\n")  # the marketplace registration of the toy plugin
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib  # noqa: E402
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib  # noqa: E402
 
-BASE_SETTINGS = os.path.join(TOY, "forge-base.json")
+BASE_SETTINGS = os.path.join(TOY, "plasma-base.json")
 with open(BASE_SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
 lib.SETTINGS = BASE_SETTINGS
-from forge import plugins, sync  # noqa: E402
+from plasma import plugins, sync  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")  # this checkout may be a linked worktree, which never writes
 
@@ -67,12 +67,12 @@ def check(label, ok, detail=""):
 
 
 NAME = "toyfw"
-ROOT = os.path.join(TOY, "checkout")  # lib.ROOT: forge's write deny asks git for its tracked entries
-PLUGIN = os.path.join(HOME, ".forge", "plugins", NAME)  # a folder of the machine's plugins/ (lib.MACHINE)
+ROOT = os.path.join(TOY, "checkout")  # lib.ROOT: plasma's write deny asks git for its tracked entries
+PLUGIN = os.path.join(HOME, ".plasma", "plugins", NAME)  # a folder of the machine's plugins/ (lib.MACHINE)
 os.makedirs(os.path.join(PLUGIN, ".claude-plugin"))
 with open(os.path.join(PLUGIN, ".claude-plugin", "marketplace.json"), "w") as f:
     json.dump({"name": NAME, "owner": {"name": "toy"}, "plugins": [{"name": NAME, "source": "./"}]}, f)
-with open(os.path.join(PLUGIN, "forge-plugin.json"), "w") as f:
+with open(os.path.join(PLUGIN, "plasma-plugin.json"), "w") as f:
     json.dump({"harness": ["claude"], "permissions_file": "permissions.json", "worktrees": True}, f)
 os.makedirs(ROOT)  # the plugin folder no longer creates it
 with open(os.path.join(ROOT, "README.md"), "w") as f:
@@ -114,7 +114,7 @@ class World:
         os.makedirs(self.pdir)
         with open(os.path.join(self.cfg, "mcp-registry.json"), "w") as f:
             f.write('{"servers": {}}')
-        os.makedirs(os.path.join(lib.MACHINE, "credentials"), exist_ok=True)  # the store is the toy HOME's ~/.forge
+        os.makedirs(os.path.join(lib.MACHINE, "credentials"), exist_ok=True)  # the store is the toy HOME's ~/.plasma
         with open(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "w") as f:
             f.write("{}")
         self.names = set()
@@ -177,7 +177,7 @@ def row(rule, roles=("orchestrator",), **extra):
     return dict({"rule": rule, "roles": list(roles), "why": "toy", "measured": "toy-run/O7"}, **extra)
 
 
-R1, R2 = "Bash(fwx linear comment:*)", "Bash(fwx linear new:*)"
+R1, R2 = "Bash(apex linear comment:*)", "Bash(apex linear new:*)"
 LIST = {"_doc": "toy", "schema": 1,
         "allow": [row(R1), row(R2, ("orchestrator", "executor"))],
         "not_allowed": [{"action": "C2", "lever": "classifier", "owner": "3.x", "why": "toy", "measured": "toy-run/C2"}],
@@ -227,7 +227,7 @@ BAD = [
     ("Workflow", dict(LIST, allow=[row("Workflow")])),
     ("Monitor(*)", dict(LIST, allow=[row("Monitor(*)")])),
     ("Bash(git:*) against owner_only Bash(git push", dict(LIST, allow=[row("Bash(git:*)")])),
-    ("Bash(git push origin fwx/*) inside owner_only", dict(LIST, allow=[row("Bash(git push origin fwx/*)")])),
+    ("Bash(git push origin apex/*) inside owner_only", dict(LIST, allow=[row("Bash(git push origin apex/*)")])),
     ("Edit(hooks/guard.py) inside owner_only Edit(hooks/", dict(LIST, allow=[row("Edit(hooks/guard.py)")])),
     ("a row without roles", dict(LIST, allow=[{"rule": R1, "why": "toy"}])),
     ("a rule that is not a string", dict(LIST, allow=[row(42)])),
@@ -248,21 +248,21 @@ for label, bad in BAD:
     check("lint %s: the plugin is refused, naming the file" % label, spec is None and "permissions" in (why or ""), why)
 # production.commands of the project: the overlap is per project, so the plugin is refused for the project that has the command and the
 # project beside it is served. Red (seen, before the fix): 'production overlap: the project syncs without the plugin's rules -- ["Bash(git status:*)",
-# "Bash(fwx linear comment:*)", "Bash(fwx linear new:*)"]' and the plugins row said PASS: merge passed an empty production list to the lint.
+# "Bash(apex linear comment:*)", "Bash(apex linear new:*)"]' and the plugins row said PASS: merge passed an empty production list to the lint.
 pa, pc = project(), project()
 os.makedirs(os.path.join(ROOT, "hooks"), exist_ok=True)  # a project with `production` has its commands read by the consent guard of the checkout
-shutil.copy(os.path.join(sandbox.FORGE, "hooks", "consent_guard.py"), os.path.join(ROOT, "hooks", "consent_guard.py"))
+shutil.copy(os.path.join(sandbox.PLASMA, "hooks", "consent_guard.py"), os.path.join(ROOT, "hooks", "consent_guard.py"))
 wp = World(LIST)
-wp.put(project_file(pa, "prodhit", permissions={"allow": ["Bash(git status:*)"]}, production={"branches": ["release"], "commands": ["fwx linear new"]}))
+wp.put(project_file(pa, "prodhit", permissions={"allow": ["Bash(git status:*)"]}, production={"branches": ["release"], "commands": ["apex linear new"]}))
 wp.put(project_file(pc, "prodmiss", production={"branches": ["release"], "commands": ["ship "]}))
 code, out = wp.run()
 check("production overlap: the project syncs without the plugin's rules -- %s" % allow_of(pa), code == 0 and allow_of(pa) == ["Bash(git status:*)"], (code, out))
 check("production overlap: the project beside it, with another production command, still gets them -- %s" % allow_of(pc),
       R1 in allow_of(pc) and R2 in allow_of(pc), allow_of(pc))
-from forge import cli  # noqa: E402
+from plasma import cli  # noqa: E402
 row_ = cli.plugins_row()
 check("production overlap: the plugins row is FAIL naming the project and the command -- %s" % (row_,),
-      row_.level == "FAIL" and "prodhit" in row_.detail and "fwx linear new" in row_.detail, row_)
+      row_.level == "FAIL" and "prodhit" in row_.detail and "apex linear new" in row_.detail, row_)
 # ------------------------------------------------------------------------------------------ 5. permission_errors, the table
 ROLES = ("orchestrator", "executor", "reviewer")
 MODELS = set(ROLES)
@@ -273,14 +273,14 @@ def perr(*args):
     return plugins.permission_errors(*args)
 
 
-GOOD_RULES = ["Bash(fwx linear comment:*)", "Bash(git status:*)", "Workflow(fwx:execute)", "Agent(reviewer)", "Edit(src/app.py)",
-              "Bash(python3 tests/test_probe.py)", "mcp__linear-forge__save_comment", "Bash(pnpm test:*)"]
+GOOD_RULES = ["Bash(apex linear comment:*)", "Bash(git status:*)", "Workflow(apex:execute)", "Agent(reviewer)", "Edit(src/app.py)",
+              "Bash(python3 tests/test_probe.py)", "mcp__linear-plasma__save_comment", "Bash(pnpm test:*)"]
 for rule in GOOD_RULES:
     errs = perr(dict(LIST, allow=[row(rule)]), MODELS, [])
     check("table: %s is accepted -- %s" % (rule, errs), errs == [], errs)
 check("table: control, the toy list itself has no error", perr(LIST, MODELS, []) == [], perr(LIST, MODELS, []))
 for rule in ["Bash", "Bash()", "Bash(*)", "Bash(:*)", "Read(*)", "Bash(python3:*)", "Bash(python:*)", "Bash(node:*)", "Bash(bash *)", "Bash(npm:*)",
-             "Bash(pnpm *)", "Bash(uv:*)", "Agent", "Agent()", "Agent(*)", "Monitor", "Workflow", "Workflow(*)", "Write", "WebFetch", "mcp__linear-forge", "mcp__linear-forge__*"]:
+             "Bash(pnpm *)", "Bash(uv:*)", "Agent", "Agent()", "Agent(*)", "Monitor", "Workflow", "Workflow(*)", "Write", "WebFetch", "mcp__linear-plasma", "mcp__linear-plasma__*"]:
     errs = perr(dict(LIST, allow=[row(rule)]), MODELS, [])
     check("table: %s is rejected -- %s" % (rule, errs), len(errs) == 1 and rule in errs[0], errs)
 for rule, prod in [("Bash(deploy:*)", ["deploy "]), ("Bash(deploy prod now:*)", ["deploy prod"]), ("Bash(kubectl apply:*)", ["kubectl apply -f"])]:
@@ -294,7 +294,7 @@ check("table: control, the same rule beside another production command is accept
 # Seen failing on d99d54b (master, which ignored an unknown top-level key), the new checks red:
 #   FAIL table: an unknown key is refused naming it and the known ones -- []
 #   FAIL table: a list that moved its owner-only rows under an old key is refused -- []
-for rule in ("Bash(git:*)", "Bash(git push origin fwx/*)", "Edit(hooks/guard.py)"):
+for rule in ("Bash(git:*)", "Bash(git push origin apex/*)", "Edit(hooks/guard.py)"):
     errs = perr(dict(LIST, allow=[row(rule)]), MODELS, [])
     check("table: owner_only rejects %s -- %s" % (rule, errs), len(errs) == 1 and rule in errs[0], errs)
 errs = perr(dict(LIST, allow=[row(R1)]), MODELS, [])

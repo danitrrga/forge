@@ -3,10 +3,10 @@
 Run: python3 hooks/test_consent_guard.py
 
 Moved out of test_guard_tool_use.py with the consent code (the rows, the flows and the toy worlds as they were; the
-runner and the harness copied). Each case builds a scratch forge with a copy of BOTH files under test, the guard
+runner and the harness copied). Each case builds a scratch plasma with a copy of BOTH files under test, the guard
 named by GUARD_UNDER_TEST and the consent_guard.py beside it (test_consent_mutants.py mutates that one), and calls
 `--consent` on the guard, so a row fails both when the consent code is wrong and when the guard stops handing the
-call to it. Runs under `forge test`; test_consent_mutants.py runs it against every consent mutant, on demand.
+call to it. Runs under `plasma test`; test_consent_mutants.py runs it against every consent mutant, on demand.
 """
 import hashlib
 import importlib.util
@@ -46,7 +46,7 @@ CONSENT = os.path.join(os.path.dirname(GUARD), "consent_guard.py")
 # runs in, validates both, and rejects every call with CONSENT_ERROR when either is invalid (1.1 U1a; the
 # rules themselves come with U1b and U1c). Each case builds a scratch engine with its own copy of the guard under
 # test, because the guard finds its adapter from its location, and a toy HOME (<engine>/home) whose <stack> is the stack
-# and whose ~/.forge/state holds the log. Red before T3 (the guard read <engine>/config): "<label>: consent_config refused:
+# and whose ~/.plasma/state holds the log. Red before T3 (the guard read <engine>/config): "<label>: consent_config refused:
 # <engine>/config/gateway.json cannot be read" on every row, and "consent.log" found nowhere (it went to XDG_STATE_HOME). consent_config() and production_error() are
 # also called directly: they are the one definition the doctor row and lib.project_error import.
 import copy
@@ -85,7 +85,7 @@ def scratch_home(guard):
 
 
 _ADAPTER = "adapter outside scripts/consent"
-# (label, gateway.json as a function of the scratch forge: a dict, a str written as it is, or None for no
+# (label, gateway.json as a function of the scratch plasma: a dict, a str written as it is, or None for no
 # file; the text the error must contain, or None when it must be accepted). Run twice: through the function
 # and through `--consent`, so a validator that is right and a hook that does not call it both fail.
 # Red before, against ff74287 (no consent_config in the guard): 39 rows "consent_config missing from the guard"; with the production rows (12), the project rows (9) and 3 of the 4 mode rows, 63 of 64 consent rows fail.
@@ -130,7 +130,7 @@ CONSENT_CONFIG = [
     ("adapter a symlink that leaves the folder", lambda f: gw(adapter="scripts/consent/link-out"), _ADAPTER),
     ("adapter in a sibling folder with the same prefix", lambda f: gw(adapter="scripts/consent-evil/x"), _ADAPTER),
     ("adapter the folder itself", lambda f: gw(adapter="scripts/consent"), _ADAPTER),
-    ("adapter absolute outside forge", lambda f: gw(adapter="/bin/sh"), _ADAPTER),
+    ("adapter absolute outside plasma", lambda f: gw(adapter="/bin/sh"), _ADAPTER),
     ("adapter empty", lambda f: gw(adapter=""), "adapter"),
     ("adapter not a string", lambda f: gw(adapter=5), "adapter"),
     ("the file does not parse", lambda f: '{"consent": [', "gateway.json"),
@@ -155,7 +155,7 @@ CONSENT_PRODUCTION = [
     ("commands holds a number", {"branches": [], "commands": [1]}, "commands"),
 ]
 
-# Projects of a scratch forge, each a function of the scratch forge: {name: project}. A project_path of
+# Projects of a scratch plasma, each a function of the scratch plasma: {name: project}. A project_path of
 # "{f}/p/..." is made a directory. (label, projects, cwd of the call, rc, text of the error)
 _PROD_BAD = {"branches": "main"}
 _PROD_OK = {"branches": ["main"], "commands": []}
@@ -182,7 +182,7 @@ CONSENT_PROJECTS = [
     ("a sibling with the same name prefix is not the project",
      lambda f: {"a": {"project_path": f + "/p/a", "production": _PROD_BAD}}, "/p/ab", 0, ""),
 ]
-# E7: a project_path may be written `~/...` or `<ROOT>/...` (forge's lib.expand reads both), and the guard reads the
+# E7: a project_path may be written `~/...` or `<ROOT>/...` (plasma's lib.expand reads both), and the guard reads the
 # project files itself. Red before (the guard realpath'd the text, a folder named `<ROOT>` or `~` under the cwd):
 #   "project_path <ROOT>/...: wanted rc=2 'a.claude.json', got rc=0", the same for `~/...`, and
 #   "a relative project_path is refused: wanted rc=2 'project_path', got rc=0".
@@ -223,7 +223,7 @@ def stack_of(d):
     return sandbox.stack_of(os.path.join(d, "home"))
 
 
-def consent_forge(gateway, projects=None, symlinks=True):
+def consent_plasma(gateway, projects=None, symlinks=True):
     """A scratch engine: a copy of the guard under test and of its consent_guard.py at hooks/, and scripts/consent/ with an
     adapter and a symlink that leaves it; and its toy HOME (home/), whose stack (home/stack) holds config/gateway.json as
     `gateway` says (a dict, text, or None for no file) and config/projects/<name>.claude.json. Returns (engine dir, the
@@ -266,7 +266,7 @@ def consent_module():
 
 
 def consent_config_row(label, doc_fn, want):
-    f, guard = consent_forge(None)
+    f, guard = consent_plasma(None)
     stack = stack_of(f)
     doc = doc_fn(f)
     if doc is not None:
@@ -316,7 +316,7 @@ def consent_production_row(label, value, want):
 
 def consent_project_row(label, projects_fn, cwd, want, why, home=False):
     """`home`: the guard's HOME is the scratch engine's toy home, so a `~/...` project_path lands inside it."""
-    f, guard = consent_forge(good_gateway())
+    f, guard = consent_plasma(good_gateway())
     stack = stack_of(f)
     for name, prof in projects_fn(f).items():
         with open(os.path.join(stack, "config", "projects", name + ".claude.json"), "w", encoding="utf-8") as fh:
@@ -332,8 +332,8 @@ def consent_project_row(label, projects_fn, cwd, want, why, home=False):
 
 def consent_mode_row(name):
     """The rest of `--consent`: what it refuses besides a bad configuration, and what it does not run."""
-    f, guard = consent_forge(good_gateway())
-    bad, bad_guard = consent_forge(gw(timeout_s=0))
+    f, guard = consent_plasma(good_gateway())
+    bad, bad_guard = consent_plasma(gw(timeout_s=0))
     if name == "core-not-run":
         # Only the consent rules run in this mode (1.1 5.2): a core refusal is not its to give.
         rc, err = run_tool("Bash", {"command": "cat .env.local"}, None, guard, ["--consent"])
@@ -356,7 +356,7 @@ def consent_mode_row(name):
     if name == "message":
         # The refusal names the file, the fix and the way back (1.1 section 4), on one line.
         rc, err = run_tool("Bash", {"command": "git status"}, None, bad_guard, ["--consent"])
-        for part in ("gateway.json", "integrations.consent", "forge sync --apply", "instead"):
+        for part in ("gateway.json", "integrations.consent", "plasma sync --apply", "instead"):
             if part not in err:
                 return "the CONSENT_ERROR names no %r: %r" % (part, err.strip()[:200])
         return bad_message(err)
@@ -373,7 +373,7 @@ CONSENT_STDIN = [("empty stdin", ""), ("malformed stdin", '{"tool_name": "Bash",
 
 
 def consent_stdin_row(label, raw):
-    f, guard = consent_forge(good_gateway())
+    f, guard = consent_plasma(good_gateway())
     rc, err = run_payload(raw, None, guard, ["--consent"])
     if rc != 2 or not err.startswith("CONSENT_ERROR:") or "stdin" not in err:
         return "%s: wanted rc=2 and one CONSENT_ERROR line naming stdin, got rc=%s %r" % (label, rc, err.strip()[:160])
@@ -400,7 +400,7 @@ CONSENT_PROFILES = [
 
 
 def consent_profile_row(label, text, want):
-    f, guard = consent_forge(good_gateway())
+    f, guard = consent_plasma(good_gateway())
     pdir = os.path.join(stack_of(f), "config", "projects")
     if text is None:
         os.rmdir(pdir)
@@ -419,11 +419,11 @@ def consent_profile_row(label, text, want):
 
 # ------------------------------------------------------------------ the window (1.1 U1c)
 #
-# The adapter under test is always a fake: a shell script in the toy forge's scripts/consent/ that records what
+# The adapter under test is always a fake: a shell script in the toy plasma's scripts/consent/ that records what
 # it was given in $FAKE_OUT (its $1, the request, the modes of the file and of its directory, its pid, one line
 # per call) and exits as $FAKE_MODE says (yes: 0; no: 1; code3: 3 with a reason on stderr; code4: 4; code7: 7; sleep: a child that sleeps 30 s, then 0). No real window is ever
 # opened. XDG_RUNTIME_DIR points at a temp dir and HOME is the scratch engine's toy home, so the real consent.log is never
-# written: it goes to ~/.forge/state/consent.log.
+# written: it goes to ~/.plasma/state/consent.log.
 #
 # Red before, against the guard of U1b (9f5ac1f, a match exits 2 `CONSENT_ERROR: not wired yet`): 84 rows fail
 # (68 match rows, 2 rule rows, 14 of the 15 flow rows; the 15th, a call that matches nothing, passes), each as "<label>: wanted rc=2 'CONSENT_DECLINED:' after one adapter call, got rc=2 CONSENT_ERROR:
@@ -455,8 +455,8 @@ esac
 """
 
 
-def install_fake(forge, name="fake", mode=0o755):
-    p = os.path.join(forge, "scripts", "consent", name)
+def install_fake(plasma, name="fake", mode=0o755):
+    p = os.path.join(plasma, "scripts", "consent", name)
     with open(p, "w") as fh:
         fh.write(FAKE_ADAPTER)
     os.chmod(p, mode)
@@ -464,14 +464,14 @@ def install_fake(forge, name="fake", mode=0o755):
 
 def consent_call(guard, tool, ti, cwd, mode, env=None, payload=None, runtime=None):
     """One `--consent` call with the fake adapter answering `mode`. Returns a namespace: rc, err, took, out (the
-    directory the fake records in), runtime (the XDG dir), state (the toy home's ~/.forge/state), calls (how many times it
+    directory the fake records in), runtime (the XDG dir), state (the toy home's ~/.plasma/state), calls (how many times it
     ran), request (the request it was handed, {} when never called) and the log lines."""
     out, rt = (sandbox.mkdtemp("guard-test-%s-" % n) for n in ("fake", "runtime"))
-    st = os.path.join(scratch_home(guard), ".forge", "state")
+    st = os.path.join(scratch_home(guard), ".plasma", "state")
     e = {"FAKE_OUT": out, "FAKE_MODE": mode, "XDG_RUNTIME_DIR": runtime or rt}
     e.update(env or {})
     log = os.path.join(st, "consent.log")
-    before = len(open(log).read().splitlines()) if os.path.exists(log) else 0   # a toy home is shared by the calls of one forge
+    before = len(open(log).read().splitlines()) if os.path.exists(log) else 0   # a toy home is shared by the calls of one plasma
     start = time.monotonic()
     rc, err = run_payload(json.dumps(dict({"tool_name": tool, "tool_input": ti, "cwd": cwd}, **(payload or {}))),
                           e, guard, ["--consent"])
@@ -490,19 +490,19 @@ def consent_call(guard, tool, ti, cwd, mode, env=None, payload=None, runtime=Non
                                  calls=len(read("calls").splitlines()), log=lines, log_all=every)
 
 
-def flow_forge(adapter="scripts/consent/fake", timeout_s=120, fake=True, fake_mode=0o755):
-    """A toy forge for the flow: project `toy` rooted at a temp dir, whose production commands include `gh pr merge`
-    and the MCP tool mcp__db-toy__execute_sql. Returns (guard, project root, forge)."""
+def flow_plasma(adapter="scripts/consent/fake", timeout_s=120, fake=True, fake_mode=0o755):
+    """A toy plasma for the flow: project `toy` rooted at a temp dir, whose production commands include `gh pr merge`
+    and the MCP tool mcp__db-toy__execute_sql. Returns (guard, project root, plasma)."""
     root = sandbox.mkdtemp("guard-test-flow-")
-    f, guard = consent_forge(gw(adapter=adapter, timeout_s=timeout_s),
+    f, guard = consent_plasma(gw(adapter=adapter, timeout_s=timeout_s),
                              {"toy": {"project_path": root, "production": CONSENT_PRODUCTION_TOY}}, symlinks=False)
     if fake:
         install_fake(f, mode=fake_mode)
     return guard, root, f
 
 
-def flow_call(mode, command="gh pr merge 12", forge=None, env=None, **kw):
-    guard, root, f = forge or flow_forge()
+def flow_call(mode, command="gh pr merge 12", plasma=None, env=None, **kw):
+    guard, root, f = plasma or flow_plasma()
     e = {"CLAUDE_PROJECT_DIR": f}
     e.update(env or {})
     return consent_call(guard, "Bash", {"command": command, "description": "merge the pr"}, root, mode, e,
@@ -566,7 +566,7 @@ def flow_request(name):
 
 
 def flow_mcp(name):
-    guard, root, f = flow_forge()
+    guard, root, f = flow_plasma()
     big = "select 1; " * 400
     r = consent_call(guard, "mcp__db-toy__execute_sql", {"sql": big}, root, "yes", {"CLAUDE_PROJECT_DIR": f})
     q = r.request
@@ -620,7 +620,7 @@ def flow_other_exit(name):
 
 
 def flow_timeout(name):
-    r, _ = flow_call("sleep", forge=flow_forge(timeout_s=1))
+    r, _ = flow_call("sleep", plasma=flow_plasma(timeout_s=1))
     if r.took > 8:
         return "the adapter sleeps 30 s and timeout_s is 1: the hook took %.1f s" % r.took
     err = _says(r, "CONSENT_TIMEOUT:") or _log_ok(r, "timeout")
@@ -647,12 +647,12 @@ def flow_timeout(name):
 
 
 def flow_missing(name):
-    r, _ = flow_call("yes", forge=flow_forge(adapter="scripts/consent/nope", fake=False))
+    r, _ = flow_call("yes", plasma=flow_plasma(adapter="scripts/consent/nope", fake=False))
     return _says(r, "CONSENT_ERROR:") or _log_ok(r, "error")
 
 
 def flow_not_executable(name):
-    r, _ = flow_call("yes", forge=flow_forge(fake_mode=0o644))
+    r, _ = flow_call("yes", plasma=flow_plasma(fake_mode=0o644))
     if r.calls:
         return "an adapter that is not executable was run"
     return _says(r, "CONSENT_ERROR:") or _log_ok(r, "error")
@@ -666,7 +666,7 @@ def flow_no_runtime_dir(name):
 
 
 def flow_unattended(name):
-    r, _ = flow_call("yes", env={"FORGE_CONSENT": "unattended"})
+    r, _ = flow_call("yes", env={"PLASMA_CONSENT": "unattended"})
     if r.calls:
         return "unattended: the adapter was called (%d times)" % r.calls
     if os.listdir(r.runtime):
@@ -676,15 +676,15 @@ def flow_unattended(name):
 
 def flow_attended_values(name):
     for value in ("", "attended", "UNATTENDED"):
-        r, _ = flow_call("no", env={"FORGE_CONSENT": value})
+        r, _ = flow_call("no", env={"PLASMA_CONSENT": value})
         if r.calls != 1 or not r.err.startswith("CONSENT_DECLINED:"):
-            return "FORGE_CONSENT=%r is not unattended: wanted the window (1 call, DECLINED), got %d calls %r" % (
+            return "PLASMA_CONSENT=%r is not unattended: wanted the window (1 call, DECLINED), got %d calls %r" % (
                 value, r.calls, r.err.strip()[:80])
     return None
 
 
 def flow_no_match(name):
-    for env in ({}, {"FORGE_CONSENT": "unattended"}):
+    for env in ({}, {"PLASMA_CONSENT": "unattended"}):
         r, _ = flow_call("yes", "ls -la && gh pr view 12", env=env)
         if r.rc != 0 or r.err or r.calls or r.log or os.listdir(r.runtime):
             return "an action that matches no rule (env %s): rc=%s %r, adapter calls %d, log %r" % (
@@ -696,10 +696,10 @@ def flow_log(name):
     """One line per decision, appended: two calls, two lines, the directory made when missing; a command of 300
     characters with a tab and a newline is cut at 200 and stays on one line of six columns; the hash is the
     sha256 of the request the adapter was handed."""
-    guard, root, f = flow_forge()
+    guard, root, f = flow_plasma()
     cmd = "gh pr merge 12\t--x\n" + "y" * 300
-    r1, _ = flow_call("yes", cmd, forge=(guard, root, f))
-    r2, _ = flow_call("no", "gh pr merge 13", forge=(guard, root, f))
+    r1, _ = flow_call("yes", cmd, plasma=(guard, root, f))
+    r2, _ = flow_call("no", "gh pr merge 13", plasma=(guard, root, f))
     if len(r2.log_all) != 2 or [x.split("\t")[1] for x in r2.log_all] != ["approved", "declined"]:
         return "two decisions: wanted the log lines approved, declined, got %r" % r2.log_all
     cols = r2.log_all[0].split("\t")
@@ -714,14 +714,14 @@ def flow_log(name):
 def flow_log_unwritable(name):
     """A log that cannot be written does not change the answer: the user said yes (or no) and that stands."""
     def blocked():
-        forge = flow_forge()
-        os.makedirs(os.path.join(scratch_home(forge[0]), ".forge"))
-        open(os.path.join(scratch_home(forge[0]), ".forge", "state"), "w").close()   # a file where the folder goes
-        return forge
-    r, _ = flow_call("yes", forge=blocked())
+        plasma = flow_plasma()
+        os.makedirs(os.path.join(scratch_home(plasma[0]), ".plasma"))
+        open(os.path.join(scratch_home(plasma[0]), ".plasma", "state"), "w").close()   # a file where the folder goes
+        return plasma
+    r, _ = flow_call("yes", plasma=blocked())
     if r.rc != 0:
         return "yes with an unwritable log: wanted rc=0, got rc=%s %s" % (r.rc, r.err.strip()[:120])
-    r, _ = flow_call("no", forge=blocked())
+    r, _ = flow_call("no", plasma=blocked())
     first, _, warning = r.err.partition("\n")
     r.err = first + "\n"
     if "consent.log could not be written" not in warning:
@@ -763,7 +763,7 @@ def consent_flow_row(name):
 
 # ------------------------------------------------------------------ which actions match a rule (1.1 U1b)
 #
-# Each row feeds one call to `--consent` of the guard under test, copied into a toy forge (consent_forge) whose
+# Each row feeds one call to `--consent` of the guard under test, copied into a toy plasma (consent_plasma) whose
 # project `toy` covers a toy world: repos a and b under one project root, a bare local remote (every real push
 # of this suite goes there and nowhere else), repo c and a worktree of a OUTSIDE the project root, and repo d
 # with push.default=matching. A call that matches reaches the fake adapter (U1c; U1b printed `CONSENT_ERROR: not
@@ -787,7 +787,7 @@ _CONSENT_WORLD_LOCK = threading.Lock()
 
 
 def consent_world():
-    """The toy world, built once: (a namespace with the scratch forge, its guard, the repos, the environment)."""
+    """The toy world, built once: (a namespace with the scratch plasma, its guard, the repos, the environment)."""
     with _CONSENT_WORLD_LOCK:
         if _CONSENT_WORLD:
             return _CONSENT_WORLD[0]
@@ -815,13 +815,13 @@ def consent_world():
         sandbox.git(d, "config", "push.default", "matching")
         sandbox.git(c, "commit", "--allow-empty", "-m", "c work")
         sandbox.git(a, "worktree", "add", wt, "-b", "wt-branch")
-        forge, guard = consent_forge(gw(adapter="scripts/consent/fake"),
+        plasma, guard = consent_plasma(gw(adapter="scripts/consent/fake"),
                                      {"toy": {"project_path": root, "production": CONSENT_PRODUCTION_TOY}}, symlinks=False)
-        install_fake(forge)
+        install_fake(plasma)
         w = types.SimpleNamespace(
-            forge=forge, guard=guard, root=root, outside=outside, a=a, b=b, c=c, d=d, wt=wt, remote=remote,
+            plasma=plasma, guard=guard, root=root, outside=outside, a=a, b=b, c=c, d=d, wt=wt, remote=remote,
             sha=sandbox.git(a, "rev-parse", "--short", "HEAD").strip(),
-            env={"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "CLAUDE_PROJECT_DIR": forge})
+            env={"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "CLAUDE_PROJECT_DIR": plasma})
         _CONSENT_WORLD.append(w)
         return w
 
@@ -857,7 +857,7 @@ def consent_rule_row(label, keep, command, want):
     gate = gw(adapter="scripts/consent/fake")
     gate["consent"]["rules"] = [r for r in gate["consent"]["rules"] if r["match"] == keep]
     root = sandbox.mkdtemp("guard-test-rules-")
-    f, guard = consent_forge(gate, {"toy": {"project_path": root, "production": CONSENT_PRODUCTION_TOY}}, symlinks=False)
+    f, guard = consent_plasma(gate, {"toy": {"project_path": root, "production": CONSENT_PRODUCTION_TOY}}, symlinks=False)
     install_fake(f)
     r = consent_call(guard, "Bash", {"command": command}, root, "no", {"CLAUDE_PROJECT_DIR": f})
     if r.rc != want or (want == 2 and not r.err.startswith("CONSENT_DECLINED:")):
@@ -1046,7 +1046,7 @@ _GUARD_MODULE = {}
 
 def run_inproc(raw, env_extra=None, guard=GUARD, argv=()):
     saved_env = dict(os.environ)
-    os.environ.update(FORGE_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO)
+    os.environ.update(PLASMA_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO)
     os.environ.update(env_extra or {})
     old_in, old_err = sys.stdin, sys.stderr
     # The guard reads stdin as bytes (`sys.stdin.buffer`, UTF-8). Red before (GUARD_TEST_INPROC=1, the mode of
@@ -1056,7 +1056,7 @@ def run_inproc(raw, env_extra=None, guard=GUARD, argv=()):
     rc = 0
     try:
         # One module per file: the config cases run CFG_GUARD, whose location is the scratch
-        # forge. Loading it under GUARD's cached module would run them against the core alone.
+        # plasma. Loading it under GUARD's cached module would run them against the core alone.
         # The project is read when the module loads, so a case with another project loads its own copy.
         key = (guard, os.environ.get("CLAUDE_PROJECT_DIR"), os.environ.get("HOME"))
         if key not in _GUARD_MODULE:
@@ -1089,7 +1089,7 @@ def run_payload(raw, env_extra=None, guard=GUARD, argv=()):
         env_extra = dict({"HOME": home, "USERPROFILE": home}, **(env_extra or {}))
     if INPROC:
         return run_inproc(raw, env_extra, guard, argv)
-    env = dict(os.environ, FORGE_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO)
+    env = dict(os.environ, PLASMA_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO)
     env.update(env_extra or {})
     # Claude Code gives the hook 10 s (the project's entry); a guard that runs out of time does
     # not block, so a slow case is a failing case, not a crash of this suite.

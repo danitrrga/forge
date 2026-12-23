@@ -13,7 +13,7 @@ says which commit. MAP has one line per glob:
 Blank lines and `#` lines are skipped; REPO, PATH and DIR are words, quoted when they hold a space (`~` is the home folder). In GLOB `*` is any
 characters but `/`, `**` any characters and `?` one character but `/`. A glob with no wildcard homes one path, and PATH (or DIR)
 is that file; otherwise the glob's literal folder (up to its last `/` before the first wildcard) is replaced by PATH (or DIR), so
-`docs/*.md -> git R HEAD .fwx/durable/` homes `docs/a.md` at `.fwx/durable/a.md`.
+`docs/*.md -> git R HEAD .apex/durable/` homes `docs/a.md` at `.apex/durable/a.md`.
 
 Exit 0 when every tracked path matches exactly one glob and its home holds the same blob (git's own blob id, read from the file as it
 is), or the line says `changed: <why>` (a different blob is then the line's word) or `drop: <why>`; the output ends `looked at N paths`.

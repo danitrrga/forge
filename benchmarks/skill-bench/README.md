@@ -75,7 +75,7 @@ curated task: every check gives its declared verdict at base, at least one fails
 
 ```bash
 B=python3\ scripts/bench/skill_bench.py
-$B run --arm none --arm new=skills/my-skill --tasks field:process --k 3   # --out DIR, or $XDG_DATA_HOME/forge/skill-bench/runs/<timestamp>
+$B run --arm none --arm new=skills/my-skill --tasks field:process --k 3   # --out DIR, or $XDG_DATA_HOME/plasma/skill-bench/runs/<timestamp>
 $B report --base none                                                    # the latest run, or --out DIR
 ```
 
@@ -89,7 +89,7 @@ the CLAUDE.md marker, the hook ran, the agent was listed, none of it in an empty
 `run.json` records an overlay's hash under `config`, so changing it under the same arm name is refused like a changed skill. The agent
 decides by itself whether to use the skill (that is what triggering is worth); `--force-skill` tells it to. Each run is an
 isolated `claude -p` (own config dir: no user hooks, skills, CLAUDE.md, MCP or credentials file; it logs in with the long-lived token of
-`claude setup-token`, stored as `FORGE_MEASURE_OAUTH_TOKEN` in the secret store and passed as `CLAUDE_CODE_OAUTH_TOKEN`; a run without
+`claude setup-token`, stored as `PLASMA_MEASURE_OAUTH_TOKEN` in the secret store and passed as `CLAUDE_CODE_OAUTH_TOKEN`; a run without
 a usable key refuses to start, and `--bare` is never used because it ignores the token) inside bubblewrap when installed.
 The measured agent runs with the token in its environment. The stream, the stderr, the transcript and the result records (`result.json`, `run.json`) the run stores have it replaced by
 `[REDACTED: measurement token]`, but a file the agent writes into its work directory can hold it, and the run keeps those files as they are:

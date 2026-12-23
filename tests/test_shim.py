@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""`forge shim` (forge/shim.py): prints a shell function named `claude`, so that `claude @NAME` starts a session of that
-profile (`forge start @NAME ...`) while every other `claude` stays what it is. `forge shim --check @NAME` is the probe the
+"""`plasma shim` (plasma/shim.py): prints a shell function named `claude`, so that `claude @NAME` starts a session of that
+profile (`plasma start @NAME ...`) while every other `claude` stays what it is. `plasma shim --check @NAME` is the probe the
 function calls, only when its first argument starts with `@`: exit 0 when NAME is the default label or an offered profile of
 the directory's project, 1 in every other case, and never a byte of output.
 
 Why the function takes `@x` only when the probe says so: `claude @notes.md` is a prompt today (the binary reads `@name` as a
 file mention), and a plain `claude` must not pay the probe (about
-33 ms, 80 % of it the import of forge/cli.py), so it never calls forge.
+33 ms, 80 % of it the import of plasma/cli.py), so it never calls plasma.
 
 The world is a toy (test_profiles.World: an engine copy, a toy HOME, the projects `multi` with profiles `toy-b` and `list` and
 the default label `code`, `none` without `profiles`, `frozen-p`, `bad`). The shell cases load the function that the copy's
-`forge shim` prints into `fish --no-config -c`, `zsh -f -c` and `bash --norc -c`, with a fake `claude` and a fake `forge` alone
-on PATH (ORDERS 10; `git` and `python3` are linked in beside them, the engine's probe needs git). The fake `forge` logs its
-arguments and hands `shim` to the copy's real bin/forge, so the probe is the real one; the fake `claude` logs its arguments and
-FORGE_PROFILE. Arguments reach the shell as positional parameters, never inside script text, so spaces, quotes, a leading dash,
+`plasma shim` prints into `fish --no-config -c`, `zsh -f -c` and `bash --norc -c`, with a fake `claude` and a fake `plasma` alone
+on PATH (ORDERS 10; `git` and `python3` are linked in beside them, the engine's probe needs git). The fake `plasma` logs its
+arguments and hands `shim` to the copy's real bin/plasma, so the probe is the real one; the fake `claude` logs its arguments and
+PLASMA_PROFILE. Arguments reach the shell as positional parameters, never inside script text, so spaces, quotes, a leading dash,
 `$HOME`, `*` and an empty argument arrive as the test wrote them.
 
 Controls: the four mutations of the printed function (always wraps, takes any @x, probes on every claude, splits arguments) that ran
@@ -22,12 +22,12 @@ cases themselves stay as the plain checks.
 The shell that is not installed prints `NOT RUN, NOT ARMED: <shell> not found` and the test exits 77; the test runs itself
 once with an empty search path to see that (control of that line).
 
-Written first and run against the code that had no `shim` subcommand: 65 FAIL lines, the first "FAIL cli: forge shim --shell fish
-is exit 0 -- exit 2, stderr 'usage: forge [-h] {sync,skills,...} ... forge: error: argument cmd: invalid choice: 'shim'", then in
-each shell "FAIL bash: the function behaves -- profile starts: forge got [], claude got [['@toy-b', '--resume', 'x']]; want
+Written first and run against the code that had no `shim` subcommand: 65 FAIL lines, the first "FAIL cli: plasma shim --shell fish
+is exit 0 -- exit 2, stderr 'usage: plasma [-h] {sync,skills,...} ... plasma: error: argument cmd: invalid choice: 'shim'", then in
+each shell "FAIL bash: the function behaves -- profile starts: plasma got [], claude got [['@toy-b', '--resume', 'x']]; want
 [['shim', '--check', '@toy-b'], ['start', '@toy-b', '--resume', 'x']] and []" (the plain-claude cases passed there, by reaching the
-fake claude with no function at all), "FAIL bash: a profile start returns forge start's exit status -- exit 0, want 7" and "FAIL bash:
-end to end, the real forge start reaches claude with the profile -- exit 0, calls [{'tool': 'claude', 'argv': ['@toy-b', '--resume',
+fake claude with no function at all), "FAIL bash: a profile start returns plasma start's exit status -- exit 0, want 7" and "FAIL bash:
+end to end, the real plasma start reaches claude with the profile -- exit 0, calls [{'tool': 'claude', 'argv': ['@toy-b', '--resume',
 'x'], 'profile': None}]". The NOT RUN check passed there, as it should: it does not depend on the subcommand. Its control: the same
 child run with the real search path exits 0 and prints no NOT RUN line, which the parent's check would call a FAIL.
 """
@@ -64,13 +64,13 @@ def locate(shell, search_path):
 
 # ---------------------------------------------------------------------------------------------------- the engine, the CLI
 
-def forge_run(w, args, cwd, env=None):
-    """(exit code, stdout, stderr) of the copy's bin/forge `args` from `cwd`, with only the toy HOME's environment."""
+def plasma_run(w, args, cwd, env=None):
+    """(exit code, stdout, stderr) of the copy's bin/plasma `args` from `cwd`, with only the toy HOME's environment."""
     e = sandbox.bare_env(w.home, w.root)
     e.update(env or {})
     for k in [k for k, v in e.items() if v is None]:
         del e[k]
-    r = subprocess.run([sys.executable, os.path.join(w.forge, "bin", "forge")] + list(args), cwd=cwd, env=e,
+    r = subprocess.run([sys.executable, os.path.join(w.plasma, "bin", "plasma")] + list(args), cwd=cwd, env=e,
                        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
     return r.returncode, r.stdout, r.stderr
 
@@ -78,22 +78,22 @@ def forge_run(w, args, cwd, env=None):
 def cli_cases(w):
     here = w.pp("multi")
     for shell in SHELLS:
-        rc, out, err = forge_run(w, ["shim", "--shell", shell], here)
-        check("cli: forge shim --shell %s is exit 0" % shell, rc == 0 and err == "", "exit %s, stderr %r" % (rc, err[:200]))
-        check("cli: forge shim --shell %s prints a function named claude" % shell,
-              rc == 0 and "claude" in out and "forge start" in out and "command claude" in out, "stdout %r" % out[:200])
-    rc, out, err = forge_run(w, ["shim", "--shell", "csh"], here)
+        rc, out, err = plasma_run(w, ["shim", "--shell", shell], here)
+        check("cli: plasma shim --shell %s is exit 0" % shell, rc == 0 and err == "", "exit %s, stderr %r" % (rc, err[:200]))
+        check("cli: plasma shim --shell %s prints a function named claude" % shell,
+              rc == 0 and "claude" in out and "plasma start" in out and "command claude" in out, "stdout %r" % out[:200])
+    rc, out, err = plasma_run(w, ["shim", "--shell", "csh"], here)
     check("cli: --shell csh is exit 2", rc == 2 and out == "", "exit %s, stdout %r" % (rc, out[:100]))
     check("cli: --shell csh lists the three", all(s in err for s in SHELLS), "stderr %r" % err[:300])
 
     for shell in SHELLS:  # no --shell: from $SHELL, and it says which
-        rc, out, err = forge_run(w, ["shim"], here, {"SHELL": "/usr/bin/" + shell})
-        want = forge_run(w, ["shim", "--shell", shell], here)[1]
+        rc, out, err = plasma_run(w, ["shim"], here, {"SHELL": "/usr/bin/" + shell})
+        want = plasma_run(w, ["shim", "--shell", shell], here)[1]
         check("cli: no --shell with SHELL=%s prints that shell's function" % shell, rc == 0 and out == want and out != "",
               "exit %s, same as --shell: %s, stderr %r" % (rc, out == want, err[:200]))
         check("cli: no --shell with SHELL=%s says which on stderr" % shell, shell in err and "$SHELL" in err, "stderr %r" % err)
     for label, env in (("SHELL=/bin/dash", {"SHELL": "/bin/dash"}), ("SHELL unset", {"SHELL": None})):
-        rc, out, err = forge_run(w, ["shim"], here, env)
+        rc, out, err = plasma_run(w, ["shim"], here, env)
         check("cli: no --shell with %s is exit 2 and lists the three" % label, rc == 2 and out == "" and all(s in err for s in SHELLS),
               "exit %s, stdout %r, stderr %r" % (rc, out[:100], err[:300]))
 
@@ -106,12 +106,12 @@ def cli_cases(w):
               ("a project without profiles", w.pp("none"), "@toy-b", 1), ("a frozen project", w.pp("frozen-p"), "@list", 1),
               ("a project whose file is malformed", w.pp("bad"), "@toy-b", 1), ("a folder outside every project", outside, "@toy-b", 1)]
     for label, cwd, arg, want_rc in probes:
-        rc, out, err = forge_run(w, ["shim", "--check", arg], cwd)
+        rc, out, err = plasma_run(w, ["shim", "--check", arg], cwd)
         check("cli: --check %s (%s) is exit %d" % (arg, label, want_rc), rc == want_rc, "exit %s, stderr %r" % (rc, err[:200]))
         check("cli: --check %s (%s) prints nothing" % (arg, label), out == "" and err == "", "stdout %r, stderr %r" % (out[:100], err[:200]))
-    rc, out, err = forge_run(w, ["shim", "--check", "@toy-b", "--shell", "fish"], here)
+    rc, out, err = plasma_run(w, ["shim", "--check", "@toy-b", "--shell", "fish"], here)
     check("cli: --check with --shell is exit 2", rc == 2, "exit %s" % rc)
-    rc, out, err = forge_run(w, ["shim", "--check"], here)
+    rc, out, err = plasma_run(w, ["shim", "--check"], here)
     check("cli: --check with no name is exit 2 and prints no function", rc == 2 and out == "", "exit %s, stdout %r" % (rc, out[:100]))
 
 
@@ -120,28 +120,28 @@ def cli_cases(w):
 FAKE_CLAUDE = """#!%(py)s
 import json, os, sys
 with open(os.environ["SHIM_LOG"], "a") as fh:
-    fh.write(json.dumps({"tool": "claude", "argv": sys.argv[1:], "profile": os.environ.get("FORGE_PROFILE")}) + "\\n")
+    fh.write(json.dumps({"tool": "claude", "argv": sys.argv[1:], "profile": os.environ.get("PLASMA_PROFILE")}) + "\\n")
 sys.exit(int(os.environ.get("FAKE_CLAUDE_RC", "0")))
 """
-# `shim` (and what FAKE_FORGE_REAL lists) is handed to the copy's real forge, so the probe is the real one; the rest is logged only.
-FAKE_FORGE = """#!%(py)s
+# `shim` (and what FAKE_PLASMA_REAL lists) is handed to the copy's real plasma, so the probe is the real one; the rest is logged only.
+FAKE_PLASMA = """#!%(py)s
 import json, os, sys
 with open(os.environ["SHIM_LOG"], "a") as fh:
-    fh.write(json.dumps({"tool": "forge", "argv": sys.argv[1:]}) + "\\n")
-if sys.argv[1:2] and sys.argv[1] in ("shim",) + tuple(os.environ.get("FAKE_FORGE_REAL", "").split(",")):
+    fh.write(json.dumps({"tool": "plasma", "argv": sys.argv[1:]}) + "\\n")
+if sys.argv[1:2] and sys.argv[1] in ("shim",) + tuple(os.environ.get("FAKE_PLASMA_REAL", "").split(",")):
     os.execv(%(py)r, [%(py)r, %(real)r] + sys.argv[1:])
-sys.exit(int(os.environ.get("FAKE_FORGE_RC", "0")))
+sys.exit(int(os.environ.get("FAKE_PLASMA_RC", "0")))
 """
 
 
 def make_fakes(tmp, w):
-    """A directory holding only the fake claude, the fake forge, and python3 and git (linked): the whole PATH of a shell case."""
+    """A directory holding only the fake claude, the fake plasma, and python3 and git (linked): the whole PATH of a shell case."""
     bin_dir = os.path.join(tmp, "fakebin")
     os.makedirs(bin_dir)
-    for name, body in (("claude", FAKE_CLAUDE), ("forge", FAKE_FORGE)):
+    for name, body in (("claude", FAKE_CLAUDE), ("plasma", FAKE_PLASMA)):
         p = os.path.join(bin_dir, name)
         with open(p, "w") as fh:
-            fh.write(body % {"py": sys.executable, "real": os.path.join(w.forge, "bin", "forge")})
+            fh.write(body % {"py": sys.executable, "real": os.path.join(w.plasma, "bin", "plasma")})
         os.chmod(p, 0o755)
     for name in ("python3", "git"):
         target = sys.executable if name == "python3" else shutil.which("git")
@@ -173,15 +173,15 @@ def run_case(w, tmp, bin_dir, shell_path, shell, funcfile, cwd, args, extra_env=
 
 
 def probe(arg):
-    return {"tool": "forge", "argv": ["shim", "--check", arg]}
+    return {"tool": "plasma", "argv": ["shim", "--check", arg]}
 
 
 ODD = ["a b", "it's", '"q"', "-n", "--model", "x y", "$HOME", "*", "", "--", "\\n"]
 
 
 def cases(w):
-    """(label, kind, cwd, args, expected forge argv list, expected claude argv list, control): `kind` names the failure a
-    wrong call is: a `start` where none belongs, or any forge call on a plain claude."""
+    """(label, kind, cwd, args, expected plasma argv list, expected claude argv list, control): `kind` names the failure a
+    wrong call is: a `start` where none belongs, or any plasma call on a plain claude."""
     here, none = w.pp("multi"), w.pp("none")
     outside = os.path.join(w.root, "outside")
     os.makedirs(outside, exist_ok=True)
@@ -207,25 +207,25 @@ def cases(w):
     ]
 
 
-def judge(label, kind, calls, want_forge, want_claude):
+def judge(label, kind, calls, want_plasma, want_claude):
     """The failure messages of one case: the control's own text first when the wrong call is the one it names."""
-    forge = [c["argv"] for c in calls if c["tool"] == "forge"]
+    plasma = [c["argv"] for c in calls if c["tool"] == "plasma"]
     claude = [c["argv"] for c in calls if c["tool"] == "claude"]
     out = []
-    if kind in ("wrapped a project without profiles", "file mention taken for a profile") and any(a[:1] == ["start"] for a in forge):
-        out.append("%s: %s (%s)" % (kind, label, forge))
-    if kind == "probed without @" and forge:
-        out.append("%s: %s (forge got %s)" % (kind, label, forge))
-    if not out and (forge != want_forge or claude != want_claude):
-        out.append("%s: forge got %r, claude got %r; want %r and %r" % (label, forge, claude, want_forge, want_claude))
+    if kind in ("wrapped a project without profiles", "file mention taken for a profile") and any(a[:1] == ["start"] for a in plasma):
+        out.append("%s: %s (%s)" % (kind, label, plasma))
+    if kind == "probed without @" and plasma:
+        out.append("%s: %s (plasma got %s)" % (kind, label, plasma))
+    if not out and (plasma != want_plasma or claude != want_claude):
+        out.append("%s: plasma got %r, claude got %r; want %r and %r" % (label, plasma, claude, want_plasma, want_claude))
     return out
 
 
 def run_cases(w, tmp, bin_dir, shell_path, shell, funcfile):
     messages = []
-    for label, kind, cwd, args, want_forge, want_claude, _control in cases(w):
+    for label, kind, cwd, args, want_plasma, want_claude, _control in cases(w):
         rc, calls, err = run_case(w, tmp, bin_dir, shell_path, shell, funcfile, cwd, args)
-        got = judge(label, kind, calls, want_forge, want_claude)
+        got = judge(label, kind, calls, want_plasma, want_claude)
         if not got and rc != 0:
             got = ["%s: exit %s, stderr %r" % (label, rc, err[:200])]
         messages += got
@@ -237,18 +237,18 @@ def status_cases(w, tmp, bin_dir, shell_path, shell, funcfile):
     here = w.pp("multi")
     rc = run_case(w, tmp, bin_dir, shell_path, shell, funcfile, here, ["x"], {"FAKE_CLAUDE_RC": "3"})[0]
     check("%s: plain claude returns claude's exit status" % shell, rc == 3, "exit %s, want 3" % rc)
-    rc = run_case(w, tmp, bin_dir, shell_path, shell, funcfile, here, ["@toy-b"], {"FAKE_FORGE_RC": "7"})[0]
-    check("%s: a profile start returns forge start's exit status" % shell, rc == 7, "exit %s, want 7" % rc)
-    rc = run_case(w, tmp, bin_dir, shell_path, shell, funcfile, w.pp("none"), ["@toy-b"], {"FAKE_CLAUDE_RC": "5", "FAKE_FORGE_RC": "7"})[0]
-    check("%s: a file mention returns claude's exit status, not forge's" % shell, rc == 5, "exit %s, want 5" % rc)
+    rc = run_case(w, tmp, bin_dir, shell_path, shell, funcfile, here, ["@toy-b"], {"FAKE_PLASMA_RC": "7"})[0]
+    check("%s: a profile start returns plasma start's exit status" % shell, rc == 7, "exit %s, want 7" % rc)
+    rc = run_case(w, tmp, bin_dir, shell_path, shell, funcfile, w.pp("none"), ["@toy-b"], {"FAKE_CLAUDE_RC": "5", "FAKE_PLASMA_RC": "7"})[0]
+    check("%s: a file mention returns claude's exit status, not plasma's" % shell, rc == 5, "exit %s, want 5" % rc)
 
 
 def end_to_end(w, tmp, bin_dir, shell_path, shell, funcfile):
-    """`claude @toy-b --resume x` through the real `forge start`: the fake claude is reached with the profile's flags and FORGE_PROFILE."""
+    """`claude @toy-b --resume x` through the real `plasma start`: the fake claude is reached with the profile's flags and PLASMA_PROFILE."""
     rc, calls, err = run_case(w, tmp, bin_dir, shell_path, shell, funcfile, w.pp("multi"), ["@toy-b", "--resume", "x"],
-                              {"FAKE_FORGE_REAL": "start"})
+                              {"FAKE_PLASMA_REAL": "start"})
     reached = [c for c in calls if c["tool"] == "claude"]
-    check("%s: end to end, the real forge start reaches claude with the profile" % shell,
+    check("%s: end to end, the real plasma start reaches claude with the profile" % shell,
           rc == 0 and len(reached) == 1 and reached[0]["profile"] == "toy-b" and reached[0]["argv"][-2:] == ["--resume", "x"]
           and "--settings" in reached[0]["argv"], "exit %s, calls %r, stderr %r" % (rc, calls, err[:300]))
 
@@ -257,7 +257,7 @@ def shell_cases(w, found):
     tmp = sandbox.mkdtemp("shim-")
     bin_dir = make_fakes(tmp, w)
     for shell, shell_path in found.items():
-        rc, text, err = forge_run(w, ["shim", "--shell", shell], w.pp("multi"))
+        rc, text, err = plasma_run(w, ["shim", "--shell", shell], w.pp("multi"))
         funcfile = os.path.join(tmp, "claude-%s.txt" % shell)
         with open(funcfile, "w") as fh:
             fh.write(text)
@@ -285,7 +285,7 @@ def main():
         before = w.files("")
         cli_cases(w)
         check("printing the function and probing write no file of the world", w.files("") == before, "the world changed")
-        shell_cases(w, found)  # after the snapshot: the end-to-end case runs the real `forge start`, which writes its session files
+        shell_cases(w, found)  # after the snapshot: the end-to-end case runs the real `plasma start`, which writes its session files
         # control of the NOT RUN line: this test, run with an empty search path, finds no shell, says so and exits 77.
         empty = sandbox.mkdtemp("shim-empty-")
         r = subprocess.run([sys.executable, os.path.realpath(__file__), "--no-cli", "--search-path", empty], capture_output=True, text=True,

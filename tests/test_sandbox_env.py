@@ -76,7 +76,7 @@ def main():
     return report()
 
 
-# A suite that points this process at a toy home before importing forge sets HOME and the Windows profile variables together,
+# A suite that points this process at a toy home before importing plasma sets HOME and the Windows profile variables together,
 # through sandbox.set_home: HOME alone leaves lib.HOME (expanduser, USERPROFILE on Windows) at the real profile there. Red before
 # (28 suites with `os.environ["HOME"] = ...` at module level):
 #   FAIL suites that set HOME alone at module level = ['tests/test_claude_md_excludes.py', 'tests/test_codex_harness.py', ...]
@@ -84,10 +84,10 @@ HOME_ALONE = re.compile(r"""^os\.environ\[["']HOME["']\]\s*=""", re.M)
 
 
 def set_home_case(tmp):
-    files = subprocess.run(["git", "ls-files", "*test_*.py"], cwd=sandbox.FORGE, capture_output=True, text=True).stdout.split()
+    files = subprocess.run(["git", "ls-files", "*test_*.py"], cwd=sandbox.PLASMA, capture_output=True, text=True).stdout.split()
     alone = []
     for f in files:
-        with open(os.path.join(sandbox.FORGE, f), encoding="utf-8") as fh:
+        with open(os.path.join(sandbox.PLASMA, f), encoding="utf-8") as fh:
             if HOME_ALONE.search(fh.read()):
                 alone.append(f)
     want("tracked test files looked at (none is impossible)", bool(files), True)

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""forge/selector.py and forge/render.py: the key selector, a list moved with the arrows and toggled with space.
+"""plasma/selector.py and plasma/render.py: the key selector, a list moved with the arrows and toggled with space.
 Tested on its own: `Selector.press` (a state machine fed key
 names) and `run` refusing a stream that is not a terminal.
 
-Written first and run against a tree without forge/selector.py: "ImportError: cannot import name 'render' from 'forge'"
+Written first and run against a tree without plasma/selector.py: "ImportError: cannot import name 'render' from 'plasma'"
 (the whole file stops at its first import). Negative controls on the finished code, each mutation put back afterwards; the message each one made this
 file print is in the commit message:
   (b) a cancel that returns what changed         -> "esc returned changes = ..."
@@ -14,8 +14,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from forge import render  # noqa: E402
-from forge import selector  # noqa: E402
+from plasma import render  # noqa: E402
+from plasma import selector  # noqa: E402
 
 failures = []
 

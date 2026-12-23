@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Cases for worktree_guard.py. Run: python3 hooks/test_worktree_guard.py (forge test runs it).
+"""Cases for worktree_guard.py. Run: python3 hooks/test_worktree_guard.py (plasma test runs it).
 
 Builds a real repository in a temp folder, with two linked worktrees under .claude/worktrees/,
-and a toy forge beside it: a copy of the hook under <toy>/hooks/ and toy projects under
+and a toy plasma beside it: a copy of the hook under <toy>/hooks/ and toy projects under
 <toy>/config/projects/, which the hook reads through `--project NAME`. Each PreToolUse payload
 goes to the hook in a subprocess. A block case checks the exit code and the reason, so a case
 blocked by the wrong rule fails too.
@@ -60,7 +60,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "tests"))
 import sandbox  # noqa: E402
-from forge import sysutil  # noqa: E402
+from plasma import sysutil  # noqa: E402
 HOOK = os.environ.get("WORKTREE_GUARD_UNDER_TEST") or os.path.join(HERE, "worktree_guard.py")
 # The probes never run a command: the hook reads text, so the POSIX command lines (`sh -c`, `nice`, `timeout`) go to it on
 # Windows as they do on Linux. What needs the system: the two symbolic links (Windows makes them only in Developer Mode or
@@ -108,14 +108,14 @@ PROJECTS = {
         "worktree_dirs": [{"path": PARKED, "why": "a long-lived copy"},
                           {"prefix": SV, "why": "GSD's code fixer, mktemp -d /tmp/sv-<phase>-reviewfix-XXXXXX"}]}},
     "bare": {"project_path": MAIN, "worktree_guard": True},
-    # E7: project_path and a path entry spelled `<ROOT>/...` (the toy forge, normalised: <TOY>/../main is MAIN) and `~/...`.
+    # E7: project_path and a path entry spelled `<ROOT>/...` (the toy plasma, normalised: <TOY>/../main is MAIN) and `~/...`.
     "rootproj": {"project_path": "<ROOT>/../main", "worktree_guard": {"write_roots": [{"path": "<ROOT>/../rootnotes", "why": "w"}]}},
     "homeproj": {"project_path": "~/main", "worktree_guard": True},
     # <STACK> is <stack>, which project_error accepts in project_path; red before: "SHOULD ALLOW but rc=2 (... has no absolute project_path ...)"
     "stackproj": {"project_path": "<STACK>/../main", "worktree_guard": True},
     "rootx": {"project_path": "<ROOT>main", "worktree_guard": True},
     "elsewhere": {"project_path": OTHER, "worktree_guard": True},
-    # Guard off, its parameters declared (forge's own project): the hook reads them alike.
+    # Guard off, its parameters declared (plasma's own project): the hook reads them alike.
     "off": {"project_path": MAIN, "worktree_guard": {"on": False, "worktree_dirs": [{"path": PARKED, "why": "w"}]}},
     "nopath": {"worktree_guard": True},
     "norepo": {"project_path": NOREPO, "worktree_guard": True},
@@ -585,7 +585,7 @@ ROOTNOTES = J(BASE, "rootnotes", "n.md")
 
 
 def expansion_cases():
-    """E7: a project_path or a path entry written `<ROOT>/...` or `~/...` is read as forge's lib.expand reads it. Red before
+    """E7: a project_path or a path entry written `<ROOT>/...` or `~/...` is read as plasma's lib.expand reads it. Red before
     (the hook took project_path as written and refused to read the project):
       "SHOULD ALLOW but rc=2 (... has no absolute project_path ...)" for the allow rows, and
       "blocked for the wrong reason (...has no absolute project_path), wanted 'outside this worktree'" for the block rows.
@@ -935,7 +935,7 @@ class Counting(list):
 
 
 # The fixed scans take 0.1 to 0.3 s on an idle core; the quadratic ones took 11 to 17 s. The limit sits between, and wide on the
-# slow side: `forge test --jobs 4` runs this file at nice 19 beside three more CPU-bound files, and under that load a 1 s limit
+# slow side: `plasma test --jobs 4` runs this file at nice 19 beside three more CPU-bound files, and under that load a 1 s limit
 # failed one case in two (8 of 10 runs on 4 cores with six busy loops, "rc=0 after 1.02 s .. 1.47 s, wanted rc 0 under 1 s").
 WALL_LIMIT_S = 5.0
 

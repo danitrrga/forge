@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""A project's .claude/settings.local.json, which forge generates (resolved secrets and all), is never an untracked, un-ignored file
-in the project: where git does not already ignore it, forge adds the line to the clone's .git/info/exclude before writing, for every
+"""A project's .claude/settings.local.json, which plasma generates (resolved secrets and all), is never an untracked, un-ignored file
+in the project: where git does not already ignore it, plasma adds the line to the clone's .git/info/exclude before writing, for every
 project (a tracked .gitignore is never edited for it), as it does for .agents/ and .codex/ (#485: `?? .claude/` in the installed checkout).
 In-process, in a toy HOME and toy git repositories; nothing real is read or written.
 
@@ -21,15 +21,15 @@ TOY = sandbox.mkdtemp("settings-local-ignored-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from forge import lib  # noqa: E402
+from plasma import lib  # noqa: E402
 
-lib.SETTINGS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "fixtures", "config", "forge.json")
-from forge import skills  # noqa: E402
+lib.SETTINGS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "fixtures", "config", "plasma.json")
+from plasma import skills  # noqa: E402
 
 assert lib.HOME == HOME
 APPLY = lib.Ctx(True, None, False)
@@ -67,7 +67,7 @@ for label, extra in (("default project", {}), ("repo-owned (writes_tracked_files
         skills.write_settings_local(APPLY, prof, {}, [])
     check("%s: the file was written (control: it exists)" % label, os.path.exists(os.path.join(prof["project_path"], ".claude", "settings.local.json")))
     check("%s: settings.local.json is not untracked" % label, not [l for l in status(prof) if "settings.local.json" in l], status(prof))
-    check("%s: forge wrote no tracked file" % label, not os.path.exists(os.path.join(prof["project_path"], ".gitignore")))
+    check("%s: plasma wrote no tracked file" % label, not os.path.exists(os.path.join(prof["project_path"], ".gitignore")))
 
 print("looked at %d checks, %d failed" % (looked[0], len(failures)))
 sandbox.cleanup(bool(failures))

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""The stack's folder is `<HOME>/stack`, and every spelling of it outside forge/ equals lib.STACK: the guards in hooks/ import nothing
-from forge, so each holds its own constant, and a guard that reads the wrong folder is silent (K4's `project_config` returns no rows).
+"""The stack's folder is `<HOME>/stack`, and every spelling of it outside plasma/ equals lib.STACK: the guards in hooks/ import nothing
+from plasma, so each holds its own constant, and a guard that reads the wrong folder is silent (K4's `project_config` returns no rows).
 Each spelling is read in a child process under a toy HOME: guard_tool_use STACKS[0] and CONFIG_DIR, consent_guard's default stack
 (expand_project_path and consent_config), worktree_guard PROJECTS and its `<STACK>` expansion, scripts/consent/omarchy STACK,
 scripts/dev/newcomer.py STACK and cli.consent_probe_home's config folder.
 
 Seen failing before the change:
-  FAIL: lib.STACK is <HOME>/forge, want <HOME>/stack
-and with lib changed and hooks/guard_tool_use.py left at `home_names("forge")`:
-  FAIL: guard_tool_use STACKS[0] is <HOME>/forge, lib.STACK is <HOME>/stack
-Negative control: an engine copy whose worktree_guard.py joins HOME with "forge" is read the same way, and the test must name it."""
+  FAIL: lib.STACK is <HOME>/plasma, want <HOME>/stack
+and with lib changed and hooks/guard_tool_use.py left at `home_names("plasma")`:
+  FAIL: guard_tool_use STACKS[0] is <HOME>/plasma, lib.STACK is <HOME>/stack
+Negative control: an engine copy whose worktree_guard.py joins HOME with "plasma" is read the same way, and the test must name it."""
 import json
 import os
 import re
@@ -33,7 +33,7 @@ def load(name, rel):
     mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
     loader.exec_module(mod)
     return mod
-from forge import cli, lib
+from plasma import cli, lib
 guard = load("probe_guard", "hooks/guard_tool_use.py")
 consent = load("probe_consent", "hooks/consent_guard.py")
 worktree = load("probe_worktree", "hooks/worktree_guard.py")
@@ -78,7 +78,7 @@ def differing(found, home):
 def engine_copy(tmp, plant):
     """A copy of the files the probe reads, with worktree_guard.py's folder joined as `plant` says."""
     dest = os.path.join(tmp, "engine")
-    shutil.copytree(os.path.join(ROOT, "forge"), os.path.join(dest, "forge"), ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(os.path.join(ROOT, "plasma"), os.path.join(dest, "plasma"), ignore=shutil.ignore_patterns("__pycache__"))
     for rel in ("hooks/guard_tool_use.py", "hooks/consent_guard.py", "hooks/worktree_guard.py", "scripts/consent/omarchy",
                 "scripts/dev/newcomer.py"):
         os.makedirs(os.path.dirname(os.path.join(dest, rel)), exist_ok=True)
@@ -87,7 +87,7 @@ def engine_copy(tmp, plant):
     with open(path, encoding="utf-8", newline="") as fh:
         text = fh.read()
     with open(path, "w", encoding="utf-8", newline="") as fh:
-        fh.write(re.sub(r'join\(HOME, "(?:forge|stack)"', 'join(HOME, "%s"' % plant, text))
+        fh.write(re.sub(r'join\(HOME, "(?:plasma|stack)"', 'join(HOME, "%s"' % plant, text))
     return dest
 
 
@@ -104,7 +104,7 @@ else:
     if len(found) < 10:
         failures.append("looked at %d spellings, want 10" % len(found))
 tmp2 = sandbox.mkdtemp("stack-name-planted-")
-planted, home2 = spellings(engine_copy(tmp2, "forge"), tmp2)
+planted, home2 = spellings(engine_copy(tmp2, "plasma"), tmp2)
 if planted is None:
     failures.append("control: " + home2)
 elif not any(f.startswith("worktree_guard") for f in differing(planted, home2)):

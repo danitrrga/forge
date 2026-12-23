@@ -25,7 +25,7 @@ stack = sandbox.stack_of(home)  # the toy `<stack>`: config/ and skills/ (lib.ST
 os.makedirs(os.path.join(stack, "config", "projects"))
 sandbox.set_home(home)
 sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"), stack=stack)
-from forge import lib, skills, world  # noqa: E402
+from plasma import lib, skills, world  # noqa: E402
 
 failures = []
 
@@ -102,7 +102,7 @@ else:
 
 
 # the doctor's skills row: PASS saying how many it looked at, FAIL on a second leaf with the same name, naming both paths
-from forge import cli  # noqa: E402
+from plasma import cli  # noqa: E402
 if not hasattr(cli, "skills_row"):
     failures.append("skills_row: no such row (a second leaf named defuddle is looked for by nobody)")
 else:
@@ -113,8 +113,8 @@ else:
     want("skills row with a second defuddle", (res.level, os.path.join("web", "defuddle") in res.detail, os.path.join("other", "defuddle") in res.detail),
          ("FAIL", True, True))
 
-# a checkout with no skills (a newcomer's: skills/ is the user's data, forge init makes none) has nothing to look at: a SKIP that says so, never
-# a FAIL that stops `forge init`. Seen failing first: FAIL skills row with no skills = ('FAIL', False), want ('SKIP', True)
+# a checkout with no skills (a newcomer's: skills/ is the user's data, plasma init makes none) has nothing to look at: a SKIP that says so, never
+# a FAIL that stops `plasma init`. Seen failing first: FAIL skills row with no skills = ('FAIL', False), want ('SKIP', True)
 if hasattr(cli, "skills_row"):
     empty = os.path.join(top, "empty")
     os.makedirs(empty)

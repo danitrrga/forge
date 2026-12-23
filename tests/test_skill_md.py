@@ -4,7 +4,7 @@ calls it instead of walking ~/.claude/skills on its own.
 
 Claude Code writes its own bucket `~/.claude/skills/synced/` (a folder of skills, with no SKILL.md of its own),
 so the walk that counted every folder wrote `"synced": "off"` into each project's settings.local.json, a skill
-that does not exist, and offered it to `forge configure` as a skill a project could keep.
+that does not exist, and offered it to `plasma configure` as a skill a project could keep.
 
 Red on master (3240207, run in a toy HOME holding `real` and `real-link` with a SKILL.md, `synced` and `empty`
 without one, and the dot folder `.hidden`; configure.installed_skills there walked the folders itself and so also listed '.hidden'):
@@ -28,18 +28,18 @@ import sandbox  # noqa: E402
 TOY = sandbox.mkdtemp("skill-md-test-")
 HOME = os.path.join(TOY, "home")
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from forge import configure, lib, skills  # noqa: E402
+from plasma import configure, lib, skills  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.PROJECTS = os.path.join(TOY, "projects")  # read at call time by lib.projects()
 os.makedirs(lib.PROJECTS)
-lib.SETTINGS = os.path.join(TOY, "forge.json")  # lib.projects() reads the skill_keep table: the toy has an empty one
+lib.SETTINGS = os.path.join(TOY, "plasma.json")  # lib.projects() reads the skill_keep table: the toy has an empty one
 with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as _fh:
     _fh.write("{}\n")
 CTX = lib.context([])._replace(apply=True)
@@ -67,8 +67,8 @@ def skill(parent, name, with_md=True):
 GLOBAL = os.path.join(HOME, ".claude", "skills")
 os.makedirs(GLOBAL)
 skill(GLOBAL, "real")
-os.makedirs(os.path.join(TOY, "forge-skills"))
-target = skill(os.path.join(TOY, "forge-skills"), "linked-target")
+os.makedirs(os.path.join(TOY, "plasma-skills"))
+target = skill(os.path.join(TOY, "plasma-skills"), "linked-target")
 try:
     os.symlink(target, os.path.join(GLOBAL, "real-link"), target_is_directory=True)
 except OSError:

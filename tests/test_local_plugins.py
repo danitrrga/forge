@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""`local_plugins` in config/forge.json is refused (14.1/T5): a plugin folder of one's own is `forge plugin add NAME --edit PATH`, a link
-`plugins/NAME` -> PATH, and the plugin's `forge-plugin.json` says how Claude Code loads it (`harness: ["claude"]`: the folder is a
-directory marketplace that forge registers once on the machine and turns on, as `NAME@NAME`, in each project that lists the plugin).
+"""`local_plugins` in config/plasma.json is refused (14.1/T5): a plugin folder of one's own is `plasma plugin add NAME --edit PATH`, a link
+`plugins/NAME` -> PATH, and the plugin's `plasma-plugin.json` says how Claude Code loads it (`harness: ["claude"]`: the folder is a
+directory marketplace that plasma registers once on the machine and turns on, as `NAME@NAME`, in each project that lists the plugin).
 
-  * a non-empty `local_plugins`: one `!` line naming `forge plugin add --edit`, exit 1, no call to `claude`; the doctor's `local plugins`
+  * a non-empty `local_plugins`: one `!` line naming `plasma plugin add --edit`, exit 1, no call to `claude`; the doctor's `local plugins`
     row is a FAIL naming the same command. Empty or missing: nothing printed, exit 0.
   * a plugin installed that way (cache-tax, here `toylocal`) gets the settings it had: the marketplace added once at the plugin's
     folder, `enabledPlugins["toylocal@toylocal"]` in the project that lists it and keeps plugins.
@@ -35,24 +35,24 @@ tempfile.tempdir = TMP  # a folder the step makes and leaves behind is then in T
 PATH = fakebin.path_with(BIN)  # BIN alone on POSIX; on Windows BIN, then git's folder (tests/fakebin.py)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
 os.environ["PATH"] = PATH
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib  # noqa: E402
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib  # noqa: E402
 
-BASE_SETTINGS = os.path.join(TOY, "forge-base.json")
+BASE_SETTINGS = os.path.join(TOY, "plasma-base.json")
 with open(BASE_SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
 lib.SETTINGS = BASE_SETTINGS
-from forge import cli, hooks, sync  # noqa: E402
+from plasma import cli, hooks, sync  # noqa: E402
 try:
-    from forge import marketplace  # noqa: E402
+    from plasma import marketplace  # noqa: E402
 except ImportError:  # master, before the step: every check about it goes red instead of the file crashing
     marketplace = None
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")  # this checkout may be a linked worktree, which never writes
 hooks.USER_SETTINGS = os.path.join(HOME, ".claude", "settings.json")
@@ -72,13 +72,13 @@ check("control: `claude` is not reachable but through the fake directory (PATH i
 _n = [0]
 
 
-def forge_json(local_plugins="ABSENT"):
-    """Point lib at a toy forge.json with every integration off and `local_plugins` as given (the string "ABSENT" leaves the key out)."""
+def plasma_json(local_plugins="ABSENT"):
+    """Point lib at a toy plasma.json with every integration off and `local_plugins` as given (the string "ABSENT" leaves the key out)."""
     _n[0] += 1
     doc = {"integrations": {k: False for k in lib.INTEGRATIONS}}
     if local_plugins != "ABSENT":
         doc["local_plugins"] = local_plugins
-    path = os.path.join(TOY, "forge-%d.json" % _n[0])
+    path = os.path.join(TOY, "plasma-%d.json" % _n[0])
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(doc, fh)
     lib.SETTINGS = path
@@ -150,7 +150,7 @@ _w = [0]
 
 
 class World:
-    """A toy config/ with no project (the step is machine-wide), and a run in the scope of `forge sync` / `--all`
+    """A toy config/ with no project (the step is machine-wide), and a run in the scope of `plasma sync` / `--all`
     (user-scope files included), which is where the step belongs."""
 
     def __init__(self):
@@ -218,43 +218,43 @@ def plugin_add_edit(folder):
 
 
 # (a) a non-empty local_plugins is refused with the line that names the replacement
-forge_json(["~/plug/toylocal"])
+plasma_json(["~/plug/toylocal"])
 folder = plugin_dir()
 w = World()
 for apply in (False, True):
     code, out = w.run(apply=apply)
     check("(a) local_plugins is refused (%s): exit 1 -- %s" % ("apply" if apply else "dry-run", (code, bang(out))), code == 1, (code, out[-300:]))
-    check("(a) the `!` line names `forge plugin add --edit` (%s)" % ("apply" if apply else "dry-run"),
-          any("forge plugin add" in l and "--edit" in l for l in bang(out)), bang(out))
+    check("(a) the `!` line names `plasma plugin add --edit` (%s)" % ("apply" if apply else "dry-run"),
+          any("plasma plugin add" in l and "--edit" in l for l in bang(out)), bang(out))
 check("(a) no call to claude for a refused row", calls() == [], calls())
 
 # (b) key absent or empty: nothing printed, exit 0
 for value in ("ABSENT", []):
-    forge_json(value)
+    plasma_json(value)
     code, out = World().run(apply=False)
     check("(b) local_plugins %r: exit 0, no line about it" % (value,), code == 0 and "local plugin" not in out and not bang(out), (code, bang(out)))
 
 # (c) the doctor row
-forge_json(["~/plug/toylocal"])
+plasma_json(["~/plug/toylocal"])
 r = cli.local_plugins_row()
-check("(c) the doctor row FAILs naming `forge plugin add --edit`", r.level == "FAIL" and "forge plugin add" in r.detail and "--edit" in r.detail, r)
-forge_json()
+check("(c) the doctor row FAILs naming `plasma plugin add --edit`", r.level == "FAIL" and "plasma plugin add" in r.detail and "--edit" in r.detail, r)
+plasma_json()
 r = cli.local_plugins_row()
 check("(c) with the key off the row is a SKIP, NOT RUN, NOT ARMED", r.level == "SKIP" and r.detail.startswith(lib.NOT_ARMED), r)
 
 # (d) cache-tax installed that way gets the settings it had
 reset()
-forge_json()
+plasma_json()
 lib.ROOT = os.path.join(TOY, "checkout")
 os.makedirs(os.path.join(lib.ROOT, "plugins"), exist_ok=True)
-sandbox.git(lib.ROOT, "init", "-q")  # forge's write deny asks git which files the checkout tracks
+sandbox.git(lib.ROOT, "init", "-q")  # plasma's write deny asks git which files the checkout tracks
 code, out = plugin_add_edit(folder)
 if code != 0 and "Developer Mode" in out:
     print("NOT RUN, NOT ARMED: this machine cannot make a symbolic link:", out.strip()[-200:])
     sandbox.cleanup(False)
     sys.exit(77)
 check("(d) plugin add --edit: exit 0", code == 0, (code, out))
-with open(os.path.join(folder, "forge-plugin.json"), "w") as fh:
+with open(os.path.join(folder, "plasma-plugin.json"), "w") as fh:
     json.dump({"harness": ["claude"]}, fh)
 proj = os.path.join(TOY, "proj")
 os.makedirs(os.path.join(proj, ".claude"))

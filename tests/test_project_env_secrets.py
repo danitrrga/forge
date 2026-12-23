@@ -40,19 +40,19 @@ TOY = sandbox.mkdtemp("project-env-secrets-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from forge import lib  # noqa: E402
+from plasma import lib  # noqa: E402
 import privmode  # noqa: E402
 
 FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "fixtures", "config")
-lib.SETTINGS = os.path.join(FIXTURES, "forge.json")
-from forge import skills, sync  # noqa: E402
+lib.SETTINGS = os.path.join(FIXTURES, "plasma.json")
+from plasma import skills, sync  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 
 APPLY = lib.Ctx(True, None, False)
@@ -181,7 +181,7 @@ def sync_run(name, secrets_doc, apply=True):
     os.makedirs(proj)
     with open(os.path.join(cfg, "mcp-registry.json"), "w") as f:
         f.write('{"servers": {}}')
-    os.makedirs(lib.machine_dir("credentials"), exist_ok=True)  # the store every reader opens: the toy HOME's ~/.forge/credentials
+    os.makedirs(lib.machine_dir("credentials"), exist_ok=True)  # the store every reader opens: the toy HOME's ~/.plasma/credentials
     with open(lib.machine_dir("credentials", "secrets.json"), "w") as f:
         json.dump(secrets_doc, f)
     with open(os.path.join(pdir, "toy.claude.json"), "w") as f:

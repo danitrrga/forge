@@ -1,6 +1,6 @@
 name: CI
 
-# One workflow for every PR, from forge's repo kit. `all-checks` aggregates every result into
+# One workflow for every PR, from plasma's repo kit. `all-checks` aggregates every result into
 # the single check a branch rule can require. Shape copied from trigger.dev
 # (.github/workflows/pr_checks.yml, Apache-2.0); workflow security from trigger.dev's
 # workflow-checks.yml and Kaneo's zizmor.yml (MIT).

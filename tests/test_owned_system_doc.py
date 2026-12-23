@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""scripts/sync/sync_system_doc.py records what it created in the ownership record (forge/owned.py),
-so `forge uninstall` can remove it:
+"""scripts/sync/sync_system_doc.py records what it created in the ownership record (plasma/owned.py),
+so `plasma uninstall` can remove it:
 
   C12 the `.claude/AGENT-SYSTEM.md` (and `AGENTS.local.md`, when present) line it adds to a
       project's .gitignore: an item at ["line", <line>] of that file, part "system-doc", owner
-      "core", claimed only when forge added the line, and kept on later runs while it is still
+      "core", claimed only when plasma added the line, and kept on later runs while it is still
       there; a line that was already there is never claimed.
   AGENTS.md is a real file (no `AGENTS.md -> CLAUDE.md` symlink): its pointer block and the copied
   .claude/AGENT-SYSTEM.md are recognisable by markers/content and need no claim. Any stale
@@ -12,7 +12,7 @@ so `forge uninstall` can remove it:
 
 The script is imported in-process over a toy HOME, toy projects (git repositories) and a toy projects
 directory, with the module's CTX set per case; lib.may_write() is stubbed to allow, because this checkout may
-be a linked worktree, which never writes. A dry-run records nothing, and a repo-owned project (forge writes
+be a linked worktree, which never writes. A dry-run records nothing, and a repo-owned project (plasma writes
 nothing git tracks there) and a directory under no git record nothing either."""
 import contextlib
 import io
@@ -29,25 +29,25 @@ TOY = sandbox.mkdtemp("owned-system-doc-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: lib.STATE is computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = [sys.argv[0]]  # the script reads its own flags at import
-sys.path.insert(0, sandbox.FORGE)
-sys.path.insert(0, os.path.join(sandbox.FORGE, "scripts", "sync"))
-from forge import lib, owned, sysutil  # noqa: E402
+sys.path.insert(0, sandbox.PLASMA)
+sys.path.insert(0, os.path.join(sandbox.PLASMA, "scripts", "sync"))
+from plasma import lib, owned, sysutil  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 import sync_system_doc as sd  # noqa: E402
 
 DOC = os.path.join(TOY, "AGENT-SYSTEM.md")
-shutil.copy(os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "AGENT-SYSTEM.md"), DOC)
+shutil.copy(os.path.join(sandbox.PLASMA, "tests", "fixtures", "config", "AGENT-SYSTEM.md"), DOC)
 sd.CANON = DOC
 lib.PROJECTS = os.path.join(TOY, "projects")
 os.makedirs(lib.PROJECTS)
-lib.SETTINGS = os.path.join(TOY, "forge.json")  # lib.projects() reads the skill_keep table: the toy has an empty one
+lib.SETTINGS = os.path.join(TOY, "plasma.json")  # lib.projects() reads the skill_keep table: the toy has an empty one
 with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as _fh:
     _fh.write("{}\n")
 LINE = ".claude/AGENT-SYSTEM.md"
@@ -114,7 +114,7 @@ def shape(cs):
 LINE_CLAIM = [("item", ["line", LINE], "core", "system-doc")]
 BOTH_LINES = [("item", ["line", LINE], "core", "system-doc"), ("item", ["line", LOCAL_LINE], "core", "system-doc")]
 
-# 1. a fresh project: forge adds the ignore line and creates a real AGENTS.md (no CLAUDE.md, no symlink), claiming only the ignore line.
+# 1. a fresh project: plasma adds the ignore line and creates a real AGENTS.md (no CLAUDE.md, no symlink), claiming only the ignore line.
 drop_registry()
 n1, d1 = project()
 gi1, ag1 = os.path.join(d1, ".gitignore"), os.path.join(d1, "AGENTS.md")
@@ -134,11 +134,11 @@ check("C12: the line stays claimed on a second apply (it was not added again)", 
 check("a second apply that changes nothing leaves the record's bytes and mtime",
       raw() != "" and raw() == before and mtime() == stamp, "rewritten")
 
-# 2. everything already there before forge: nothing is claimed.
+# 2. everything already there before plasma: nothing is claimed.
 drop_registry()
 n2, d2 = project(gitignore="%s\n" % LINE, agents="# mine\n")
 code, out = run(n2)
-check("control: the pointer block was appended to AGENTS.md, so forge did run here", "append-pointer:AGENTS.md" in out, out)
+check("control: the pointer block was appended to AGENTS.md, so plasma did run here", "append-pointer:AGENTS.md" in out, out)
 check("C12: an ignore line that was already there is not claimed", claims(os.path.join(d2, ".gitignore")) == [], raw())
 code, out = run(n2)
 check("C12: nor on a second apply", raw() == "", raw())
@@ -188,7 +188,7 @@ run(n8)
 with open(gi8, "w", encoding="utf-8", newline="\n") as fh:
     fh.write("other/\n")
 run(n8)
-check("C12: a line the user removed and forge put back is claimed again",
+check("C12: a line the user removed and plasma put back is claimed again",
       LINE in open(gi8, encoding="utf-8").read().split() and shape(claims(gi8)) == LINE_CLAIM, (open(gi8).read(), claims(gi8)))
 
 # 8. symlinked AGENTS.md is refused (when the OS allows symlinks).

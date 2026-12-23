@@ -14,14 +14,14 @@ WHAT IT CHECKS, and why each one earns its place:
   codex-trust       Codex gates hooks behind a persisted trust hash. An entry in
                     [hooks.state] whose manifest no longer exists is a hook that will never
                     fire again, recorded as though it were healthy. No record at all is a warning
-                    while `codex_harness` is true in config/forge.json (forge registers Codex
+                    while `codex_harness` is true in config/plasma.json (plasma registers Codex
                     hooks, and Codex runs none until it trusts it) and normal while it is false
-                    or absent (forge registers none).
+                    or absent (plasma registers none).
   codex-untrusted   The mirror image: a hook registered in the manifest with NO trust record
                     never fires at all. A freshly written one is legitimately untrusted until
                     the next Codex session approves it, so this warns rather than fails -- but
                     one that stays untrusted is a hook doing nothing, silently. That holds
-                    while `codex_harness` is true; with it false or absent forge registered
+                    while `codex_harness` is true; with it false or absent plasma registered
                     none of them, so they are another program's and a PASS line carries the
                     counts (untrusted, examined). A hooks.json that exists but does not
                     parse FAILs whatever `codex_harness` says: Codex loads none of its
@@ -60,7 +60,7 @@ reported, so the backlog cannot quietly rot.
 IT NEVER WRITES A MEMORY. Every check here is a read or a stat.
 
     python3 scripts/sync/memory_doctor.py
-    python3 scripts/sync/memory_doctor.py --project forge --verbose
+    python3 scripts/sync/memory_doctor.py --project plasma --verbose
     python3 scripts/sync/memory_doctor.py --all          # ignore the backlog, show everything
 
 Exits 1 on any unexpected failure (the count is printed), 0 otherwise. Known-backlog entries
@@ -68,15 +68,15 @@ and warnings do not fail.
 """
 import os, sys
 # Run as `python <this file>` the script's own folder is first on sys.path, so a stdlib-named file beside it would run in place of the stdlib's.
-# `forge` is loaded by path from ROOT: neither ROOT nor a `forge` elsewhere on sys.path is ever imported.
+# `plasma` is loaded by path from ROOT: neither ROOT nor a `plasma` elsewhere on sys.path is ever imported.
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 if __name__ == "__main__":
     sys.path[:] = [p for p in sys.path if not (p and os.path.realpath(p) == os.path.dirname(os.path.realpath(__file__)))]
-if "forge" not in sys.modules:
+if "plasma" not in sys.modules:
     import importlib.util
-    _spec = importlib.util.spec_from_file_location("forge", os.path.join(ROOT, "forge", "__init__.py"), submodule_search_locations=[os.path.join(ROOT, "forge")])
-    sys.modules["forge"] = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(sys.modules["forge"])
+    _spec = importlib.util.spec_from_file_location("plasma", os.path.join(ROOT, "plasma", "__init__.py"), submodule_search_locations=[os.path.join(ROOT, "plasma")])
+    sys.modules["plasma"] = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(sys.modules["plasma"])
 import argparse  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
@@ -86,7 +86,7 @@ import tomllib  # noqa: E402
 import urllib.error  # noqa: E402
 import urllib.request  # noqa: E402
 
-from forge import lib, memory, sysutil  # noqa: E402
+from plasma import lib, memory, sysutil  # noqa: E402
 HOME = lib.HOME
 KNOWN = os.path.join(lib.STACK, "config", "memory-known-empty.json")
 
@@ -156,7 +156,7 @@ def short(path: str) -> str:
 # --------------------------------------------------------------------------- codex config
 
 def load_toml(path: str) -> dict:
-    """Parse a Codex config. tomllib, not a regex: forge/mcp.py already depends on
+    """Parse a Codex config. tomllib, not a regex: plasma/mcp.py already depends on
     tomllib unconditionally to validate this same file, and it writes array values
     (`args = [...]`) that no flat key = "value" scanner can read."""
     try:
@@ -264,7 +264,7 @@ def check_one_backend(projects: list, unreadable: list, armed: bool) -> None:
     a FAIL (its backend was not looked at), and so is looking at none of them.
 
     `armed`: whether this checkout uses memory at all (some project grants a backend). A stranger's fresh checkout has one
-    starter project with none, `forge init` runs this
+    starter project with none, `plasma init` runs this
     doctor on it and it must pass: that is NOT RUN, NOT ARMED, not a FAIL. Once anything is armed, a project without a backend
     is one that lost its memory."""
     if not armed:
@@ -346,8 +346,8 @@ def check_project(name: str, prof: dict) -> None:
                 # the label from the directory as `<parent>--<basename>`; claude-mem used its
                 # own project name. A store seeded from claude-mem therefore holds its history
                 # under one label while every new row arrives under another, and the
-                # project-scoped surfaces see only the new ones -- measured on forge's store,
-                # `recent` answered "No recent observations (Projects--forge)" with 1,901 rows
+                # project-scoped surfaces see only the new ones -- measured on plasma's store,
+                # `recent` answered "No recent observations (Projects--plasma)" with 1,901 rows
                 # in the file. Nothing errors, which is why it needs a check rather than a
                 # reader. Only a store seeded from claude-mem can trip it, and claude-mem was retired
                 # since; the repair, relabel_lite_project.py, was removed since
@@ -418,7 +418,7 @@ def check_hindsight(name: str, prof: dict) -> None:
     have = {(event, lib.hook_line(h)) for event, _, _, h in entries}
     missing = [script for event, script, _, line in memory.hindsight_hooks() if (event, line) not in have]
     check(name, "hindsight-hooks", not missing, "both rows are in settings.local.json" if not missing
-          else "no row for %s in settings.local.json -- run forge sync" % " and ".join(missing))
+          else "no row for %s in settings.local.json -- run plasma sync" % " and ".join(missing))
     why = health(url)
     check(name, "hindsight-server", why is None, "GET %s/health answered" % url.rstrip("/") if why is None else "GET %s/health: %s" % (url.rstrip("/"), why))
 
@@ -503,14 +503,14 @@ def main() -> int:
     if not QUIET:
         print("\n== machine ==")
 
-    # An integration that is off in config/forge.json is not checked: its files are not written, so
+    # An integration that is off in config/plasma.json is not checked: its files are not written, so
     # their absence is not a finding. Said once, as the sync's NOT RUN, NOT ARMED lines say it.
     if lib.on("codex"):
         trusted = codex_trusted_hook_sources(CODEX_USER_CONFIG)
         if not trusted:
-            if lib.codex_harness():  # forge registers Codex hooks, and none is trusted yet
+            if lib.codex_harness():  # plasma registers Codex hooks, and none is trusted yet
                 warn("machine", "codex-trust", "no hook trust records in " + CODEX_USER_CONFIG)
-            else:  # normal: forge registers no Codex hook, so this is a line and not a warning
+            else:  # normal: plasma registers no Codex hook, so this is a line and not a warning
                 check("machine", "codex-trust", True, "no hook trust records in %s (0 examined)" % CODEX_USER_CONFIG)
         for src in trusted:
             resolved = resolve_codex_hook_source(src)
@@ -524,19 +524,19 @@ def main() -> int:
             check("machine", "codex-untrusted", False,
                   "hooks.json unreadable (%s), so Codex loads none of its hooks: %s"
                   % (short(manifest), unreadable))
-        elif untrusted and lib.codex_harness():  # forge registered them, and none fires until trusted
+        elif untrusted and lib.codex_harness():  # plasma registered them, and none fires until trusted
             warn("machine", "codex-untrusted",
                  "%d hook(s) registered with no trust record, so they do not fire until the next "
                  "Codex session approves them: %s" % (len(untrusted), "; ".join(untrusted)))
-        elif untrusted:  # normal: forge registers no Codex hook, so these are another program's
+        elif untrusted:  # normal: plasma registers no Codex hook, so these are another program's
             check("machine", "codex-untrusted", True,
-                  "%d hook(s) registered with no trust record, none of them forge's with codex_harness off "
+                  "%d hook(s) registered with no trust record, none of them plasma's with codex_harness off "
                   "(%d examined): %s" % (len(untrusted), examined, "; ".join(untrusted)))
         else:
             check("machine", "codex-untrusted", True,
                   "every registered hook is trusted (%d examined)" % examined)
     else:
-        note("codex checks -> NOT RUN, NOT ARMED: codex is off in config/forge.json")
+        note("codex checks -> NOT RUN, NOT ARMED: codex is off in config/plasma.json")
 
     # A declared backlog entry that stopped failing is a stale declaration. Reporting it is
     # what stops config/memory-known-empty.json from outliving its reasons. Only meaningful
@@ -566,7 +566,7 @@ def main() -> int:
 
     if not QUIET:
         counts = "%d unexpected failure(s), %d warning(s), %d known." % (len(fails), len(warns), len(backlog))
-        # The last line is the one `forge doctor` shows as the memory row: a run that looked at no memory says so (rule 4).
+        # The last line is the one `plasma doctor` shows as the memory row: a run that looked at no memory says so (rule 4).
         # Also a Hindsight project with no client staged, when no other project's memory was looked at: that row looked at nothing either.
         if not_armed and not fails:
             print("%sno project grants a memory backend, so none was looked at (%s)" % (lib.NOT_ARMED, counts))

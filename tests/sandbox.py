@@ -2,7 +2,7 @@
 files, a toy HOME's pieces, an empty network namespace, and temp dirs that do not outlive the run.
 Each helper is the strongest of the copies the suites used to carry.
 
-The name does not match `*test_*.py`, so `forge test` never runs it; the suites import it.
+The name does not match `*test_*.py`, so `plasma test` never runs it; the suites import it.
 A suite under skills/ is also reached through the ~/.claude/skills links, so it finds this file
 through a realpath-derived root, never an abspath one (that would be ~/.claude)."""
 import atexit
@@ -19,8 +19,8 @@ import subprocess
 import sys
 import tempfile
 
-FORGE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-# In a forge worktree both are untracked links to master's real secrets and memory stores.
+PLASMA = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+# In a plasma worktree both are untracked links to master's real secrets and memory stores.
 NEVER_COPY = {"credentials", "data"}
 # Top-level entries copy_checkout skips by default (bulky ones no suite reads); callers add to it with `|`.
 ASSETS = set()
@@ -31,26 +31,26 @@ UNSHARE = ("unshare", "-rn")
 PROBE = ("import socket, sys\ntry:\n    socket.create_connection(('127.0.0.1', int(sys.argv[1])), timeout=0.2)\n"
          "    print('reachable')\nexcept OSError:\n    print('unreachable')")
 _made = []
-KEEP_ENV = "FORGE_TEST_KEEP"
+KEEP_ENV = "PLASMA_TEST_KEEP"
 
 
 def keeping():
-    """Whether the run was asked to keep its temp dirs for a look: FORGE_TEST_KEEP=1 in the environment. Off
+    """Whether the run was asked to keep its temp dirs for a look: PLASMA_TEST_KEEP=1 in the environment. Off
     by default: /tmp is RAM on this machine, and a test that leaves a folder there, passing or failing, is a bug
-    in that test (ORDERS 14). Before this, a failing run kept every dir it made (14 `forge-s0-*` of ~115 MB per
+    in that test (ORDERS 14). Before this, a failing run kept every dir it made (14 `plasma-s0-*` of ~115 MB per
     failing test_sync_fixture run, 71 of them at once) and a crashed or killed run kept them without a word."""
     return os.environ.get(KEEP_ENV) == "1"
 
 
 def _tmp_outside_checkout():
-    """A suite run directly (`python3 tests/test_x.py`) with TMPDIR inside a git checkout (`fwx scratch new` puts it in the worktree) builds
-    its toy worlds inside that checkout and fails falsely, e.g. `FAIL forge test outside a git repository = (False, 1, False, True), want
-    (True, 1, True, True)`, 34 failures over 405 cases in test_lib.py (DTC-124). `forge test` already hands its children a TMPDIR outside any
+    """A suite run directly (`python3 tests/test_x.py`) with TMPDIR inside a git checkout (`apex scratch new` puts it in the worktree) builds
+    its toy worlds inside that checkout and fails falsely, e.g. `FAIL plasma test outside a git repository = (False, 1, False, True), want
+    (True, 1, True, True)`, 34 failures over 405 cases in test_lib.py (DTC-124). `plasma test` already hands its children a TMPDIR outside any
     checkout; this does the same for a direct run, with the same function (testgroup.private_tmp), at the first `import sandbox`, before any
-    tempfile call, and removes the folder when the process ends (unless FORGE_TEST_KEEP=1, when it keeps the folder and prints where it is)."""
-    # Loaded by path from forge/tmpscope.py (stdlib only): `import forge` here would put the package in sys.modules and change which `forge`
-    # a suite that imports forge.hooks from a seeded copy of the engine gets (hooks/test_guard_tool_use.py, "config/forge.json missing").
-    spec = importlib.util.spec_from_file_location("forge_tmpscope", os.path.join(FORGE, "forge", "tmpscope.py"))
+    tempfile call, and removes the folder when the process ends (unless PLASMA_TEST_KEEP=1, when it keeps the folder and prints where it is)."""
+    # Loaded by path from plasma/tmpscope.py (stdlib only): `import plasma` here would put the package in sys.modules and change which `plasma`
+    # a suite that imports plasma.hooks from a seeded copy of the engine gets (hooks/test_guard_tool_use.py, "config/plasma.json missing").
+    spec = importlib.util.spec_from_file_location("plasma_tmpscope", os.path.join(PLASMA, "plasma", "tmpscope.py"))
     tmpscope = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tmpscope)
     stack = contextlib.ExitStack()
@@ -79,7 +79,7 @@ def git(cwd, *args):
     No automatic maintenance either: git 2.55 repacks a commit of ~1000 loose objects (a sandbox's
     whole checkout) in a detached background process, which wrote .git/info/refs and
     .git/objects/info/packs into a sandbox while rmtree was deleting it -- test_sync_fixture failed
-    one run in three with "OSError: [Errno 39] Directory not empty: .../forge/.git"."""
+    one run in three with "OSError: [Errno 39] Directory not empty: .../plasma/.git"."""
     return subprocess.run(["git", "-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t",
                            "-c", "init.defaultBranch=master", "-c", "core.hooksPath=/dev/null",
                            "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false",
@@ -88,7 +88,7 @@ def git(cwd, *args):
 
 
 def make_skill(parent, name):
-    """The skill folder parent/name with a SKILL.md: a folder without one is no skill (forge/skills.py skill_dirs)."""
+    """The skill folder parent/name with a SKILL.md: a folder without one is no skill (plasma/skills.py skill_dirs)."""
     d = os.path.join(parent, name)
     os.makedirs(d)
     with open(os.path.join(d, "SKILL.md"), "w", encoding="utf-8", newline="\n") as fh:
@@ -98,9 +98,9 @@ def make_skill(parent, name):
 
 def mkdtemp(prefix):
     """A temp dir removed when the process ends however it ends (cleanup(), a normal exit, an uncaught exception,
-    sys.exit, SIGTERM), unless FORGE_TEST_KEEP=1. SIGKILL and os._exit skip it: a caller that must os._exit calls
+    sys.exit, SIGTERM), unless PLASMA_TEST_KEEP=1. SIGKILL and os._exit skip it: a caller that must os._exit calls
     cleanup() first. Until a fix test_rotate_secret.py left 14 per run and test_security_audit.py 13, never
-    removed: one day /tmp held 642 rotate-test-* dirs, each a partial forge checkout."""
+    removed: one day /tmp held 642 rotate-test-* dirs, each a partial plasma checkout."""
     d = os.path.realpath(tempfile.mkdtemp(prefix=prefix))
     _made.append(d)
     return d
@@ -108,12 +108,12 @@ def mkdtemp(prefix):
 
 def toy_measure_store(tmp):
     """The secret store the measurement scripts read their login token from (scripts/bench/measure_login.py), as a toy file with a FAKE
-    value, and FORGE_SECRETS_FILE in this process' environment pointing at it, so a test that runs `skill_bench.py run` or
+    value, and PLASMA_SECRETS_FILE in this process' environment pointing at it, so a test that runs `skill_bench.py run` or
     `auto_mode.py run` on a stand-in `claude` starts: without the key those scripts refuse to start a session. Returns the path."""
     p = os.path.join(tmp, "toy-secrets.json")
     with open(p, "w") as fh:
-        json.dump({"FORGE_MEASURE_OAUTH_TOKEN": "tok-FAKE-toy-store-0123456789"}, fh)
-    os.environ["FORGE_SECRETS_FILE"] = p
+        json.dump({"PLASMA_MEASURE_OAUTH_TOKEN": "tok-FAKE-toy-store-0123456789"}, fh)
+    os.environ["PLASMA_SECRETS_FILE"] = p
     return p
 
 
@@ -134,7 +134,7 @@ def rmtree(d):
 
 def cleanup(failed=False, label="kept:"):
     """Remove every mkdtemp() dir, whether the run passed or not (`failed` is accepted for the callers that
-    pass it and changes nothing). With FORGE_TEST_KEEP=1 they are printed instead, so they can be looked at.
+    pass it and changes nothing). With PLASMA_TEST_KEEP=1 they are printed instead, so they can be looked at.
     Pops each dir, so a thread that made one meanwhile (the guard suite's pool) is not skipped."""
     if keeping():
         if _made:
@@ -166,7 +166,7 @@ PROFILE_VARS = ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCA
 
 
 def set_home(home):
-    """This process's home is `home`, before a suite imports forge (lib.HOME and every constant derived from it are computed
+    """This process's home is `home`, before a suite imports plasma (lib.HOME and every constant derived from it are computed
     there): HOME and, since Windows reads the home from USERPROFILE (then HOMEDRIVE and HOMEPATH) and a program's settings from
     APPDATA and LOCALAPPDATA, those too, as bare_env sets them. Setting HOME alone reaches the real profile on Windows."""
     env = bare_env(home, tempfile.gettempdir())
@@ -175,12 +175,12 @@ def set_home(home):
 
 
 def assert_toy_homes(lib, home):
-    """A suite that imported forge stops here when lib.HOME is not `home`, or lib.STACK (the stack) or lib.MACHINE (the machine
-    folder ~/.forge, where credentials/ lives) lies outside it: a real home would be read, or written."""
+    """A suite that imported plasma stops here when lib.HOME is not `home`, or lib.STACK (the stack) or lib.MACHINE (the machine
+    folder ~/.plasma, where credentials/ lives) lies outside it: a real home would be read, or written."""
     for name in ("HOME", "STACK", "MACHINE"):
         where = os.path.realpath(getattr(lib, name))
         assert name == "HOME" and where == os.path.realpath(home) or name != "HOME" and where.startswith(os.path.realpath(home) + os.sep), \
-            "lib.%s = %s is not the toy HOME %s or under it: forge/lib.py saw the real HOME" % (name, getattr(lib, name), home)
+            "lib.%s = %s is not the toy HOME %s or under it: plasma/lib.py saw the real HOME" % (name, getattr(lib, name), home)
 
 
 def bare_env(home, tmp, bin_dir=None, **extra):
@@ -269,20 +269,20 @@ def unshare_ok(ns=UNSHARE):
 
 
 def mini_root(root, *scripts, stack=None):
-    """A toy checkout at root: forge/__init__.py, forge/lib.py (every writer's guard) and forge/sysutil.py (which lib imports), forge/gitblock.py (which
-    forge/owned.py imports, and a toy that copies owned.py needs), forge/memory.py (which lib._with_plugins imports), forge/skills.py with forge/mcp.py and forge/owned.py, forge/plugins.py with forge/marketplace.py (relink_skills.py links the plugins' skills unless plugins.plans() wires them), the adapter registry forge/adapters/ (lib reads
-    lib.INTEGRATIONS from it) and each of `scripts`, a path relative to this checkout, at the same path. The empty config/forge.json
+    """A toy checkout at root: plasma/__init__.py, plasma/lib.py (every writer's guard) and plasma/sysutil.py (which lib imports), plasma/gitblock.py (which
+    plasma/owned.py imports, and a toy that copies owned.py needs), plasma/memory.py (which lib._with_plugins imports), plasma/skills.py with plasma/mcp.py and plasma/owned.py, plasma/plugins.py with plasma/marketplace.py (relink_skills.py links the plugins' skills unless plugins.plans() wires them), the adapter registry plasma/adapters/ (lib reads
+    lib.INTEGRATIONS from it) and each of `scripts`, a path relative to this checkout, at the same path. The empty config/plasma.json
     is the stack's (`stack`, the toy HOME's: lib.settings() reads it there); root/config/ when none is given, which only a world
     whose lib.STACK is that root reads."""
-    adapters = [os.path.join("forge", "adapters", n) for n in sorted(os.listdir(os.path.join(FORGE, "forge", "adapters")))
+    adapters = [os.path.join("plasma", "adapters", n) for n in sorted(os.listdir(os.path.join(PLASMA, "plasma", "adapters")))
                 if n.endswith(".py")]
-    for rel in adapters + [os.path.join("forge", "__init__.py"), os.path.join("forge", "lib.py"), os.path.join("forge", "sysutil.py"),
-                os.path.join("forge", "gitblock.py"), os.path.join("forge", "owned.py"), os.path.join("forge", "memory.py"),
-                os.path.join("forge", "mcp.py"), os.path.join("forge", "skills.py"), os.path.join("forge", "plugins.py"),
-                os.path.join("forge", "marketplace.py")] + list(scripts):
+    for rel in adapters + [os.path.join("plasma", "__init__.py"), os.path.join("plasma", "lib.py"), os.path.join("plasma", "sysutil.py"),
+                os.path.join("plasma", "gitblock.py"), os.path.join("plasma", "owned.py"), os.path.join("plasma", "memory.py"),
+                os.path.join("plasma", "mcp.py"), os.path.join("plasma", "skills.py"), os.path.join("plasma", "plugins.py"),
+                os.path.join("plasma", "marketplace.py")] + list(scripts):
         os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
-        shutil.copy(os.path.join(FORGE, rel), os.path.join(root, rel))
-    cfg = os.path.join(stack or root, "config", "forge.json")  # lib.settings() exits without it, and plugins.cross reads it: an empty one, a test's own wins
+        shutil.copy(os.path.join(PLASMA, rel), os.path.join(root, rel))
+    cfg = os.path.join(stack or root, "config", "plasma.json")  # lib.settings() exits without it, and plugins.cross reads it: an empty one, a test's own wins
     if not os.path.exists(cfg):
         os.makedirs(os.path.dirname(cfg), exist_ok=True)
         with open(cfg, "w", encoding="utf-8", newline="\n") as fh:
@@ -295,12 +295,12 @@ def _copy_files(rels, dst, left_out):
     `left_out`. A link that resolves outside the checkout is refused, not dropped: copied, it
     would reach the real file from inside the sandbox, and dropped, the copy would silently differ."""
     for rel in dict.fromkeys(rels):
-        src, out = os.path.join(FORGE, rel), os.path.join(dst, rel)
+        src, out = os.path.join(PLASMA, rel), os.path.join(dst, rel)
         if rel.split("/")[0] in left_out or not os.path.lexists(src):
             continue  # not lexists: deleted on disk, not yet in git
         os.makedirs(os.path.dirname(out), exist_ok=True)
         if os.path.islink(src):
-            if not os.path.realpath(src).startswith(FORGE + os.sep):
+            if not os.path.realpath(src).startswith(PLASMA + os.sep):
                 sys.exit("refusing to copy %s: it links outside the checkout" % rel)
             os.symlink(os.readlink(src), out)
         else:
@@ -314,7 +314,7 @@ def ls_files(*args):
     """`git ls-files -z *args` of this checkout, as one sorted list of paths."""
     key = tuple(args)
     if key not in _LS_CACHE:
-        r = subprocess.run(["git", "-C", FORGE, "ls-files", "-z"] + list(args),
+        r = subprocess.run(["git", "-C", PLASMA, "ls-files", "-z"] + list(args),
                            env=dict(os.environ, **GIT_ENV), capture_output=True, text=True, check=True)
         _LS_CACHE[key] = sorted({f for f in r.stdout.split("\0") if f and f.split("/")[0] != ".git"})
     return list(_LS_CACHE[key])
@@ -335,7 +335,7 @@ SPARE = {"benchmarks", "docs", "plugins", "tests"}
 
 
 def copy_engine(dst, trees=()):
-    """The engine files only, as they are on disk: what git tracks, less the SPARE trees not named in `trees`. No config/forge.json,
+    """The engine files only, as they are on disk: what git tracks, less the SPARE trees not named in `trees`. No config/plasma.json,
     no projects, no skills/: those are the stack's (`seed(dst, stack=...)`). Not a git repo: a suite that needs one runs `git init`
     itself."""
     copy_checkout(dst, untracked=False, skip=SPARE - set(trees))
@@ -347,8 +347,8 @@ TOY_GATE_SECTION = {"workflow": ".github/workflows/review-gate.yml", "script": "
 def toy_gate(dst):
     """A gate provider's plugin folder at `dst`: the toy tree of tests/fixtures/toy-gate (a reusable workflow, a gate script, a default
     catalogue and the catalogue code of a package of its own) and a manifest whose only key is the `gate` section."""
-    shutil.copytree(os.path.join(FORGE, "tests", "fixtures", "toy-gate"), dst, ignore=shutil.ignore_patterns("__pycache__"))
-    with open(os.path.join(dst, "forge-plugin.json"), "w", encoding="utf-8", newline="\n") as f:
+    shutil.copytree(os.path.join(PLASMA, "tests", "fixtures", "toy-gate"), dst, ignore=shutil.ignore_patterns("__pycache__"))
+    with open(os.path.join(dst, "plasma-plugin.json"), "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps({"gate": TOY_GATE_SECTION}) + "\n")
     return dst
 
@@ -359,7 +359,7 @@ def seed(dst, stack=None):
     given, the one-folder shape), AGENT-SYSTEM.md among them, where the engine looks for it. Files already there are overwritten."""
     for src, out in (("examples", os.path.join(dst, "examples")),
                      (os.path.join("tests", "fixtures", "config"), os.path.join(stack or dst, "config"))):
-        base = os.path.join(FORGE, src)
+        base = os.path.join(PLASMA, src)
         for d, _, files in os.walk(base):
             for n in files:
                 rel = os.path.relpath(os.path.join(d, n), base)
@@ -418,9 +418,9 @@ def stack_of(home):
 
 def homes(root, home):
     """The two homes of a toy world whose `root` (an engine copy) still holds config/, skills/, credentials/ and data/ as the one-folder
-    shape did: config/ and skills/ move to the stack, credentials/ and data/ to the machine folder `<home>/.forge`, which is
+    shape did: config/ and skills/ move to the stack, credentials/ and data/ to the machine folder `<home>/.plasma`, which is
     where lib.STACK and lib.MACHINE name them. What is not there is left out. Returns (stack, machine)."""
-    stack, machine = stack_of(home), os.path.join(home, ".forge")
+    stack, machine = stack_of(home), os.path.join(home, ".plasma")
     for homedir, names in ((stack, ("config", "skills")), (machine, ("credentials", "data"))):
         for n in names:
             src = os.path.join(root, n)
@@ -431,11 +431,11 @@ def homes(root, home):
 
 
 def installed_settings(home, *roots, hooks=None, **top):
-    """home's ~/.claude/settings.json with a SessionStart hook that runs each root's bin/forge, in
-    the form of forge/hooks.py's USER_HOOKS row, which lib.installed_root() parses. `hooks`
+    """home's ~/.claude/settings.json with a SessionStart hook that runs each root's bin/plasma, in
+    the form of plasma/hooks.py's USER_HOOKS row, which lib.installed_root() parses. `hooks`
     adds other events, `top` other top-level keys. Returns the file's path."""
     p = os.path.join(home, ".claude", "settings.json")
-    groups = [{"hooks": [{"type": "command", "command": "python3 %s/bin/forge session-start || printf '%%s\\n' x" % r}]}
+    groups = [{"hooks": [{"type": "command", "command": "python3 %s/bin/plasma session-start || printf '%%s\\n' x" % r}]}
               for r in roots]
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "w") as f:
@@ -476,8 +476,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
 
 def deliberate_kill(where):
-    """Say, on stdout, that this test kills a process on purpose (a hang it checks for): `forge test`'s rerun of a file that a system SIGKILL cut
-    (forge/testgroup.py `killed`) ignores the -9 texts of a file that printed this line. fwx's own tests/helpers.py has the same function for
+    """Say, on stdout, that this test kills a process on purpose (a hang it checks for): `plasma test`'s rerun of a file that a system SIGKILL cut
+    (plasma/testgroup.py `killed`) ignores the -9 texts of a file that printed this line. apex's own tests/helpers.py has the same function for
     the plugin's tests, which cannot import this module."""
     print("DELIBERATE-KILL: %s" % where, flush=True)
 
@@ -516,9 +516,9 @@ def fake_tool(bin_dir, name, body="#!/bin/sh\n"):
 
 
 def _sysutil():
-    if FORGE not in sys.path:
-        sys.path.insert(0, FORGE)
-    from forge import sysutil
+    if PLASMA not in sys.path:
+        sys.path.insert(0, PLASMA)
+    from plasma import sysutil
     return sysutil
 
 

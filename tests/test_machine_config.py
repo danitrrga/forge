@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One config folder for every machine (heal 04, lane B): what the doctor and the hook rows decide from this machine.
 
-  portable config  the `portable config` doctor row FAILs on an absolute home path in a config value (forge.json, the
+  portable config  the `portable config` doctor row FAILs on an absolute home path in a config value (plasma.json, the
                    registry, a project file, the fixture world, a skill's allowed-tools), naming file:key,
                    the value and its portable form; a `_` note is not read; it says how many files it read, and zero is a FAIL
   server programs  the `server programs` row WARNs naming a server a project here lists and this machine cannot start
@@ -10,7 +10,7 @@
                    and each argv word has `<ROOT>` and a leading `~` expanded
   user_hooks       an optional `needs` writes the row only where the machine has it; doctor's integrations row says so
 
-Every home path below is built from parts at run time: the engine holds none (forge lint).
+Every home path below is built from parts at run time: the engine holds none (plasma lint).
 
 Red at 2bce86c (this file on that commit, on Windows):
   FAIL cli has a portable config row = False, want True
@@ -34,17 +34,17 @@ TOY = sandbox.mkdtemp("machine-config-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib  # noqa: E402
-lib.SETTINGS = os.path.join(TOY, "forge.json")
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib  # noqa: E402
+lib.SETTINGS = os.path.join(TOY, "plasma.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import cli, hooks, sysutil  # noqa: E402
+from plasma import cli, hooks, sysutil  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 failures, looked = [], [0]
 # An absolute home path of no one, built from parts so no engine file holds one.
@@ -87,9 +87,9 @@ def portable_config():
     if row is None:
         return
     root = os.path.join(TOY, "portable")
-    put(os.path.join(root, "config", "forge.json"),
+    put(os.path.join(root, "config", "plasma.json"),
         {"_doc": "a note naming %s/x is never read" % POSIX_HOME, "projects_dir": "~/dev/Projects",
-         "skill_keep": {"design_permissions": {"allow": ["Bash(python3 %s/dev/forge/scripts/design.py:*)" % POSIX_HOME]}}})
+         "skill_keep": {"design_permissions": {"allow": ["Bash(python3 %s/dev/plasma/scripts/design.py:*)" % POSIX_HOME]}}})
     put(os.path.join(root, "config", "mcp-registry.json"),
         {"servers": {"s": {"command": "<ROOT>/scripts/s", "args": [WIN_HOME + "\\data\\s.js"]}}})
     put(os.path.join(root, "config", "projects", "app.claude.json"),
@@ -98,7 +98,7 @@ def portable_config():
         "---\nname: toy\nallowed-tools: Bash(python3 %s/dev/engine/skills/toy/run.py:*)\n---\nbody\n" % POSIX_HOME)
     r = with_root(root, row)
     want("planted: the level", r.level, "FAIL")
-    for part in ('config/forge.json:skill_keep.design_permissions.allow[0]', "config/mcp-registry.json:servers.s.args[0]",
+    for part in ('config/plasma.json:skill_keep.design_permissions.allow[0]', "config/mcp-registry.json:servers.s.args[0]",
                  "skills/toy/SKILL.md:allowed-tools", "3 value(s)", "4 file(s) read"):
         want("planted: the detail names %s" % part, part in r.detail, True)
     # The hint never puts `~` mid-string (a Bash rule, a hook command: no path there), only `<ROOT>` for this checkout's paths
@@ -106,7 +106,7 @@ def portable_config():
     want("planted: no mid-string ~ in a hint", "Bash(python3 ~/" in r.detail, False)
     want("planted: the `_` note is not read", r.detail.count("x is never read"), 0)
     # The same world, each value in its portable form: PASS, saying how many files it read.
-    put(os.path.join(root, "config", "forge.json"), {"_doc": "a note naming %s/x is never read" % POSIX_HOME,
+    put(os.path.join(root, "config", "plasma.json"), {"_doc": "a note naming %s/x is never read" % POSIX_HOME,
                                                      "skill_keep": {"design_permissions": {"allow": ["Bash(python3 <ROOT>/scripts/design.py:*)"]}}})
     # A path in this machine's temp folder (on Windows in the home) is a toy world's, never config's: not a hit, so a world under it
     # can PASS. Only tempfile.gettempdir() is exempt, never another user's Temp (heal 04 N5, tests/test_portable_config.py).
@@ -132,13 +132,13 @@ def server_programs():
     put(os.path.join(root, "config", "mcp-registry.json"),
         # `missing` is a path that is no file: a bare name is never left out on Linux or macOS, where SessionStart's PATH is Claude
         # Code's (heal 04, tests/test_mcp_programs.py), so the row's WARN is armed by a path on every system.
-        {"servers": {"ok": {"command": sys.executable}, "missing": {"command": os.path.join(TOY, "no-such", "forge-test-no-such-program")},
+        {"servers": {"ok": {"command": sys.executable}, "missing": {"command": os.path.join(TOY, "no-such", "plasma-test-no-such-program")},
                      "remote": {"type": "http", "url": "https://mcp.example.com/mcp"}}})
     put(os.path.join(root, "config", "projects", "here.claude.json"), {"project_path": here, "servers": ["ok", "missing", "remote"]})
     put(os.path.join(root, "config", "projects", "away.claude.json"), {"project_path": gone, "servers": ["missing"]})
     r = with_root(root, row)
     want("a missing program: WARN naming the server and its project, counting what it looked at",
-         (r.level, "missing (here)" in r.detail, "forge-test-no-such-program" in r.detail, "looked at 2 server(s) of 1 project(s)" in r.detail),
+         (r.level, "missing (here)" in r.detail, "plasma-test-no-such-program" in r.detail, "looked at 2 server(s) of 1 project(s)" in r.detail),
          ("WARN", True, True, True))
     put(os.path.join(root, "config", "projects", "here.claude.json"), {"project_path": here, "servers": ["ok", "remote"]})
     r = with_root(root, row)
@@ -146,12 +146,12 @@ def server_programs():
     # 4d57a5c: "every program here (control): PASS = ('PASS', False), want ('PASS', True)" (it said "looked at 2 server(s)").
     want("every program here (control): PASS", (r.level, "looked at 1 server(s) of 1 project(s)" in r.detail), ("PASS", True))
     if not sysutil.WINDOWS:  # a bare name is never looked at off Windows: nothing checked is a SKIP, never a PASS
-        put(os.path.join(root, "config", "mcp-registry.json"), {"servers": {"bare": {"command": "forge-test-bare-name"}}})
+        put(os.path.join(root, "config", "mcp-registry.json"), {"servers": {"bare": {"command": "plasma-test-bare-name"}}})
         put(os.path.join(root, "config", "projects", "here.claude.json"), {"project_path": here, "servers": ["bare"]})
         r = with_root(root, row)
         want("only a bare name, off Windows: SKIP, nothing checked", (r.level, r.detail.startswith(cli.NOT_ARMED)), ("SKIP", True))
         put(os.path.join(root, "config", "mcp-registry.json"),
-            {"servers": {"ok": {"command": sys.executable}, "missing": {"command": os.path.join(TOY, "no-such", "forge-test-no-such-program")},
+            {"servers": {"ok": {"command": sys.executable}, "missing": {"command": os.path.join(TOY, "no-such", "plasma-test-no-such-program")},
                          "remote": {"type": "http", "url": "https://mcp.example.com/mcp"}}})
     put(os.path.join(root, "config", "projects", "here.claude.json"), {"project_path": here, "servers": []})
     want("no project here lists a server: SKIP", with_root(root, row).level, "SKIP")
@@ -192,7 +192,7 @@ def doctor_extra():
     script = os.path.join(root, "scripts", "probe.py")
     put(script, "import os, sys\nprint('ran', sys.argv[1:])\nsys.exit(0 if all(os.path.isdir(a) for a in sys.argv[1:]) else 1)\n")
     os.makedirs(os.path.join(HOME, "probe-dir"))
-    settings({"doctor_extra": [["toy-extra", ["-c", "open(%r, 'w').close()" % marker], "fix it", "forge-test-no-such-program"],
+    settings({"doctor_extra": [["toy-extra", ["-c", "open(%r, 'w').close()" % marker], "fix it", "plasma-test-no-such-program"],
                                ["toy-path", ["<ROOT>/scripts/probe.py", "<ROOT>", "~/probe-dir"], "fix it"],
                                ["toy-has", ["-c", "pass"], "fix it", sys.executable]]})
     out = with_root(root, cli.doctor_extra_row)
@@ -208,12 +208,12 @@ def doctor_extra():
 def user_hooks():
     row = {"event": "Notification", "command": "python3 <ROOT>/hooks/toy_notify.py", "timeout": 5, "marker": "toy_notify.py",
            "matcher": None, "agents": ["claude"]}
-    settings({"user_hooks": [dict(row, needs="forge-test-no-such-program"), dict(row, marker="toy_present.py", needs=sys.executable)]})
+    settings({"user_hooks": [dict(row, needs="plasma-test-no-such-program"), dict(row, marker="toy_present.py", needs=sys.executable)]})
     rows = hooks._config_rows()
     want("user_hooks row whose needs is absent: not written", rows[0][1], False)
     want("user_hooks row whose needs is here (control): written", rows[1][1], True)
     lines = [r for r in cli.integrations_row() if "row toy_notify.py " in r.detail]
-    want("doctor: the row whose needs is absent is a SKIP naming it", [(r.level, "forge-test-no-such-program" in r.detail) for r in lines],
+    want("doctor: the row whose needs is absent is a SKIP naming it", [(r.level, "plasma-test-no-such-program" in r.detail) for r in lines],
          [("SKIP", True)])
     settings({"user_hooks": [dict(row, needs=["x"])]})
     try:

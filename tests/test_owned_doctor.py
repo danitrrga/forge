@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""forge doctor's `owned` row reads the hook claims of both writers. forge/hooks.py (user scope) records a
-hook at [event, matcher, command]; forge/skills.py (a project's hooks in <project>/.claude/settings.local.json)
+"""plasma doctor's `owned` row reads the hook claims of both writers. plasma/hooks.py (user scope) records a
+hook at [event, matcher, command]; plasma/skills.py (a project's hooks in <project>/.claude/settings.local.json)
 records it at ["hooks", event, command], with no matcher. The row once read every 3-element hook claim in
 the first layout, looked for the event "hooks" and WARNed on every project hook nobody had touched.
 
@@ -8,7 +8,7 @@ Runs in-process against a toy HOME and a toy project; lib.may_write() is stubbed
 checkout may be a linked worktree, which never writes.
 
 Seen failing on af8a883 (owned_row reads every hook claim as [event, matcher, command]):
-  FAIL after an unedited apply: PASS naming the claim and the file -- Result(level='WARN', name='owned', detail='changed since forge wrote them, so a sync leaves or repairs them: <toy>/.claude/settings.local.json ["hooks", "PostToolUse", "python3 /opt/toy/hooks/audit.py"]; looked at 1 claim(s) in 1 file(s)')
+  FAIL after an unedited apply: PASS naming the claim and the file -- Result(level='WARN', name='owned', detail='changed since plasma wrote them, so a sync leaves or repairs them: <toy>/.claude/settings.local.json ["hooks", "PostToolUse", "python3 /opt/toy/hooks/audit.py"]; looked at 1 claim(s) in 1 file(s)')
   FAIL a hook under another matcher, unedited: PASS -- (the same WARN)
 The hand-edit and gone-from-the-file checks pass on that code for the wrong reason (the row WARNs on
 everything); they are the negative control of the fix: a row that simply never compared would fail them."""
@@ -26,16 +26,16 @@ TOY = sandbox.mkdtemp("owned-doctor-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: lib.STATE is computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
-from forge import gitblock, lib, owned  # noqa: E402
-lib.SETTINGS = os.path.join(TOY, "forge.json")  # a toy forge.json: the worktree has none
+from plasma import gitblock, lib, owned  # noqa: E402
+lib.SETTINGS = os.path.join(TOY, "plasma.json")  # a toy plasma.json: the worktree has none
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import cli, skills  # noqa: E402
+from plasma import cli, skills  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 
@@ -154,7 +154,7 @@ os.remove(owned.path())
 p = os.path.join(TOY, "proj4")
 os.makedirs(p)
 gi = os.path.join(p, ".gitignore")
-block_lines = gitblock.lines_for("fwx")
+block_lines = gitblock.lines_for("apex")
 with open(gi, "w", encoding="utf-8") as fh:
     fh.write(".mcp.json\n" + gitblock.text_of(block_lines) + "\n")
 line_claim = owned.claim("item", ["line", ".mcp.json"], ".mcp.json", "toy")

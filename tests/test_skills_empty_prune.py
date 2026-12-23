@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`forge skills --apply` prunes the links it made when skills/ becomes empty (issue 478).
+"""`plasma skills --apply` prunes the links it made when skills/ becomes empty (issue 478).
 
 Seen failing on the code that returned at "skills/ holds no skill" before the prune:
   "the link of the removed skill is gone after the empty run -- link left: .../.claude/skills/hello"
@@ -15,12 +15,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import sandbox  # noqa: E402
 
 top = sandbox.mkdtemp("skills-empty-prune-")
-home, root = os.path.join(top, "home"), os.path.join(top, "forge")
+home, root = os.path.join(top, "home"), os.path.join(top, "plasma")
 stack = sandbox.stack_of(home)
 os.makedirs(os.path.join(stack, "config", "projects"))
 sandbox.set_home(home)
 sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"), stack=stack)
-from forge import lib, sysutil  # noqa: E402
+from plasma import lib, sysutil  # noqa: E402
 
 failures = []
 

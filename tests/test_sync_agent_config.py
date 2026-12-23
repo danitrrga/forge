@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """sync_agent_config.py rewrites files it does not own alone -- ~/.claude.json above all, which
-every Claude Code session writes too. This runs forge/sync.py's agent_config() in-process against a
+every Claude Code session writes too. This runs plasma/sync.py's agent_config() in-process against a
 toy HOME and a toy config/ (the real machine is never touched: HOME is swapped before import, and
 everything that reaches systemd or VS Code is stubbed) and checks the ways a
 run used to destroy what was already there.
@@ -26,28 +26,28 @@ sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed
 # Codex's own way to move ~/.codex; memory_doctor.py honoured it and the generator did not.
 CODEX_HOME = os.path.join(HOME, "codex-home")
 os.environ["CODEX_HOME"] = CODEX_HOME
-# FORGE_WRITE_LOG names a caller's log (forge/cli.py sets it for the steps a session start runs):
+# PLASMA_WRITE_LOG names a caller's log (plasma/cli.py sets it for the steps a session start runs):
 # this run's toy writes are not theirs to log.
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG"):
     os.environ.pop(var, None)
 # The generator asks git what it ignores: no global excludes file may answer for the toy repos.
 os.environ.pop("XDG_CONFIG_HOME", None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from forge import lib  # noqa: E402
+from plasma import lib  # noqa: E402
 CAN_SYMLINK = lib.sysutil.can_symlink()
 UNARMED = []  # the sections a system that refuses symbolic links did not run (Windows without Developer Mode)
-# The settings every case runs on are the fixture's, never this machine's config/forge.json: a copy_engine
-# copy has none (red there before, M1: "! config/forge.json missing -- run bin/forge init" at the import
-# of forge.hooks).
+# The settings every case runs on are the fixture's, never this machine's config/plasma.json: a copy_engine
+# copy has none (red there before, M1: "! config/plasma.json missing -- run bin/plasma init" at the import
+# of plasma.hooks).
 FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "fixtures", "config")
-lib.SETTINGS = os.path.join(FIXTURES, "forge.json")
-from forge import hooks, mcp, memory, skills, sync, sysutil  # noqa: E402
+lib.SETTINGS = os.path.join(FIXTURES, "plasma.json")
+from plasma import hooks, mcp, memory, skills, sync, sysutil  # noqa: E402
 import privmode  # noqa: E402
 
 assert hooks.HOME == HOME and hooks.USER_SETTINGS.startswith(HOME + os.sep), "the import saw the real HOME"
-assert lib.HOME == HOME and lib.CODEX_HOME == CODEX_HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME and lib.CODEX_HOME == CODEX_HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 # agent_config() builds its Ctx with lib.context(argv); every run here gets run_ctx instead,
 # which each case sets (apply included), as sac.ctx was set before the S7 split.
@@ -58,12 +58,12 @@ WINDOWS = os.name == "nt"
 
 
 def sl(text):
-    """forge prints a path the system's way (backslashes on Windows); the cases spell it with /. A no-op on POSIX."""
+    """plasma prints a path the system's way (backslashes on Windows); the cases spell it with /. A no-op on POSIX."""
     return text.replace("\\", "/") if WINDOWS and isinstance(text, str) else text
 
 
 def key(path):
-    """A project's ~/.claude.json key: forward slashes, the form Claude Code writes (forge/mcp.py project_key)."""
+    """A project's ~/.claude.json key: forward slashes, the form Claude Code writes (plasma/mcp.py project_key)."""
     return mcp.project_key(path)
 
 
@@ -82,7 +82,7 @@ def check(ok, msg):
 def fence(pdir):
     """End the whole test before agent_config() runs unless every path it could write is inside TOY.
 
-    run_ctx's apply=True skips lib.may_write, the rule that keeps a copy of forge off the real
+    run_ctx's apply=True skips lib.may_write, the rule that keeps a copy of plasma off the real
     projects, while lib.PROJECTS names the real checkout's projects. The generator lists its
     projects from lib.PROJECTS, so left at the real directory it would write the 19 real projects;
     sync.CFG is still where it reads the registry and the secrets. So both are the
@@ -115,7 +115,7 @@ def case(name, projects, only=None, globals_=False, secrets_link=True, registry=
     # The store every reader opens, credentials/secrets.json of the machine folder (lib.MACHINE is the toy HOME's, so
     # this toy world never reaches the real one); False makes none. "copy" adds the stale plain config/secrets.json of case
     # 15b, which lacks the key the store has.
-    store = os.path.join(lib.MACHINE, "credentials", "secrets.json")  # the toy HOME's ~/.forge, one for every case: the deny rules name it
+    store = os.path.join(lib.MACHINE, "credentials", "secrets.json")  # the toy HOME's ~/.plasma, one for every case: the deny rules name it
     if os.path.lexists(store):
         os.remove(store)
     if secrets_link:
@@ -162,7 +162,7 @@ BANG = re.compile(r"(?m)^\s*!")
 
 
 def exit_rule(name, code, out):
-    """forge/sync.py agent_config's one exit rule, on every run here: a line whose first non-space
+    """plasma/sync.py agent_config's one exit rule, on every run here: a line whose first non-space
     character is '!' means exit 1, and no other line does. A crash (code "raised ...") breaks it
     too. Red on 0ad2214, before the rule, for 28 runs, each "exit 0 with a '!' line":
     "env-null-first: exit 0 with a '!' line, first '   ! env is not an object, left alone' -- the
@@ -209,7 +209,7 @@ def mode_of(p):
 
 # 1. A file the generator rewrites whole is read strictly: missing is {}, anything else
 # unreadable is left byte for byte and the run exits 1. Before the fix load() turned a
-# truncated ~/.claude.json into {} and --apply wrote back only forge's keys -- oauthAccount,
+# truncated ~/.claude.json into {} and --apply wrote back only plasma's keys -- oauthAccount,
 # trust and every other project's history gone.
 # Valid JSON whose top level is not an object is unreadable too: before round 2 a null
 # ~/.claude.json crashed the run with an AttributeError, and a null or list hooks.json was
@@ -246,7 +246,7 @@ code, out, dirs = case("missing", {"a": {}}, globals_=True)
 check(code == 0, "clean toy run: exit %r, want 0\n%s" % (code, out))
 check(os.path.exists(CJ) and key(dirs["a"]) in json.loads(read(CJ)).get("projects", {}),
       "clean toy run did not write the project key into a missing ~/.claude.json")
-# The fixture's forge.json has codex_harness true, so Codex is configured like Claude Code: hooks.json is
+# The fixture's plasma.json has codex_harness true, so Codex is configured like Claude Code: hooks.json is
 # created in $CODEX_HOME (never in ~/.codex while CODEX_HOME is set). With the switch false none is created:
 # tests/test_codex_harness.py. Red before the switch existed (hooks.json never written): "clean toy run did
 # not create settings.json and $CODEX_HOME/hooks.json, or wrote ~/.codex".
@@ -255,7 +255,7 @@ check(os.path.exists(hooks.USER_SETTINGS) and os.path.exists(os.path.join(CODEX_
       "clean toy run did not create settings.json and $CODEX_HOME/hooks.json, or wrote ~/.codex: "
       "the generator's hooks.json is %s" % hooks.CODEX_HOOKS.replace(HOME, "~"))
 
-# A frozen project gets nothing from forge, so it need not even name a directory.
+# A frozen project gets nothing from plasma, so it need not even name a directory.
 reset_home()
 code, out, _ = case("frozen-no-path", {"portal": {"frozen": True, "project_path": None}, "a": {}})
 check(code == 0, "a frozen project without project_path: exit %r\n%s" % (code, out[-300:]))
@@ -540,9 +540,9 @@ for label, make in (("not UTF-8", lambda gi: open(gi, "wb").write(b"*.pyc\n\xff\
           % (label, code, os.path.exists(os.path.join(a, ".codex")), os.path.exists(os.path.join(b, ".codex", "config.toml"))))
 
 # 10. A settings.json whose `env` is not an object is left as it is, said so on a '!' line of its
-# own (forge/cli.py's CHANGED shows those at session start), and the rest of the user scope still
+# own (plasma/cli.py's CHANGED shows those at session start), and the rest of the user scope still
 # runs. write_user_settings used to raise AttributeError on it, so ~/.codex/hooks.json
-# never ran. The '!' line exits 1 (agent_config's exit rule): forge's env keys (the advisor switch
+# never ran. The '!' line exits 1 (agent_config's exit rule): plasma's env keys (the advisor switch
 # among them) are then not applied, which must not pass silently. A warning alone never rewrites the
 # file. The line used to come from Jev's setup.py; with Jev removed write_user_settings says it itself:
 # without that, this case failed with "exit 0, ... settings lines" and no '!' line.
@@ -690,7 +690,7 @@ check(code == 0 and read(CJ) == raced
 
 # 15b. The secrets come from credentials/secrets.json, read directly: a plain config/secrets.json copy
 # beside it (the file that once stayed a copy for ten days, six secrets invisible) is read by nothing,
-# so the key only the store has resolves and the run is clean (forge doctor's `secret store` row names
+# so the key only the store has resolves and the run is clean (plasma doctor's `secret store` row names
 # the copy). The store is read beside `cfg`, so this toy world never reaches the real credentials/.
 # Red on master, which read the copy: "a config/secrets.json copy is not read: exit 1, 'registry
 # servers: 0 | secrets: 0 | projects: 1', copy lines ['!! config/secrets.json is a COPY, ...', ...]".
@@ -738,7 +738,7 @@ def attempt(fn, *a):
 
 
 # 18. A hook entry whose "command" is not a string is malformed: dropped, and counted, in an event
-# forge owns; left as it is in a foreign one, which reconcile never touches. Red before:
+# plasma owns; left as it is in a foreign one, which reconcile never touches. Red before:
 # "raised TypeError: argument of type 'NoneType' is not a container or iterable" for
 # both agents, from the ward loop's `mark in h.get("command", "")`.
 for agent in (hooks.CLAUDE, hooks.CODEX):
@@ -811,7 +811,7 @@ for label, prof, keys, said in (
     code, out, _ = case(name, {"a": prof})
     doc = json.loads(read(slp))
     line = [l for l in out.splitlines() if "overrides ->" in l]
-    # 3.6 U2c: every project but forge's own also gets the `deny` rules on forge, so a bare project is no longer left alone and
+    # 3.6 U2c: every project but plasma's own also gets the `deny` rules on plasma, so a bare project is no longer left alone and
     # its permissions are the stale allow plus that one key (the run said "perms allow 1" where it said nothing before).
     perms = doc["permissions"]
     check(code == 0 and sorted(doc) == keys and perms.get("allow") == STALE["permissions"]["allow"] and sorted(perms) == ["allow", "deny"]
@@ -881,7 +881,7 @@ check(code == 0 and len(said) == 1 and said[0].endswith("(updated)") and lf,
 # 24. A registry with no servers object refuses the run: one '!' line, exit 1, nothing written.
 # lib.read_json turns `{broken` (and a missing file) into {}, so every server the projects list
 # was "not in registry", every project's mcpServers became {} and its .codex/config.toml held zero
-# servers, and the run exited 0 -- a session start did it to its own project, `forge sync --apply`
+# servers, and the run exited 0 -- a session start did it to its own project, `plasma sync --apply`
 # to all of them. A `[]` registry raised at the `.get` in mcp.load_inputs.
 # Red before: "a registry holding '{broken': exit 0, '!' line False, ~/.claude.json
 # kept False (a's mcpServers {}), .codex/config.toml kept False", the same for '{}', '{"servers":
@@ -905,7 +905,7 @@ for i, text in enumerate(("{broken", "[]", "{}", '{"servers": []}', False)):
           "%s: exit %r, '!' line %s, ~/.claude.json kept %s (a's mcpServers %r), .codex/config.toml kept %s"
           % (what, code, REFUSE in out.splitlines(), read(CJ) == before[0], ms, read(toml) == before[1]))
 
-# 26. forge once moved the ~/.claude.json keys that config/project-relocations.json named. A stack may still hold the file: it is
+# 26. plasma once moved the ~/.claude.json keys that config/project-relocations.json named. A stack may still hold the file: it is
 # not read, whatever its shape. Red before: "a leftover relocations file {broken: exit 1, '!' line True, /old/a kept True" and,
 # for the valid one, "exit 0, '!' line False, /old/a kept False".
 for i, text in enumerate(("{broken", "[]", json.dumps({"relocations": [{"from": "/old/a", "to": "/new/a"}]}))):
@@ -948,14 +948,14 @@ check(sorted(k for k in direct if k.startswith("_")) == [] and "deny_tools" not 
 # 27a. A server this machine cannot start is left out of the project with a plain line, never written (heal 04, E6): a bare
 # program no PATH folder holds, an absolute program that is not a file. A remote server and one whose program is here are
 # written, and the run exits 0. A server of an integration that is off here (lib.INTEGRATION_SERVERS) is left out the same
-# way. Red at 2bce86c ("AttributeError: module 'forge.mcp' has no attribute 'runnable'"; with stand-ins that keep every
+# way. Red at 2bce86c ("AttributeError: module 'plasma.mcp' has no attribute 'runnable'"; with stand-ins that keep every
 # server): "exit 0, written ['gone', 'ok', 'path-gone', 'remote'], lines [] -- want ['ok', 'remote'] and two lines" and
 # "an integration's server, its integration off: kept ['toy-agy-server', 'ok'], left []" (the case then read hindsight's).
 reset_home()
 d27a = os.path.join(TOY, "unrunnable", "projects", "a")
 repo(d27a)
 REG27A = {"servers": {"ok": {"command": sys.executable, "args": []},
-                      "gone": {"command": "forge-test-no-such-program", "args": []},
+                      "gone": {"command": "plasma-test-no-such-program", "args": []},
                       "path-gone": {"command": os.path.join(TOY, "no-such-dir", "server.exe"), "args": []},
                       "remote": {"type": "http", "url": "https://mcp.example.com/mcp"}}}
 code, out, _ = case("unrunnable", {"a": {"servers": ["ok", "gone", "path-gone", "remote"]}}, registry=json.dumps(REG27A))
@@ -966,10 +966,10 @@ lines = [l.strip() for l in out.splitlines() if "left out here" in l]
 # 'remote'], lines [...] -- want ['gone', 'ok', 'remote'] and one line".
 want_written, want_lines = (["ok", "remote"], 2) if sysutil.WINDOWS else (["gone", "ok", "remote"], 1)
 check(code == 0 and written == want_written and len(lines) == want_lines and all(l.startswith("server ") for l in lines)
-      and ("forge-test-no-such-program" in lines[0]) == sysutil.WINDOWS and not any(l.lstrip().startswith("!") for l in out.splitlines()),
+      and ("plasma-test-no-such-program" in lines[0]) == sysutil.WINDOWS and not any(l.lstrip().startswith("!") for l in out.splitlines()),
       "exit %r, written %r, lines %r -- want %r and %d line(s)" % (code, written, lines, want_written, want_lines))
 _saved_servers = lib.INTEGRATION_SERVERS
-try:  # no integration has a server today: one is made up, and the fixture forge.json has agy off
+try:  # no integration has a server today: one is made up, and the fixture plasma.json has agy off
     lib.INTEGRATION_SERVERS = {"agy": ("toy-agy-server",)}
     reg_is = {"toy-agy-server": {"command": sys.executable}, "ok": {"command": sys.executable}}
     kept, left = mcp.runnable(["toy-agy-server", "ok"], reg_is)
@@ -983,7 +983,7 @@ finally:
 
 # 27b. The .mcp.json approval keys (enabledMcpjsonServers, enableAllProjectMcpServers) belong in
 # a project's settings.local.json, where Claude Code reads them; in ~/.claude.json they did
-# nothing, and Claude Code removes them from a project entry itself. forge put them back on every
+# nothing, and Claude Code removes them from a project entry itself. plasma put them back on every
 # run, so a session start said `~/.claude.json -> wrote` and the dry-run right after said `would
 # write`. Now ClaudeJson.project neither adds nor removes them. Red before: see the commit body.
 reset_home()
@@ -1052,7 +1052,7 @@ for label, prof, want, summary in (
 # 'some-foreign-hook --flag']" (the UserPromptSubmit row still existed, so the stray copy was only a
 # duplicate; the SessionEnd entry, on an event with no row, survived). The event was PreCompact until gsd-core's
 # context monitor got a row there: a stray on an event WITH a row is the other case, tested above.
-# The case then ran on gsd_output_discipline.py; when GSD's rows left forge/hooks.py it moved to the read scanner's
+# The case then ran on gsd_output_discipline.py; when GSD's rows left plasma/hooks.py it moved to the read scanner's
 # row (PostToolUse only), red on the hooks.py without GSD's rows: "KeyError: 'Stop'" at keep_stop, there being no Stop row.
 GSD_CMD = "node %s/read-injection-scanner.js" % hooks.HOOK_DIR
 for agent in (hooks.CLAUDE, hooks.CODEX):
@@ -1082,7 +1082,7 @@ for agent in (hooks.CLAUDE, hooks.CODEX):
              cmds("Notification"), again))
 
 # 29. Native deny rules for secret files (T3): write_user_settings unions
-# twenty Read rules (six of forge's own, fourteen machine credential stores) into
+# twenty Read rules (six of plasma's own, fourteen machine credential stores) into
 # ~/.claude/settings.json permissions.deny, in order, after whatever is there.
 # The expected list is spelled out here, not taken from hooks.py.
 # Controls: a foreign deny rule (and `allow`, `defaultMode`) survives in its place; one of our rules
@@ -1091,7 +1091,7 @@ for agent in (hooks.CLAUDE, hooks.CODEX):
 # nothing. Red before: see the commit body for the failure messages.
 # The fourteen machine stores take the strings of a frozen project's tracked .claude/settings.json where it has
 # them (npm, gh, git-credentials, Vercel x2, Supabase, aws credentials, kube, docker, ssh id_rsa and
-# id_ed25519); ~/.aws/config, id_ecdsa and id_dsa are forge's additions. SSH keys are spelled by name and
+# id_ed25519); ~/.aws/config, id_ecdsa and id_dsa are plasma's additions. SSH keys are spelled by name and
 # not as ~/.ssh/id_*, which would also refuse the readable id_*.pub.
 R = hooks.ROOT
 DENY = ["Read(/%s/credentials/**)" % R, "Read(/%s/config/secrets*)" % R, "Read(~/.claude.json*)",
@@ -1101,7 +1101,7 @@ DENY = ["Read(/%s/credentials/**)" % R, "Read(/%s/config/secrets*)" % R, "Read(~
         "Read(~/.local/share/com.vercel.cli/**)", "Read(~/.vercel/auth.json)", "Read(~/.supabase/access-token)",
         "Read(~/.aws/credentials)", "Read(~/.aws/config)", "Read(~/.kube/config)", "Read(~/.docker/config.json)",
         "Read(~/.ssh/id_rsa)", "Read(~/.ssh/id_ed25519)", "Read(~/.ssh/id_ecdsa)", "Read(~/.ssh/id_dsa)"]
-if WINDOWS:  # the checkout in a rule's //c/... form, and the two stores Windows keeps under %APPDATA% (forge/hooks.py)
+if WINDOWS:  # the checkout in a rule's //c/... form, and the two stores Windows keeps under %APPDATA% (plasma/hooks.py)
     DENY[:2] = ["Read(%s/credentials/**)" % sysutil.rule_path(R), "Read(%s/config/secrets*)" % sysutil.rule_path(R)]
     DENY += ["Read(~/AppData/Roaming/GitHub CLI/hosts.yml)", "Read(~/AppData/Roaming/com.vercel.cli/**)"]
 # the two homes' secrets follow the checkout's two (the stack's config/secrets*, the machine folder's credentials/**)
@@ -1156,7 +1156,7 @@ def home_match(rule, name):
 store_rules = [r for r in DENY if r.startswith("Read(~/")
                and r not in ("Read(~/.claude.json*)", "Read(~/.claude/.credentials.json)") and not r.startswith("Read(~/AppData/")]
 check(len(store_rules) == 14, "%d machine-store rules, expected 14: %r" % (len(store_rules), store_rules))
-# Claude Code's own OAuth store is one of forge's six: it matches its rule, and its neighbours in ~/.claude/ match none.
+# Claude Code's own OAuth store is one of plasma's six: it matches its rule, and its neighbours in ~/.claude/ match none.
 check(home_match("Read(~/.claude/.credentials.json)", ".claude/.credentials.json"), "the OAuth store matches no rule")
 for name in (".claude/settings.json", ".claude/projects/x/y.jsonl", ".claude/credentials.json"):
     check(not any(home_match(r, name) for r in DENY if r.startswith("Read(~/")),

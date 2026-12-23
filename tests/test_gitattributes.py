@@ -2,7 +2,7 @@
 """A checkout on Windows gets the same bytes as one on Linux.
 
 Git for Windows ships `core.autocrlf=true`, which turns every LF of a text file into CRLF at checkout unless
-.gitattributes says otherwise: `bin/forge` then starts with `#!/usr/bin/env python3\\r` and the githooks die in
+.gitattributes says otherwise: `bin/plasma` then starts with `#!/usr/bin/env python3\\r` and the githooks die in
 bash. Every tracked text file must check out LF with autocrlf on, except a `.cmd` file, which cmd.exe reads
 best as CRLF. A symbolic link is checked out as a small text file holding its target where links are off
 (stock Windows), so the repository tracks none.

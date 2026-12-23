@@ -3,6 +3,6 @@
   "unmatched": "medium",
   "tags": {
     "area:docs": {"floor": "low", "paths": ["**/*.md"], "description": "prose"},
-    "area:gate": {"floor": "critical", "paths": [".github/**", ".claude/fwx.json"], "description": "what decides whether a change may merge"}
+    "area:gate": {"floor": "critical", "paths": [".github/**", ".claude/apex.json"], "description": "what decides whether a change may merge"}
   }
 }

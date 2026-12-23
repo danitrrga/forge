@@ -24,7 +24,7 @@ WHAT IT DOES (idempotent, dry-run by default)
     - ensures `AGENTS.local.md` is git-ignored in git repositories.
 
   What it creates and could not recognise afterwards is recorded in the ownership record
-  (forge/owned.py, part "system-doc"): the ignore line(s) of step 2, only when this run made them.
+  (plasma/owned.py, part "system-doc"): the ignore line(s) of step 2, only when this run made them.
   The copy and the pointer block are recognisable by their content and markers, and need no claim.
 
 USAGE
@@ -32,22 +32,22 @@ USAGE
   python scripts/sync/sync_system_doc.py --apply     # write
   python scripts/sync/sync_system_doc.py --migrate [--apply]  # migrate CLAUDE.md -> AGENTS.md
 
-Runs from `forge session-start`, scoped to the session's own project.
+Runs from `plasma session-start`, scoped to the session's own project.
 """
 import os, sys
 # Run as `python <this file>` the script's own folder is first on sys.path, so a stdlib-named file beside it would run in place of the stdlib's.
-# `forge` is loaded by path from ROOT: neither ROOT nor a `forge` elsewhere on sys.path is ever imported.
+# `plasma` is loaded by path from ROOT: neither ROOT nor a `plasma` elsewhere on sys.path is ever imported.
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 if __name__ == "__main__":
     sys.path[:] = [p for p in sys.path if not (p and os.path.realpath(p) == os.path.dirname(os.path.realpath(__file__)))]
-if "forge" not in sys.modules:
+if "plasma" not in sys.modules:
     import importlib.util
-    _spec = importlib.util.spec_from_file_location("forge", os.path.join(ROOT, "forge", "__init__.py"), submodule_search_locations=[os.path.join(ROOT, "forge")])
-    sys.modules["forge"] = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(sys.modules["forge"])
+    _spec = importlib.util.spec_from_file_location("plasma", os.path.join(ROOT, "plasma", "__init__.py"), submodule_search_locations=[os.path.join(ROOT, "plasma")])
+    sys.modules["plasma"] = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(sys.modules["plasma"])
 
-from forge import lib, owned, sysutil  # noqa: E402
-from forge.system_doc import BEGIN, CANON, END, GEN_BANNER, ROOT_DOC, STACK_DOC, block_span, doc_text, home_form, marker_error  # noqa: E402
+from plasma import lib, owned, sysutil  # noqa: E402
+from plasma.system_doc import BEGIN, CANON, END, GEN_BANNER, ROOT_DOC, STACK_DOC, block_span, doc_text, home_form, marker_error  # noqa: E402
 # main() sets these from the argv it is handed (a SessionStart run writes its own project only; a refused --apply is a dry-run):
 # read at import, a run loaded in-process would parse its caller's argv.
 CTX = lib.Ctx(False, None, True)
@@ -72,12 +72,12 @@ POINTER = (
     BEGIN + "\n\n"
     "## Shared agent-config system\n\n"
     "This project's MCP servers, skills, plugins, and memory are governed by a **shared system "
-    "rooted in forge** (`" + ROOT_DOC + "`). Generated files here "
+    "rooted in plasma** (`" + ROOT_DOC + "`). Generated files here "
     "(`.claude/settings.local.json`, `~/.claude.json`) are **overwritten on every "
     "SessionStart** — do not hand-edit them. `.mcp.json` is NOT one of them: nothing generates "
     "it, so it is yours to maintain and it will never be corrected.\n\n"
     "**Before changing any MCP server, skill, plugin, secret, or memory store, read "
-    "[`.claude/AGENT-SYSTEM.md`](.claude/AGENT-SYSTEM.md)** — it explains what to edit in forge "
+    "[`.claude/AGENT-SYSTEM.md`](.claude/AGENT-SYSTEM.md)** — it explains what to edit in plasma "
     "`config/` and which generator to run. Editing the wrong file silently breaks across "
     "sessions.\n"
     + END
@@ -106,11 +106,11 @@ def ui_paragraph(proj_dir, profs):
 
 
 def plugins_paragraph(proj_dir, profs, own_ui=False):
-    """The `instructions` of each forge plugin a live project of this folder lists (forge/plugins.py), one paragraph each, `<PLUGIN>`
+    """The `instructions` of each plasma plugin a live project of this folder lists (plasma/plugins.py), one paragraph each, `<PLUGIN>`
     written as this checkout's home form plus `/plugins/<name>`. A plugin that has no folder, that plugins.load refuses or that has
     no instructions adds nothing; a project that lists none keeps its block byte for byte. With `own_ui` (the project has its own
     verdict paragraph) a plugin's paragraph that opens with UI_LEAD is left out, since the two name different commands."""
-    from forge import plugins  # here, not at the top: forge/plugins.py imports lib, as sync_system_doc does
+    from plasma import plugins  # here, not at the top: plasma/plugins.py imports lib, as sync_system_doc does
     names = list(dict.fromkeys(n for p in profs.values()
                                if not p.get("frozen") and p.get("project_path") and os.path.normpath(p["project_path"]) == proj_dir
                                and isinstance(p.get("plugins"), list) for n in p["plugins"]))
@@ -128,20 +128,20 @@ def plugins_paragraph(proj_dir, profs, own_ui=False):
 def profiles_paragraph(proj_dir, profs):
     """The paragraph a project that declares `profiles` gets: how an agent hands a task to another profile. Nothing else loads
     on every session of the project and says that it can, and AGENT-SYSTEM.md is read only when the configuration is touched.
-    Only a live project that declares them is eligible (a frozen file sharing the folder is not: forge writes nothing for it), and
+    Only a live project that declares them is eligible (a frozen file sharing the folder is not: plasma writes nothing for it), and
     the paragraph names that project and its folder: Claude Code also loads this file in a project nested inside it, where
-    `forge list @` and `forge run @NAME` read that project's profiles, so the two commands are said to be run from this folder.
-    FORGE_PROFILE is set by `forge start @NAME` and `forge run @NAME` (launch.session_env), so it is said for those two only.
+    `plasma list @` and `plasma run @NAME` read that project's profiles, so the two commands are said to be run from this folder.
+    PLASMA_PROFILE is set by `plasma start @NAME` and `plasma run @NAME` (launch.session_env), so it is said for those two only.
     A project that declares none gets nothing, and its block stays byte for byte what it was."""
     names = sorted(n for n, p in profs.items()
                    if isinstance(p.get("profiles"), dict) and not p.get("frozen") and p.get("project_path")
                    and os.path.normpath(p["project_path"]) == proj_dir)
     if not names:
         return ""
-    return ("\n**To hand a task to another profile of this project** (`%s`, in `%s`), run `forge list @` and `forge run @PROFILE "
+    return ("\n**To hand a task to another profile of this project** (`%s`, in `%s`), run `plasma list @` and `plasma run @PROFILE "
             "\"PROMPT\"` from that folder, never from a project nested inside it, which has its own profiles or none; `run` "
-            "prints only that session's final answer. `FORGE_PROFILE` is this session's profile when forge started it with "
-            "`forge start @NAME` or `forge run @NAME`; a session started any other way has no such variable.\n"
+            "prints only that session's final answer. `PLASMA_PROFILE` is this session's profile when plasma started it with "
+            "`plasma start @NAME` or `plasma run @NAME`; a session started any other way has no such variable.\n"
             % (names[0], home_form(proj_dir)))
 
 
@@ -149,7 +149,7 @@ def pointer(proj_dir, profs):
     """POINTER, plus a note when a frozen project lies below proj_dir. Harnesses load a parent
     directory's AGENTS.md in every session below it, so every session of a frozen project reads the dev
     project's ~/dev/AGENTS.md, whose "overwritten on every SessionStart" and AGENT-SYSTEM.md
-    pointer are false for a frozen project: forge writes nothing there (a study of that project,
+    pointer are false for a frozen project: plasma writes nothing there (a study of that project,
     section 1.3 point 3; plan step 4)."""
     frozen = sorted(n for n, p in profs.items() if p.get("frozen") and p.get("project_path")
                     and os.path.normpath(p["project_path"]).startswith(proj_dir + os.sep))
@@ -159,7 +159,7 @@ def pointer(proj_dir, profs):
     if not frozen:
         return base
     note = "".join(
-        "**Not in `%s`, a frozen project:** forge writes nothing there, so its files are not "
+        "**Not in `%s`, a frozen project:** plasma writes nothing there, so its files are not "
         "regenerated at SessionStart and a `.claude/AGENT-SYSTEM.md` in it, if any, is a stale "
         "copy. Why, and how to lift it: `_frozen_doc` in `%s/config/projects/%s.claude.json`.\n"
         % (home_form(os.path.normpath(profs[n]["project_path"])), STACK_DOC, n) for n in frozen)
@@ -197,7 +197,7 @@ def doc_copy_refused(proj_dir):
     dst = os.path.join(claude, "AGENT-SYSTEM.md")
     for p in (claude, dst):
         if _is_link(p):
-            return "SKIP-doc(%s is a link, which forge does not write through)" % os.path.relpath(p, proj_dir).replace(os.sep, "/")
+            return "SKIP-doc(%s is a link, which plasma does not write through)" % os.path.relpath(p, proj_dir).replace(os.sep, "/")
     try:
         if not sysutil.is_inside(os.path.realpath(dst), os.path.realpath(proj_dir)):
             return "SKIP-doc(.claude resolves outside the project)"
@@ -260,7 +260,7 @@ def agents_md_refused(proj_dir):
     link to CLAUDE.md is refused rather than writing through the link or splitting the pair."""
     agents, claude_md = os.path.join(proj_dir, "AGENTS.md"), os.path.join(proj_dir, "CLAUDE.md")
     if os.path.islink(agents):
-        return "SKIP-agents-md(a symlink, which forge does not write through)"
+        return "SKIP-agents-md(a symlink, which plasma does not write through)"
     if os.path.isfile(agents) and os.path.isfile(claude_md) and not os.path.islink(claude_md) \
             and os.path.samefile(agents, claude_md):
         return "SKIP-agents-md(the same file as CLAUDE.md)"
@@ -336,7 +336,7 @@ def ensure_pointer(proj_dir, fname, changes, text, initial=None, add_includes=Fa
 
 def migrate_files(proj_dir, changes):
     """Migrate a managed project's CLAUDE.md -> AGENTS.md and CLAUDE.local.md -> AGENTS.local.md.
-    Unlinks an old forge `AGENTS.md -> CLAUDE.md` symlink cleanly before renaming. Refuses
+    Unlinks an old plasma `AGENTS.md -> CLAUDE.md` symlink cleanly before renaming. Refuses
     (MigrateError) if both real files exist or if a foreign symlink would be clobbered. Returns
     the text AGENTS.md will hold in dry-run (None when AGENTS.md on disk should be read directly)."""
     claude_md = os.path.join(proj_dir, "CLAUDE.md")
@@ -366,7 +366,7 @@ def migrate_files(proj_dir, changes):
     # The rename of CLAUDE.local.md is only safe when git will ignore AGENTS.local.md afterwards: a symlinked .gitignore is not
     # written through and git does not read it, so refuse before anything is renamed.
     if os.path.lexists(claude_local) and lib.in_git_repo(proj_dir) and os.path.islink(os.path.join(proj_dir, ".gitignore"))             and not lib.git_ignores(proj_dir, LOCAL_FILE):
-        raise MigrateError(".gitignore is a symlink, which git does not read and forge does not write through, so AGENTS.local.md "
+        raise MigrateError(".gitignore is a symlink, which git does not read and plasma does not write through, so AGENTS.local.md "
                            "would be left un-ignored; make .gitignore a real file before migrating")
 
     src_check = claude_md if os.path.lexists(claude_md) else (agents_md if os.path.isfile(agents_md) and not old_agents_link else None)
@@ -402,7 +402,7 @@ def migrate_files(proj_dir, changes):
 
 
 def main(argv=None, world=None):
-    """Returns the exit code by forge/sync.py agent_config's rule: 1 exactly when a line printed
+    """Returns the exit code by plasma/sync.py agent_config's rule: 1 exactly when a line printed
     here starts with '!' (a project left out, one that raised), and the other projects still run. It once
     returned None, so every one of those exited 0. A project whose folder is not on this machine is a plain line, not an
     error: one config serves every machine (heal 04, E6)."""
@@ -433,7 +433,7 @@ def main(argv=None, world=None):
             continue
         try:
             if lib.repo_owns_tracked_files(prof):
-                # Forge writes nothing git tracks here: no pointer block in AGENTS.md and no
+                # Plasma writes nothing git tracks here: no pointer block in AGENTS.md and no
                 # .gitignore line. The doc copy is still written, but only where the repo's own
                 # ignore rules already cover it.
                 idle = "up to date (repo-owned: AGENTS.md, .gitignore left alone)"

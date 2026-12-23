@@ -1,0 +1,5 @@
+# apex's documents of the plasma project are public (ADR 0001); these stay on one machine.
+# The setup of one machine and its owner, which AGENTS.md includes when it is there.
+/AGENTS.local.md
+# The identity phase's demo images: large, and kept on the machine that made them.
+/milestones/v2/phases/06-identity/demo/

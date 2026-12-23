@@ -60,7 +60,7 @@ def run(data_git, map_text, tmp, name="map.txt"):
 
 FILES = {"docs/one.md": "one\n", "toolbox/tool.py": "print(1)\n", "notes/local.txt": "mine\n", "old/gone.txt": "gone\n"}
 GOOD = ("# one line per glob\n"
-        "docs/*.md -> git {engine} HEAD .fwx/durable/\n"
+        "docs/*.md -> git {engine} HEAD .apex/durable/\n"
         "toolbox/** -> git {stack} HEAD toolbox/\n"
         "notes/* -> machine {machine}\n"
         "old/** -> drop: toy files deleted\n")
@@ -75,7 +75,7 @@ def main():
         write(data, "uncommitted.txt", "never committed\n")
         git(data, "commit", "-q", "-am", "last")
         dgit = os.path.join(data, ".git")
-        engine = repo(os.path.join(tmp, "engine"), {".fwx/durable/one.md": "one\n"})
+        engine = repo(os.path.join(tmp, "engine"), {".apex/durable/one.md": "one\n"})
         stack = repo(os.path.join(tmp, "stack"), {"toolbox/tool.py": "print(1)\n"})
         machine = os.path.join(tmp, "machine")
         write(machine, "local.txt", "mine\n")
@@ -99,15 +99,15 @@ def main():
         write(machine, "local.txt", "mine\n")
 
         # A different blob with no `changed:`, then the same with it.
-        write(engine, ".fwx/durable/one.md", "one, scrubbed\n")
+        write(engine, ".apex/durable/one.md", "one, scrubbed\n")
         git(engine, "commit", "-q", "-am", "scrub")
         rc, out = run(dgit, good, tmp)
         check("a different blob, no changed: exit", rc, 1)
         check("a different blob, no changed: names it", "docs/one.md" in out, True)
-        rc, out = run(dgit, good.replace(".fwx/durable/\n", ".fwx/durable/ changed: scrubbed\n"), tmp)
+        rc, out = run(dgit, good.replace(".apex/durable/\n", ".apex/durable/ changed: scrubbed\n"), tmp)
         check("a different blob with changed: exit", rc, 0)
         check("a different blob with changed: looked at 4 paths", "looked at 4 paths" in out, True)
-        rc, out = run(dgit, good.replace(".fwx/durable/\n", ".fwx/durable/ changed:\n"), tmp)
+        rc, out = run(dgit, good.replace(".apex/durable/\n", ".apex/durable/ changed:\n"), tmp)
         check("changed: with no reason: exit", rc, 1)
         git(engine, "reset", "-q", "--hard", "HEAD~1")
 

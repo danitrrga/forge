@@ -51,13 +51,13 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "tests"))
 import sandbox  # noqa: E402
 
-# memory_doctor.py is loaded from a throwaway copy of the engine seeded with the fixtures' forge.json (codex on,
-# as the cases need), not from this checkout: the module reads config/forge.json at import, and
+# memory_doctor.py is loaded from a throwaway copy of the engine seeded with the fixtures' plasma.json (codex on,
+# as the cases need), not from this checkout: the module reads config/plasma.json at import, and
 # nothing here asserts anything about this machine's file. Red before, on a copy_engine copy in a toy HOME (M1):
-# "! config/forge.json missing -- run bin/forge init" at this load (the file is the stack's, <stack>/config, of a toy HOME).
+# "! config/plasma.json missing -- run bin/plasma init" at this load (the file is the stack's, <stack>/config, of a toy HOME).
 WORLD = sandbox.mkdtemp("memdoctor-world-")
 sandbox.copy_engine(WORLD)
-STACK = sandbox.stack_of(os.path.join(WORLD, "home"))  # lib.STACK of the toy HOME the module is loaded under: forge.json is read there
+STACK = sandbox.stack_of(os.path.join(WORLD, "home"))  # lib.STACK of the toy HOME the module is loaded under: plasma.json is read there
 sandbox.seed(WORLD, stack=STACK)
 _saved_env = {v: os.environ.get(v) for v in sandbox.PROFILE_VARS}
 sandbox.set_home(os.path.join(WORLD, "home"))  # before the load: lib.HOME, lib.STACK and the rest are computed there
@@ -126,8 +126,8 @@ def run_full(manifest, trusted=False, known=None, hook=False, settings=None):
 
 
 def harness(value):
-    """The toy world's config/forge.json with codex_harness set to `value` (a missing key when None)."""
-    path = os.path.join(STACK, "config", "forge.json")
+    """The toy world's config/plasma.json with codex_harness set to `value` (a missing key when None)."""
+    path = os.path.join(STACK, "config", "plasma.json")
     with open(path, encoding="utf-8") as fh:
         doc = json.load(fh)
     if value is None:
@@ -146,8 +146,8 @@ def run(manifest, trusted=False):
 
 
 def integration(name, value):
-    """The toy world's config/forge.json with integrations.<name> set."""
-    path = os.path.join(STACK, "config", "forge.json")
+    """The toy world's config/plasma.json with integrations.<name> set."""
+    path = os.path.join(STACK, "config", "plasma.json")
     with open(path, encoding="utf-8") as fh:
         doc = json.load(fh)
     doc.setdefault("integrations", {})[name] = value
@@ -266,7 +266,7 @@ def hindsight_cases(failures, cases):
             shutil.rmtree(os.path.join(md.lib.HOME, ".hindsight"), ignore_errors=True)
 
     def rows(*scripts):
-        """settings.local.json text with the client's rows for `scripts` (event, script, timeout), as forge writes them."""
+        """settings.local.json text with the client's rows for `scripts` (event, script, timeout), as plasma writes them."""
         doc = {"hooks": {}}
         for event, script, timeout in scripts:
             line = lib.hook_command("node", os.path.join(dist, script))
@@ -333,7 +333,7 @@ def hindsight_cases(failures, cases):
                    and has(lines, "", "hindsight", "npx @vectorize-io/hindsight-coding-agents install claude-code")
                    and not has(lines, "PASS", "hindsight") and not has(lines, "FAIL", ""), rc, lines)
             expect("no client staged: the server is not asked", len(srv.seen) == n, rc, [repr(srv.seen)])
-            # The row `forge doctor` shows is the LAST line, and only one that starts NOT RUN, NOT ARMED is a SKIP; a middle line is not enough.
+            # The row `plasma doctor` shows is the LAST line, and only one that starts NOT RUN, NOT ARMED is a SKIP; a middle line is not enough.
             # Red on the code that ended with the counts line: "FAIL no client staged: the last line, the memory row, is NOT RUN, NOT ARMED,
             # not a PASS-looking count: exit 0; output ['memory-last-line: 0 unexpected failure(s), 0 warning(s), 0 known.']".
             expect("no client staged: the last line, the memory row, is NOT RUN, NOT ARMED, not a PASS-looking count",
@@ -385,7 +385,7 @@ def main():
     if rc != 0 or not any(l.lstrip().startswith("PASS") and "0 examined" in l for l in lines):
         failures.append("missing hooks.json: exit %s, output %r" % (rc, " | ".join(lines)))
 
-    # With `codex_harness` false or absent Codex gets no hook from forge, so a config with no hook trust
+    # With `codex_harness` false or absent Codex gets no hook from plasma, so a config with no hook trust
     # record is the normal state, not a finding: a PASS line that says 0 examined, not a WARN. Red before:
     # "no trust records: exit 0, output ['  WARN  codex-trust        no hook trust records in <config.toml>',
     # ...]". The control is the case below: a trust record whose manifest is there still PASSes.
@@ -395,7 +395,7 @@ def main():
         if rc != 0 or any("codex-trust" in l and l.lstrip().startswith("WARN") for l in lines) \
                 or not any("codex-trust" in l and l.lstrip().startswith("PASS") and "0 examined" in l for l in lines):
             failures.append("no trust records, %s: exit %s, output %r" % (label, rc, [l for l in lines if "codex-trust" in l]))
-    # With it true forge registers Codex hooks again, and Codex runs one only once it is trusted, so no
+    # With it true plasma registers Codex hooks again, and Codex runs one only once it is trusted, so no
     # trust record is a WARN again (exit 0: a warning does not fail). Red before the switch reached this
     # line: "no trust records, codex_harness true: exit 0, output ['  PASS  codex-trust        no hook trust
     # records in <config.toml> (0 examined)', ...]". Negative control: the WARN made unreachable (the
@@ -420,7 +420,7 @@ def main():
     if rc != 0 or not any(l.lstrip().startswith("WARN") and want in l for l in lines):
         failures.append("one untrusted hook: exit %s, output %r" % (rc, " | ".join(lines)))
 
-    # With `codex_harness` false, absent or not a boolean forge registers no Codex hook, so a hook in the
+    # With `codex_harness` false, absent or not a boolean plasma registers no Codex hook, so a hook in the
     # manifest with no trust record is another program's: a PASS line with both counts, not a WARN. Red before:
     # "untrusted hook, codex_harness false: exit 0, output ['  WARN  codex-untrusted   1 hook(s) registered with
     # no trust record, so they do not fire until the next Codex session approves them: SessionStart echo toy']".

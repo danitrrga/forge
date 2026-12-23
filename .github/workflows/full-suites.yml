@@ -49,7 +49,7 @@ jobs:
         shell: bash
         env:
           EXPECT_NOT_RUN: ${{ matrix.expect }}
-        run: python bin/forge test --jobs 4 ${EXPECT_NOT_RUN:+--expect-not-run "$EXPECT_NOT_RUN"}
+        run: python bin/plasma test --jobs 4 ${EXPECT_NOT_RUN:+--expect-not-run "$EXPECT_NOT_RUN"}
 
   # Red is any result but success, so a job cancelled by its timeout counts. The issue is known by its title and by its author, since on a
   # public repository anybody can open one with this title. The author is `github-actions[bot]`: `--app github-actions` finds none of

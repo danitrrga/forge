@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""forge/lib.py decides which project a session writes, so a wrong answer rewrites someone
-else's config: until a fix every session start in forge or in a second project rewrote all 19 projects and
+"""plasma/lib.py decides which project a session writes, so a wrong answer rewrites someone
+else's config: until a fix every session start in plasma or in a second project rewrote all 19 projects and
 hot-reloaded a frozen project's sessions. This builds projects, a nested project, a linked worktree and
 an unregistered repo in a temp dir and checks every answer, then the lock.
 
@@ -13,33 +13,33 @@ scopes to every project: "context worktree --apply [] = (None, True), want (set(
 
 may_write() is checked against a temp HOME's settings.json naming no checkout, this one, one no
 longer on disk, another, two, or holding bad JSON. Each refusal was seen to fail by mutation: without the installed-root comparison, "names another checkout (a copy) =
-(True, ''), want (False, 'forge: ... is not the checkout this machine runs (...) -- nothing
+(True, ''), want (False, 'plasma: ... is not the checkout this machine runs (...) -- nothing
 written')" and "scope --apply from a copy = (None, True), want (set(), False)" (context's, re-seen
 again); with bad JSON read as None,
 "settings.json unparseable refuses = (True, False)"; without the two-checkouts refusal, "settings.json
 two different checkouts refuses = (True, False)"; keeping a dead entry, "names a checkout no longer
-on disk (forge relocated) = (False, ...)".
+on disk (plasma relocated) = (False, ...)".
 
 require_write() is may_write() as an exit 1, for the scripts that must not fall through to a
-dry-run. Seen failing: before it existed, "AttributeError: module 'forge.lib' has no
+dry-run. Seen failing: before it existed, "AttributeError: module 'plasma.lib' has no
 attribute 'require_write'"; printing and returning as apply_allowed does, "require_write from a
-copy = 'returned', want 'forge: ...'"; exiting always, "require_write from this checkout = '',
+copy = 'returned', want 'plasma: ...'"; exiting always, "require_write from this checkout = '',
 want 'returned'". The copy refusal gained "; apply from <installed>": before, "names another
 checkout (a copy) = (False, '... -- nothing written'), want (False, '... -- nothing written; apply
 from .../installed')".
 
 A toy HOME only writes a toy world. Before that rule, "a toy HOME, one project outside = (True,
-'')"; with the real-HOME exemption removed, "the real HOME with no forge entry, projects anywhere
-(a fresh machine) = (False, 'forge: HOME is a sandbox ...')". The session-start case feeds cli the
+'')"; with the real-HOME exemption removed, "the real HOME with no plasma entry, projects anywhere
+(a fresh machine) = (False, 'plasma: HOME is a sandbox ...')". The session-start case feeds cli the
 real refusal from every step it runs: before the pattern it "showed ''"; without the deduplication it
 showed the refusal four times, and since the app session runs two steps twice, as
-"agent config: forge: cannot tell ... | system doc: forge: cannot tell ...".
+"agent config: plasma: cannot tell ... | system doc: plasma: cannot tell ...".
 
 Seen failing before their fixes (round 2): "context ('--project', 'app', '--project',
-'dev') = ({'app'}, False), want the exit 'forge: --project given more than once'"; "projects() on an
+'dev') = ({'app'}, False), want the exit 'plasma: --project given more than once'"; "projects() on an
 unreadable directory = {}, want PermissionError"; "session start from the cwd .../dev/app gave its
 steps CLAUDE_PROJECT_DIR [None, None, None, None]". With the flag-as-name guard deleted, "context
-('--project', '--apply') exited with 'forge: unknown project: --apply (...)', want 'unknown project:
+('--project', '--apply') exited with 'plasma: unknown project: --apply (...)', want 'unknown project:
 (none given) (...)'" -- the old substring check passed that mutation. Both scope messages were
 re-seen by mutation on when hook_scope folded into context."""
 import contextlib
@@ -55,7 +55,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from forge import cli, lib, world  # noqa: E402
+from plasma import cli, lib, world  # noqa: E402
 import sandbox  # noqa: E402
 from sandbox import git  # noqa: E402
 import privmode  # noqa: E402
@@ -120,7 +120,7 @@ def checker():
 
 def file_with_common_env(doc):
     """What projects() returns for a project file `doc` that sets no env: the file plus the fixture's common_env (tests/fixtures/config/
-    forge.json), its `~` this toy HOME. Written from the fixture, not from a run of the code."""
+    plasma.json), its `~` this toy HOME. Written from the fixture, not from a run of the code."""
     return dict(doc, env={"TOY_ENV": "1", "MCPORTER_CONFIG": os.path.join(lib.HOME, ".config", "mcporter", "mcporter.json")})
 
 
@@ -193,7 +193,7 @@ def read_cases(tmp):
 
 def project_type_cases(tmp):
     """project_error: the one place that knows each project field's type (PROJECT_FIELDS). Red
-    before it existed: "AttributeError: module 'forge.lib' has no attribute
+    before it existed: "AttributeError: module 'plasma.lib' has no attribute
     'project_error'". A present field must have its type, null included; a field the table does
     not name is not checked; a bool is not an int and an int is not a bool."""
     want, failures = checker()
@@ -221,11 +221,11 @@ def project_type_cases(tmp):
             ("command_guard \"true\"", {"command_guard": "true"}, "command_guard is not a boolean"),
             # `ui` marks a project with a user interface (its pointer block then says where a visual choice goes). Red before:
             # "project_error(ui \"yes\") = None, want 'ui is not a boolean'" (and 1, null).
-            # memory_lite_store, read by forge/memory.py, names another project's store. Red on 444f9ee:
+            # memory_lite_store, read by plasma/memory.py, names another project's store. Red on 444f9ee:
             # "project_error(memory_lite_store 7) = None, want 'memory_lite_store is not a string'".
             ("memory_lite_store a name", {"memory_lite_store": "shared"}, None),
             ("memory_lite_store 7", {"memory_lite_store": 7}, "memory_lite_store is not a null or a string"),
-            # null is the key absent to forge/memory.py (lite_store_name), so the project must not leave every sync for it.
+            # null is the key absent to plasma/memory.py (lite_store_name), so the project must not leave every sync for it.
             # Red with the plain str row: "project_error(memory_lite_store null) = 'memory_lite_store is not a string', want None".
             ("memory_lite_store null", {"memory_lite_store": None}, None),
             ("ui true", {"ui": True}, None),
@@ -261,7 +261,7 @@ def project_type_cases(tmp):
             # want 'framework is not a boolean'", the same for factory "auto" (want 'factory is not "off" or "trial"') and
             # checks "pnpm test" (want 'checks is not a list of strings'); a bool, "off", "trial" and lists pass.
             # 14.1/T6: `framework: true` is refused with the line that replaces it (a plugin now); red before: "project_error(framework true) = None, want ...".
-            ("framework true", {"framework": True}, 'framework: true is not read any more: list the plugin instead, plugins: ["fwx"]'),
+            ("framework true", {"framework": True}, 'framework: true is not read any more: list the plugin instead, plugins: ["apex"]'),
             ("framework false", {"framework": False}, None),
             ("framework \"true\"", {"framework": "true"}, "framework is not a boolean"),
             ("framework 1", {"framework": 1}, "framework is not a boolean"),
@@ -290,7 +290,7 @@ def project_type_cases(tmp):
         lib.PROJECT_FIELDS.update(saved_fields)
 
     # projects() leaves out a project of the wrong shape and names it in `skipped`, as it does an
-    # unreadable one, so every caller is protected and not only forge/sync.py. Red before:
+    # unreadable one, so every caller is protected and not only plasma/sync.py. Red before:
     # "projects() beside a project_path 5 = ({'ok': {...}, 'pp5': {...}}, []), want
     # ({'ok': ...}, [('pp5.claude.json', 'project_path is not a string')])" and "resolve_project
     # beside a project_path 5 = ('raised', 'TypeError', 'expected str, bytes or os.PathLike
@@ -311,7 +311,7 @@ def project_type_cases(tmp):
     want("resolve_project beside a project_path 5", raised(lib.resolve_project, "/x/sub"), "ok")
 
     # A skill_keep.extras row that names no group folder of skills/ is a fault of its project alone, in both readers of the layers.
-    # Red before: "projects() beside an extras row naming an unknown @group = (('raised', 'ValueError', 'config/forge.json
+    # Red before: "projects() beside an extras row naming an unknown @group = (('raised', 'ValueError', 'config/plasma.json
     # skill_keep.extras[pp5.claude.json] names @nope, ...'), []), want (['ok'], [('pp5.claude.json', ...)])", and the same of claude_projects().
     paths = [os.path.join(d, n + ".claude.json") for n in ("ok", "pp5")]
     with open(paths[1], "w") as f:
@@ -319,7 +319,7 @@ def project_type_cases(tmp):
     real_settings, lib.SETTINGS = lib.SETTINGS, os.path.join(tmp, "unknown-group.json")
     with open(lib.SETTINGS, "w") as f:
         json.dump({"skill_keep": {"extras": {"pp5.claude.json": ["@nope"]}}}, f)
-    why = "config/forge.json skill_keep.extras[pp5.claude.json] names @nope, which is no group folder of skills/"
+    why = "config/plasma.json skill_keep.extras[pp5.claude.json] names @nope, which is no group folder of skills/"
     skipped = []
     got = raised(lib.projects, skipped)
     want("projects() beside an extras row naming an unknown @group", (list(got) if isinstance(got, dict) else got, skipped),
@@ -382,7 +382,7 @@ def production_load_cases(tmp):
 
 RACER = """import os, sys, time
 sys.path.insert(0, sys.argv[1])
-from forge import lib
+from plasma import lib
 p, tag, go = sys.argv[2:5]
 while not os.path.exists(go):
     time.sleep(0.001)
@@ -393,9 +393,9 @@ for i in range(200):
 
 def holds_cases(tmp):
     """holds(path, text): whether `path` already holds `text`, byte for byte. It is write_text's
-    unchanged-content check and forge/mcp.py's for .codex/config.toml; the latter read with
+    unchanged-content check and plasma/mcp.py's for .codex/config.toml; the latter read with
     universal newlines and raised on a file that is not UTF-8. Red before it existed:
-    "AttributeError: module 'forge.lib' has no attribute 'holds'". Read with universal newlines
+    "AttributeError: module 'plasma.lib' has no attribute 'holds'". Read with universal newlines
     (newline="" removed), "CRLF against LF text = True, want False", and write_text's byte-exact
     cases, which now go through holds, stay red: "a CRLF target is rewritten to the LF text =
     b'a\\r\\nb', want b'a\\nb'", the lone-CR one and "CRLF text over the same CRLF bytes keeps the
@@ -785,7 +785,7 @@ def symlink_cases(tmp):
          (("raised", "PermissionError" if WINDOWS else "IsADirectoryError"), True, []))
 
     # DTC-174: Windows refuses the rename onto an existing link with FileExistsError (WinError 183) as well as
-    # PermissionError (WinError 5), and the fallback caught only the second, so `forge skills --apply` repointed no
+    # PermissionError (WinError 5), and the fallback caught only the second, so `plasma skills --apply` repointed no
     # link. The refusal is injected on the first os.replace with sysutil.WINDOWS forced on, so this runs on every
     # system. Red before the fix: "replace_symlink, rename refused with WinError 183 = (('raised',
     # 'FileExistsError'), 'new', []), want (None, 'other', [])".
@@ -817,7 +817,7 @@ def symlink_cases(tmp):
 
 def record_cases(tmp):
     """lib.record and the helpers that call it: each real change on disk is one line in the file
-    FORGE_WRITE_LOG names, a change not made is none, and a log that cannot be written never fails
+    PLASMA_WRITE_LOG names, a change not made is none, and a log that cannot be written never fails
     the write. cli.written turns one step's lines into its session-start note.
 
     Seen failing on a mutated copy: with replace_symlink's and symlink's record calls
@@ -828,7 +828,7 @@ def record_cases(tmp):
     d = os.path.join(tmp, "record")
     os.makedirs(d)
     log = os.path.join(tmp, "record.log")
-    saved = os.environ.get("FORGE_WRITE_LOG")
+    saved = os.environ.get("PLASMA_WRITE_LOG")
 
     def logged(fn, *a, **k):
         """(what fn returned or raised, the log's lines it added)."""
@@ -838,7 +838,7 @@ def record_cases(tmp):
             return got, [slashed(l.replace(d, "D")) for l in f.read().splitlines()]
     # The log spells a path the system's way; the cases spell it with "/" (a no-op on POSIX).
     slashed = lambda l: l if os.sep == "/" else l.replace(os.sep, "/")
-    os.environ["FORGE_WRITE_LOG"] = log
+    os.environ["PLASMA_WRITE_LOG"] = log
     try:
         p = os.path.join(d, "f.txt")
         want("write_text, a new file", logged(lib.write_text, p, "a", mode=0o600), (None, ["wrote D/f.txt"]))
@@ -848,7 +848,7 @@ def record_cases(tmp):
              (None, ["wrote D/f.txt"]))
         want("write_text with a backup", logged(lib.write_text, p, "b", mode=0o600, backup=True),
              (None, ["wrote D/f.txt.bak", slashed("wrote " + os.path.join(lib.STATE, "owned.json")), "wrote D/f.txt"]))
-        # the new .bak is claimed in forge's ownership record (forge/owned.py claim_backup), hence the middle line
+        # the new .bak is claimed in plasma's ownership record (plasma/owned.py claim_backup), hence the middle line
         set_mode(p + ".bak", 0o644)
         want("write_text, the same text beside a loose .bak", logged(lib.write_text, p, "b", mode=0o600, backup=True),
              (None, ["chmod D/f.txt.bak"]))
@@ -866,9 +866,9 @@ def record_cases(tmp):
         want("makedirs, a new directory", logged(lib.makedirs, os.path.join(d, "a", "b")), (None, ["mkdir D/a/b"]))
         want("makedirs, one already there", logged(lib.makedirs, os.path.join(d, "a", "b")), (None, []))
         # The change is made before its line: a log nobody can append to must not fail it.
-        os.environ["FORGE_WRITE_LOG"] = d
+        os.environ["PLASMA_WRITE_LOG"] = d
         want("write_text with a log that cannot be opened", (raised(lib.write_text, p, "d"), open(p).read()), (None, "d"))
-        os.environ["FORGE_WRITE_LOG"] = log
+        os.environ["PLASMA_WRITE_LOG"] = log
         # A file name that is not UTF-8 reaches Python surrogate-escaped. The write is made, so its
         # line must not raise either; it is backslash-escaped, keeping the log UTF-8 for cli's
         # strict read. Red before the fix: "write_text to a file name that is not
@@ -880,25 +880,25 @@ def record_cases(tmp):
         else:
             want("write_text to a file name that is not UTF-8", logged(lib.write_text, os.path.join(d, "caf\udce9.txt"), "x"),
                  (None, [slashed("wrote D/caf\\udce9.txt")]))
-        os.environ.pop("FORGE_WRITE_LOG")
+        os.environ.pop("PLASMA_WRITE_LOG")
         want("write_text with no log", logged(lib.write_text, p, "e"), (None, []))
     finally:
         if saved is None:
-            os.environ.pop("FORGE_WRITE_LOG", None)
+            os.environ.pop("PLASMA_WRITE_LOG", None)
         else:
-            os.environ["FORGE_WRITE_LOG"] = saved
+            os.environ["PLASMA_WRITE_LOG"] = saved
 
     h = lib.HOME
     lines = [("wrote", h + "/.claude.json"), ("wrote", "/p/a"), ("chmod", h + "/.claude.json"), ("wrote", "/p/a"),
              ("wrote", "/p/b"), ("wrote", "/p/c"), ("link", "/p/l"), ("wrote", cli.CACHE + "a-stamp")]
-    want("cli.written: per kind in the order seen, each path once, forge's cache left out",
+    want("cli.written: per kind in the order seen, each path once, plasma's cache left out",
          cli.written(lines), "wrote 4 file(s): ~/.claude.json, /p/a, /p/b +1 more; chmod 1: ~/.claude.json; linked 1: /p/l")
     want("cli.written, only the cache", cli.written([("wrote", cli.CACHE + "x")]), "")
 
     # cli.CHANGED keeps the warnings, failures and refusals, and no longer the lines that only say
     # something was written: the write log names those.
     for line, shown in (
-            ("  ~ other-app            copy:AGENT-SYSTEM.md, SKIP-agents-md(non-forge content):AGENTS.md", True),
+            ("  ~ other-app            copy:AGENT-SYSTEM.md, SKIP-agents-md(non-plasma content):AGENTS.md", True),
             ("relink_skills: 86 skills | 0 linked, 0 pruned | BLOCKED(real dir in mirror): ~/.claude/skills/x", True),
             # The native-memory unlink that printed this is deleted; its line is no longer one of ours. Seen failing on master
             # (2bbcdb2): "FAIL cli.CHANGED shows 'relink_skills: memory unlink failed: ...' = True, want False".
@@ -911,7 +911,7 @@ def record_cases(tmp):
             # want False".
             ("  ! app ERROR: boom -- skipped, other projects unaffected", True),
             ("some ERROR in text", False),
-            ("forge: /x is a linked worktree -- nothing written; apply from the main checkout", True),
+            ("plasma: /x is a linked worktree -- nothing written; apply from the main checkout", True),
             ("   ~/.claude.json -> wrote", False),
             ("relink_skills: 86 skills | 86 linked, 0 pruned", False),
             ("  ~ app                  copy:AGENT-SYSTEM.md, create:CLAUDE.md", False),
@@ -923,24 +923,24 @@ def record_cases(tmp):
 
 
 def settings_cases(tmp):
-    """lib.settings(), lib.on() and INTEGRATIONS (.fwx/durable/portable-design.md sections 4 and 5, T2): the
+    """lib.settings(), lib.on() and INTEGRATIONS (.apex/durable/portable-design.md sections 4 and 5, T2): the
     one data file the engine reads, and the switch every integration is gated by. Red on the code
-    before them: "AttributeError: module 'forge.lib' has no attribute 'SETTINGS'" and, with that one
-    constant added, "AttributeError: module 'forge.lib' has no attribute 'settings'", which is every
+    before them: "AttributeError: module 'plasma.lib' has no attribute 'SETTINGS'" and, with that one
+    constant added, "AttributeError: module 'plasma.lib' has no attribute 'settings'", which is every
     case here (a missing file must exit with the `!` line, on("codex") on a file holding false must be False).
 
     A missing file is an exit 1 with the `!` line, never an empty dict: an engine that read {} would
-    switch every integration off and write a stranger's settings from nothing. config/forge.json
-    (the fixture's, all on) and examples/forge.json (a stranger's) are loaded as the real files: the stranger's has
+    switch every integration off and write a stranger's settings from nothing. config/plasma.json
+    (the fixture's, all on) and examples/plasma.json (a stranger's) are loaded as the real files: the stranger's has
     every integration off and no personal data.
 
     Each case was seen failing on a mutated copy of lib.py: a missing file returning {},
-    "settings with no file = {}, want ('exit', '! config/forge.json missing -- run bin/forge init')";
+    "settings with no file = {}, want ('exit', '! config/plasma.json missing -- run bin/plasma init')";
     bool() for `is True`, "on('hindsight') on the string 'false' = True, want False"; the unknown-name check
     dropped, "on('codeX'), a name that is no integration = False, want True"; the deepcopy dropped,
     "settings after a caller mutated the last one = True, want False"; lru_cache(maxsize=0), "a file
     rewritten after it was read (cached) = False, want True"; the object check dropped, "settings on a
-    list = False, want True"; and on examples/forge.json with codex true, "examples/forge.json
+    list = False, want True"; and on examples/plasma.json with codex true, "examples/plasma.json
     integrations, all off = {'codex': True, ...}, want {'codex': False, ...}".
 
     The values of the machine's file are not asserted here:
@@ -949,7 +949,7 @@ def settings_cases(tmp):
     d = os.path.join(tmp, "settings")
     os.makedirs(d)
     real = lib.SETTINGS
-    missing_line = "! config/forge.json missing -- run bin/forge init"
+    missing_line = "! config/plasma.json missing -- run bin/plasma init"
 
     def put(name, text):
         p = os.path.join(d, name)
@@ -984,7 +984,7 @@ def settings_cases(tmp):
         got["x"] = 1
         want("settings after a caller mutated the last one", "x" in lib.settings(), False)
 
-        # A key of an integration forge no longer has (a machine's file written while Jev or caveman
+        # A key of an integration plasma no longer has (a machine's file written while Jev or caveman
         # existed) is ignored, not an error: the table is only ever read by name, and a name outside
         # INTEGRATIONS is a ValueError only for a caller that asks. Red on the commit before each removal:
         # "on('jev') on a file that still carries the removed key = False, want True" (jev was an
@@ -999,14 +999,14 @@ def settings_cases(tmp):
         lib.SETTINGS = put("legacy.json", '{"integrations": {"codex": true, "jev": false, "caveman": true, "mempalace": false, "agent_browser": true}}')
         want("on('codex') on a file that still carries removed integrations' keys", lib.on("codex"), True)
         want("on('agy') with its key absent beside them", lib.on("agy"), False)
-        # agent_browser went with the UI walk it served (nothing asks for the tool any more): a machine's forge.json may keep the key. Red on
+        # agent_browser went with the UI walk it served (nothing asks for the tool any more): a machine's plasma.json may keep the key. Red on
         # master, with agent_browser still in INTEGRATIONS: "on('agent_browser') on a file that still carries the removed key = True, want ..."
         for gone in ("jev", "caveman", "mempalace", "agent_browser"):
             want("on(%r) on a file that still carries the removed key" % gone,
                  str(raised(lib.on, gone)).startswith("('raised', 'ValueError'"), True)
 
         # Hindsight was removed: its key, true or false, is refused with the line that says what replaced it (the cases of
-        # tests/test_integrations.py run it through `forge sync` and `forge doctor`).
+        # tests/test_integrations.py run it through `plasma sync` and `plasma doctor`).
         for val in ("true", "false"):
             lib.SETTINGS = put("hindsight-%s.json" % val, '{"integrations": {"codex": true, "hindsight": %s}}' % val)
             lib.settings.cache_clear()
@@ -1024,10 +1024,10 @@ def settings_cases(tmp):
         want("a file with no integrations key", [lib.on(n) for n in lib.INTEGRATIONS], [False] * len(lib.INTEGRATIONS))
 
         # Heal 04, E3: the Linux-only integrations are off off Linux whatever the shared file says, and switched_on() is the
-        # file's word (doctor's integrations row tells the two apart). Red at 2bce86c: "AttributeError: module 'forge.lib'
+        # file's word (doctor's integrations row tells the two apart). Red at 2bce86c: "AttributeError: module 'plasma.lib'
         # has no attribute 'LINUX_ONLY_INTEGRATIONS'", and with it and switched_on (= on) added, "off Linux, on() of each Linux-only
         # integration switched on = [True, True], want [False, False]".
-        from forge import sysutil
+        from plasma import sysutil
         lib.SETTINGS = put("all-on.json", json.dumps({"integrations": {n: True for n in lib.INTEGRATIONS}}))
         saved = sysutil.LINUX
         try:
@@ -1046,50 +1046,50 @@ def settings_cases(tmp):
         for label, text in (("bad JSON", "{not json"), ("a list", "[1]")):
             lib.SETTINGS = put(label.replace(" ", "-") + ".json", text)
             got = exits(lib.settings)
-            want("settings on %s" % label, isinstance(got, tuple) and str(got[1]).startswith("! config/forge.json unreadable"), True)
+            want("settings on %s" % label, isinstance(got, tuple) and str(got[1]).startswith("! config/plasma.json unreadable"), True)
     finally:
         lib.SETTINGS = real
         lib.settings.cache_clear()
 
     want("INTEGRATIONS", lib.INTEGRATIONS, ("codex", "agy", "consent"))
-    ours = json.load(open(os.path.join(FIXTURES, "forge.json")))
-    want("tests/fixtures/config/forge.json integrations, all on",
+    ours = json.load(open(os.path.join(FIXTURES, "plasma.json")))
+    want("tests/fixtures/config/plasma.json integrations, all on",
          ours["integrations"], {"codex": True})  # consent is absent from the fixture: off
-    theirs = json.load(open(os.path.join(REPO, "examples", "forge.json")))
-    want("examples/forge.json integrations, all off", theirs["integrations"], {n: False for n in lib.INTEGRATIONS})
+    theirs = json.load(open(os.path.join(REPO, "examples", "plasma.json")))
+    want("examples/plasma.json integrations, all off", theirs["integrations"], {n: False for n in lib.INTEGRATIONS})
     for key, empty in (("user_settings", {}), ("user_hooks", []), ("instruction_files_skip", []),
                        ("doctor_extra", [])):
-        want("examples/forge.json %s" % key, theirs.get(key), empty)
-    want("examples/forge.json has no session_wait", "session_wait" in theirs, False)
+        want("examples/plasma.json %s" % key, theirs.get(key), empty)
+    want("examples/plasma.json has no session_wait", "session_wait" in theirs, False)
     # 2.2 U5a: the framework section is the seed of the model table and nothing of anyone's machine. Red before:
-    # "examples/forge.json framework = None, want a table".
+    # "examples/plasma.json framework = None, want a table".
     fw = theirs.get("framework")
-    want("examples/forge.json has a framework section", isinstance(fw, dict), True)
+    want("examples/plasma.json has a framework section", isinstance(fw, dict), True)
     fw = fw if isinstance(fw, dict) else {}
     seed = {r: {z: "sonnet" for z in ("small", "normal", "big")} for r in (
         "orchestrator", "researcher", "demo", "pre-mortem", "planner", "post-mortem", "executor",
         "reviewer", "council", "review-verifier", "security-reviewer", "skill-proposer", "runner")}
     seed["planner"] = {z: "opus" for z in seed["planner"]}
     seed["runner"] = {z: "haiku" for z in seed["runner"]}
-    seed["council"] = {z: "gemini-4-neon" for z in seed["council"]}  # fwx's COUNCIL_MODEL since 12.4
-    want("examples/forge.json framework.models is the seed of the model table", fw.get("models"), seed)
-    want("examples/forge.json framework.plugin_source is a documentation value",
-         fw.get("plugin_source"), {"source": "git", "url": "https://example.org/fwx.git"})
-    # Red while forge still wrote a tracker's settings: "examples/forge.json framework has no linear table = True, want False".
-    want("examples/forge.json framework has no linear table", "linear" in fw, False)
-    want("examples/forge.json framework: limits off, rounds 3, unattended critique rounds 2, paths empty",
+    seed["council"] = {z: "gemini-4-neon" for z in seed["council"]}  # apex's COUNCIL_MODEL since 12.4
+    want("examples/plasma.json framework.models is the seed of the model table", fw.get("models"), seed)
+    want("examples/plasma.json framework.plugin_source is a documentation value",
+         fw.get("plugin_source"), {"source": "git", "url": "https://example.org/apex.git"})
+    # Red while plasma still wrote a tracker's settings: "examples/plasma.json framework has no linear table = True, want False".
+    want("examples/plasma.json framework has no linear table", "linear" in fw, False)
+    want("examples/plasma.json framework: limits off, rounds 3, unattended critique rounds 2, paths empty",
          (fw.get("limits"), fw.get("rounds"), fw.get("critique_rounds_unattended"), fw.get("paths")),
          ({"on": False, "per_project": {}, "ram_min_free_gb": 0}, 3, 2, {}))
-    # The factory's thresholds and the weekly improvement's switches went with fwx's keys for them, which nothing read.
-    want("examples/forge.json framework has no factory or weekly table", (fw.get("factory"), fw.get("weekly")), (None, None))
-    # The UI walk (fwx PRs #350, #351) was deleted and is rebuilt: the names it rebuilds (`app_run`, `UI walk`, `ui-walker`, `ui-verifier`,
+    # The factory's thresholds and the weekly improvement's switches went with apex's keys for them, which nothing read.
+    want("examples/plasma.json framework has no factory or weekly table", (fw.get("factory"), fw.get("weekly")), (None, None))
+    # The UI walk (apex PRs #350, #351) was deleted and is rebuilt: the names it rebuilds (`app_run`, `UI walk`, `ui-walker`, `ui-verifier`,
     # `agent-browser`) may appear again, and `agent_browser` only as the integration switch that stays gone. What only the old walk's
     # plumbing used stays banned, and `demo-state.json` too: the new walk's login file is login.json. Red with the new code and row,
     # the old guard: "no engine file still names a deleted UI-walk leftover: want [], got ['examples/toolchain.json: agent-browser',
-    # '<the old framework module>: app_run', 'forge/lib.py: app_run', ...]".
+    # '<the old framework module>: app_run', 'plasma/lib.py: app_run', ...]".
     gone_words = re.compile(r"integrations\.agent_browser|APP_RUN_KEYS|RETIRED_ROLES|_drop_retired|walk selftest|demo-state\.json")
     named = []
-    for top in ("README.md", "bin", "forge", "scripts", "hooks", "examples"):
+    for top in ("README.md", "bin", "plasma", "scripts", "hooks", "examples"):
         start = os.path.join(REPO, top)
         for dirpath, dirnames, files in (os.walk(start) if os.path.isdir(start) else [(os.path.dirname(start), [], [top])]):
             dirnames[:] = [d for d in dirnames if d not in ("tests", "__pycache__", ".git", "docs")]
@@ -1107,22 +1107,22 @@ def settings_cases(tmp):
         "integrations.agent_browser", "APP_RUN_KEYS", "RETIRED_ROLES", "_drop_retired(cfg)", "walk selftest", "demo-state.json")], [True] * 6)
     want("CONTROL: the leftover pattern no longer bans the rebuilt names", [bool(gone_words.search(w)) for w in (
         "app_run", "the UI walk starts", "ui-walker", "ui-verifier", "agent-browser open", "agent_browser alone")], [False] * 6)
-    want("examples/forge.json skill_keep tables are empty",
+    want("examples/plasma.json skill_keep tables are empty",
          {k: v for k, v in theirs.get("skill_keep", {}).items()
           if not k.startswith("_") and any(v.values() if isinstance(v, dict) else v)}, {})
     return failures, want.count()
 
 
 def may_write_real_home_cases(tmp):
-    """Toy-HOME may_write() branches for real_home permission handling (forge/lib.py:1021)
-    and nested-checkout containment (forge/lib.py:1033).
+    """Toy-HOME may_write() branches for real_home permission handling (plasma/lib.py:1021)
+    and nested-checkout containment (plasma/lib.py:1033).
 
-    Seen failing by mutation on forge/lib.py:
+    Seen failing by mutation on plasma/lib.py:
     - Replacing `if os.access(real_home, os.X_OK):` with `if False:`:
       "FAIL may_write traversable real_home with 0000 .claude = (True, ''), want (False, True)"
       (1 failure(s) over 318 cases).
     - Replacing `if os.access(real_home, os.X_OK):` with `if True:`:
-      "FAIL may_write untraversable 0000 real_home allows separate toy world = (False, 'forge: HOME is a sandbox (.../h6-real-home/toy-home) and cannot tell which checkout .../h6-real-home/fake-real-home runs: permission denied -- nothing written'), want (True, '')"
+      "FAIL may_write untraversable 0000 real_home allows separate toy world = (False, 'plasma: HOME is a sandbox (.../h6-real-home/toy-home) and cannot tell which checkout .../h6-real-home/fake-real-home runs: permission denied -- nothing written'), want (True, '')"
       (1 failure(s) over 318 cases).
     - Replacing `if common in (world_dir, real_installed):` with `if common == world_dir:`:
       "FAIL may_write nested copy inside real_installed = (True, ''), want (False, True)"
@@ -1130,10 +1130,10 @@ def may_write_real_home_cases(tmp):
     want, failures = checker()
     base = os.path.join(tmp, "h6-real-home")
     toy_home = os.path.join(base, "toy-home")
-    toy_forge = os.path.join(base, "toy-world", "forge")
+    toy_plasma = os.path.join(base, "toy-world", "plasma")
     empty_projects = os.path.join(base, "empty-projects")
     os.makedirs(toy_home)
-    os.makedirs(toy_forge)
+    os.makedirs(toy_plasma)
     os.makedirs(empty_projects)
 
     real_root, real_home, real_projects, saved_user_lookup = lib.ROOT, lib.HOME, lib.PROJECTS, lib.sysutil.real_home
@@ -1160,7 +1160,7 @@ def may_write_real_home_cases(tmp):
             with open(os.path.join(claude_dir, "settings.json"), "w") as f:
                 f.write("{}")
             os.chmod(fake_real_home, 0o700)
-            lib.ROOT = toy_forge
+            lib.ROOT = toy_plasma
             lib.sysutil.real_home = lambda: fake_real_home
             try:
                 os.chmod(claude_dir, 0o000)
@@ -1180,10 +1180,10 @@ def may_write_real_home_cases(tmp):
         # commonpath((real_installed, world_dir)) == real_installed != world_dir; may_write()
         # must refuse and name real_installed.
         real_home_nested = os.path.join(base, "real-home-nested")
-        real_installed = os.path.realpath(os.path.join(base, "real", "forge"))
+        real_installed = os.path.realpath(os.path.join(base, "real", "plasma"))
         nested_copy = os.path.join(real_installed, "sub", "copy")
         os.makedirs(os.path.join(real_installed, "bin"))
-        open(os.path.join(real_installed, "bin", "forge"), "w").close()
+        open(os.path.join(real_installed, "bin", "plasma"), "w").close()
         os.makedirs(nested_copy)
         sandbox.installed_settings(real_home_nested, real_installed)
         lib.sysutil.real_home = lambda: real_home_nested
@@ -1193,9 +1193,9 @@ def may_write_real_home_cases(tmp):
         want("may_write nested copy inside real_installed", got, (False, True))
 
         # Positive control: a disjoint toy world beside the same real_home_nested is allowed.
-        lib.ROOT = toy_forge
+        lib.ROOT = toy_plasma
         if WINDOWS:  # a toy HOME must lie in its world there while the profile refusal stands
-            lib.HOME = os.path.join(os.path.dirname(toy_forge), "home")
+            lib.HOME = os.path.join(os.path.dirname(toy_plasma), "home")
             os.makedirs(lib.HOME, exist_ok=True)
             env = sandbox.bare_env(lib.HOME, base)
             for var in lib.WRITE_ENV:
@@ -1236,7 +1236,7 @@ def may_write_world_cases(tmp):
         os.makedirs(real_home)
         lib.sysutil.real_home = lambda: real_home
         if WINDOWS or sys.platform == "darwin":
-            installed = os.path.join(base, "Real", "Forge")
+            installed = os.path.join(base, "Real", "Plasma")
             copy = os.path.join(installed, "sub", "copy")
             os.makedirs(copy)
             toy_home = os.path.join(installed, "sub", "home")
@@ -1257,7 +1257,7 @@ def may_write_world_cases(tmp):
                      (ok, "holds the checkout this machine runs" in msg), (False, True))
         lib.installed_root = lambda home=None: None
         # The world (the folder holding the checkout) holds the real home: refused, no installed checkout needed.
-        lib.ROOT = os.path.join(base, "forge")
+        lib.ROOT = os.path.join(base, "plasma")
         lib.HOME = os.path.join(base, "toy-home")
         os.makedirs(lib.HOME)
         ok, msg = lib.may_write()
@@ -1265,8 +1265,8 @@ def may_write_world_cases(tmp):
         # Control: the same world without the real home in it writes.
         lib.sysutil.real_home = lambda: os.path.join(tmp, "elsewhere-home")
         want("control: may_write a world beside the real home", lib.may_write(), (True, ""))
-        # forge new's same rule for the folder it makes: the world itself is not inside the world. Red before: None for it.
-        from forge import new
+        # plasma new's same rule for the folder it makes: the world itself is not inside the world. Red before: None for it.
+        from plasma import new
         world = os.path.dirname(lib.ROOT)
         want("new.world_error of the world itself", new.world_error(world) is not None, True)
         want("new.world_error of the world spelled in another case", new.world_error(world.swapcase()) is not None, True)
@@ -1290,10 +1290,10 @@ def may_write_world_cases(tmp):
 
 
 def main():
-    # The world's forge.json is the toy all-on fixture, never this checkout's config/forge.json: a
+    # The world's plasma.json is the toy all-on fixture, never this checkout's config/plasma.json: a
     # stranger's engine copy has none. Red there before (M1):
-    # "FileNotFoundError: .../config/forge.json" from settings_cases' read of it.
-    lib.SETTINGS = os.path.join(FIXTURES, "forge.json")
+    # "FileNotFoundError: .../config/plasma.json" from settings_cases' read of it.
+    lib.SETTINGS = os.path.join(FIXTURES, "plasma.json")
     lib.settings.cache_clear()
     tmp = sandbox.mkdtemp("lib-test-")
     dev, prof_dir = os.path.join(tmp, "dev"), os.path.join(tmp, "projects")
@@ -1317,7 +1317,7 @@ def main():
     lib.HOME = os.path.join(tmp, "home")  # no settings.json yet: the real one names the real checkout
     # A toy HOME is not a toy world while the environment names this machine's directories: may_write refuses a toy
     # HOME whose XDG_CONFIG_HOME (or another lib.WRITE_ENV variable) points outside it. Red before this line, run
-    # from a session that has the real XDG_CONFIG_HOME set: "may_write names this checkout = (False, 'forge: HOME is
+    # from a session that has the real XDG_CONFIG_HOME set: "may_write names this checkout = (False, 'plasma: HOME is
     # a sandbox (...) but XDG_CONFIG_HOME points outside it (...) -- nothing written'), want (True, '')" (14 cases).
     toy = sandbox.bare_env(lib.HOME, tmp)
     for var in lib.WRITE_ENV:
@@ -1343,26 +1343,26 @@ def main():
         """context's (only, globals) for argv, with --apply added when `applying`."""
         return tuple(lib.context(argv + (["--apply"] if applying else []))[1:])
 
-    # session_scope is the one place that says a session gets its own project and forge's session
-    # also the user-scope files. No project here is called forge, so only this reaches its True.
-    # Red before it existed: "session_scope('forge') = ('raised', 'AttributeError',
-    # \"module 'forge.lib' has no attribute 'session_scope'\"), want ({'forge'}, True)"; with
-    # `name == "forge"` replaced by False, "session_scope('forge') = ({'forge'}, False), want
-    # ({'forge'}, True)".
-    sessions = {"forge": ({"forge"}, True), "vault": ({"vault"}, False), None: (set(), False)}
+    # session_scope is the one place that says a session gets its own project and plasma's session
+    # also the user-scope files. No project here is called plasma, so only this reaches its True.
+    # Red before it existed: "session_scope('plasma') = ('raised', 'AttributeError',
+    # \"module 'plasma.lib' has no attribute 'session_scope'\"), want ({'plasma'}, True)"; with
+    # `name == "plasma"` replaced by False, "session_scope('plasma') = ({'plasma'}, False), want
+    # ({'plasma'}, True)".
+    sessions = {"plasma": ({"plasma"}, True), "vault": ({"vault"}, False), None: (set(), False)}
     for n, want in sessions.items():
         got = raised(lambda: tuple(lib.session_scope(n)))
         if got != want:
             failures.append("session_scope(%r) = %r, want %r" % (n, got, want))
     # The loop above compares tuple(...), so a session_scope returning a plain tuple passed it, and
     # cli's session start reads session_scope(name).globals. Red with session_scope returning
-    # `({name} if name else set(), name == "forge")`: "session_scope returned
+    # `({name} if name else set(), name == "plasma")`: "session_scope returned
     # [('tuple', False), ('tuple', False), ('tuple', False)], want a lib.Scope with .globals, for
-    # forge, vault and no project" -- the loop above stayed green on that mutation.
+    # plasma, vault and no project" -- the loop above stayed green on that mutation.
     kinds = [(type(got).__name__, getattr(got, "globals", None) == want[1] and isinstance(got, lib.Scope))
              for got, want in ((raised(lib.session_scope, n), want) for n, want in sessions.items())]
     if kinds != [("Scope", True)] * len(sessions):
-        failures.append("session_scope returned %r, want a lib.Scope with .globals, for forge, vault and no project" % kinds)
+        failures.append("session_scope returned %r, want a lib.Scope with .globals, for plasma, vault and no project" % kinds)
 
     os.environ.pop("CLAUDE_PROJECT_DIR", None)
     scopes = {"terminal": (scope([], False), (None, True)),
@@ -1380,12 +1380,12 @@ def main():
 
     # A mistyped --project is an error, not a silent no-op that prints OK. A flag in the name's
     # place is "(none given)", not a project called "--apply"; a second --project is refused
-    # rather than dropped (argv.index took the first, argparse in `forge sync` keeps the last).
+    # rather than dropped (argv.index took the first, argparse in `plasma sync` keeps the last).
     bad = {("--project",): "unknown project: (none given) (known: app, dev, vault, wtsrc)",
            ("--project", "--apply"): "unknown project: (none given) (known: app, dev, vault, wtsrc)",
            ("--project", "nosuch"): "unknown project: nosuch (known: app, dev, vault, wtsrc)",
-           ("--project", "app", "--project", "dev"): "forge: --project given more than once",
-           ("--project=app", "--project", "dev"): "forge: --project given more than once"}
+           ("--project", "app", "--project", "dev"): "plasma: --project given more than once",
+           ("--project=app", "--project", "dev"): "plasma: --project given more than once"}
     for argv, want in bad.items():
         try:
             got = scope(list(argv), False)
@@ -1431,7 +1431,7 @@ def main():
         failures.append("resolve_project beside a null project = %r, want 'ok'" % (got,))
     lib.PROJECTS = real_projects
 
-    # A linked worktree of forge writes nothing, whatever the scope; a dry-run there is untouched.
+    # A linked worktree of plasma writes nothing, whatever the scope; a dry-run there is untouched.
     lib.ROOT = os.path.join(dev, "app-wt")
     wt = {}
     with contextlib.redirect_stdout(io.StringIO()):
@@ -1442,16 +1442,16 @@ def main():
     lib.ROOT = tmp
 
     # Only the checkout this machine's SessionStart hook runs may write. Once, two copies
-    # of forge in /tmp -- plain copies, not worktrees -- rewrote ~20 projects' CLAUDE.md pointers
+    # of plasma in /tmp -- plain copies, not worktrees -- rewrote ~20 projects' CLAUDE.md pointers
     # with their own path and registered a project in master.
     settings = os.path.join(lib.HOME, ".claude", "settings.json")
     other, gone = os.path.join(tmp, "installed"), os.path.join(tmp, "moved-away")
     for d in (tmp, other):
         os.makedirs(os.path.join(d, "bin"), exist_ok=True)
-        open(os.path.join(d, "bin", "forge"), "w").close()
+        open(os.path.join(d, "bin", "plasma"), "w").close()
 
     def names(*roots, text=None):
-        """settings.json whose SessionStart hook runs each root's bin/forge, or holding `text`."""
+        """settings.json whose SessionStart hook runs each root's bin/plasma, or holding `text`."""
         if text is None:
             sandbox.installed_settings(lib.HOME, *roots, hooks={"Stop": "not a list"}, theme="dark")
             return
@@ -1459,7 +1459,7 @@ def main():
         with open(settings, "w") as f:
             f.write(text)
 
-    copy_msg = "forge: %s is not the checkout this machine runs (%s) -- nothing written; apply from %s" % (
+    copy_msg = "plasma: %s is not the checkout this machine runs (%s) -- nothing written; apply from %s" % (
         tmp, other, other)
     guard = {}
 
@@ -1472,41 +1472,41 @@ def main():
         return "returned"
     guard["no settings.json (a fresh machine)"] = (lib.may_write(), (True, ""))
     names()
-    guard["no forge entry (the harness's toy HOME before its first apply)"] = (lib.may_write(), (True, ""))
+    guard["no plasma entry (the harness's toy HOME before its first apply)"] = (lib.may_write(), (True, ""))
     names(tmp)
     guard["names this checkout"] = (lib.may_write(), (True, ""))
     guard["require_write from this checkout"] = (exits(), "returned")
     guard["installed_root, named"] = (lib.installed_root(), tmp)
-    # lib.SESSION_START is the one rule for "this row runs forge's session-start" (uninstall reads it
+    # lib.SESSION_START is the one rule for "this row runs plasma's session-start" (uninstall reads it
     # too): a row of another command that only starts with it is no SessionStart row. Seen failing on
     # ebc4601, where installed_root's regex had no end: "may_write installed_root, only a session-start-audit row = '<tmp>/installed', want None".
     names(text=json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command":
-                           "python3 %s/bin/forge session-start-audit" % other}]}]}}))
+                           "python3 %s/bin/plasma session-start-audit" % other}]}]}}))
     guard["installed_root, only a session-start-audit row"] = (lib.installed_root(), None)
-    # A checkout whose path holds a space or a backslash is still recognised (council fix of 10.4): the regex (\S+)/bin/forge
-    # captured 'Smith\forge' or nothing, so forge read as uninstalled. Red before: "installed_root, a path with a space ... = None"
+    # A checkout whose path holds a space or a backslash is still recognised (council fix of 10.4): the regex (\S+)/bin/plasma
+    # captured 'Smith\plasma' or nothing, so plasma read as uninstalled. Red before: "installed_root, a path with a space ... = None"
     # and "session_start_roots ... = AttributeError ... no attribute 'session_start_roots'".
-    spaced = os.path.join(tmp, "has space", "forge")
+    spaced = os.path.join(tmp, "has space", "plasma")
     os.makedirs(os.path.join(spaced, "bin"), exist_ok=True)
-    open(os.path.join(spaced, "bin", "forge"), "w").close()
-    for label, command in (("quoted", 'python3 "%s/bin/forge" session-start' % spaced),
-                           ("unquoted, as hooks.py renders it", "python3 %s/bin/forge session-start || printf x" % spaced)):
+    open(os.path.join(spaced, "bin", "plasma"), "w").close()
+    for label, command in (("quoted", 'python3 "%s/bin/plasma" session-start' % spaced),
+                           ("unquoted, as hooks.py renders it", "python3 %s/bin/plasma session-start || printf x" % spaced)):
         names(text=json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": command}]}]}}))
         guard["installed_root, a path with a space, %s" % label] = (raised(lib.installed_root), os.path.realpath(spaced))
     names(text=json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "python3",
-                                                                  "args": [os.path.join(spaced, "bin", "forge"), "session-start"]}]}]}}))
+                                                                  "args": [os.path.join(spaced, "bin", "plasma"), "session-start"]}]}]}}))
     guard["installed_root, the exec form (command and args)"] = (raised(lib.installed_root), os.path.realpath(spaced))
-    root_sp = "C:\\work\\some project\\forge"
+    root_sp = "C:\\work\\some project\\plasma"
     roots = lambda *a, **k: raised(lambda: [r for r in lib.session_start_roots(*a, **k)])  # noqa: E731
     guard["session_start_roots, a Windows path with a space"] = (
-        root_sp in (roots("python3 %s/bin/forge session-start" % root_sp, windows=True) or []), True)
+        root_sp in (roots("python3 %s/bin/plasma session-start" % root_sp, windows=True) or []), True)
     guard["session_start_roots, a quoted Windows path"] = (
-        root_sp in (roots('python "%s\\bin\\forge" session-start' % root_sp, windows=True) or []), True)
+        root_sp in (roots('python "%s\\bin\\plasma" session-start' % root_sp, windows=True) or []), True)
     guard["session_start_roots, the exec form on Windows"] = (
-        root_sp in (roots("python", [root_sp + "\\bin\\forge", "session-start"], windows=True) or []), True)
-    guard["session_start_roots, another command"] = (roots("python3 %s/bin/forge session-start-audit" % root_sp, windows=True), [])
+        root_sp in (roots("python", [root_sp + "\\bin\\plasma", "session-start"], windows=True) or []), True)
+    guard["session_start_roots, another command"] = (roots("python3 %s/bin/plasma session-start-audit" % root_sp, windows=True), [])
     names(gone)
-    guard["names a checkout no longer on disk (forge relocated)"] = (lib.may_write(), (True, ""))
+    guard["names a checkout no longer on disk (plasma relocated)"] = (lib.may_write(), (True, ""))
     names(other)
     guard["names another checkout (a copy)"] = (lib.may_write(), (False, copy_msg))
     guard["require_write from a copy"] = (exits(), copy_msg)  # exit 1 with it, not a dry-run
@@ -1521,8 +1521,8 @@ def main():
     # ((True, set(), False), 1, ...), want ((False, set(), False), 1, ...)"; with a second may_write()
     # for it, "context --apply from this checkout = ((True, None, True), 2, ''), want ((True, None,
     # True), 1, '')"; with the unknown-project exit moved after the refusal, "context --apply
-    # --project nosuch from a copy = ((False, set(), False), 1, 'forge: ... is not the checkout ...'),
-    # want (('exit', 'forge: unknown project: nosuch'), 0, '')"; with Ctx.wants() ignoring a None scope, "Ctx.wants = (True, False, False, False), want
+    # --project nosuch from a copy = ((False, set(), False), 1, 'plasma: ... is not the checkout ...'),
+    # want (('exit', 'plasma: unknown project: nosuch'), 0, '')"; with Ctx.wants() ignoring a None scope, "Ctx.wants = (True, False, False, False), want
     # (True, False, True, False)"; with context returning a plain tuple, "context returns a Ctx =
     # ('raised', 'AttributeError', \"'tuple' object has no attribute '_asdict'\"), want {'apply':
     # False, 'only': None, 'globals': True}" (re-seen when hook_scope folded into context).
@@ -1543,7 +1543,7 @@ def main():
     guard["context --apply from a copy"] = (ctx_of(["--all", "--apply"]), ((False, set(), False), 1, copy_msg + "\n"))
     guard["context dry-run from a copy"] = (ctx_of(["--all"]), ((False, None, True), 0, ""))
     guard["context --apply --project nosuch from a copy"] = (ctx_of(["--apply", "--project", "nosuch"]),
-                                                             (("exit", "forge: unknown project: nosuch"), 0, ""))
+                                                             (("exit", "plasma: unknown project: nosuch"), 0, ""))
     names(tmp)
     guard["context --apply from this checkout"] = (ctx_of(["--apply"]), ((True, None, True), 1, ""))
     guard["context --apply --project app"] = (ctx_of(["--apply", "--project", "app"]), ((True, {"app"}, False), 1, ""))
@@ -1564,13 +1564,13 @@ def main():
     for label, kw in (("unparseable", {"text": "{not json"}), ("two different checkouts", {})):
         names(tmp, other, **kw)
         ok, why = lib.may_write()
-        guard["settings.json %s refuses" % label] = ((ok, why.startswith("forge: cannot tell which checkout this machine runs")
+        guard["settings.json %s refuses" % label] = ((ok, why.startswith("plasma: cannot tell which checkout this machine runs")
                                                       and settings in why and "fix it by hand" in why), (False, True))
     # installed_root reads through read_owned since S1 and keeps each refusal's exact text, captured
     # from the lib before the move. Seen failing with the OSError branch dropped: "may_write
     # when settings.json is a directory = '... runs: /…/settings.json is not valid JSON ([Errno 21] Is a
     # directory: ...) ...', want '... runs: [Errno 21] Is a directory: ...'".
-    refusal = "forge: cannot tell which checkout this machine runs: %s -- nothing written; fix it by hand"
+    refusal = "plasma: cannot tell which checkout this machine runs: %s -- nothing written; fix it by hand"
     for label, body, text in (
             ("bad JSON", b"{not json", "%s is not valid JSON (Expecting property name enclosed in double quotes: "
                                        "line 1 column 2 (char 1))" % settings),
@@ -1593,12 +1593,12 @@ def main():
     guard["a toy HOME, every project beside the checkout"] = (lib.may_write(), (True, ""))
     outside = os.path.join(prof_dir, "outside.claude.json")
     with open(outside, "w") as f:
-        f.write('{"project_path": "/nonexistent-forge-guard/outside"}')
-    guard["a toy HOME, one project outside"] = (lib.may_write(), (False, "forge: HOME is a sandbox (%s) but projects "
+        f.write('{"project_path": "/nonexistent-plasma-guard/outside"}')
+    guard["a toy HOME, one project outside"] = (lib.may_write(), (False, "plasma: HOME is a sandbox (%s) but projects "
                                                               "point outside it (outside) -- nothing written" % lib.HOME))
     saved_real_home = lib.sysutil.real_home
     lib.sysutil.real_home = lambda: lib.HOME
-    guard["the real HOME with no forge entry, projects anywhere (a fresh machine)"] = (lib.may_write(), (True, ""))
+    guard["the real HOME with no plasma entry, projects anywhere (a fresh machine)"] = (lib.may_write(), (True, ""))
 
     # A uid with no passwd entry (a container, `unshare` with no mapping; sysutil.real_home() is None
     # then) cannot say whether HOME is a sandbox: it refuses, in the house style cli.CHANGED shows at
@@ -1614,25 +1614,25 @@ def main():
     finally:
         lib.sysutil.real_home = saved_real_home
     guard["with a uid missing from passwd"] = (
-        got if got[0] == "raised" else (got[0], got[1].startswith("forge: this account has no home on record")
+        got if got[0] == "raised" else (got[0], got[1].startswith("plasma: this account has no home on record")
                                         and got[1].endswith(" -- nothing written"),
                                         bool(cli.CHANGED.search(got[1]))), (False, True, True))
     lib.sysutil.real_home = saved_real_home
     os.remove(outside)
     failures += ["may_write %s = %r, want %r" % (k, got, want) for k, (got, want) in guard.items() if got != want]
 
-    # `forge sync X --all` contradicts itself: argparse refuses it.
+    # `plasma sync X --all` contradicts itself: argparse refuses it.
     cli.cmd_sync = lambda a: 0  # never run the real generators
     try:
         with contextlib.redirect_stderr(io.StringIO()):
             got = cli.main(["sync", "app", "--all"])
-        failures.append("forge sync app --all returned %r, want a usage error" % got)
+        failures.append("plasma sync app --all returned %r, want a usage error" % got)
     except SystemExit as e:
         if e.code != 2:
-            failures.append("forge sync app --all exited %r, want 2" % e.code)
+            failures.append("plasma sync app --all exited %r, want 2" % e.code)
 
     lib.STATE, lib.LOCK = tmp, os.path.join(tmp, "sync.lock")
-    # A master session start that writes nothing because of a refusal says so: forge/cli.py's
+    # A master session start that writes nothing because of a refusal says so: plasma/cli.py's
     # CHANGED filter is all the user sees of a SessionStart. The two steps an app session runs
     # print the same line.
     names(tmp, text="{not json")
@@ -1652,7 +1652,7 @@ def main():
     # generators it runs must get that same directory: they scope themselves by the variable
     # alone (lib.context), and without it every one of them ran over all projects and the user files.
     # A machine check (a command with --check) is no generator and needs no project: it is recorded apart.
-    # None runs any more (the GSD runtime's left with forge skills' gsd step).
+    # None runs any more (the GSD runtime's left with plasma skills' gsd step).
     seen_env, ran, checks = [], [], []
 
     def record(args, capture=False, env=None):
@@ -1672,30 +1672,30 @@ def main():
         failures.append("session start from the cwd %s gave its steps CLAUDE_PROJECT_DIR %r"
                         % (os.path.join(dev, "app"), seen_env))
 
-    # A session start runs the two steps that write a project, in every session, forge's too: skill links
-    # left it for forge skills (step 2 of .fwx/durable/toolchain-design.md). Red on 26a3ed5:
-    # "session start in forge ran ['scripts/sync/relink_skills.py', 'scripts/sync/sync_gsd_runtime.py',
+    # A session start runs the two steps that write a project, in every session, plasma's too: skill links
+    # left it for plasma skills (step 2 of .apex/durable/toolchain-design.md). Red on 26a3ed5:
+    # "session start in plasma ran ['scripts/sync/relink_skills.py', 'scripts/sync/sync_gsd_runtime.py',
     # 'scripts/sync/sync_agent_config.py', 'scripts/sync/sync_system_doc.py'], want
     # ['scripts/sync/sync_agent_config.py', 'scripts/sync/sync_system_doc.py']".
     # And it runs no machine check of the GSD runtime. Red on c0309a2: "session start in app ran [...] and
-    # checked [['scripts/sync/sync_gsd_runtime.py', '--check', '--all']], want [...] and []" (the same for "in forge").
+    # checked [['scripts/sync/sync_gsd_runtime.py', '--check', '--all']], want [...] and []" (the same for "in plasma").
     project_steps = ["scripts/sync/sync_agent_config.py", "scripts/sync/sync_system_doc.py"]
     check_args = []
     if ran != project_steps or checks != check_args:
         failures.append("session start in app ran %r and checked %r, want %r and %r" % (ran, checks, project_steps, check_args))
-    forge_dir, forge_prof = os.path.join(dev, "forge"), os.path.join(prof_dir, "forge.claude.json")
-    os.makedirs(forge_dir)
-    with open(forge_prof, "w") as f:
-        json.dump({"project_path": forge_dir}, f)
+    plasma_dir, plasma_prof = os.path.join(dev, "plasma"), os.path.join(prof_dir, "plasma.claude.json")
+    os.makedirs(plasma_dir)
+    with open(plasma_prof, "w") as f:
+        json.dump({"project_path": plasma_dir}, f)
     del ran[:], checks[:]
-    os.environ["CLAUDE_PROJECT_DIR"] = forge_dir
+    os.environ["CLAUDE_PROJECT_DIR"] = plasma_dir
     with contextlib.redirect_stdout(io.StringIO()):
         cli.cmd_session_start(None)
     os.environ.pop("CLAUDE_PROJECT_DIR")
-    os.remove(forge_prof)
-    os.rmdir(forge_dir)
+    os.remove(plasma_prof)
+    os.rmdir(plasma_dir)
     if ran != project_steps or checks != check_args:
-        failures.append("session start in forge ran %r and checked %r, want %r and %r" % (ran, checks, project_steps, check_args))
+        failures.append("session start in plasma ran %r and checked %r, want %r and %r" % (ran, checks, project_steps, check_args))
 
     # A project lib.projects() leaves out is named at every session start. Left out silently, a
     # session in that project resolved to no project (or to a shallower one) and synced nothing

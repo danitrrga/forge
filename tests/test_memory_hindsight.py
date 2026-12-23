@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""A project's `memory` field wires Hindsight (forge/memory.py): the server `hindsight` joins its MCP servers, two hook rows and the
+"""A project's `memory` field wires Hindsight (plasma/memory.py): the server `hindsight` joins its MCP servers, two hook rows and the
 connection's env go into its settings.local.json, all only on a machine whose Hindsight client is staged
 (~/.hindsight/coding-agents/dist/claude-hook.js). Runs a copy of the engine in a toy HOME with toy projects (tests/sandbox.py), through
-`forge sync --apply`; nothing real is read or written. The registry the toy world holds has the one `hindsight` entry, as the stack's does.
+`plasma sync --apply`; nothing real is read or written. The registry the toy world holds has the one `hindsight` entry, as the stack's does.
 
-Seen failing on the base commit, before forge/memory.py read the field (this file as it is, 20 of 37 checks red; the rest are controls that
+Seen failing on the base commit, before plasma/memory.py read the field (this file as it is, 20 of 37 checks red; the rest are controls that
 hold there too: the field taken out, the second sync, the valid-field control):
   FAIL loopback: UserPromptSubmit row claude-hook.js (timeout 30) -- got False, want True   (no UserPromptSubmit row: the field is not read)
   FAIL loopback: the server hindsight is in the project's MCP config -- got False, want True
@@ -25,8 +25,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib  # noqa: E402  (only lib.hook_command and lib.hook_line, which read no HOME)
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib  # noqa: E402  (only lib.hook_command and lib.hook_line, which read no HOME)
 
 failures = []
 n_checks = [0]
@@ -55,8 +55,8 @@ def project_file(world, field):
 
 def world(tmp, field, staged=True):
     """A toy engine, home and project `hs` whose memory field is `field` (absent when None); the Hindsight client staged under the toy HOME or not."""
-    root, home = os.path.join(tmp, "forge"), os.path.join(tmp, "home")
-    stack, machine = sandbox.stack_of(home), os.path.join(home, ".forge")
+    root, home = os.path.join(tmp, "plasma"), os.path.join(tmp, "home")
+    stack, machine = sandbox.stack_of(home), os.path.join(home, ".plasma")
     sandbox.copy_engine(root)
     sandbox.seed(root, stack=stack)
     sandbox.git(root, "init", "-q")
@@ -88,7 +88,7 @@ def world(tmp, field, staged=True):
 
 
 def sync(w, *extra, only="hs"):
-    r = subprocess.run([sys.executable, os.path.join(w["root"], "bin", "forge"), "sync", "--apply"] + ([only] if only else []) + list(extra), cwd=w["root"],
+    r = subprocess.run([sys.executable, os.path.join(w["root"], "bin", "plasma"), "sync", "--apply"] + ([only] if only else []) + list(extra), cwd=w["root"],
                        env=w["env"], capture_output=True, text=True, timeout=300)
     return r.returncode, (r.stdout + r.stderr).splitlines()
 
@@ -191,13 +191,13 @@ want("no client: that line is NOT RUN, NOT ARMED", [l for l in out if INSTALL in
 
 # --- the line says it is the project's field that the refusal names
 w = world(os.path.join(tmp, "d"), None)
-doc = read(os.path.join(w["stack"], "config", "forge.json"))
+doc = read(os.path.join(w["stack"], "config", "plasma.json"))
 doc.setdefault("integrations", {})["hindsight"] = True
-with open(os.path.join(w["stack"], "config", "forge.json"), "w", encoding="utf-8") as fh:
+with open(os.path.join(w["stack"], "config", "plasma.json"), "w", encoding="utf-8") as fh:
     json.dump(doc, fh)
 code, out = sync(w)
 said = [l for l in out if "hindsight" in l.lower()]
-want("integrations.hindsight: forge sync exits 1", code, 1)
+want("integrations.hindsight: plasma sync exits 1", code, 1)
 want("the integrations.hindsight line names the project's memory field", len(said) == 1 and "`memory`" in said[0], True)
 
 # --- a memory field of the wrong shape is a project error naming the key
@@ -226,7 +226,7 @@ want("control: the valid field is no project error", [l for l in out if "nothing
 # --- missing `node` on Linux (windows=False) refuses derive_hindsight too (no hooks written without the server)
 empty_path = os.path.join(tmp, "no-node")
 os.makedirs(empty_path)
-probe = ("import json, sys; sys.path.insert(0, sys.argv[1]); from forge import memory, sysutil; "
+probe = ("import json, sys; sys.path.insert(0, sys.argv[1]); from plasma import memory, sysutil; "
          "sysutil.WINDOWS = False; p = {'memory': {'backend': 'hindsight', 'url': 'http://127.0.0.1:9077', 'bank': 'b'}}; "
          "errs = memory.derive_hindsight(p, 'hs.claude.json'); print(json.dumps([errs, 'hooks' in p, 'env' in p]))")
 pr = subprocess.run([sys.executable, "-P", "-c", probe, w["root"]], env=dict(w["env"], PATH=empty_path), capture_output=True, text=True, timeout=60)

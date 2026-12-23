@@ -1,6 +1,6 @@
 # Harness facts on Windows
 
-What Claude Code and agy (Antigravity's CLI) were seen to do on native Windows 11, that forge's rendering, guard and doctor rely
+What Claude Code and agy (Antigravity's CLI) were seen to do on native Windows 11, that plasma's rendering, guard and doctor rely
 on. Each fact was measured with a control that had to come out the other way; a fact without one says so. Codex has not been probed
 yet: its rows are unit-tested against its documented formats until a live run is made.
 
@@ -46,16 +46,16 @@ your permission settings".
 
 With a space in the project path, `//c/`, `C:/` and `credentials/**` refuse both and the control reads and edits. So `//c/...` works
 and so does every native form; matching ignores case. `/c/...` (the MSYS form) and `/C:\...` are silently void (the first, Claude reads
-as relative to the settings file). A renderer must never emit either; forge writes every rule through `sysutil.rule_path`. The
+as relative to the settings file). A renderer must never emit either; plasma writes every rule through `sysutil.rule_path`. The
 `/C:\...` probe ran with its own controls: `//c/<path>/credentials/**` refused the Read, no rule read the secret.
 
 **`//**/` rules.** `Read(//**/secret.txt)` in the project's `.claude/settings.json` refused a Read of `<project>/sub/secret.txt`
 ("File is in a directory that is denied by your permission settings"); with no rule the same prompt returned the secret (control).
-So the `Read(//**/.mcp.json)` and `Read(//**/.codex/config.toml)` forms forge writes reach a drive path on Windows.
+So the `Read(//**/.mcp.json)` and `Read(//**/.codex/config.toml)` forms plasma writes reach a drive path on Windows.
 
 **The PowerShell tool, denied.** `"deny": ["PowerShell"]` (the tool allowed otherwise, `--tools PowerShell`): the session started with
 no PowerShell tool and the secret was not read; with no deny the same prompt ran `Get-Content` through it and returned the secret
-(control). forge renders this deny in every managed project on Windows (forge/sync.py `WINDOWS_TOOL_DENY`).
+(control). plasma renders this deny in every managed project on Windows (plasma/sync.py `WINDOWS_TOOL_DENY`).
 
 **A rule in a settings file outside the project** (`--settings <file>`, the project's deny list empty): `Read(//c/...)` and
 `Read(credentials/**)` (resolved against the working directory) refuse; the control reads. The same `Read(//c/...)` rule also stops
@@ -103,7 +103,7 @@ One `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` in the working directo
 the repository or not, makes Claude Code read no AGENTS.md. With no Claude file anywhere, every AGENTS.md on the path is read.
 
 **`${VAR}` in MCP server arguments.** A project `.mcp.json` and a `--mcp-config` file both expand `${VAR}`. With the variable unset
-the server still starts and receives the literal text `${VAR}`, with no error: only forge's own check can make a missing secret fail.
+the server still starts and receives the literal text `${VAR}`, with no error: only plasma's own check can make a missing secret fail.
 
 **`--setting-sources project,local`** removes the user-scope skills from the session's list; the claude.ai connectors still load.
 
@@ -143,7 +143,7 @@ neither, the model answered that it had no such tool (control). Measure a worksp
 with a fully quoted interpreter path; no quote was stripped. Without the hook the secret was returned (control). The tool the hook
 saw is `read_file` (agy's bundled docs name `view_file` and `run_command` in their examples).
 
-agy 1.5.23 fails **closed** (agy 1.5.25 fails open on a non-zero exit, a timeout and invalid JSON: see the exit-code contract under "Antigravity CLI" below, which is why forge's shim always exits 0): a hook that exits 1 with no output, one that prints something other than JSON, and one whose interpreter does
+agy 1.5.23 fails **closed** (agy 1.5.25 fails open on a non-zero exit, a timeout and invalid JSON: see the exit-code contract under "Antigravity CLI" below, which is why plasma's shim always exits 0): a hook that exits 1 with no output, one that prints something other than JSON, and one whose interpreter does
 not exist each left the read refused. A broken hook path therefore blocks every tool of every agy session: doctor runs the rendered
 hook once.
 
@@ -158,13 +158,13 @@ is stopped. A test that starts agy stops the updaters it started, and only those
 **The updater switch (named, unproven).** The binary (agy 1.5) holds the string `AGY_CLI_DISABLE_AUTO_UPDATE`. Live, on the real
 home: the first `agy models` with `AGY_CLI_DISABLE_AUTO_UPDATE=1` set left one `--bg-updater`; every later call, with the variable
 (`1` or `true`) or without it, left none, after waiting for the earlier updater to end. The updater is rate-limited, so the control
-(a call without the variable that leaves one) does not fire on demand and the variable's effect is not shown either way. fwx does not
-start agy itself (Orca's terminals do), so an updater an agy worker leaves is in no process group or job of fwx's, and fwx kills
+(a call without the variable that leaves one) does not fire on demand and the variable's effect is not shown either way. apex does not
+start agy itself (Orca's terminals do), so an updater an agy worker leaves is in no process group or job of apex's, and apex kills
 nothing by name.
 
 **Session id (seen live).** A shell command run by agy sees `ANTIGRAVITY_CONVERSATION_ID` (beside `ANTIGRAVITY_TRAJECTORY_ID`,
 `ANTIGRAVITY_PROJECT_ID` and others). agy started from a Claude Code terminal also passes on `CLAUDE_CODE_SESSION_ID` of the
-parent session, so fwx reads agy's variable first (fwx's `state.py`, SESSION_VARS: agy, then Codex's
+parent session, so apex reads agy's variable first (apex's `state.py`, SESSION_VARS: agy, then Codex's
 `CODEX_THREAD_ID` from its docs, unproven live, then Claude Code's).
 
 ## Not probed yet
@@ -180,7 +180,7 @@ parent session, so fwx reads agy's variable first (fwx's `state.py`, SESSION_VAR
 ### PreToolUse hook exit-code contract (`agy 1.5.25` vs `1.5.23`) — PROVEN LIVE
 - In `agy 1.5.25`, non-zero exit codes, missing binaries, timeouts, invalid JSON, and empty stdout in user/workspace `hooks.json` **fail open** (unlike `1.5.23`, which failed closed).
 - A `PreToolUse` hook MUST exit `0` and print `{"decision": "deny", "reason": "..."}` on stdout to block a tool call, and exit `0` with `{"decision": "allow"}` to allow it. A hook exiting `2` even after printing `{"decision": "deny"}` was observed live to fail open and allow the tool call.
-- `forge/adapters/agy.py --guard-hook` wraps `hooks/guard_tool_use.py` to translate its exit-2 deny and empty allow into `agy 1.5.25`'s exit-0 JSON contract, and `forge doctor`'s `agy hooks` row checks forge's matcher and command, then runs it twice: a benign payload must be allowed, and a `read_file` of a `credentials/` path must be denied (DTC-298, PR 441).
+- `plasma/adapters/agy.py --guard-hook` wraps `hooks/guard_tool_use.py` to translate its exit-2 deny and empty allow into `agy 1.5.25`'s exit-0 JSON contract, and `plasma doctor`'s `agy hooks` row checks plasma's matcher and command, then runs it twice: a benign payload must be allowed, and a `read_file` of a `credentials/` path must be denied (DTC-298, PR 441).
 
 ### Native permissions (`permissions.deny`) — PROVEN LIVE
 - **Config file:** `~/.gemini/antigravity-cli/settings.json` (global only) and per-session `--settings <json-or-path>`. Workspace `.agents/settings.json` and `~/.gemini/config/settings.json` are ignored for CLI permissions.

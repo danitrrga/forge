@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""forge plugins (forge/plugins.py): a project lists `"plugins": ["toy"]`, and forge reads the plugin's own
-`plugins/toy/forge-plugin.json` at every call of lib.projects(): its skills (kept on in a trimmed project that lists it), its
-`scripts` (each a file of the plugin's folder: forge writes `Bash(python3 <script>:*)` and `Bash(python <script>:*)` itself and
+"""plasma plugins (plasma/plugins.py): a project lists `"plugins": ["toy"]`, and plasma reads the plugin's own
+`plugins/toy/plasma-plugin.json` at every call of lib.projects(): its skills (kept on in a trimmed project that lists it), its
+`scripts` (each a file of the plugin's folder: plasma writes `Bash(python3 <script>:*)` and `Bash(python <script>:*)` itself and
 adds the folder to additionalDirectories) land in the project's lists, so the settings document, a profile session and every other
 reader see the same ones. A file that lists a script it does not ship, or grants permissions any other way, or cannot be read, adds
 nothing and the project still syncs.
@@ -26,12 +26,12 @@ TOY = sandbox.mkdtemp("plugins-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
-from forge import lib, plugins, profiles, skills, system_doc  # noqa: E402
+from plasma import lib, plugins, profiles, skills, system_doc  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 
 def write(path, text):
@@ -45,7 +45,7 @@ os.makedirs(os.path.join(lib.STACK, "config", "projects"))
 os.makedirs(os.path.join(lib.STACK, "config", "profile-defs"))
 lib.ROOT = CHECKOUT
 lib.PROJECTS = os.path.join(lib.STACK, "config", "projects")
-lib.SETTINGS = os.path.join(lib.STACK, "config", "forge.json")
+lib.SETTINGS = os.path.join(lib.STACK, "config", "plasma.json")
 write(lib.SETTINGS, json.dumps({"integrations": {}}))
 lib.settings.cache_clear()
 profiles.SKILLS_DIR = os.path.join(HOME, ".claude", "skills")
@@ -62,7 +62,7 @@ def check(label, ok, detail=""):
 
 
 def plugin_file(name, doc):
-    write(os.path.join(lib.MACHINE, "plugins", name, "forge-plugin.json"), doc if isinstance(doc, str) else json.dumps(doc))
+    write(os.path.join(lib.MACHINE, "plugins", name, "plasma-plugin.json"), doc if isinstance(doc, str) else json.dumps(doc))
 
 
 def projects_of(**files):
@@ -84,7 +84,7 @@ def document(prof):
 
 
 def pfolder(plugin):
-    """A plugin's folder as the settings writer names it: `<PLUGIN>` is ~/.forge/plugins/<plugin> in the home form (the machine folder is under HOME)."""
+    """A plugin's folder as the settings writer names it: `<PLUGIN>` is ~/.plasma/plugins/<plugin> in the home form (the machine folder is under HOME)."""
     return system_doc.home_form(plugins.folder(plugin))
 
 
@@ -110,7 +110,7 @@ d = document(out["listing"])
 check("listing toy keeps toy-skill", d.get("skillOverrides", {}).get("toy-skill") != "off", d.get("skillOverrides"))
 check("listing toy still trims the others", d.get("skillOverrides", {}).get("other-skill") == "off", d.get("skillOverrides"))
 check("listing toy allows run.py", rule("toy", "run.py") in d.get("permissions", {}).get("allow", []), d.get("permissions"))
-check("the rule names the plugin's folder in the machine folder, in the home form", "~/.forge/plugins/toy/run.py" in rule("toy", "run.py"), rule("toy", "run.py"))
+check("the rule names the plugin's folder in the machine folder, in the home form", "~/.plasma/plugins/toy/run.py" in rule("toy", "run.py"), rule("toy", "run.py"))
 check("listing toy adds its directory", DIR in d.get("permissions", {}).get("additionalDirectories", []), d.get("permissions"))
 check("listing toy keeps the project's own skill", "mine" in out["listing"]["skills_keep"], out["listing"]["skills_keep"])
 
@@ -184,7 +184,7 @@ for label, doc in BAD.items():
     check("a plugin %s adds nothing" % label,
           prof.get("skills_keep") == ["mine"] and not perms.get("allow") and not perms.get("additionalDirectories"), prof)
 plugin_file("evil", {"permissions": {"allow": []}})
-from forge import plugins  # noqa: E402
+from plasma import plugins  # noqa: E402
 why = plugins.load("evil")[1]
 check("a permissions key is refused naming scripts", why is not None and "scripts" in why, why)
 
@@ -212,7 +212,7 @@ perms = out["p"].get("permissions", {})
 check("a three-script plugin gives exactly the six rules", sorted(perms.get("allow", [])) == sorted(want) and len(want) == 6, perms)
 check("a three-script plugin gives its folder and nothing else", perms.get("additionalDirectories") == [plugins.folder("shaped")], perms)
 
-# 7b. the plugins' folder is under HOME (the machine folder `~/.forge`): the pointer paragraph shows the script in the home form
+# 7b. the plugins' folder is under HOME (the machine folder `~/.plasma`): the pointer paragraph shows the script in the home form
 # (sync_system_doc.py writes `<PLUGIN>` as home_form of the plugin's folder), and Claude Code matches a Bash rule by the prefix of the
 # typed command, so the rules carry that form, one rule per interpreter (the absolute form of a checkout's plugins/ is gone with it).
 # Negative control: a rule written with the absolute folder would fail `no rule holds the absolute folder`.
@@ -241,7 +241,7 @@ spec, why = plugins.load("evil")
 check("plugins.load of a broken file says why", spec is None and why and "not valid JSON" in why, (spec, why))
 
 # 10. the doctor's `plugins` row: one row, PASS naming each listed plugin and its project count, FAIL naming what is wrong, SKIP when none is listed
-from forge import cli  # noqa: E402
+from plasma import cli  # noqa: E402
 ROWS = {r[0]: r[1] for r in cli.CHECKS}
 
 
@@ -257,23 +257,23 @@ check("the doctor has a plugins row", row is not None, sorted(ROWS))
 if row is not None:
     check("plugins row: PASS naming the plugin and its projects", row.level == "PASS" and "toy" in row.detail and "2 project" in row.detail, row)
     row = plugins_row(a={"plugins": ["absent"]})
-    check("plugins row: FAIL naming a missing folder and `forge plugin add`", row.level == "FAIL" and "absent" in row.detail
-          and "forge plugin add" in row.detail, row)
+    check("plugins row: FAIL naming a missing folder and `plasma plugin add`", row.level == "FAIL" and "absent" in row.detail
+          and "plasma plugin add" in row.detail, row)
     # #492: a plugin that is only a local folder on the first machine: the message says so and gives both next steps.
     # Seen failing before the fix: the row said only "no plugin of that name here" with no word on a local-only folder or on pushing it.
     check("plugins row: FAIL tells the local-only story and both next steps", all(t in row.detail for t in (
-          "only as a local folder", "cannot fetch", "push it to a GitHub repo", "forge plugin add OWNER/REPO", "forge plugin add absent --edit PATH")), row)
+          "only as a local folder", "cannot fetch", "push it to a GitHub repo", "plasma plugin add OWNER/REPO", "plasma plugin add absent --edit PATH")), row)
     plugin_file("evil", "{not json")
     row = plugins_row(a={"plugins": ["toy", "evil"]})
     check("plugins row: FAIL naming the reason a plugin file is refused", row.level == "FAIL" and "evil" in row.detail and "not valid JSON" in row.detail, row)
     row = plugins_row(a={}, b={"skills_keep": ["mine"]})
     check("plugins row: SKIP, NOT RUN, NOT ARMED, when no project lists a plugin", row.level == "SKIP" and row.detail.startswith("NOT RUN, NOT ARMED"), row)
 
-# 10b. the generator itself (forge sync) applies a listed plugin: its rules, its directory, its skill kept in a trimmed project.
-# Seen failing before the fix: FAIL forge sync writes the plugin's run.py rules -- None (forge/sync.py's own reader skipped lib._with_plugins).
+# 10b. the generator itself (plasma sync) applies a listed plugin: its rules, its directory, its skill kept in a trimmed project.
+# Seen failing before the fix: FAIL plasma sync writes the plugin's run.py rules -- None (plasma/sync.py's own reader skipped lib._with_plugins).
 import contextlib  # noqa: E402
 import io  # noqa: E402
-from forge import sync  # noqa: E402
+from plasma import sync  # noqa: E402
 os.makedirs(os.path.join(lib.MACHINE, "credentials"), exist_ok=True)
 write(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "{}")
 write(os.path.join(lib.STACK, "config", "mcp-registry.json"), '{"servers": {}}')
@@ -291,10 +291,10 @@ finally:
     lib.context = real_context
 written = lib.read_json(os.path.join(TOY, "proj-listing", ".claude", "settings.local.json")) or {}
 perm = written.get("permissions", {})
-check("forge sync exits 0 over a plugin project", code == 0, (code, buf.getvalue()))
-check("forge sync writes the plugin's run.py rules", all(r in perm.get("allow", []) for r in rules("toy", "run.py")), perm)
-check("forge sync writes the plugin's directory", DIR in perm.get("additionalDirectories", []), perm)
-check("forge sync keeps the plugin's skill on in a trimmed project", written.get("skillOverrides", {}).get("toy-skill") != "off", written.get("skillOverrides"))
+check("plasma sync exits 0 over a plugin project", code == 0, (code, buf.getvalue()))
+check("plasma sync writes the plugin's run.py rules", all(r in perm.get("allow", []) for r in rules("toy", "run.py")), perm)
+check("plasma sync writes the plugin's directory", DIR in perm.get("additionalDirectories", []), perm)
+check("plasma sync keeps the plugin's skill on in a trimmed project", written.get("skillOverrides", {}).get("toy-skill") != "off", written.get("skillOverrides"))
 
 # 11. relink_skills.py links each installed plugin's skills into ~/.claude/skills beside skills/'s own, skills/ winning a name both hold
 import re  # noqa: E402
@@ -302,17 +302,17 @@ import subprocess  # noqa: E402
 import shutil  # noqa: E402
 RELINK = os.path.join("scripts", "sync", "relink_skills.py")
 RW = os.path.join(TOY, "rw")
-RW_ROOT, RW_HOME, RW_TMP = (os.path.join(RW, d) for d in ("forge", "home", "tmp"))
+RW_ROOT, RW_HOME, RW_TMP = (os.path.join(RW, d) for d in ("plasma", "home", "tmp"))
 for d in (RW_HOME, RW_TMP):
     os.makedirs(d)
-RW_STACK, RW_MACHINE = sandbox.stack_of(RW_HOME), os.path.join(RW_HOME, ".forge")  # the toy HOME's stack and machine folder
+RW_STACK, RW_MACHINE = sandbox.stack_of(RW_HOME), os.path.join(RW_HOME, ".plasma")  # the toy HOME's stack and machine folder
 sandbox.mini_root(RW_ROOT, RELINK, stack=RW_STACK)
-write(os.path.join(RW_STACK, "config", "forge.json"), json.dumps({"integrations": {}}))
+write(os.path.join(RW_STACK, "config", "plasma.json"), json.dumps({"integrations": {}}))
 for n in ("mine", "clash"):
     sandbox.make_skill(os.path.join(RW_STACK, "skills"), n)
 for n in ("toy-skill", "clash"):
     sandbox.make_skill(os.path.join(RW_MACHINE, "plugins", "toy", "skills"), n)
-write(os.path.join(RW_MACHINE, "plugins", "toy", "forge-plugin.json"), json.dumps({"skills": ["toy-skill", "clash"]}))
+write(os.path.join(RW_MACHINE, "plugins", "toy", "plasma-plugin.json"), json.dumps({"skills": ["toy-skill", "clash"]}))
 MIRROR = os.path.join(RW_HOME, ".claude", "skills")
 
 
@@ -356,7 +356,7 @@ if spec:
     check("the permissions file's rule is allowed", "Bash(rich-tool run:*)" in spec["allow"], spec["allow"])
     check("harness, ignore, settings, setup and guide are read", (spec["harness"], spec["ignore"], spec["settings"], spec["setup"], spec["guide"])
           == (["claude"], True, True, ["rich-tool init <PROJECT>", "python3 %s/setup.py <PROJECT>" % lib.portable(plugins.folder("design"))], "GUIDE.md"), spec)
-# 12b. <PLUGIN:other> is the machine folder of the other plugin (~/.forge/plugins/<other>), in the setup, the permission rules and the paragraph.
+# 12b. <PLUGIN:other> is the machine folder of the other plugin (~/.plasma/plugins/<other>), in the setup, the permission rules and the paragraph.
 # Red (seen, before the fix): the setup command was `python3 <ROOT>/plugins/design/setup.py demo` and the rule `Bash(python3 <ROOT>/plugins/design/tool.py:*)`,
 # a folder of the engine checkout that no plugin lives in any more.
 design = system_doc.home_form(plugins.folder("design"))
@@ -376,14 +376,14 @@ for label, doc in {"an unknown key": {"harnes": []}, "a harness that is not a li
     check("%s refuses the file" % label, plugins.load("rich")[0] is None, plugins.load("rich"))
 plugin_file("rich", RICH)
 
-# a shared file's `plugins` switches on only installed plugins; a listed missing one is a doctor FAIL naming `forge plugin add`
+# a shared file's `plugins` switches on only installed plugins; a listed missing one is a doctor FAIL naming `plasma plugin add`
 write(os.path.join(TOY, "proj-shr", "team.json"), json.dumps({"plugins": ["toy", "gone"]}))
 out, skipped = projects_of(shr={"shared": "team.json", "skills_keep": ["mine"]})
 check("a shared file listing plugins: the project is read", "shr" in out and skipped == [], skipped)
 check("a shared `plugins` switches on the installed plugin", rule("toy", "run.py") in out.get("shr", {}).get("permissions", {}).get("allow", []), out.get("shr"))
 check("a shared `plugins` naming a missing plugin adds nothing and installs nothing", not os.path.exists(os.path.join(lib.MACHINE, "plugins", "gone")), None)
 row = plugins_row(shr={"shared": "team.json"})
-check("plugins row: FAIL for a shared plugin that is missing, naming `forge plugin add`", row.level == "FAIL" and "gone" in row.detail and "forge plugin add" in row.detail, row)
+check("plugins row: FAIL for a shared plugin that is missing, naming `plasma plugin add`", row.level == "FAIL" and "gone" in row.detail and "plasma plugin add" in row.detail, row)
 
 # a member's own `plugins` stay when the shared file sets `plugins` too (the one field that adds up).
 # Seen failing: "FAIL a member's own plugin survives a shared file that lists plugins" (the rule of `rich` was missing: skills.layered
@@ -404,8 +404,8 @@ except TypeError as e:
 check("a shared file with a non-string in `plugins` is skipped with a reason, not a crash",
       crashed is None and "bad" not in out and len(skipped) == 1 and "plugins" in skipped[0][1], (crashed, skipped))
 
-# the settings file, the permissions and the ignore block of a plugin that asks for them, through forge sync
-write(os.path.join(lib.STACK, "config", "forge.json"), json.dumps({"integrations": {}, "plugin_settings": {"rich": {"rounds": 7, "models": {"planner": {"small": "opus"}}}}}))
+# the settings file, the permissions and the ignore block of a plugin that asks for them, through plasma sync
+write(os.path.join(lib.STACK, "config", "plasma.json"), json.dumps({"integrations": {}, "plugin_settings": {"rich": {"rounds": 7, "models": {"planner": {"small": "opus"}}}}}))
 lib.settings.cache_clear()
 projects_of(rp={"skills_keep": ["mine"], "plugins": ["rich"], "plugins_keep": [], "servers": [], "checks": ["make test"]})
 sandbox.git(os.path.join(TOY, "proj-rp"), "init", "-q", "-b", "trunk")
@@ -417,20 +417,20 @@ try:
 finally:
     lib.context = real_context
 doc = lib.read_json(os.path.join(TOY, "proj-rp", ".claude", "rich.json")) or {}
-check("forge sync writes the plugin's settings file from the fixed context", doc.get("project", {}).get("name") == "rp" and doc.get("project", {}).get("checks") == ["make test"]
+check("plasma sync writes the plugin's settings file from the fixed context", doc.get("project", {}).get("name") == "rp" and doc.get("project", {}).get("checks") == ["make test"]
       and doc.get("project", {}).get("default_branch") == "trunk" and doc.get("rounds") == 7
       and doc.get("models") == {"planner": {"small": "opus"}}, (code, doc, buf.getvalue()[-500:]))
 written = lib.read_json(os.path.join(TOY, "proj-rp", ".claude", "settings.local.json")) or {}
-check("forge sync writes the permissions file's rule", "Bash(rich-tool run:*)" in written.get("permissions", {}).get("allow", []), written.get("permissions"))
-check("forge sync writes the ignore block naming the settings file", ".claude/rich.json" in (lib.read_text(os.path.join(TOY, "proj-rp", ".gitignore")) or ""), buf.getvalue()[-500:])
+check("plasma sync writes the permissions file's rule", "Bash(rich-tool run:*)" in written.get("permissions", {}).get("allow", []), written.get("permissions"))
+check("plasma sync writes the ignore block naming the settings file", ".claude/rich.json" in (lib.read_text(os.path.join(TOY, "proj-rp", ".gitignore")) or ""), buf.getvalue()[-500:])
 check("setup commands carry the project's name", plugins.setup_commands("rich", "rp")[0] == "rich-tool init rp", plugins.setup_commands("rich", "rp"))
 
-# a project's own `plugin_settings` lies over the stack's table, for that project alone, through forge sync
+# a project's own `plugin_settings` lies over the stack's table, for that project alone, through plasma sync
 # Seen failing before the field was read:
 #   FAIL a project's plugin_settings changes the one value it names, at every depth -- 'models': {'planner': {'small': 'opus', 'big': 'opus'}, ...
 #   FAIL plugin_settings of the wrong shape (a plugin's value that is a string): the project is skipped with the reason -- []
 def rich_files(**extra):
-    """{project: the bytes of its .claude/rich.json} after one `forge sync --apply` of the projects `extra` ({name: its fields beside the common ones})."""
+    """{project: the bytes of its .claude/rich.json} after one `plasma sync --apply` of the projects `extra` ({name: its fields beside the common ones})."""
     projects_of(**{n: dict({"skills_keep": ["mine"], "plugins": ["rich"], "plugins_keep": [], "servers": []}, **f) for n, f in extra.items()})
     files = {n: os.path.join(TOY, "proj-" + n, ".claude", "rich.json") for n in extra}
     for f in files.values():  # a file of an earlier run is never read as this one's
@@ -443,7 +443,7 @@ def rich_files(**extra):
     finally:
         lib.context = real_context
     # Not its exit code, always 1 here: `rich` has no marketplace.json on purpose, so the sync warns and never calls `claude`, installed or not.
-    check("forge sync of %s writes each settings file" % ", ".join(extra), all(map(os.path.exists, files.values())), buf.getvalue()[-400:])
+    check("plasma sync of %s writes each settings file" % ", ".join(extra), all(map(os.path.exists, files.values())), buf.getvalue()[-400:])
     return {n: open(f, "rb").read() if os.path.exists(f) else b"{}" for n, f in files.items()}
 
 
@@ -490,7 +490,7 @@ out, skipped = projects_of(team={"shared": "team.json", "plugins": ["rich"]})
 check("a shared file that sets plugin_settings is refused by name", "team" not in out and len(skipped) == 1 and "sets plugin_settings, which it may not" in skipped[0][1], (out.get("team"), skipped))
 
 # 12b. 14.1/T6: `worktrees`, `env` and `catalogue` of a manifest, the Plans, and an untrimmed project (`plugins_keep` []) staying untrimmed.
-# Seen failing before T6's code (the keys unknown): "FAIL a manifest with worktrees, env and catalogue loads -- plugins/wt/forge-plugin.json:
+# Seen failing before T6's code (the keys unknown): "FAIL a manifest with worktrees, env and catalogue loads -- plugins/wt/plasma-plugin.json:
 # unknown manifest key worktrees, env, catalogue ..."; and merge turned `plugins_keep: []` into ["wt@wt"], which trims every other plugin.
 write(os.path.join(lib.MACHINE, "plugins", "wt", ".claude-plugin", "marketplace.json"),
       json.dumps({"name": "wt", "owner": {"name": "toy"}, "plugins": [{"name": "wt", "source": "./"}]}))
@@ -542,7 +542,7 @@ check("settings.local.json of an untrimmed project: the plugin on, its marketpla
       d.get("enabledPlugins", {}).get("wt@wt") is True and d.get("extraKnownMarketplaces", {}).get("wt", {}).get("source", {}).get("source") == "directory"
       and d.get("worktree") == {"baseRef": "head"}, d)
 
-# 13. `forge plugin add|list|remove`, against a fake git and a fake download (plugins._get): forge downloads and unpacks a pin itself, so
+# 13. `plasma plugin add|list|remove`, against a fake git and a fake download (plugins._get): plasma downloads and unpacks a pin itself, so
 # no mise runs (Windows' Smart App Control blocks an unsigned mise.exe: #454). A fake mise stays on PATH only to prove it is never called.
 # Seen failing on the code that installed through mise (mise ran, the fake download was never asked):
 #   FAIL plugin add: one download of the pin's archive, with the key as its bearer token -- []
@@ -552,7 +552,7 @@ import subprocess  # noqa: E402,F811
 import tarfile  # noqa: E402
 import urllib.error  # noqa: E402
 import fakebin  # noqa: E402
-from forge import sysutil, toolchain  # noqa: E402
+from plasma import sysutil, toolchain  # noqa: E402
 KEY = "ghp" + "_PLANTEDKEY0123456789abcdefghijklmnopqr"  # built at run time: a literal ghp_ value is a gitleaks hit
 SHA = "c0ffee" * 6 + "c0ff"
 BIN, LOG = os.path.join(TOY, "bin"), os.path.join(TOY, "calls.jsonl")
@@ -592,7 +592,7 @@ def fake_get(url, token):
     if url in ARCHIVES:
         return ARCHIVES[url]
     repo, sha = url.split("/")[4], url.rsplit("/", 1)[1].split(".")[0]
-    return archive("%s-%s" % (repo, sha), {"forge-plugin.json": '{"instructions": "pinned"}', "bin/%scli" % repo: "#!/bin/sh\necho hi\n"})
+    return archive("%s-%s" % (repo, sha), {"plasma-plugin.json": '{"instructions": "pinned"}', "bin/%scli" % repo: "#!/bin/sh\necho hi\n"})
 
 
 REAL_GET = plugins._get
@@ -624,13 +624,13 @@ try:
     link = os.path.join(lib.MACHINE, "plugins", "pinned")
     store = os.path.join(lib.MACHINE, "data", "plugins", "pinned", SHA)
     check("plugin add: the plugin folder is a link to the unpacked pin, its top folder taken as the root",
-          os.path.islink(link) and os.path.realpath(link) == os.path.realpath(store) and os.path.isfile(os.path.join(store, "forge-plugin.json")), (out, os.path.lexists(link)))
+          os.path.islink(link) and os.path.realpath(link) == os.path.realpath(store) and os.path.isfile(os.path.join(store, "plasma-plugin.json")), (out, os.path.lexists(link)))
     check("plugin add: one download of the pin's archive, with the key as its bearer token",
           [(g["url"], g["key"]) for g in GOT] == [("https://github.com/owner/pinned/archive/%s.tar.gz" % SHA, True)], GOT)
     done = calls()
     check("plugin add: no mise runs", [c for c in done if c["tool"] == "mise"] == [], done)
     check("plugin add: no program it ran holds the key", [c for c in done if c["key"]] == [], done)
-    check("plugin add: forge's own environment never held the key", os.environ.get("GITHUB_TOKEN") == before, os.environ.get("GITHUB_TOKEN"))
+    check("plugin add: plasma's own environment never held the key", os.environ.get("GITHUB_TOKEN") == before, os.environ.get("GITHUB_TOKEN"))
     check("plugin add: toolchain.json lists no tool for mise, so mise's file is not written", not os.path.exists(toolchain.mise_file()), toolchain.mise_file())
     # #457: the toolchain check right after the first plugin add: the pin is installed, and neither mise's file nor the pip file is
     # needed (no tool for mise, an empty pip list). Seen failing at base: "FAIL file:pip ~/.default-python-packages missing".
@@ -648,7 +648,7 @@ try:
                     leaks.append(p)
             except OSError:
                 pass
-    check("the planted key is in no file forge wrote and in no output", leaks == [] and KEY not in out, (leaks, out))
+    check("the planted key is in no file plasma wrote and in no output", leaks == [] and KEY not in out, (leaks, out))
     n = len(GOT)
     code, out = run_cli("plugin", "add", "owner/pinned")
     check("plugin add again: the pin already unpacked is not downloaded again", code == 0 and len(GOT) == n, (code, out, GOT[n:]))
@@ -656,7 +656,7 @@ try:
     # an archive with a path out of its folder is refused whole: nothing lands outside, the pin is not made (tarfile's data filter).
     # Seen failing with `tar.extractall(tmp)` (no filter): the archive's ../escaped.txt was written beside the store.
     bad = "e" * 40
-    ARCHIVES["https://github.com/owner/evil/archive/%s.tar.gz" % bad] = archive("", {"evil-x/forge-plugin.json": "{}", "../escaped.txt": "x"})
+    ARCHIVES["https://github.com/owner/evil/archive/%s.tar.gz" % bad] = archive("", {"evil-x/plasma-plugin.json": "{}", "../escaped.txt": "x"})
     code, out = run_cli("plugin", "add", "owner/evil@" + bad)
     escaped = [os.path.join(b, f) for b, _, fs in os.walk(TOY) for f in fs if f == "escaped.txt"]
     check("an archive with a path out of its folder: exit 1, nothing written outside, no pin folder",
@@ -727,12 +727,12 @@ try:
         req = _ur.Request("https://github.com/o/r/archive/x.tar.gz", headers={"Authorization": "Bearer " + KEY})
         new = hop.redirect_request(req, None, 302, "Found", {}, target)
         check("a redirect to %s %s the key" % (target, "keeps" if keeps else "drops"), new.has_header("Authorization") == keeps, new.header_items())
-    # an archive whose files add up to more than forge allows is refused before anything is written
+    # an archive whose files add up to more than plasma allows is refused before anything is written
     real_max = plugins.MAX_UNPACKED if hasattr(plugins, "MAX_UNPACKED") else None
     plugins.MAX_UNPACKED = 10
     try:
         big = os.path.join(lib.MACHINE, "data", "plugins", "big", "f" * 40)
-        why = plugins._unpack(archive("big-x", {"forge-plugin.json": "x" * 100}), big)
+        why = plugins._unpack(archive("big-x", {"plasma-plugin.json": "x" * 100}), big)
     finally:
         plugins.MAX_UNPACKED = real_max
     check("an archive that unpacks past the cap is refused, nothing made", bool(why) and "MB" in why and not os.path.exists(big), why)
@@ -753,7 +753,7 @@ try:
 
     # --edit: a link to a folder of the person's own; remove never deletes the target
     mine = os.path.join(TOY, "mine")
-    write(os.path.join(mine, "forge-plugin.json"), "{}")
+    write(os.path.join(mine, "plasma-plugin.json"), "{}")
     write(os.path.join(mine, "keep.txt"), "x")
     code, out = run_cli("plugin", "add", "editable", "--edit", mine)
     elink = os.path.join(lib.MACHINE, "plugins", "editable")
@@ -770,37 +770,37 @@ try:
     check("plugin remove: a pin goes from toolchain.json with its link", code == 0 and not os.path.lexists(link)
           and "http:pinned" not in json.dumps(lib.read_json(toolchain.MANIFEST)), (code, out))
 
-    # 14.3/T5: fwx is a repository of its own, installed as a clone with --edit. A project that lists it gets what the engine's own
-    # plugins/fwx gave at base: its permission rules in settings.local.json, the ignore block and the secret its manifest names. The fixture is
-    # a toy fwx (tests/fixtures/toy-fwx: the manifest keys and the rules the check names); tests/test_framework_sync.py holds the byte-for-byte
+    # 14.3/T5: apex is a repository of its own, installed as a clone with --edit. A project that lists it gets what the engine's own
+    # plugins/apex gave at base: its permission rules in settings.local.json, the ignore block and the secret its manifest names. The fixture is
+    # a toy apex (tests/fixtures/toy-apex: the manifest keys and the rules the check names); tests/test_framework_sync.py holds the byte-for-byte
     # comparison with base's files.
     # Seen failing with a clone whose manifest lacks permissions_file:
-    #   FAIL a clone without a permissions file: Bash(fwx:*) missing from settings.local.json
-    def fwx_clone(name, drop=()):
+    #   FAIL a clone without a permissions file: Bash(apex:*) missing from settings.local.json
+    def apex_clone(name, drop=()):
         d = os.path.join(TOY, name)
-        shutil.copytree(os.path.join(ROOT, "tests", "fixtures", "toy-fwx"), d)
-        manifest = json.load(open(os.path.join(d, "forge-plugin.json"), encoding="utf-8"))
+        shutil.copytree(os.path.join(ROOT, "tests", "fixtures", "toy-apex"), d)
+        manifest = json.load(open(os.path.join(d, "plasma-plugin.json"), encoding="utf-8"))
         for key in drop:
             manifest.pop(key)
-        write(os.path.join(d, "forge-plugin.json"), json.dumps(manifest))
+        write(os.path.join(d, "plasma-plugin.json"), json.dumps(manifest))
         return d
 
-    def fwx_listing(label, clone):
+    def apex_listing(label, clone):
         """What a project that lists the clone gets: (the settings document's allow list, the plugin's spec)."""
-        code, out = run_cli("plugin", "add", "fwx", "--edit", clone)
-        check("%s: plugin add fwx --edit exits 0" % label, code == 0, (code, out))
-        got = projects_of(listing={"plugins": ["fwx"]})[0]["listing"]
-        return document(got).get("permissions", {}).get("allow", []), plugins.load("fwx")[0]
+        code, out = run_cli("plugin", "add", "apex", "--edit", clone)
+        check("%s: plugin add apex --edit exits 0" % label, code == 0, (code, out))
+        got = projects_of(listing={"plugins": ["apex"]})[0]["listing"]
+        return document(got).get("permissions", {}).get("allow", []), plugins.load("apex")[0]
 
-    WANT = ("Bash(fwx:*)", "Bash(git worktree remove:*)")
-    allow, spec = fwx_listing("a clone", fwx_clone("fwx-clone"))
+    WANT = ("Bash(apex:*)", "Bash(git worktree remove:*)")
+    allow, spec = apex_listing("a clone", apex_clone("apex-clone"))
     for r in WANT:
         check("a clone: %s missing from settings.local.json" % r, r in allow, allow)
     check("a clone: the ignore block, the settings file and the secret its manifest names",
           spec and spec["ignore"] and spec["settings"] and spec["env"] == {"LINEAR_API_KEY": "linear_key"}, spec)
-    allow, _ = fwx_listing("a clone without a permissions file", fwx_clone("fwx-bare", drop=("permissions_file",)))
-    check("a clone without a permissions file: Bash(fwx:*) is not allowed (control: the check can fail)", "Bash(fwx:*)" not in allow, allow)
-    run_cli("plugin", "remove", "fwx")
+    allow, _ = apex_listing("a clone without a permissions file", apex_clone("apex-bare", drop=("permissions_file",)))
+    check("a clone without a permissions file: Bash(apex:*) is not allowed (control: the check can fail)", "Bash(apex:*)" not in allow, allow)
+    run_cli("plugin", "remove", "apex")
 
     # a plugin pinned, then switched to the person's own clone with --edit: an update leaves the clone's link alone.
     # Seen failing: "FAIL a pinned plugin switched to --edit keeps its clone link on update" -- the link was moved to the mise install
@@ -815,25 +815,25 @@ try:
           code == 0 and os.path.realpath(link2) == os.path.realpath(mine) and "left alone" in out.getvalue(), (code, out.getvalue(), os.path.realpath(link2)))
     run_cli("plugin", "remove", "pinned2")
 
-    # a pin that mise installed before forge unpacked them itself (its link names mise's <installs>/http-<name>/<commit>) is no --edit link:
-    # the update moves it to forge's own install, and `forge toolchain --fix` installs a missing pin and relinks it the same way.
+    # a pin that mise installed before plasma unpacked them itself (its link names mise's <installs>/http-<name>/<commit>) is no --edit link:
+    # the update moves it to plasma's own install, and `plasma toolchain --fix` installs a missing pin and relinks it the same way.
     old = "d" * 40
     run_cli("plugin", "add", "owner/pinned3@" + old)
     legacy = os.path.join(TOY, "mise-installs", "http-pinned3", old)
-    write(os.path.join(legacy, "forge-plugin.json"), "{}")
+    write(os.path.join(legacy, "plasma-plugin.json"), "{}")
     link3 = os.path.join(lib.MACHINE, "plugins", "pinned3")
     lib.replace_symlink(legacy, link3)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         code = plugins.move_pin("pinned3", True)
-    check("a pin mise installed is moved on update to forge's own install, not left alone as an --edit link",
+    check("a pin mise installed is moved on update to plasma's own install, not left alone as an --edit link",
           code == 0 and os.path.realpath(link3) == os.path.realpath(os.path.join(lib.MACHINE, "data", "plugins", "pinned3", SHA)) and "left alone" not in out.getvalue(),
           (code, out.getvalue(), os.path.realpath(link3)))
     lib.replace_symlink(legacy, link3)  # back to mise's install of the pin
     shutil.rmtree(os.path.join(lib.MACHINE, "data", "plugins", "pinned3"))
     with contextlib.redirect_stdout(io.StringIO()):
         toolchain.cmd(argparse.Namespace(fix=True))
-    check("toolchain --fix: a pin forge has not unpacked is downloaded and plugins/<name> follows it",
+    check("toolchain --fix: a pin plasma has not unpacked is downloaded and plugins/<name> follows it",
           os.path.realpath(link3) == os.path.realpath(os.path.join(lib.MACHINE, "data", "plugins", "pinned3", SHA)), os.path.realpath(link3))
     run_cli("plugin", "remove", "pinned3")
 
@@ -843,13 +843,13 @@ try:
     run_cli("plugin", "add", "owner/pinned4@" + old)
     shutil.rmtree(os.path.join(lib.MACHINE, "data", "plugins", "pinned4"))
     legacy4 = os.path.join(TOY, "mise-installs", "http-pinned4", old)
-    write(os.path.join(legacy4, "forge-plugin.json"), "{}")
+    write(os.path.join(legacy4, "plasma-plugin.json"), "{}")
     link4 = os.path.join(lib.MACHINE, "plugins", "pinned4")
     lib.replace_symlink(legacy4, link4)
     row4 = next((r for r in toolchain.check()[0] if r.name == "http:pinned4"), None)
     check("toolchain: a pin mise installed, still linked at this commit, PASSes", row4 is not None and row4.level == "PASS", row4)
     own = os.path.join(TOY, "src", old)  # a clone of the person's own that happens to be named like a commit
-    write(os.path.join(own, "forge-plugin.json"), "{}")
+    write(os.path.join(own, "plasma-plugin.json"), "{}")
     lib.replace_symlink(own, link4)
     check("a commit-named --edit folder is not a pin link", plugins._pin_link(link4, "pinned4") is False, os.readlink(link4))
     row4 = next((r for r in toolchain.check()[0] if r.name == "http:pinned4"), None)
@@ -861,10 +861,10 @@ try:
     lib.unlink(link4)
     run_cli("plugin", "remove", "pinned4")
 
-    # Smart App Control: a program it blocks (WinError 4551) is named as such, with what it means for forge.
+    # Smart App Control: a program it blocks (WinError 4551) is named as such, with what it means for plasma.
     # Seen failing before: "FAIL a program Smart App Control blocks is named so" (the line was 'OSError: blocked').
     import subprocess as _sp  # noqa: E402
-    from forge import sysutil  # noqa: E402
+    from plasma import sysutil  # noqa: E402
     blocked = OSError("blocked")
     blocked.winerror = 4551
     real_run = _sp.run
@@ -895,7 +895,7 @@ try:
     check("a download cut mid-stream is a FetchError naming no key", isinstance(e, getattr(plugins, "FetchError", ())) and KEY not in str(e), repr(e)[:200])
 
     # #455: `plugin add` makes the plugin's command reachable from ~/.local/bin at once (with agy or codex on), and `plugin remove` takes it
-    # away, with no `forge skills --apply` between. Seen failing before: "FAIL plugin add: the plugin's command is in ~/.local/bin -- []".
+    # away, with no `plasma skills --apply` between. Seen failing before: "FAIL plugin add: the plugin's command is in ~/.local/bin -- []".
     settings_before = open(lib.SETTINGS, encoding="utf-8").read()
     write(lib.SETTINGS, json.dumps(dict(json.loads(settings_before), integrations={"agy": True})))
     lib.settings.cache_clear()
@@ -914,7 +914,7 @@ try:
     write(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "{}")
     code, out = run_cli("plugin", "add", "owner/secretplug")
     check("a private pin answered 404: plugin add exits 1", code == 1 and "owner/secretplug" in out, (code, out))
-    # #494: a failed install takes the pin back out (it left `forge doctor` FAILing `toolchain` until removed by hand), and a missing key is named.
+    # #494: a failed install takes the pin back out (it left `plasma doctor` FAILing `toolchain` until removed by hand), and a missing key is named.
     # Seen failing at base: pin left in toolchain.json, and the message had no "GITHUB_TOKEN" / "--edit".
     left = [e.get("name") for e in (lib.read_json(toolchain.MANIFEST) or {}).get("tools", [])]
     check("#494 a failed install removes the pin it wrote", "http:secretplug" not in left, (left, out))

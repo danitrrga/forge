@@ -1,4 +1,4 @@
-"""A toy tag catalogue: the surface forge guard reads from a gate provider (TagsError, validate, rank, classify, owner_merges)."""
+"""A toy tag catalogue: the surface plasma guard reads from a gate provider (TagsError, validate, rank, classify, owner_merges)."""
 import re
 
 from gatelib.core import globs

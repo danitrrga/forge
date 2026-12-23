@@ -1,47 +1,47 @@
 #!/usr/bin/env python3
-"""`forge switch @NAME` (forge/launch.py, forge/profiles.py): change the profile of the session you are in. The launcher that
-`forge start @A` runs keeps `claude` as a child in a loop; `switch` writes a request, the launcher sees it while claude runs,
+"""`plasma switch @NAME` (plasma/launch.py, plasma/profiles.py): change the profile of the session you are in. The launcher that
+`plasma start @A` runs keeps `claude` as a child in a loop; `switch` writes a request, the launcher sees it while claude runs,
 ends its own child with TERM and starts `claude --resume <id>` with the other profile's flags (4.3 U5, the plan's Control and
 the brief's two additions: decided points 2 and 3, and two sessions of one project).
 
 The world is test_profiles' (an engine copy, a toy HOME, the project `multi` with the profiles `toy-b` and `list`, `none`
 without `profiles`, `frozen-p`) and a PATH that holds only a fake directory (claude, python3, git; ORDERS 10). The fake claude
-is driven by a plan file, one step per run of it: it logs what it was started with, then does its actions (run `forge switch`
+is driven by a plan file, one step per run of it: it logs what it was started with, then does its actions (run `plasma switch`
 from inside the session and log the result, write a request file by hand, wait for a file, sleep) and exits. It is a new fake
 because test_launch's dumps one file per start and cannot tell the second run of one launcher from the first.
 
 Cases (S = the session id the first run was started with):
-  a  `forge list @ --session S` marks the current profile, text and --json (`current`); without a record the default is the
+  a  `plasma list @ --session S` marks the current profile, text and --json (`current`); without a record the default is the
      current one; with no session at all nothing is marked and the output is what it was.
-  b  `forge switch @list` from inside the session: claude is ended and started again with `--resume S`, the new profile's
-     --settings and servers, FORGE_PROFILE the new one, no --session-id; the record says the new profile; the launcher prints
-     `forge: profile toy-b → list`, exits with the last claude's code, and ran claude twice, not more. To the default label:
+  b  `plasma switch @list` from inside the session: claude is ended and started again with `--resume S`, the new profile's
+     --settings and servers, PLASMA_PROFILE the new one, no --session-id; the record says the new profile; the launcher prints
+     `plasma: profile toy-b → list`, exits with the last claude's code, and ran claude twice, not more. To the default label:
      no profile flags. A CLAUDE_CODE_SESSION_ID in the session (a /clear gave it a new id) is what is resumed, unless it is
      not an id.
   c  a request that is two minutes old, one for another launcher's pid, and one for an unknown profile never relaunch into a
      wrong state: the first two are ignored and deleted (one run); the third is reported and claude comes back with the old
      profile, resumed (a terminal is never left without claude).
   d  outside a session, or with a record whose launcher is not the one above the session, or a launcher that is gone:
-     exit 2, one line naming `forge start @NAME`, no request written, and a `sleep` child that stands for a session it did
+     exit 2, one line naming `plasma start @NAME`, no request written, and a `sleep` child that stands for a session it did
      not launch is still alive.
-  e  inside a session the refusals of `forge start @NAME` are the same ones: an unknown name (and the closest), a profile that
+  e  inside a session the refusals of `plasma start @NAME` are the same ones: an unknown name (and the closest), a profile that
      is `@-x`, a project without `profiles`, a frozen one, a folder that is no project: exit 2, one line, no request.
-     `forge switch` and `forge switch @` list the profiles with the current one marked; `switch @current` says so and relaunches
+     `plasma switch` and `plasma switch @` list the profiles with the current one marked; `switch @current` says so and relaunches
      nothing.
   f  two sessions of the same project, each with its own launcher: a switch of one relaunches that one only; a request written
      for session 1 naming launcher 2's pid, or for session 2 naming launcher 1's, relaunches nobody. Session 2 stays until the
      test creates a file, not for a number of seconds, so a slow machine cannot make the check look at nothing.
-  g  `forge start NAME` with a launcher name behaves as before (test_launch covers it; here only that `switch` is not mixed in).
+  g  `plasma start NAME` with a launcher name behaves as before (test_launch covers it; here only that `switch` is not mixed in).
   i  the relaunch keeps --model, --permission-mode, --dangerously-skip-permissions, --effort and --add-dir (every value) as they
      were given, in `--opt value` and `--opt=value` form and again at a second switch; the prompt is not repeated; any other
      flag is named on the launcher's line (`; not carried over: --agent, --odd`), and nothing is said when nothing was dropped.
-  j  a session started with -p (or --print): `forge switch` exits 2 with one line naming -p, no request, no relaunch.
+  j  a session started with -p (or --print): `plasma switch` exits 2 with one line naming -p, no request, no relaunch.
   l  whatever fails while a switch is honoured (here a registry server entry is no object: an AttributeError), claude comes back with the profile
      it had, resumed, and one line says why; no traceback.
   m  the profile asked for is looked up in the project file as it is now: one added since the start can be switched to.
-  o  `forge start NAME` (a named launcher) run inside a switchable session does not inherit FORGE_SESSION and FORGE_LAUNCHER_PID.
-  p  `forge start @A --resume UUID` (also `--resume=UUID`, `-r UUID`) is switchable, the record under that id and --resume not named as
-     dropped; a title, `-c` and a bare `--resume` are refused by `forge switch`.
+  o  `plasma start NAME` (a named launcher) run inside a switchable session does not inherit PLASMA_SESSION and PLASMA_LAUNCHER_PID.
+  p  `plasma start @A --resume UUID` (also `--resume=UUID`, `-r UUID`) is switchable, the record under that id and --resume not named as
+     dropped; a title, `-c` and a bare `--resume` are refused by `plasma switch`.
   i  also: --disallowedTools / --allowedTools (and the --disallowed-tools / --allowed-tools spellings) come back with every value.
 
 The red of the external review's round (cases against 4c5e2de): "m: ... (2, 'toy-b', 'toy-b.json'), want (2, 'late', 'late.json')", "n: ... (1, []),
@@ -57,7 +57,7 @@ The red of the fix round (the cases h, i and j against b56990f): "SIGTERM to the
 2 run(s), want 1", "i: --model keeps its value: None, want haiku", "j: -p: ... (0, 0, False, ...), want (2, 1, True, '')". Case f's part B
 had read the info file of part A's launcher 2 (gone) as its peer; it has a file of its own now.
 
-The red before forge switch existed (the plan's cases against master at 14a340f, `switch` not a subcommand):
+The red before plasma switch existed (the plan's cases against master at 14a340f, `switch` not a subcommand):
   "FAIL b: relaunch missing: 1 run(s), want 2", "FAIL d: exit of a switch outside a session: 2, ... invalid choice: 'switch'"
   (an argparse exit 2 that passes the exit code by accident, so each d/e case also checks the message and the files)."""
 import json
@@ -76,7 +76,7 @@ import sandbox  # noqa: E402
 import test_profiles as tp  # noqa: E402
 
 FAKE = """import json, os, signal, subprocess, sys, time
-if sys.argv[1:] == ["--version"]:  # forge asks it of a claude that ended at once with an error
+if sys.argv[1:] == ["--version"]:  # plasma asks it of a claude that ended at once with an error
     print("2.1.300 (Claude Code)")
     sys.exit(0)
 log, plan_file = os.environ["FAKE_LOG"], os.environ["FAKE_PLAN"]
@@ -88,9 +88,9 @@ def put(doc):
     with open(log, "a") as fh:
         fh.write(json.dumps(doc) + "\\n")
 env = os.environ
-launcher = int(env["FORGE_LAUNCHER_PID"]) if "FORGE_LAUNCHER_PID" in env else None  # claude's parent on POSIX; on Windows its parent is the .cmd
-put({"run": n, "argv": sys.argv[1:], "ppid": launcher, "profile": env.get("FORGE_PROFILE"), "session": env.get("FORGE_SESSION"),
-     "launcher": env.get("FORGE_LAUNCHER_PID")})
+launcher = int(env["PLASMA_LAUNCHER_PID"]) if "PLASMA_LAUNCHER_PID" in env else None  # claude's parent on POSIX; on Windows its parent is the .cmd
+put({"run": n, "argv": sys.argv[1:], "ppid": launcher, "profile": env.get("PLASMA_PROFILE"), "session": env.get("PLASMA_SESSION"),
+     "launcher": env.get("PLASMA_LAUNCHER_PID")})
 def read_peer(path):
     with open(path) as fh:
         return json.load(fh)
@@ -98,7 +98,7 @@ for act in step.get("do", []):
     kind = act[0]
     if kind == "info":  # tell the peer who this is
         with open(act[1] + ".tmp", "w") as fh:  # atomic: a peer that reads it while it is written would get half a JSON (CodeRabbit, 446)
-            json.dump({"session": env["FORGE_SESSION"], "ppid": launcher}, fh)
+            json.dump({"session": env["PLASMA_SESSION"], "ppid": launcher}, fh)
         os.replace(act[1] + ".tmp", act[1])
     elif kind == "wait":
         t0 = time.time()
@@ -107,7 +107,7 @@ for act in step.get("do", []):
     elif kind == "switch":
         e = dict(env, **(act[2] if len(act) > 2 else {}))
         # The launcher may end this process the moment the request is made, before its result is logged: TERM and HUP wait (the
-        # handlers the plan set, or the default end, act when they are let through) until it is. `forge switch` itself gets them back.
+        # handlers the plan set, or the default end, act when they are let through) until it is. `plasma switch` itself gets them back.
         # Windows has neither signals nor a mask: the launcher ends the whole job at once, so the line below may not be written when the
         # request was honoured (the cases that read it are the ones whose request is refused, or that tolerate a missing line).
         masked = hasattr(signal, "pthread_sigmask")
@@ -115,7 +115,7 @@ for act in step.get("do", []):
         if masked:
             signal.pthread_sigmask(signal.SIG_BLOCK, ends)
         try:
-            r = subprocess.run([sys.executable, env["FAKE_FORGE"], "switch"] + act[1], env=e, capture_output=True, text=True, timeout=60,
+            r = subprocess.run([sys.executable, env["FAKE_PLASMA"], "switch"] + act[1], env=e, capture_output=True, text=True, timeout=60,
                                encoding="utf-8", **({"preexec_fn": lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, ends)} if masked else {}))
             put({"switch": act[1], "rc": r.returncode, "out": r.stdout, "err": r.stderr})
         finally:
@@ -124,9 +124,9 @@ for act in step.get("do", []):
     elif kind == "request":  # a request file by hand: {"for": "own"|<peer info file>, "to", "age", "pid": "ppid"|"peer"|int}
         spec = act[1]
         peer = read_peer(spec["peer"]) if spec.get("peer") else None
-        sid = peer["session"] if spec.get("for") == "peer" else env["FORGE_SESSION"]
+        sid = peer["session"] if spec.get("for") == "peer" else env["PLASMA_SESSION"]
         pid = {"ppid": launcher, "peer": peer and peer["ppid"]}.get(spec["pid"], spec["pid"])
-        d = os.path.join(env["HOME"], ".forge", "state", "profile-switch")
+        d = os.path.join(env["HOME"], ".plasma", "state", "profile-switch")
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, sid + ".json"), "w") as fh:
             json.dump({"to": spec["to"], "launcher_pid": pid, "at": time.time() - spec.get("age", 0)}, fh)
@@ -195,13 +195,13 @@ class Ctx:
         fakebin.script(fake_dir, "claude", FAKE)
         self.fakebin = fakebin.path_with(fake_dir)  # the PATH
         self.state = os.path.join(w.machine, "state")
-        self.scratch = sandbox.mkdtemp("forge-switch-")  # the fakes' logs and plans stay out of the world the tests compare
+        self.scratch = sandbox.mkdtemp("plasma-switch-")  # the fakes' logs and plans stay out of the world the tests compare
         self.n = 0
 
     def env(self, log, plan, extra=None):
         self.n += 1
         e = sandbox.bare_env(self.w.home, self.w.root, FAKE_LOG=log, FAKE_PLAN=plan,
-                             FAKE_FORGE=os.path.join(self.w.forge, "bin", "forge"), FAKE_STACK=self.w.stack, **(extra or {}))
+                             FAKE_PLASMA=os.path.join(self.w.plasma, "bin", "plasma"), FAKE_STACK=self.w.stack, **(extra or {}))
         e["PATH"] = self.fakebin
         return e
 
@@ -213,9 +213,9 @@ class Ctx:
         return p, os.path.join(self.scratch, "log-%d.jsonl" % self.n)
 
     def launcher(self, steps, args=("@toy-b",), cwd=None, extra=None):
-        """Popen of `forge start ARGS` whose fake claude follows `steps`; (process, log path)."""
+        """Popen of `plasma start ARGS` whose fake claude follows `steps`; (process, log path)."""
         plan, log = self.plan(steps)
-        p = subprocess.Popen([sys.executable, os.path.join(self.w.forge, "bin", "forge"), "start"] + list(args), cwd=cwd or self.multi,
+        p = subprocess.Popen([sys.executable, os.path.join(self.w.plasma, "bin", "plasma"), "start"] + list(args), cwd=cwd or self.multi,
                              env=self.env(log, plan, extra), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                              encoding="utf-8")
         return p, log
@@ -227,10 +227,10 @@ class Ctx:
         so, se = p.communicate(timeout=timeout)
         return p.returncode, so, se, lines(log), time.time() - t0
 
-    def forge(self, args, cwd=None, extra=None):
+    def plasma(self, args, cwd=None, extra=None):
         e = sandbox.bare_env(self.w.home, self.w.root, **(extra or {}))
         e["PATH"] = self.fakebin
-        r = subprocess.run([sys.executable, os.path.join(self.w.forge, "bin", "forge")] + list(args), cwd=cwd or self.multi, env=e,
+        r = subprocess.run([sys.executable, os.path.join(self.w.plasma, "bin", "plasma")] + list(args), cwd=cwd or self.multi, env=e,
                            capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=60)
         return r.returncode, r.stdout, r.stderr
 
@@ -266,7 +266,7 @@ def scenario_a(c):
     sid = str(uuid.uuid4())
     tp.write_json(os.path.join(c.state, "profile-sessions", sid + ".json"),
                   {"profile": "toy-b", "project": "multi", "launcher_pid": 1, "at": 1.0})
-    code, so, se = c.forge(["list", "@", "--session", sid, "--json"])
+    code, so, se = c.plasma(["list", "@", "--session", sid, "--json"])
     rows = json.loads(so) if code == 0 else []
     cur = [r["name"] for r in rows if r.get("current")]
     if cur != ["toy-b"]:
@@ -274,23 +274,23 @@ def scenario_a(c):
     want_color = {r["name"]: r["color"] for r in rows}
     if want_color.get("toy-b") != "red" or any("color" not in r for r in rows):
         out.append("color missing from --json rows: %s" % want_color)
-    code, so, se = c.forge(["list", "@", "--session", sid])
+    code, so, se = c.plasma(["list", "@", "--session", sid])
     marked = [x for x in so.splitlines() if x.startswith("* ")]
     if not (code == 0 and len(marked) == 1 and "toy-b" in marked[0]):
         out.append("current not marked in the text: %r" % so)
-    code, so, se = c.forge(["list", "@", "--session", str(uuid.uuid4()), "--json"])
+    code, so, se = c.plasma(["list", "@", "--session", str(uuid.uuid4()), "--json"])
     cur = [r["name"] for r in json.loads(so) if r.get("current")] if code == 0 else None
     if cur != ["code"]:
         out.append("current not marked: %s without a record, want ['code'] (the project's default)" % cur)
-    code, so, se = c.forge(["list", "@", "--json"])
+    code, so, se = c.plasma(["list", "@", "--json"])
     rows = json.loads(so) if code == 0 else []
     # a list that failed is not an empty one: exit 0 and the project's three profiles, or the check looked at nothing (CodeRabbit, 271)
     want("a: a list outside any session: exit 0 and the profiles", (code, sorted(r["name"] for r in rows)), (0, ["code", "list", "toy-b"]))
     if any("current" in r for r in rows):
         out.append("a list outside any session marks one: %s" % [r["name"] for r in rows if "current" in r])
-    code, so, se = c.forge(["list", "@"], extra={"FORGE_SESSION": sid})
+    code, so, se = c.plasma(["list", "@"], extra={"PLASMA_SESSION": sid})
     if not any(x.startswith("* ") and "toy-b" in x for x in so.splitlines()):
-        out.append("current not marked: FORGE_SESSION of the environment is the session of `forge list @`: %r" % so)
+        out.append("current not marked: PLASMA_SESSION of the environment is the session of `plasma list @`: %r" % so)
     return out
 
 
@@ -312,8 +312,8 @@ def scenario_b(c):
     want("b: the second run has the new profile's flags",
          (os.path.basename(flag(second["argv"], "--settings") or ""), os.path.basename(flag(second["argv"], "--mcp-config") or ""),
           "--strict-mcp-config" in second["argv"]), ("list.json", "list.mcp.json", True))
-    want("b: FORGE_PROFILE of the second run, and the session it keeps", (second["profile"], second["session"]), ("list", sid))
-    want("b: the launcher prints the change and exits with the last claude's code", (code, "forge: profile toy-b → list" in so, se), (5, True, ""))
+    want("b: PLASMA_PROFILE of the second run, and the session it keeps", (second["profile"], second["session"]), ("list", sid))
+    want("b: the launcher prints the change and exits with the last claude's code", (code, "plasma: profile toy-b → list" in so, se), (5, True, ""))
     rec = c.record(sid)
     want("b: the record says the new profile, the same launcher", rec and (rec["profile"], rec["project"], rec["launcher_pid"]),
          ("list", "multi", int(first["launcher"])))
@@ -322,7 +322,7 @@ def scenario_b(c):
     # to the default label: the project file as it is, no profile flags
     code, so, se, log, _ = c.run([{"do": [["switch", ["@code"]], ["sleep", 60]]}, {}])
     rs = runs(log)
-    want("b: to the default label: two runs, no profile flags, FORGE_PROFILE the label",
+    want("b: to the default label: two runs, no profile flags, PLASMA_PROFILE the label",
          (len(rs), rs[1:] and [f for f in ("--settings", "--mcp-config", "--strict-mcp-config") if f in rs[1]["argv"]],
           rs[1:] and rs[1]["profile"], rs[1:] and "--resume" in rs[1]["argv"]), (2, [], "code", True))
     # the switch the other way back: the default label first, then a profile
@@ -387,18 +387,18 @@ def scenario_d(c):
         tp.write_json(os.path.join(c.state, "profile-sessions", sid_dead + ".json"),
                       {"profile": "toy-b", "project": "multi", "launcher_pid": dead.pid, "at": time.time()})
         cases = (("outside a session", {}),
-                 ("a session id with a record and no launcher environment", {"FORGE_SESSION": sid}),
-                 ("a launcher pid that is not the record's", {"FORGE_SESSION": sid, "FORGE_LAUNCHER_PID": str(sleeper.pid + 1)}),
-                 ("a session id with no record", {"FORGE_SESSION": str(uuid.uuid4()), "FORGE_LAUNCHER_PID": str(sleeper.pid)}),
-                 ("a launcher that is gone", {"FORGE_SESSION": sid_dead, "FORGE_LAUNCHER_PID": str(dead.pid)}))
+                 ("a session id with a record and no launcher environment", {"PLASMA_SESSION": sid}),
+                 ("a launcher pid that is not the record's", {"PLASMA_SESSION": sid, "PLASMA_LAUNCHER_PID": str(sleeper.pid + 1)}),
+                 ("a session id with no record", {"PLASMA_SESSION": str(uuid.uuid4()), "PLASMA_LAUNCHER_PID": str(sleeper.pid)}),
+                 ("a launcher that is gone", {"PLASMA_SESSION": sid_dead, "PLASMA_LAUNCHER_PID": str(dead.pid)}))
         for label, extra in cases:
-            code, so, se, = c.forge(["switch", "@list"], extra=extra)
+            code, so, se, = c.plasma(["switch", "@list"], extra=extra)
             if c.switch_files():
                 out.append("request written for a session without a launcher: %s: %s" % (label, c.switch_files()))
                 for f in c.switch_files():
                     os.remove(os.path.join(c.state, "profile-switch", f))
-            want("d: %s: exit 2, one line that names forge start @NAME" % label,
-                 (code, len(se.strip().splitlines()), "forge start @" in se, so), (2, 1, True, ""))
+            want("d: %s: exit 2, one line that names plasma start @NAME" % label,
+                 (code, len(se.strip().splitlines()), "plasma start @" in se, so), (2, 1, True, ""))
             if sleeper.poll() is not None:
                 out.append("killed a session it did not launch: %s (exit %s)" % (label, sleeper.returncode))
                 return out
@@ -410,7 +410,7 @@ def scenario_d(c):
 
 
 def scenario_e(c):
-    """inside a session: the refusals of forge start, the list, the current profile."""
+    """inside a session: the refusals of plasma start, the list, the current profile."""
     out = []
     steps = [{"do": [["switch", ["@toy-"]], ["switch", ["@-x"]], ["switch", ["@toy-b"]], ["switch", []], ["switch", ["@"]]]}]
     code, so, se, log, _ = c.run(steps)
@@ -428,12 +428,12 @@ def scenario_e(c):
         rows = sw[i]["out"].splitlines()
         want("e: %s: lists the profiles, the current one marked" % label,
              (sw[i]["rc"], [r for r in rows if r.startswith("* ")] and "toy-b" in [r for r in rows if r.startswith("* ")][0]), (0, True))
-    # the same reasons as forge start, in the other projects
+    # the same reasons as plasma start, in the other projects
     tests = (("a project without profiles", w_none(c), "declares no profiles"), ("a frozen project", w_frozen(c), "frozen"),
              ("a folder that is no project", c.w.home, "not inside a project"))
     for label, cwd, why in tests:
         before = c.w.files("")
-        code, so, se = c.forge(["switch", "@toy-b"], cwd=cwd)
+        code, so, se = c.plasma(["switch", "@toy-b"], cwd=cwd)
         want("e: %s: exit 2, the reason %r, one line, nothing written" % (label, why),
              (code, why in se, len(se.strip().splitlines()), c.w.files("") == before), (2, True, 1, True))
     return out
@@ -511,7 +511,7 @@ def scenario_i(c):
     want("i: the prompt is never repeated", "the prompt" in second, False)
     want("i: the profile's flags and --resume are there", (os.path.basename(flag(second, "--settings") or ""), flag(second, "--resume") == flag(rs[0]["argv"], "--session-id")),
          ("list.json", True))
-    want("i: what is dropped is named on the launcher's line", "forge: profile toy-b \u2192 list; not carried over: --agent, --odd" in so, True)
+    want("i: what is dropped is named on the launcher's line", "plasma: profile toy-b \u2192 list; not carried over: --agent, --odd" in so, True)
     want("i: the prompt and the kept options are not named as dropped", any(x in so for x in ("the prompt", "--model", "--effort")), False)
     # the second switch of one session carries them again (the launcher keeps them, not the first relaunch's argv)
     code, so, se, log, _ = c.run([{"do": [["switch", ["@list"]], ["sleep", 60]]}, {"do": [["switch", ["@code"]], ["sleep", 60]]}, {}],
@@ -607,13 +607,13 @@ def scenario_m(c):
 
 
 def scenario_o(c):
-    """a named launcher (`forge start NAME`) started inside a switchable session does not inherit its id and launcher pid."""
+    """a named launcher (`plasma start NAME`) started inside a switchable session does not inherit its id and launcher pid."""
     out = []
-    with restored(c, "config/forge.json"):
-        doc = tp.read_json(os.path.join(c.w.stack, "config", "forge.json"))
+    with restored(c, "config/plasma.json"):
+        doc = tp.read_json(os.path.join(c.w.stack, "config", "plasma.json"))
         doc["launchers"] = {"plain": {"env": {"PLAIN": "1"}}}
-        tp.write_json(os.path.join(c.w.stack, "config", "forge.json"), doc)
-        code, so, se, log, _ = c.run([{}], args=("plain",), extra={"FORGE_SESSION": "outer-session", "FORGE_LAUNCHER_PID": "4242"})
+        tp.write_json(os.path.join(c.w.stack, "config", "plasma.json"), doc)
+        code, so, se, log, _ = c.run([{}], args=("plain",), extra={"PLASMA_SESSION": "outer-session", "PLASMA_LAUNCHER_PID": "4242"})
     rs = runs(log)
     want("o: a named launcher: claude started once, with neither the session id nor the launcher pid of the outer session",
          (len(rs), rs and rs[0]["session"], rs and rs[0]["launcher"]), (1, None, None))
@@ -621,7 +621,7 @@ def scenario_o(c):
 
 
 def scenario_p(c):
-    """`forge start @A --resume ID` (a uuid) is a switchable session: the record is under that id, and --resume is not named as dropped."""
+    """`plasma start @A --resume ID` (a uuid) is a switchable session: the record is under that id, and --resume is not named as dropped."""
     out = []
     sid = str(uuid.uuid4())
     for form in (("--resume", sid), ("--resume=" + sid,), ("-r", sid)):
@@ -636,7 +636,7 @@ def scenario_p(c):
         want("p: %s ID: the second run resumes it with the new profile, once" % label,
              (rs[1]["argv"].count("--resume"), flag(rs[1]["argv"], "--resume"), os.path.basename(flag(rs[1]["argv"], "--settings") or ""), "-r" in rs[1]["argv"]),
              (1, sid, "list.json", False))
-        want("p: %s ID: the line names nothing as dropped" % label, ("forge: profile toy-b \u2192 list" in so, "not carried over" in so), (True, False))
+        want("p: %s ID: the line names nothing as dropped" % label, ("plasma: profile toy-b \u2192 list" in so, "not carried over" in so), (True, False))
         want("p: %s ID: the record is under that id" % label, (c.record(sid) or {}).get("profile"), "list")
     # an id that is not a uuid (a title, a search term), --continue and the picker: no record, so no switch, and the refusal says so
     for form in (("--resume", "my title"), ("-c",), ("--resume",)):
@@ -657,9 +657,9 @@ def run_all():
     c = Ctx()
     for name, fn in scenarios(c).items():
         failures.extend(collect(fn, c))
-    # g: a launcher name is not a profile: `forge switch` is not mixed into it
-    code, so, se = c.forge(["start", "nolauncher"])
-    want("g: forge start NAME with no such launcher is still exit 2 naming it", (code, "nolauncher" in se), (2, True))
+    # g: a launcher name is not a profile: `plasma switch` is not mixed into it
+    code, so, se = c.plasma(["start", "nolauncher"])
+    want("g: plasma start NAME with no such launcher is still exit 2 naming it", (code, "nolauncher" in se), (2, True))
     if failures:
         print("\n".join("FAIL " + f for f in failures))
         return 1

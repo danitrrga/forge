@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""The questions and answers of `forge new @NAME` (forge/ask.py), in a toy world of tests/sandbox.py (test_new.World): W/forge with its own
-config, W/home with four toy skills, W/projects. The project `demo` is written directly (`forge new NAME` is gone: `forge project add`
+"""The questions and answers of `plasma new @NAME` (plasma/ask.py), in a toy world of tests/sandbox.py (test_new.World): W/plasma with its own
+config, W/home with four toy skills, W/projects. The project `demo` is written directly (`plasma new NAME` is gone: `plasma project add`
 makes projects, and its suite is test_new.py). A question is answered by recorded keys through the test's own driver (a script that
 replaces `ask.make_asker`), so what the owner would press is tested without a terminal.
 
 Each case was seen failing once against a world whose engine copy was mutated in one place (the two that still run it are named `mutate`):
-  - `forge new @NAME` in a project leaves the profiles row, the default label and the definition: `forge new @code left no definition`.
+  - `plasma new @NAME` in a project leaves the profiles row, the default label and the definition: `plasma new @code left no definition`.
   - `@list` is a profile; `@-x`, `@@x`, `@Bad`, `@default` are refused with the reason and write nothing.
   - a failure after the definition was written leaves the world as it was (mutate: INJECT_PROFILE): `left behind`.
-  - the "new profile" row of the `forge config NAME` screen makes a profile: `the new-profile row made no profile`.
+  - the "new profile" row of the `plasma config NAME` screen makes a profile: `the new-profile row made no profile`.
   - a profile that resolves to nothing, or to an unknown skill set, is refused before the first write.
   - a restore that fails says where the original is saved: `the message does not say how to put the project file back`; the creation
     lock is held while the file is put back: `lock released before rollback`.
   - Ctrl-C at the name of the screen's new profile: exit 130, no traceback, nothing written.
   - a frozen project is refused; two servers of one kind are refused: `both the kind`.
-Cases of `forge new NAME` (order of the questions, flags against prompts, the stack and memory questions, the plan, the confirmation) went
-with the command: forge project add."""
+Cases of `plasma new NAME` (order of the questions, flags against prompts, the stack and memory questions, the plan, the confirmation) went
+with the command: plasma project add."""
 import json
 import os
 import subprocess
@@ -27,15 +27,15 @@ import test_new  # noqa: E402
 from test_new import World, tail  # noqa: E402
 
 failures, n_checks = [], [0]
-NEW = os.path.join("forge", "new.py")
+NEW = os.path.join("plasma", "new.py")
 
 # The toy skills in W/home/.claude/skills sort as alpha, beta, delta, gamma; the sets are ARCH_SET = alpha, beta and OTHER_SET = gamma;
 # the registry holds analytics-demo, plain (and analytics-other, another project's).
 
-# The screen of `forge config demo` with a recorded key sequence, then the name and the questions of its "new profile" row.
+# The screen of `plasma config demo` with a recorded key sequence, then the name and the questions of its "new profile" row.
 SCREEN_DRIVER = '''import argparse, builtins, json, sys
 sys.path.insert(0, sys.argv[1])
-from forge import ask, configure, selector
+from plasma import ask, configure, selector
 spec = json.load(open(sys.argv[2]))
 real = selector.run
 selector.run = lambda sections, window=None, keys=None, **kw: real(sections, window=window, keys=spec["screen_keys"] if keys is None else keys)
@@ -49,11 +49,11 @@ builtins.input = typed
 ask.make_asker = lambda: ask.Asker(keys=spec["keys"], interactive=True)
 sys.exit(configure.cmd_config(argparse.Namespace(targets=["demo"], on=None, off=None, apply=False, yes=False, json=False, names=False)))
 '''
-# `forge new @code` in a made project with lib.write_text failing like a full disk: the first write of the project file lands and then fails,
+# `plasma new @code` in a made project with lib.write_text failing like a full disk: the first write of the project file lands and then fails,
 # and so does the restore after it.
 RESTORE_DRIVER = '''import os, sys
 sys.path.insert(0, sys.argv[1])
-from forge import cli, lib
+from plasma import cli, lib
 real, seen = lib.write_text, []
 def write_text(path, text, *a, **kw):
     if path.endswith(".claude.json") and "projects" in os.path.normpath(path).split(os.sep):
@@ -66,10 +66,10 @@ def write_text(path, text, *a, **kw):
 lib.write_text = write_text
 sys.exit(cli.main(sys.argv[2:]))
 '''
-# The same failure, with the restore preceded by a try for the creation lock from a second descriptor (what another `forge new` would do).
+# The same failure, with the restore preceded by a try for the creation lock from a second descriptor (what another `plasma new` would do).
 LOCK_DRIVER = '''import os, sys
 sys.path.insert(0, sys.argv[1])
-from forge import cli, lib, sysutil
+from plasma import cli, lib, sysutil
 real, seen = lib.write_text, []
 def write_text(path, text, *a, **kw):
     if path.endswith(".claude.json") and "projects" in os.path.normpath(path).split(os.sep):
@@ -103,7 +103,7 @@ def prep(w):
         os.makedirs(os.path.join(w.home, ".claude", "skills", n))
         with open(os.path.join(w.home, ".claude", "skills", n, "SKILL.md"), "w") as fh:
             fh.write("---\nname: %s\ndescription: toy\n---\n" % n)
-    path = w.path("config", "forge.json")
+    path = w.path("config", "plasma.json")
     doc = test_new.read_json(path)
     write_json(path, doc)
     for group, names in {"ARCH_SET": ["alpha", "beta"], "OTHER_SET": ["gamma"]}.items():  # a set is a group folder of skills/
@@ -130,7 +130,7 @@ def project_doc(w, name="demo"):
 
 
 def made_demo(w):
-    """The project `demo` a profile is made in: its folder and its project file, as `forge project add` leaves them (forge new NAME is gone)."""
+    """The project `demo` a profile is made in: its folder and its project file, as `plasma project add` leaves them (plasma new NAME is gone)."""
     folder = w.project("demo")
     os.makedirs(folder, exist_ok=True)
     write_json(w.path("config", "projects", "demo.claude.json"), {"project": "demo", "project_path": folder, "servers": []})
@@ -141,20 +141,20 @@ def a_profile_here(w):
     bad = made_demo(w)
     if bad:
         return bad
-    code, out = w.forge("new", "@code", "--sets", "ARCH_SET", "--server", "analytics-demo", "--apply", cwd=w.project("demo"))
+    code, out = w.plasma("new", "@code", "--sets", "ARCH_SET", "--server", "analytics-demo", "--apply", cwd=w.project("demo"))
     doc = project_doc(w) or {}
     want = {"default": "default", "offered": {"code": {"skills": ["@ARCH_SET"], "servers": {"analytics": "analytics-demo"}}}}
     if code != 0 or doc.get("profiles") != want:
-        bad.append("forge new @code: exit %d, profiles %s, want %s: %s" % (code, doc.get("profiles"), want, tail(out)))
+        bad.append("plasma new @code: exit %d, profiles %s, want %s: %s" % (code, doc.get("profiles"), want, tail(out)))
     d = test_new.read_json(w.path("config", "profile-defs", "code.json"))
     if d is None:
-        bad.append("forge new @code left no definition")
+        bad.append("plasma new @code left no definition")
     elif d.get("server_kinds") != ["analytics"]:
         bad.append("the definition's server kinds are %s, want ['analytics']" % d.get("server_kinds"))
-    code, out = w.forge("list", "@code", cwd=w.project("demo"))
+    code, out = w.plasma("list", "@code", cwd=w.project("demo"))
     if code != 0 or "alpha" not in out or "analytics-demo" not in out:
-        bad.append("forge list @code does not resolve it: exit %d: %s" % (code, tail(out)))
-    code, out = w.forge("new", "@code", "--sets", "ARCH_SET", "--apply", cwd=w.project("demo"))
+        bad.append("plasma list @code does not resolve it: exit %d: %s" % (code, tail(out)))
+    code, out = w.plasma("new", "@code", "--sets", "ARCH_SET", "--apply", cwd=w.project("demo"))
     if code != 2 or "already offers" not in out:
         bad.append("a profile made twice: exit %d, want 2 'already offers': %s" % (code, tail(out)))
     return bad
@@ -164,12 +164,12 @@ def a_profile_names(w):
     bad = made_demo(w)
     if bad:
         return bad
-    code, out = w.forge("new", "@list", "--sets", "OTHER_SET", "--server", "none", "--apply", cwd=w.project("demo"))
+    code, out = w.plasma("new", "@list", "--sets", "OTHER_SET", "--server", "none", "--apply", cwd=w.project("demo"))
     if code != 0 or "list" not in ((project_doc(w) or {}).get("profiles") or {}).get("offered", {}):
         bad.append("profile named 'list' rejected: exit %d: %s" % (code, tail(out)))
     before = w.snapshot()
     for arg, reason in (("@-x", "starts with -"), ("@@x", "starts with @"), ("@Bad", "kebab-case"), ("@default", "label")):
-        code, out = w.forge("new", arg, "--sets", "OTHER_SET", "--server", "none", "--apply", cwd=w.project("demo"))
+        code, out = w.plasma("new", arg, "--sets", "OTHER_SET", "--server", "none", "--apply", cwd=w.project("demo"))
         if code != 2 or reason not in out:
             bad.append("profile named '%s' created or refused without the reason %r: exit %d: %s" % (arg[1:], reason, code, tail(out)))
     if w.snapshot() != before:
@@ -188,7 +188,7 @@ def a_resolves(w):
                                 ({"description": "x"}, [], "resolves to nothing")):
         write_json(os.path.join(defs, "code.json"), text)
         before = w.snapshot()
-        code, out = w.forge("new", "@code", *flags, "--apply", cwd=w.project("demo"))
+        code, out = w.plasma("new", "@code", *flags, "--apply", cwd=w.project("demo"))
         if code != 2 or needle not in out or w.snapshot() != before:
             bad.append("unresolved profile was written: definition %s, exit %d, want 2 naming %r and nothing written: %s" % (
                 text, code, needle, tail(out)))
@@ -196,12 +196,12 @@ def a_resolves(w):
 
 
 def a_profile_failure(w):
-    """`forge new @code` fails after its definition was written: the definition, its folder and the project file are as they were."""
+    """`plasma new @code` fails after its definition was written: the definition, its folder and the project file are as they were."""
     bad = made_demo(w)
     if bad:
         return bad
     before = w.snapshot()
-    code, out = w.forge("new", "@code", "--sets", "ARCH_SET", "--server", "none", "--apply", cwd=w.project("demo"))
+    code, out = w.plasma("new", "@code", "--sets", "ARCH_SET", "--server", "none", "--apply", cwd=w.project("demo"))
     if code != 1 or "injected" not in out:
         bad.append("the injected failure did not stop the run: exit %d: %s" % (code, tail(out)))
     after = w.snapshot()
@@ -211,7 +211,7 @@ def a_profile_failure(w):
 
 
 def a_screen_row(w):
-    """The "new profile" row of the `forge config demo` screen: toggled, it asks a name and the questions and leaves the profile."""
+    """The "new profile" row of the `plasma config demo` screen: toggled, it asks a name and the questions and leaves the profile."""
     bad = made_demo(w)
     if bad:
         return bad
@@ -255,7 +255,7 @@ def a_restore_fails(w):
 
 
 def a_lock_through_rollback(w):
-    """The creation lock is still held while the project file is put back, so a second `forge new` never reads the replaced file."""
+    """The creation lock is still held while the project file is put back, so a second `plasma new` never reads the replaced file."""
     bad = made_demo(w)
     if bad:
         return bad
@@ -270,7 +270,7 @@ def a_lock_through_rollback(w):
     return bad
 
 
-def forge_only(snap):  # the driver and its spec are the test's own files, not something forge wrote
+def plasma_only(snap):  # the driver and its spec are the test's own files, not something plasma wrote
     return {k: v for k, v in snap.items() if not k.startswith("driver")}
 
 
@@ -283,10 +283,10 @@ def a_ctrl_c(w):
     with open(os.path.join(d, "screen.py"), "w") as fh:
         fh.write(SCREEN_DRIVER)
     write_json(os.path.join(d, "screen.json"), {"screen_keys": ["down"] * 60 + ["space", "enter"], "name": "docs", "keys": [], "interrupt": True})
-    before = forge_only(w.snapshot())
+    before = plasma_only(w.snapshot())
     r = subprocess.run([sys.executable, os.path.join(d, "screen.py"), w.root, os.path.join(d, "screen.json")], cwd=w.cwd, env=w.env,
                        capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
-    if r.returncode != 130 or "Traceback" in r.stderr or forge_only(w.snapshot()) != before:
+    if r.returncode != 130 or "Traceback" in r.stderr or plasma_only(w.snapshot()) != before:
         bad.append("Ctrl-C at the name of the new profile: exit %d, want 130, no traceback and nothing written: %s" % (
             r.returncode, tail(r.stdout + r.stderr)))
     return bad
@@ -301,7 +301,7 @@ def a_frozen(w):
     doc["frozen"] = True
     write_json(path, doc)
     before = w.snapshot()
-    code, out = w.forge("new", "@code", "--sets", "ARCH_SET", "--server", "none", "--apply", cwd=w.project("demo"))
+    code, out = w.plasma("new", "@code", "--sets", "ARCH_SET", "--server", "none", "--apply", cwd=w.project("demo"))
     if code != 2 or "frozen" not in out or w.snapshot() != before:
         bad.append("a profile in a frozen project: exit %d, want 2 'frozen' and nothing written: %s" % (code, tail(out)))
     return bad
@@ -312,7 +312,7 @@ def a_two_servers_one_kind(w):
     if bad:
         return bad
     before = w.snapshot()
-    code, out = w.forge("new", "@code", "--sets", "ARCH_SET", "--server", "plain", "--server", "plain-demo", "--apply", cwd=w.project("demo"))
+    code, out = w.plasma("new", "@code", "--sets", "ARCH_SET", "--server", "plain", "--server", "plain-demo", "--apply", cwd=w.project("demo"))
     if code != 2 or "both the kind 'plain'" not in out or w.snapshot() != before:
         bad.append("two servers of one kind: exit %d, want 2 'both the kind' and nothing written: %s" % (code, tail(out)))
     return bad

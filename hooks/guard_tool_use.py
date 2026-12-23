@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """guard_tool_use.py — PreToolUse security guard, the core every guarded project shares
-(.fwx/durable/command-guard-design.md). Exit 2 + one stderr line refuses the tool call.
+(.apex/durable/command-guard-design.md). Exit 2 + one stderr line refuses the tool call.
 
 Reads the PreToolUse payload on stdin as UTF-8: Claude Code's and Codex's (tool_name, tool_input, cwd), or agy's
 (toolCall: {name, args}, cwd), which it answers on stdout ({"decision": "deny"}); a payload it cannot read, and a crash,
-are refused. PROJECT is CLAUDE_PROJECT_DIR, which Claude Code sets for hooks; alerts land in ~/.forge/logs, where
+are refused. PROJECT is CLAUDE_PROJECT_DIR, which Claude Code sets for hooks; alerts land in ~/.plasma/logs, where
 security_audit.py reads them. Handles the Claude tool names (Bash, PowerShell, Read, Write, Edit, ...), Codex's
 apply_patch, agy's (run_command, view_file, write_to_file, ...) and the Gemini equivalents.
 
@@ -12,12 +12,12 @@ The rules, each one on the words of a command (one shlex tokenizer, no model of 
   K1  a credential store named in a shell command, the store directories included;
   K2  a file tool on a protected path, as given, joined to the cwd and through links;
   K3  a git-hook bypass, and every `git config` call that is not a plain read (the config is shared by every worktree);
-  K4  a shell write to the guard's wiring or the git hooks, or into the engine checkout, ~/stack or ~/.forge, judged by write
+  K4  a shell write to the guard's wiring or the git hooks, or into the engine checkout, ~/stack or ~/.plasma, judged by write
       intent (a `>` redirect or a write verb);
   K5  a keyring dump to stdout.
 
 This is an EXTRA layer that steers agents, not the boundary. The credential stores have real boundaries elsewhere:
-Claude Code's native deny rules for the file tools (forge/hooks.py SECRET_DENY) and, on Linux, a sandbox that hides
+Claude Code's native deny rules for the file tools (plasma/hooks.py SECRET_DENY) and, on Linux, a sandbox that hides
 them. A name built at run time, a glob, a script written now and run later, and an unknown writer get past a word
 rule; the suite lists them as KNOWN_GAPS. Every check always ENFORCES: the project turns the guard off, and a command
 it refuses that the user wants run, the user runs himself.
@@ -46,11 +46,11 @@ if __name__ == "__main__":
     sys.excepthook = _crashed
 
 # The engine: this file lives in <engine>/hooks/. The person's setup is the stack (~/stack) and the machine's
-# data the machine folder (~/.forge), whose logs/ holds the alert log.
+# data the machine folder (~/.plasma), whose logs/ holds the alert log.
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FORGE = os.path.realpath(ROOT)
+PLASMA = os.path.realpath(ROOT)
 # The repository this guard protects: CLAUDE_PROJECT_DIR, which Claude Code sets for hooks,
-# else the directory the hook was started in. Never this file's location, which is forge.
+# else the directory the hook was started in. Never this file's location, which is plasma.
 PROJECT = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
 HOME = os.path.realpath(os.path.expanduser("~"))
 
@@ -61,7 +61,7 @@ def home_names(name):
     return list(dict.fromkeys([own, os.path.realpath(own)]))
 
 
-STACKS, MACHINES = home_names("stack"), home_names(".forge")
+STACKS, MACHINES = home_names("stack"), home_names(".plasma")
 # The directory the tool call runs in; set from the payload in main().
 CWD = [PROJECT]
 
@@ -93,7 +93,7 @@ def _names(p):
 
 def canon(path):
     """The one spelling of a path that every path matcher compares, after norm(); the guard's copy of the rules of
-    forge/sysutil.py canonical(): the guard imports nothing of forge, since it runs before every tool call and an engine that does
+    plasma/sysutil.py canonical(): the guard imports nothing of plasma, since it runs before every tool call and an engine that does
     not import (mid-rebase) would make it refuse each one, the repair included. The device prefixes `\\\\?\\` and
     `\\\\.\\` and their UNC forms dropped, MSYS's `/c/` and `//c/` and WSL's `/mnt/c/` read as `c:/` (after `.` and `..`
     are resolved, so `/./c/` and `/tmp/../c/` are too), an NTFS stream (`::$DATA`, `:name`) and each name's trailing dots
@@ -179,10 +179,10 @@ def short_name(word, anywhere=False):
     return None
 
 
-def is_forge(project):
-    """True when the project is forge's checkout or a linked worktree of it (its `.git` is a file whose `gitdir:`
-    points under forge's .git/worktrees/). forge's relative paths (`hooks/`, `credentials/`) count only there."""
-    if os.path.realpath(project) == FORGE:
+def is_plasma(project):
+    """True when the project is plasma's checkout or a linked worktree of it (its `.git` is a file whose `gitdir:`
+    points under plasma's .git/worktrees/). plasma's relative paths (`hooks/`, `credentials/`) count only there."""
+    if os.path.realpath(project) == PLASMA:
         return True
     try:
         with open(os.path.join(project, ".git"), encoding="utf-8") as fh:
@@ -190,17 +190,17 @@ def is_forge(project):
     except OSError:
         return False
     gitdir = line[len("gitdir:"):].strip() if line.startswith("gitdir:") else ""
-    return bool(gitdir) and norm(os.path.realpath(gitdir)).startswith(norm(os.path.join(FORGE, ".git", "worktrees")) + "/")
+    return bool(gitdir) and norm(os.path.realpath(gitdir)).startswith(norm(os.path.join(PLASMA, ".git", "worktrees")) + "/")
 
 
-IN_FORGE = is_forge(PROJECT)
+IN_PLASMA = is_plasma(PROJECT)
 
 
 def set_project(path):
     """The project of a harness that names it only in its payload (agy)."""
-    global PROJECT, IN_FORGE
+    global PROJECT, IN_PLASMA
     PROJECT = os.path.realpath(path)
-    IN_FORGE = is_forge(PROJECT)
+    IN_PLASMA = is_plasma(PROJECT)
     CWD[0] = PROJECT
 _HOME = re.escape(norm(HOME))
 # A home directory as a command writes it: `~/`, `$HOME/`, `${HOME}/`, HOME's absolute path, and Windows' forms.
@@ -211,29 +211,29 @@ HOME_WORD = r"(?<![\w.~-])(?:~|\$home|\$\{home\}|%userprofile%|\$env:userprofile
 # (e.g. `.env.tunnel.sample`). Only the last suffix counts: `.env.sample.local` and
 # `.env.example.local` are secrets and stay blocked.
 ENV_TEMPLATE = r"(?:example|sample|template|dist)"
-# forge's credentials/, the real home of every token forge hands out, whose files
+# plasma's credentials/, the real home of every token plasma hands out, whose files
 # are not all named secrets.*. Matched by the checkout's own name, so `~/...`, `$HOME/...` and a
-# relative `forge/credentials` are seen as well as the absolute path.
-_FORGE_BASE = os.path.basename(FORGE).lower()
-_FORGE_NAME = re.escape(_FORGE_BASE)
-FORGE_CREDENTIALS_PATH = r"/" + _FORGE_NAME + r"/credentials(?:/|$)"
-FORGE_CREDENTIALS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/credentials\b"
-# forge's config/secrets*, which SECRET_DENY names with a `*`: secrets.json is a symlink into
+# relative `plasma/credentials` are seen as well as the absolute path.
+_PLASMA_BASE = os.path.basename(PLASMA).lower()
+_PLASMA_NAME = re.escape(_PLASMA_BASE)
+PLASMA_CREDENTIALS_PATH = r"/" + _PLASMA_NAME + r"/credentials(?:/|$)"
+PLASMA_CREDENTIALS = r"(?:^|[\s/'\"=])" + _PLASMA_NAME + r"/credentials\b"
+# plasma's config/secrets*, which SECRET_DENY names with a `*`: secrets.json is a symlink into
 # credentials/, but a `secrets.yaml` or a `secrets.json.bak` beside it is the same kind of file.
-FORGE_CONFIG_SECRETS_PATH = r"/" + _FORGE_NAME + r"/config/secrets"
-FORGE_CONFIG_SECRETS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/config/secrets"
-# The same two stores in their homes: ~/.forge/credentials (the machine folder) and ~/stack/config/secrets* (the
+PLASMA_CONFIG_SECRETS_PATH = r"/" + _PLASMA_NAME + r"/config/secrets"
+PLASMA_CONFIG_SECRETS = r"(?:^|[\s/'\"=])" + _PLASMA_NAME + r"/config/secrets"
+# The same two stores in their homes: ~/.plasma/credentials (the machine folder) and ~/stack/config/secrets* (the
 # stack), by their names and, behind a link, by the real path. The engine's own patterns above stay for a checkout
 # that still holds them.
 _WORD_START = r"(?:^|[\s/'\"=])"
-MACHINE_CREDENTIALS_PATH = "|".join([r"/\.forge/credentials(?:/|$)"] + [
+MACHINE_CREDENTIALS_PATH = "|".join([r"/\.plasma/credentials(?:/|$)"] + [
     re.escape(norm(m)) + r"/credentials(?:/|$)" for m in MACHINES[1:]])
-MACHINE_CREDENTIALS = "|".join([_WORD_START + r"\.forge/credentials\b"] + [
+MACHINE_CREDENTIALS = "|".join([_WORD_START + r"\.plasma/credentials\b"] + [
     r"(?:^|[\s'\"=])" + re.escape(norm(m)) + r"/credentials\b" for m in MACHINES[1:]])
 # The profile sessions' servers files (`<project>/<profile>.mcp.json`, resolved secrets) under the machine folder's state/.
-MACHINE_PROFILE_SETTINGS_PATH = "|".join([r"/\.forge/state/profile-settings(?:/|$)"] + [
+MACHINE_PROFILE_SETTINGS_PATH = "|".join([r"/\.plasma/state/profile-settings(?:/|$)"] + [
     re.escape(norm(m)) + r"/state/profile-settings(?:/|$)" for m in MACHINES[1:]])
-MACHINE_PROFILE_SETTINGS = "|".join([_WORD_START + r"\.forge/state/profile-settings\b"] + [
+MACHINE_PROFILE_SETTINGS = "|".join([_WORD_START + r"\.plasma/state/profile-settings\b"] + [
     r"(?:^|[\s'\"=])" + re.escape(norm(m)) + r"/state/profile-settings\b" for m in MACHINES[1:]])
 _STACK_NAME = re.escape(os.path.basename(STACKS[0]).lower())  # the folder's name as the stack's home spells it, `~/<name>`
 STACK_CONFIG_SECRETS_PATH = "|".join([r"/" + _STACK_NAME + r"/config/secrets"] + [re.escape(norm(m)) + r"/config/secrets" for m in STACKS[1:]])
@@ -270,10 +270,10 @@ PROTECTED_FILES = [
     r"supabase/\.temp/", r"/\.aws/credentials\b", r"/\.kube/config\b", r"/\.docker/config\.json\b",
     # Local test/dev credential files (e.g. `.dev-credentials.local`, `e2e-credentials.local`).
     r"credentials[^/]*\.local\b", r"/\.dev-credentials[^/]*$",
-    # Additional stores forge/hooks.py SECRET_DENY denies to Read:
+    # Additional stores plasma/hooks.py SECRET_DENY denies to Read:
     # ~/.claude.json carries every MCP server's resolved secrets, and its backups beside it.
-    r"/\.claude\.json", r"/\.aws/config\b", r"/id_ecdsa", r"/id_dsa", FORGE_CREDENTIALS_PATH,
-    FORGE_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH, STACK_CONFIG_SECRETS_PATH,
+    r"/\.claude\.json", r"/\.aws/config\b", r"/id_ecdsa", r"/id_dsa", PLASMA_CREDENTIALS_PATH,
+    PLASMA_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH, STACK_CONFIG_SECRETS_PATH,
     MACHINE_PROFILE_SETTINGS_PATH,
     # agy's config folders as a Grep reaches them (`path`, `glob`).
     AGY_STORES,
@@ -322,14 +322,14 @@ SECRET_FILES = [
     # `.claude.json` starts a path segment so project files named `<project>.claude.json` stay
     # readable. A quote before it does not count so code quoting the suffix (`.replace('.claude.json', '')`)
     # is not refused.
-    r"(?:^|[\s/=])\.claude\.json", r"\.aws/config\b", FORGE_CREDENTIALS,
-    FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, MACHINE_PROFILE_SETTINGS, STACK_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, AGY_STORES_WORD,
+    r"(?:^|[\s/=])\.claude\.json", r"\.aws/config\b", PLASMA_CREDENTIALS,
+    PLASMA_CONFIG_SECRETS, MACHINE_CREDENTIALS, MACHINE_PROFILE_SETTINGS, STACK_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, AGY_STORES_WORD,
 ]
 STORE_ANY = re.compile("|".join("(?:%s)" % p for p in SECRET_FILES))
-# In forge itself, its stores written relatively: `cat credentials/x`, `cd credentials`, `jq . config/secrets.json`.
-FORGE_RELATIVE_STORES = [r"^(?:\./)?credentials(?:/|$)", r"^(?:\./)?config/secrets"]
+# In plasma itself, its stores written relatively: `cat credentials/x`, `cd credentials`, `jq . config/secrets.json`.
+PLASMA_RELATIVE_STORES = [r"^(?:\./)?credentials(?:/|$)", r"^(?:\./)?config/secrets"]
 # Hint when ~/.claude.json is blocked so agents inspect the placeholder-only source configs instead.
-HINTS = {p: " For MCP server definitions, read forge's config/mcp-registry.json and "
+HINTS = {p: " For MCP server definitions, read plasma's config/mcp-registry.json and "
             "config/projects/<project>.claude.json, which hold ${VAR} placeholders, not values."
          for p in SECRET_FILES if p.endswith(r"\.claude\.json")}
 
@@ -566,7 +566,7 @@ def metadata(st, cmd):
 
 def store_named(stages, cmd, secrets):
     """The first store pattern a stage names outside the metadata exception, or None."""
-    pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else []) + secrets
+    pats = SECRET_FILES + (PLASMA_RELATIVE_STORES if IN_PLASMA else []) + secrets
     for st in stages:
         words = [x for w in st.checked() for x in dict.fromkeys((norm(w), canon(w)))]
         # One combined search first (a 10,000-word command stays fast), then the pattern it was, for the message.
@@ -651,21 +651,21 @@ def hook_bypass(st):
 # ------------------------------------------------------------------ K4: shell writes to the harness
 #
 # Write intent: a redirect holding `>` to a harness path (whatever the command), or a write verb that names one.
-# Every reading command needs no list. forge's own paths count written relatively only in forge (its checkout or a
+# Every reading command needs no list. plasma's own paths count written relatively only in plasma (its checkout or a
 # linked worktree), never `src/hooks/` elsewhere, and written absolutely from any project. The Edit and Write tools
 # stay allowed, so the change is a diff in the transcript.
 #
-# The same intent into forge's own folders, whatever the file: the engine checkout, the stack (~/stack) and the machine
-# folder (~/.forge) (forge_refusal below). A project writes its own subtree only, and only when its folder is the protected
-# one or lies inside it; the forge session (IN_FORGE) also writes the whole engine tree and, by git `rm` or `mv` (what git removes stays
+# The same intent into plasma's own folders, whatever the file: the engine checkout, the stack (~/stack) and the machine
+# folder (~/.plasma) (plasma_refusal below). A project writes its own subtree only, and only when its folder is the protected
+# one or lies inside it; the plasma session (IN_PLASMA) also writes the whole engine tree and, by git `rm` or `mv` (what git removes stays
 # in history), the stack; the rest of the two homes it changes with the file tools.
 HARNESS = re.compile(
     r"(?:^|/)\.claude/settings[^/]*\.json$|(?:^|/)\.claude/hooks(?:/|$)|(?:^|/)\.git/(?:hooks(?:/|$)|config$)"
     r"|(?:^|/)\.husky(?:/|$)|(?:^|/)\.?lefthook[^/]*\.ya?ml$|(?:^|/)\.(?:claude|git|husky)/?$|(?:^|/)\.codex/hooks\.json$"
     r"|(?:^|/)\.gemini/config/hooks\.json$|(?:^|/)\.gemini/antigravity-cli/settings\.json$")
-FORGE_HARNESS = r"(?:hooks|config/guard|scripts/consent)(?:/|$)|config/gateway\.json$"
-FORGE_RELATIVE = re.compile(r"^(?:\./)?(?:" + FORGE_HARNESS + ")")
-# The stack's gateway and guard files: the engine's own copies of them count too (FORGE_HARNESS) until they are moved.
+PLASMA_HARNESS = r"(?:hooks|config/guard|scripts/consent)(?:/|$)|config/gateway\.json$"
+PLASMA_RELATIVE = re.compile(r"^(?:\./)?(?:" + PLASMA_HARNESS + ")")
+# The stack's gateway and guard files: the engine's own copies of them count too (PLASMA_HARNESS) until they are moved.
 STACK_HARNESS = r"config/guard(?:/|$)|config/gateway\.json$"
 
 
@@ -675,8 +675,8 @@ def spellings(path):
     return [n] + ([pre + n[len(norm(HOME)):] for pre in ("~", "$home", "${home}")] if n.startswith(norm(HOME) + "/") else [])
 
 
-FORGE_ABSOLUTE = re.compile("|".join(
-    [re.escape(p) + "/(?:" + FORGE_HARNESS + ")" for p in spellings(FORGE)]
+PLASMA_ABSOLUTE = re.compile("|".join(
+    [re.escape(p) + "/(?:" + PLASMA_HARNESS + ")" for p in spellings(PLASMA)]
     + [re.escape(p) + "/(?:" + STACK_HARNESS + ")" for st in STACKS for p in spellings(st)]))
 # `/tmp/` as written too: on Windows its realpath is C:\tmp, while Git Bash's /tmp is the user's temp directory.
 TEMP_DIRS = list(dict.fromkeys(["/tmp/"] + [norm(os.path.realpath(d)).rstrip("/") + "/" for d in
@@ -691,10 +691,10 @@ INTERPRETERS = re.compile(r"^(?:python[\d.]*|node|perl|ruby)$")
 
 def harness_word(word, harness):
     w = canon(word)
-    if FORGE_ABSOLUTE.search(w) or (IN_FORGE and FORGE_RELATIVE.match(w)):
+    if PLASMA_ABSOLUTE.search(w) or (IN_PLASMA and PLASMA_RELATIVE.match(w)):
         return True
     if w.startswith("/") or re.match(r"^[a-z]:/", w):
-        under = tuple(canon(u) + "/" for u in [PROJECT, FORGE] + ROOTS)
+        under = tuple(canon(u) + "/" for u in [PROJECT, PLASMA] + ROOTS)
         if any(w.startswith(t) for t in TEMP_DIRS) and not any(w.startswith(u) for u in under):
             return False
     if HARNESS.search(w):
@@ -710,13 +710,13 @@ def harness_word(word, harness):
 # Every folder an agy call names (its Cwd, cwd and workspace roots), set by read_call(): a project's harness_paths
 # hold under each of them.
 ROOTS = []
-# What an agy call's own folder is and whether that is forge: the allowances of forge_refusal follow the call's own folder, while a
-# workspace naming forge only switches forge's relative rules on (IN_FORGE). The folder is a Cwd or the harness's cwd that lies inside a
+# What an agy call's own folder is and whether that is plasma: the allowances of plasma_refusal follow the call's own folder, while a
+# workspace naming plasma only switches plasma's relative rules on (IN_PLASMA). The folder is a Cwd or the harness's cwd that lies inside a
 # workspace root, OWN_ROOT being the innermost root that holds it: the model picks Cwd for each call, so a Cwd outside the workspace
 # names no folder of the session's. Claude Code and Codex: PROJECT.
 OWN = [None]
 OWN_ROOT = [None]
-OWN_FORGE = [False]
+OWN_PLASMA = [False]
 
 HOME_FORMS = re.compile(r"^(?:~|\$home|\$\{home\}|%userprofile%|\$env:userprofile|\$\{env:userprofile\}|\$userprofile|\$\{userprofile\})(?=[/\\]|$)", re.I)
 
@@ -745,12 +745,12 @@ def real_spellings(word):
 def zone_of(path):
     """(kind, folder) of the innermost protected folder `path` is in, or None: the engine checkout, then the stack and the machine folder
     by each of their two spellings (the engine may lie in the machine folder, and is then judged as the engine)."""
-    hits = [(k, f) for k, f in [("engine", canon(FORGE))] + [("home", canon(h)) for h in STACKS + MACHINES] if within(path, f)]
+    hits = [(k, f) for k, f in [("engine", canon(PLASMA))] + [("home", canon(h)) for h in STACKS + MACHINES] if within(path, f)]
     return max(hits, key=lambda h: len(h[1]), default=None)
 
 
 def link_target(disk, folder):
-    """The real folder of the first link met on the way down from the protected `folder` to `disk` (`~/.forge/plugins/design`, a clone
+    """The real folder of the first link met on the way down from the protected `folder` to `disk` (`~/.plasma/plugins/design`, a clone
     in the projects folder), or None."""
     chain, here = [], disk
     while within(canon(here), folder) and canon(here) != folder and os.path.dirname(here) != here:
@@ -759,15 +759,15 @@ def link_target(disk, folder):
     return next((canon(os.path.realpath(c)) for c in reversed(chain) if canon(os.path.realpath(c)) != canon(c)), None)
 
 
-def own_in_forge():
-    return OWN_FORGE[0] if OWN[0] is not None else IN_FORGE
+def own_in_plasma():
+    return OWN_PLASMA[0] if OWN[0] is not None else IN_PLASMA
 
 
-def forge_refusal(word, git_removal=False):
+def plasma_refusal(word, git_removal=False):
     """None, or the kind of protected folder ("engine", "home", "link") that a write to the path a word names is refused in. The file is
-    judged by its real path; one that is not in a protected folder but is behind a link inside one (`~/.forge/plugins/design`) by that
+    judged by its real path; one that is not in a protected folder but is behind a link inside one (`~/.plasma/plugins/design`) by that
     link's target. A write passes inside the call's own folder when that folder is the protected one or lies inside it, never when it
-    holds it (a project at `~/dev` or HOME). The forge session also writes the engine tree, never a home, except that `git_removal` (a
+    holds it (a project at `~/dev` or HOME). The plasma session also writes the engine tree, never a home, except that `git_removal` (a
     git `rm` or `mv` operand) lets it into the stack: git keeps what it removes in history. Never the machine folder."""
     lexical, real, disk = real_spellings(word)
     zone = zone_of(real)
@@ -779,26 +779,26 @@ def forge_refusal(word, git_removal=False):
         zone = ("link", target)
     kind, folder = zone
     own = canon(OWN[0] or PROJECT)
-    if kind == "engine" and own_in_forge():
+    if kind == "engine" and own_in_plasma():
         return None
-    if git_removal and kind == "home" and folder in map(canon, STACKS) and own_in_forge():
+    if git_removal and kind == "home" and folder in map(canon, STACKS) and own_in_plasma():
         return None
     if within(canon(OWN_ROOT[0] or own), folder) and within(real, own):
         return None
     return kind
 
 
-def forge_text(target, harness, what):
+def plasma_text(target, harness, what):
     """The refusal of a write to `target` (the `what` of the call: "this command", "this patch") when it is in a protected folder, else None."""
-    kind = forge_refusal(target)
+    kind = plasma_refusal(target)
     if not kind:
         return None
     file = "a harness file" if harness_word(target, harness) else "a file"
-    if kind == "home" and own_in_forge():
-        return ("%s writes to %s (%s) in the stack or the machine folder, which a forge session changes with the file tools only. Instead, "
-                "use Claude Code's Edit or Write tool, so the change is a reviewable diff; forge's own commands (forge sync, forge skills) "
+    if kind == "home" and own_in_plasma():
+        return ("%s writes to %s (%s) in the stack or the machine folder, which a plasma session changes with the file tools only. Instead, "
+                "use Claude Code's Edit or Write tool, so the change is a reviewable diff; plasma's own commands (plasma sync, plasma skills) "
                 "write those folders as runs." % (what, file, target))
-    return ("%s writes to %s (%s) in forge's own folders (the engine checkout, ~/stack, ~/.forge), which an agent of this project does "
+    return ("%s writes to %s (%s) in plasma's own folders (the engine checkout, ~/stack, ~/.plasma), which an agent of this project does "
             "not write. Instead, ask the user to run the command in their own terminal, or make the change from a session of the project that "
             "owns that folder with its file tools (a shell command that writes is refused there too)."
             % (what, file, target))
@@ -838,12 +838,12 @@ def git_files(sub, ops, base):
 
 
 def written(st, harness):
-    """The word the stage writes that is a harness file or in forge's own folders (forge_refusal), or None."""
+    """The word the stage writes that is a harness file or in plasma's own folders (plasma_refusal), or None."""
     for op, fd, target in st.redirects:
-        if ">" in op and target and (harness_word(target, harness) or forge_refusal(target)):
+        if ">" in op and target and (harness_word(target, harness) or plasma_refusal(target)):
             return target
     if st.raw:
-        return next((w for w in st.words if harness_word(w, harness) or forge_refusal(w)), None)
+        return next((w for w in st.words if harness_word(w, harness) or plasma_refusal(w)), None)
     i = verb_at(st)
     if i >= len(st.words):
         return None
@@ -860,7 +860,7 @@ def written(st, harness):
     elif verb in WRITE_VERBS:
         targets = args
     elif INTERPRETERS.match(verb) and any(re.match(r"^-[a-zA-Z]*[ce]$", a) for a in args):
-        # The paths in its code: `open('.claude/settings.json', 'w')`, not a bare name (`from forge import hooks`).
+        # The paths in its code: `open('.claude/settings.json', 'w')`, not a bare name (`from plasma import hooks`).
         targets = [t for a in args for t in re.findall(r"[^\s'\"(),;=\[\]{}]+", a) if "/" in t or t.startswith(".")]
     else:
         at = st.find({"git"})
@@ -869,9 +869,9 @@ def written(st, harness):
         base = os.path.join(*dirs) if dirs else ""  # git joins each -C to the one before it
         targets = [operand_in(base, t) for t in ops]
         return (next((t for t in targets if harness_word(t, harness)), None)
-                or next((f for f in git_files(rest[:1], ops, base) if forge_refusal(f, rest[0] in ("rm", "mv"))), None))
+                or next((f for f in git_files(rest[:1], ops, base) if plasma_refusal(f, rest[0] in ("rm", "mv"))), None))
     return (next((t for t in targets if harness_word(t, harness)), None)
-            or next((t for t in targets if not t.startswith("-") and forge_refusal(t)), None))
+            or next((t for t in targets if not t.startswith("-") and plasma_refusal(t)), None))
 
 
 # ------------------------------------------------------------------ K5: keyring printed to stdout
@@ -902,9 +902,9 @@ POWERSHELL_TOOL = "PowerShell"
 # What Codex and agy run on Windows goes to cmd or PowerShell, which no word rule models. Their commands get coarse
 # rules over the whole text, any case, `\` as `/`, quotes and escapes dropped: a protected path or store named
 # anywhere, another shell started, or a hook-bypass word refuses the call. Claude's Bash tool keeps the word rules.
-# FORGE_GUARD_WINDOWS=1 turns them on elsewhere (the suite does); nothing turns them off on Windows.
+# PLASMA_GUARD_WINDOWS=1 turns them on elsewhere (the suite does); nothing turns them off on Windows.
 def windows_shells():
-    return os.name == "nt" or os.environ.get("FORGE_GUARD_WINDOWS") == "1"
+    return os.name == "nt" or os.environ.get("PLASMA_GUARD_WINDOWS") == "1"
 
 
 ENV_VAR = re.compile(r"\$\{env:(\w+)\}|\$env:(\w+)|%(\w+)%")
@@ -927,9 +927,9 @@ def coarse_git_config(text):
     return False
 COARSE_HARNESS = re.compile(r"\.git/(?:hooks|config)(?![\w.-])|\.claude/(?:settings[^/\s]*\.json|hooks)|\.husky(?![\w-])"
                             r"|\.codex/hooks\.json|lefthook[^/\s]*\.ya?ml|(?:^|[\s/=:(,;])\.(?:git|claude)(?=[\s;|&),]|$)")
-COARSE_FORGE_HARNESS = re.compile(r"(?:^|[\s/=:(,;])(?:hooks|config/guard|scripts/consent)(?:/|(?=[\s;|&),]|$))"
+COARSE_PLASMA_HARNESS = re.compile(r"(?:^|[\s/=:(,;])(?:hooks|config/guard|scripts/consent)(?:/|(?=[\s;|&),]|$))"
                                   r"|config/gateway\.json")
-COARSE_FORGE_STORES = re.compile(r"(?:^|[\s/=:(,;])(?:credentials(?:/|(?=[\s;|&),]|$))|config/secrets)")
+COARSE_PLASMA_STORES = re.compile(r"(?:^|[\s/=:(,;])(?:credentials(?:/|(?=[\s;|&),]|$))|config/secrets)")
 COARSE_WINDOWS_STORES = re.compile(r"github cli|com\.vercel\.cli")
 
 
@@ -958,14 +958,14 @@ def coarse_refusal(cmd, secrets, harness):
               % COARSE_BYPASS.search(text).group(0)
     else:
         rels = [norm(os.path.relpath(h, PROJECT)) for h in harness if norm(h).startswith(norm(PROJECT) + "/")]
-        hit = (COARSE_HARNESS.search(text) or FORGE_ABSOLUTE.search(text)
-               or (IN_FORGE and COARSE_FORGE_HARNESS.search(text))
+        hit = (COARSE_HARNESS.search(text) or PLASMA_ABSOLUTE.search(text)
+               or (IN_PLASMA and COARSE_PLASMA_HARNESS.search(text))
                or next((h for h in [norm(h) for h in harness] + rels if h in text), None))
         if hit:
             why = "names a harness file (%s)" % (hit if isinstance(hit, str) else hit.group(0).strip())
         else:
             pats = SECRET_FILES + secrets + [COARSE_WINDOWS_STORES.pattern] \
-                + ([COARSE_FORGE_STORES.pattern] if IN_FORGE else [])
+                + ([COARSE_PLASMA_STORES.pattern] if IN_PLASMA else [])
             store = next((p for p in pats if re.search(p, text)), None)
             if store:
                 why = "names a credential store (matched %s)" % store
@@ -1013,7 +1013,7 @@ def opened(tool, ti):
 def file_tool_paths(path):
     """The spellings of the file a file tool opens, lowercase with `/`: as given, resolved against the
     call's cwd, and with its symlinks followed. Most PROTECTED_FILES entries start with `/`, so `.mcp.json`
-    read from the project, `credentials` searched from forge's root and a link into a store passed."""
+    read from the project, `credentials` searched from plasma's root and a link into a store passed."""
     joined = os.path.join(CWD[0], os.path.expanduser(path))
     spellings = [norm(p) for p in (path, os.path.normpath(joined), os.path.realpath(joined))]
     spellings += [canon(p) for p in spellings]
@@ -1047,7 +1047,7 @@ def shell_refusal(cmd, secrets, harness):
     for st in stages + extra:
         target = written(st, harness)
         if target:
-            return "harness_write", (forge_text(target, harness, "this command") or (
+            return "harness_write", (plasma_text(target, harness, "this command") or (
                 "this command writes to a harness file (%s). Instead, edit harness files with the Edit or Write tool, "
                 "so the change is a reviewable diff; deleting or renaming one is the user's to run. To only read it "
                 "(python -c code), use cat, git show or the Read tool; after a cd elsewhere, give the absolute path."
@@ -1064,7 +1064,7 @@ def shell_refusal(cmd, secrets, harness):
     if shell:
         return "nested_shell", (
             "this command starts another shell (%s), which the guard does not parse, so it is refused in a "
-            "forge-managed project. Instead, run the command itself with the Bash tool." % shell)
+            "plasma-managed project. Instead, run the command itself with the Bash tool." % shell)
     return None
 
 
@@ -1084,7 +1084,7 @@ def evaluate(tool, tool_input, cwd, config):
     secrets, harness = config
     CWD[0] = cwd or PROJECT
     if tool == POWERSHELL_TOOL:
-        return "powershell_tool", ("Claude Code's PowerShell tool is not used in a forge-managed project: the guard "
+        return "powershell_tool", ("Claude Code's PowerShell tool is not used in a plasma-managed project: the guard "
                                    "reads bash, and PowerShell's forms get past it. Instead, run the command with the "
                                    "Bash tool (Git Bash on Windows).")
     if tool in SHELL_TOOLS:
@@ -1103,9 +1103,9 @@ def evaluate(tool, tool_input, cwd, config):
             if refusal:
                 return refusal
     if tool == "apply_patch":
-        target = next((p for p, _ in opened(tool, tool_input) if harness_word(p, harness) or forge_refusal(p)), None)
+        target = next((p for p, _ in opened(tool, tool_input) if harness_word(p, harness) or plasma_refusal(p)), None)
         if target:
-            return "harness_write", (forge_text(target, harness, "this patch") or (
+            return "harness_write", (plasma_text(target, harness, "this patch") or (
                 "this patch writes to a harness file (%s). Instead, edit harness files with "
                 "Claude Code's Edit or Write tool, or ask the user to make the change." % target))
     # For the file tools the native Read deny rules are the primary control and this is the extra layer.
@@ -1130,7 +1130,7 @@ def evaluate(tool, tool_input, cwd, config):
 # (relative to the project root, or ~/...). Each entry carries its reason, which the next
 # reader cannot derive. A file that does not parse, or carries an unknown key, refuses every
 # call with its path in the message: a guard that silently drops its parameters looks
-# exactly like one that applied them. .fwx/durable/command-guard-design.md, "Parameters".
+# exactly like one that applied them. .apex/durable/command-guard-design.md, "Parameters".
 CONFIG_DIR = os.path.join(STACKS[0], "config", "guard")
 CONFIG_KEYS = {"_doc", "secret_paths", "harness_paths"}
 ENTRY_KEYS = {"secret_paths": ("pattern", "why"), "harness_paths": ("path", "why")}
@@ -1203,7 +1203,7 @@ def consent_main():
         sys.stderr.write("CONSENT_ERROR: hooks/consent_guard.py could not be loaded (%s: %s). Every call is refused until "
                          "it is fixed; instead of retrying or going around it, tell the user what you wanted to run. Fix: "
                          "restore hooks/consent_guard.py (git checkout hooks/consent_guard.py). To switch the window off: "
-                         "set integrations.consent to false in config/forge.json and run `forge sync --apply`, which "
+                         "set integrations.consent to false in config/plasma.json and run `plasma sync --apply`, which "
                          "removes the hook row.\n" % (type(e).__name__, _one_line(str(e), 200)))
         sys.exit(2)
     return entry()
@@ -1259,7 +1259,7 @@ def read_call(payload):
         return None
     run_in = args.get("Cwd") if name == "run_command" else None
     # agy sets no CLAUDE_PROJECT_DIR and starts the hook in the folder of its hooks.json. The project is read from
-    # every path the call names; forge's rules hold when any of them is in forge, so a forged or missing
+    # every path the call names; plasma's rules hold when any of them is in plasma, so a forged or missing
     # workspacePaths cannot switch them off.
     ws = payload.get("workspacePaths")
     places = [p for p in [run_in, cwd] + (ws if isinstance(ws, list) else [ws]) if isinstance(p, str) and p]
@@ -1267,9 +1267,9 @@ def read_call(payload):
         return None
     ROOTS[:] = [os.path.realpath(p) for p in places]
     set_own(run_in, cwd, [p for p in (ws if isinstance(ws, list) else [ws]) if isinstance(p, str) and p])
-    in_forge = next((f for f in map(forge_root_of, places) if f), None)
-    if in_forge or not os.environ.get("CLAUDE_PROJECT_DIR"):
-        set_project(in_forge or places[0])  # the call's own folder first (Cwd, then cwd), never a workspace's order
+    in_plasma = next((f for f in map(plasma_root_of, places) if f), None)
+    if in_plasma or not os.environ.get("CLAUDE_PROJECT_DIR"):
+        set_project(in_plasma or places[0])  # the call's own folder first (Cwd, then cwd), never a workspace's order
     if name == "run_command":
         RUN_BY_OTHER_SHELL[0] = True
         return "Bash", {"command": args.get("CommandLine") or ""}, run_in if run_in and isinstance(run_in, str) else cwd
@@ -1279,8 +1279,8 @@ def read_call(payload):
 
 
 def set_own(run_in, cwd, workspaces):
-    """The call's own folder (OWN, OWN_ROOT, OWN_FORGE): the first of Cwd and the harness's cwd that lies inside a workspace root, held by
-    the innermost root; with no workspace, the cwd. It is forge when both it and that root are (fwx, nested in the engine, is not). When
+    """The call's own folder (OWN, OWN_ROOT, OWN_PLASMA): the first of Cwd and the harness's cwd that lies inside a workspace root, held by
+    the innermost root; with no workspace, the cwd. It is plasma when both it and that root are (apex, nested in the engine, is not). When
     nothing qualifies the call has no folder of its own, and OWN is the root of the disk: it holds no protected folder and lies in none."""
     roots = [os.path.realpath(w) for w in workspaces]
     for path, harness in ((run_in, False), (cwd, True)):
@@ -1290,18 +1290,18 @@ def set_own(run_in, cwd, workspaces):
         held = [r for r in roots if within(canon(real), canon(r))]
         if held or (harness and not roots):
             root = max(held, key=len, default=real)
-            OWN[0], OWN_ROOT[0], OWN_FORGE[0] = real, root, bool(forge_root_of(real) and forge_root_of(root))
+            OWN[0], OWN_ROOT[0], OWN_PLASMA[0] = real, root, bool(plasma_root_of(real) and plasma_root_of(root))
             return
     OWN[0] = OWN_ROOT[0] = os.path.abspath(os.sep)
-    OWN_FORGE[0] = False
+    OWN_PLASMA[0] = False
 
 
-def forge_root_of(path):
-    """The forge checkout (or linked worktree) that path is in, or None. The walk up stops at the first folder holding its own `.git`:
-    a repository nested in the engine (fwx's clone) is its own project, not the engine."""
+def plasma_root_of(path):
+    """The plasma checkout (or linked worktree) that path is in, or None. The walk up stops at the first folder holding its own `.git`:
+    a repository nested in the engine (apex's clone) is its own project, not the engine."""
     here = os.path.realpath(path)
     for _ in range(64):
-        if is_forge(here):
+        if is_plasma(here):
             return here
         if os.path.exists(os.path.join(here, ".git")):
             return None
@@ -1323,7 +1323,7 @@ def log_alert(severity, reason, detail):
     # not a block. The suite overrides the dir so its test artefacts
     # stay out of the real alert log.
     try:
-        log_dir = os.environ.get("FORGE_GUARD_LOG_DIR") or os.path.join(HOME, ".forge", "logs")
+        log_dir = os.environ.get("PLASMA_GUARD_LOG_DIR") or os.path.join(HOME, ".plasma", "logs")
         os.makedirs(log_dir, exist_ok=True)
         with open(os.path.join(log_dir, "alerts.jsonl"), "a", encoding="utf-8") as fh:
             fh.write(json.dumps(alert, separators=(",", ":")) + "\n")
@@ -1347,7 +1347,7 @@ def main(argv=None):
 def guard_main(args):
     FROM_AGY[0] = RUN_BY_OTHER_SHELL[0] = False
     ROOTS[:] = []
-    OWN[0], OWN_ROOT[0], OWN_FORGE[0] = None, None, False
+    OWN[0], OWN_ROOT[0], OWN_PLASMA[0] = None, None, False
     # Bytes, decoded as UTF-8: on Windows sys.stdin.read() uses the locale's code page, and a non-ASCII payload
     # would raise and be refused.
     raw = sys.stdin.buffer.read().decode("utf-8", "replace")
@@ -1361,7 +1361,7 @@ def guard_main(args):
         config = project_config(args)
     except ValueError as e:
         deny("guard config: %s. Every call is refused until it is fixed; instead of retrying, "
-             "fix that file in forge or ask the user." % e)
+             "fix that file in plasma or ask the user." % e)
     # A call the guard cannot read is a call it did not check.
     if call is None:
         deny("the guard could not read this call (%r), so it is refused. Instead of retrying, tell the user which "

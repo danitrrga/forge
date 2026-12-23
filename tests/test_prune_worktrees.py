@@ -9,7 +9,7 @@ a count of worktrees the fixture built, so a run that looked at nothing cannot m
 Worktrees of the toy repo, by name. Removed: merged (its PR head is a descendant of HEAD), stale (locked by a dead pid:
 unlocked first), rmfail (merged, but orca's rm fails), ignok (only rebuildable ignored files; its orca row has no id),
 deepgen (ignored files named like generated folders but below the top level: docs/build/, data/target/, sub/.evidence/),
-submod (a .gitmodules file), monorepo (only apps/x/dist/ next to apps/x/package.json), fwxdisp (ignored .fwx-agent/, .evidence/, .claude/settings.local.json and .playwright-mcp/ only).
+submod (a .gitmodules file), monorepo (only apps/x/dist/ next to apps/x/package.json), apexdisp (ignored .apex-agent/, .evidence/, .claude/settings.local.json and .playwright-mcp/ only).
 Kept: main, dirty (an untracked file, in a repo whose config hides untracked files), ignbad (ignored .env and other
 files outside the allowlist), inuse (a process has its cwd inside), after (a commit after the merged PR's head),
 unknownoid (the PR head is not in the repo), fork (a cross-repository PR), basebase (a PR into another base),
@@ -40,8 +40,8 @@ Seen failing first for the last round (generic names only at the top level, HEAD
   FAIL dry-run: line for submod is a keep naming 'has submodules' -- got ['remove <path> (feat/submod, PR #31 merged)']
   FAIL late change: latecommit is kept, naming 'HEAD moved' -- got []
 Seen failing first for the framework's disposable files (allowlist extension), 7 FAIL lines:
-  FAIL dry-run: line for fwxdisp = ['keep <path>: ignored files outside the allowlist: .claude/settings.local.json, .evidence/commit/shot.png,
-    .fwx-agent/run/report.json (+1 more)'], want ['remove <path> (feat/fwxdisp, PR #29 merged)']
+  FAIL dry-run: line for apexdisp = ['keep <path>: ignored files outside the allowlist: .claude/settings.local.json, .evidence/commit/shot.png,
+    .apex-agent/run/report.json (+1 more)'], want ['remove <path> (feat/apexdisp, PR #29 merged)']
 Seen failing first (fix round: against the script of the first commit, 494be73), FAIL lines of the new cases:
   (32 FAIL lines; the toy repo's config hides untracked files, and the 8 new worktrees were all "remove")
   FAIL dry-run: the summary line = 'looked at 21 worktree(s): 12 to remove, 9 kept', want '... 4 to remove, 17 kept'
@@ -71,16 +71,16 @@ import sandbox  # noqa: E402
 
 LINUX = sys.platform.startswith("linux")
 NATIVE = "proc" if LINUX else "orca"  # how the script asks whether a worktree is in use here: /proc on Linux, Orca elsewhere
-ROOT = sandbox.FORGE
+ROOT = sandbox.PLASMA
 SCRIPT = os.environ.get("PRUNE_WORKTREES_SCRIPT") or os.path.join(ROOT, "scripts", "maintenance", "prune_worktrees.py")
 REL = os.path.join("scripts", "maintenance", "prune_worktrees.py")
-WRITE_ENV = ("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", "MISE_PYTHON_DEFAULT_PACKAGES_FILE", "CODEX_HOME")  # forge.lib's WRITE_ENV
+WRITE_ENV = ("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", "MISE_PYTHON_DEFAULT_PACKAGES_FILE", "CODEX_HOME")  # plasma.lib's WRITE_ENV
 
 
 def toy_root(top):
-    """A toy checkout at top/forge (forge/lib.py, the guard, and SCRIPT at its own path), never a worktree: --apply
+    """A toy checkout at top/plasma (plasma/lib.py, the guard, and SCRIPT at its own path), never a worktree: --apply
     asks lib.may_write(), which refuses this checkout when the suite runs from a linked worktree."""
-    root = sandbox.mini_root(os.path.join(top, "forge"))
+    root = sandbox.mini_root(os.path.join(top, "plasma"))
     os.makedirs(os.path.dirname(os.path.join(root, REL)), exist_ok=True)
     with open(SCRIPT, encoding="utf-8") as src, open(os.path.join(root, REL), "w", encoding="utf-8") as dst:
         dst.write(src.read())
@@ -216,7 +216,7 @@ print(json.dumps(fx["gh"].get(state, {}).get(head, [])))
 
 GIT_ENV = dict(sandbox.GIT_ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.test",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.test")
-GITIGNORE = "node_modules/\n__pycache__/\n*.pyc\n*.tsbuildinfo\ndist/\n.scratch/\n.env\nlocal.db\nextra.log\nnotes.md\n.husky/_/\n.fwx-agent/\n.evidence/\n.claude/settings.local.json\n.playwright-mcp/\nbuild/\ntarget/\n"
+GITIGNORE = "node_modules/\n__pycache__/\n*.pyc\n*.tsbuildinfo\ndist/\n.scratch/\n.env\nlocal.db\nextra.log\nnotes.md\n.husky/_/\n.apex-agent/\n.evidence/\n.claude/settings.local.json\n.playwright-mcp/\nbuild/\ntarget/\n"
 PR_FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository"
 
 
@@ -263,9 +263,9 @@ def fake_process(proc, pid, cwd, comm):
 
 NUMBERS = {"orcaws": 34, "hidden": 35, "wrongdir": 36, "merged": 11, "stale": 12, "rmfail": 13, "dirty": 14, "openpr": 15, "live": 16, "plain": 17, "outside": 18,
            "ignok": 19, "ignbad": 20, "inuse": 21, "after": 22, "unknownoid": 23, "fork": 24, "basebase": 25, "elsewhere": 26,
-           "latedirty": 27, "lateproc": 28, "fwxdisp": 29, "deepgen": 30, "submod": 31, "latecommit": 32, "monorepo": 33}
+           "latedirty": 27, "lateproc": 28, "apexdisp": 29, "deepgen": 30, "submod": 31, "latecommit": 32, "monorepo": 33}
 BRANCHED = ["merged", "stale", "rmfail", "dirty", "nomerge", "openpr", "mismatch", "live", "plain", "ignok", "ignbad", "inuse",
-            "fwxdisp", "deepgen", "submod", "monorepo", "after", "unknownoid", "fork", "basebase"]
+            "apexdisp", "deepgen", "submod", "monorepo", "after", "unknownoid", "fork", "basebase"]
 NO_ID = ("ignok",)
 ORCA_ROOT = "orca"  # <home>/orca/workspaces/<repo dir>/<name>: where Orca puts the folders it makes
 HIDDEN = ("hidden",)  # in git's worktree list, not in Orca's (Orca hides a worktree outside its own folders)
@@ -319,8 +319,8 @@ def build(rm_fail=(), bare=False, late=False):
     put(os.path.join(wt["dirty"], "untracked.txt"), "work\n")
     for f in (".env", "local.db", "extra.log", "notes.md", "node_modules/x/y.js"):
         put(os.path.join(wt["ignbad"], f), "x\n")
-    for f in (".fwx-agent/run/report.json", ".evidence/commit/shot.png", ".claude/settings.local.json", ".playwright-mcp/console.log"):
-        put(os.path.join(wt["fwxdisp"], f), "x\n")
+    for f in (".apex-agent/run/report.json", ".evidence/commit/shot.png", ".claude/settings.local.json", ".playwright-mcp/console.log"):
+        put(os.path.join(wt["apexdisp"], f), "x\n")
     put(os.path.join(wt["monorepo"], "apps", "x", "dist", "a.js"), "x\n")  # build output next to a package manifest
     for f in ("docs/build/notes.md", "data/target/x", "sub/.evidence/e.json"):  # generic and framework names, but not at the top level
         put(os.path.join(wt["deepgen"], f), "x\n")
@@ -362,7 +362,7 @@ def build(rm_fail=(), bare=False, late=False):
         d.update(kw)
         return [d]
     merged = {"feat/" + n: pr(n) for n in ("merged", "stale", "rmfail", "dirty", "openpr", "live", "plain", "outside", "ignok",
-                                          "ignbad", "inuse", "fwxdisp", "deepgen", "submod", "monorepo", "after", "unknownoid", "elsewhere", "orcaws", "hidden", "wrongdir") + (("latedirty", "lateproc", "latecommit") if late else ())}
+                                          "ignbad", "inuse", "apexdisp", "deepgen", "submod", "monorepo", "after", "unknownoid", "elsewhere", "orcaws", "hidden", "wrongdir") + (("latedirty", "lateproc", "latecommit") if late else ())}
     merged["feat/fork"] = pr("fork", isCrossRepository=True)
     merged["feat/basebase"] = pr("basebase", baseRefName="release")
     merged["main"] = [{"number": 50, "headRefName": "main", "headRefOid": oid["main"], "baseRefName": "main", "isCrossRepository": False}]
@@ -472,7 +472,7 @@ def run(w, *args, path=None, proc=None, marker=True, script=None, extra=None, mo
 
 def world_script(w):
     """The script a run starts. On Windows a toy HOME must lie inside the world of the checkout that runs (lib.may_write), so each world
-    gets its own toy checkout at <top>/forge; elsewhere one shared toy checkout serves every world."""
+    gets its own toy checkout at <top>/plasma; elsewhere one shared toy checkout serves every world."""
     if sys.platform != "win32":
         return RUN_SCRIPT
     if "script" not in w:
@@ -502,7 +502,7 @@ def lock_reason(w, name):
     return None
 
 
-REMOVED = ("merged", "stale", "rmfail", "ignok", "fwxdisp", "monorepo", "orcaws", "hidden")
+REMOVED = ("merged", "stale", "rmfail", "ignok", "apexdisp", "monorepo", "orcaws", "hidden")
 GIT_ONLY = ("hidden",)  # removed by git, not by orca rm
 KEPT_WHY = {"main": "main worktree", "outside": "not under", "elsewhere": "not under", "dirty": "uncommitted",
             "detached": "no branch", "nokey": "no branch", "nomerge": "no merged", "openpr": "open PR", "mismatch": "no merged",
@@ -618,7 +618,7 @@ check("apply from a linked worktree: no orca rm", not rm_calls(w), "got %d rm ca
 want("apply from a linked worktree: exit code", rc, 1)
 check("apply from a linked worktree: names the refusal 'linked worktree'", "linked worktree" in err, "stdout=%r stderr=%r" % (out[-300:], err))
 w = reset_world(w_mini)
-rc, out, err = run(w, "--apply", extra={"XDG_CONFIG_HOME": os.path.join(os.sep, "nonexistent-forge-test-xdg")})
+rc, out, err = run(w, "--apply", extra={"XDG_CONFIG_HOME": os.path.join(os.sep, "nonexistent-plasma-test-xdg")})
 check("apply under a toy HOME whose XDG_CONFIG_HOME points outside it: no orca rm", not rm_calls(w), "got %d rm call(s)" % len(rm_calls(w)))
 want("apply under a toy HOME whose XDG_CONFIG_HOME points outside it: exit code", rc, 1)
 check("apply under a toy HOME whose XDG_CONFIG_HOME points outside it: names the refusal 'XDG_CONFIG_HOME points outside it'",
@@ -711,8 +711,8 @@ def verdict_of(w, out, name):
 
 w = reset_world(w_mini)
 term = {"handle": "term_m", "title": "Terminal 1", "worktreePath": w["wt"]["merged"].replace(os.sep, "/"), "connected": True}
-# a background terminal not adopted by a UI pane reports orphaned: true while its PTY is live (connected: true), as `fwx wave run`'s own sender does;
-# only a closed PTY (connected: false) or, with no `connected`, an orphaned one frees the worktree (plugins/fwx/lib/fwx/execute/orca.py terminal_alive)
+# a background terminal not adopted by a UI pane reports orphaned: true while its PTY is live (connected: true), as `apex wave run`'s own sender does;
+# only a closed PTY (connected: false) or, with no `connected`, an orphaned one frees the worktree (plugins/apex/lib/apex/execute/orca.py terminal_alive)
 # Seen red before the fix: FAIL orca mode: an orphaned terminal whose PTY is connected keeps the worktree: got ['remove ... merged ...']
 base_terms = w["fixture"]["terminals"]
 set_fixture(w, terminals=base_terms + [dict(term, orphaned=True)])
@@ -802,12 +802,12 @@ for label, bad in (("terminal list truncated", {"terminals_truncated": True}), (
 # -- hidden throwaway rows: a review clone or a live test's toy repo that Orca still lists after its folder went -------------
 # Rows are Orca's `project setups` joined to its `repo list` (hiddenAt) and `project list` (sourceRepoIds). One is deleted with
 # `project setup-delete --setup <id> --force --json` only when it is hidden, a legacy-repo, its path is a direct child of
-# forge-review-clones/ or fwx-live-*/toy-repo or agy-live-*/toy-repo, its project id is its own (repo:<id>, one source repo, no
+# plasma-review-clones/ or apex-live-*/toy-repo or agy-live-*/toy-repo, its project id is its own (repo:<id>, one source repo, no
 # other setup on it), its folder is gone or empty and no Orca terminal or worker is on it.
 # Seen failing first (against the script of T1, which never asked for project setups; 12 FAIL lines):
 #   FAIL rows: no 'project setups' call and no line for setup clone-a, want 'remove row clone-a (<path>, hidden throwaway)'
 # Negative controls, mutants of the finished script (PRUNE_WORKTREES_SCRIPT), each seen to fail this suite and put back:
-#   without the project-id check:   FAIL shared project id: setup-delete was called for toy-shared, want no call and a keep naming forge-setup
+#   without the project-id check:   FAIL shared project id: setup-delete was called for toy-shared, want no call and a keep naming plasma-setup
 #                                   (and: FAIL rows: line for toy-multi is a keep naming 'source repos')
 #   without the folder check:       FAIL rows: line for clone-file is a keep naming 'not empty' -- got ['remove row clone-file ...']
 #   without the pattern check:      FAIL rows: line for stray is a keep naming 'throwaway pattern' -- got ['remove row stray ...']
@@ -815,39 +815,39 @@ for label, bad in (("terminal list truncated", {"terminals_truncated": True}), (
 #   without the in-use check:       FAIL rows: line for toy-busy is a keep naming 'in use by Orca terminal term_busy' -- got ['remove row toy-busy ...']
 ROW_REMOVED = ("clone-a", "toy-gone", "toy-empty")
 ROW_KEPT = {"visible": "not hidden", "clone-file": "not empty", "stray": "throwaway pattern", "nested": "throwaway pattern",
-            "toy-shared": "forge-setup", "forge-setup": "not hidden", "toy-multi": "source repos", "toy-busy": "in use by Orca terminal term_busy",
+            "toy-shared": "plasma-setup", "plasma-setup": "not hidden", "toy-multi": "source repos", "toy-busy": "in use by Orca terminal term_busy",
             "toy-clone": "setup method"}
 
 
 def rows_world(mini=False):
     w = mini_build() if mini else build()
     tmp = os.path.join(w["top"], "Temp")
-    paths = {"clone-a": os.path.join(tmp, "forge-review-clones", "forge-aaa111-bbbbbb"),
-             "toy-gone": os.path.join(tmp, "fwx-live-abc", "toy-repo"),
+    paths = {"clone-a": os.path.join(tmp, "plasma-review-clones", "plasma-aaa111-bbbbbb"),
+             "toy-gone": os.path.join(tmp, "apex-live-abc", "toy-repo"),
              "toy-empty": os.path.join(tmp, "agy-live-xyz", "toy-repo"),
-             "visible": os.path.join(tmp, "forge-review-clones", "forge-visible-cccccc"),
-             "clone-file": os.path.join(tmp, "forge-review-clones", "forge-file-dddddd"),
-             "stray": os.path.join(tmp, "somewhere", "forge-aaa111-bbbbbb"),
-             "nested": os.path.join(tmp, "forge-review-clones", "a", "b"),
-             "toy-shared": os.path.join(tmp, "fwx-live-shared", "toy-repo"),
-             "forge-setup": w["wt"]["main"],
-             "toy-multi": os.path.join(tmp, "fwx-live-multi", "toy-repo"),
-             "toy-busy": os.path.join(tmp, "fwx-live-busy", "toy-repo"),
-             "toy-clone": os.path.join(tmp, "fwx-live-clone", "toy-repo")}
+             "visible": os.path.join(tmp, "plasma-review-clones", "plasma-visible-cccccc"),
+             "clone-file": os.path.join(tmp, "plasma-review-clones", "plasma-file-dddddd"),
+             "stray": os.path.join(tmp, "somewhere", "plasma-aaa111-bbbbbb"),
+             "nested": os.path.join(tmp, "plasma-review-clones", "a", "b"),
+             "toy-shared": os.path.join(tmp, "apex-live-shared", "toy-repo"),
+             "plasma-setup": w["wt"]["main"],
+             "toy-multi": os.path.join(tmp, "apex-live-multi", "toy-repo"),
+             "toy-busy": os.path.join(tmp, "apex-live-busy", "toy-repo"),
+             "toy-clone": os.path.join(tmp, "apex-live-clone", "toy-repo")}
     os.makedirs(paths["toy-empty"])
     put(os.path.join(paths["clone-file"], "keep.txt"), "x\n")
     setups, repos, projects = [], [], []
     for sid, path in paths.items():
-        hidden = sid not in ("visible", "forge-setup")
-        pid = "github:example/forge" if sid in ("toy-shared", "forge-setup") else "repo:" + sid
+        hidden = sid not in ("visible", "plasma-setup")
+        pid = "github:example/plasma" if sid in ("toy-shared", "plasma-setup") else "repo:" + sid
         setups.append({"id": sid, "projectId": pid, "hostId": "local", "repoId": sid, "path": path, "displayName": "toy-repo",
                        "kind": "git", "setupState": "ready", "setupMethod": "setup-clone" if sid == "toy-clone" else "legacy-repo"})
         repos.append(dict({"id": sid, "path": path, "displayName": "toy-repo", "kind": "git"}, **({"hiddenAt": 1} if hidden else {})))
     for sid in paths:
-        if sid not in ("toy-shared", "forge-setup"):
+        if sid not in ("toy-shared", "plasma-setup"):
             projects.append({"id": "repo:" + sid, "displayName": "toy-repo", "kind": "git",
                              "sourceRepoIds": [sid, "other"] if sid == "toy-multi" else [sid]})
-    projects.append({"id": "github:example/forge", "displayName": "forge", "kind": "git", "sourceRepoIds": ["forge-setup", "toy-shared"]})
+    projects.append({"id": "github:example/plasma", "displayName": "plasma", "kind": "git", "sourceRepoIds": ["plasma-setup", "toy-shared"]})
     term = {"handle": "term_busy", "title": "t", "worktreePath": paths["toy-busy"].replace(os.sep, "/"), "orphaned": False, "connected": True}
     set_fixture(w, setups=setups, projects=projects, repos=w["fixture"]["repos"] + repos, terminals=w["fixture"]["terminals"] + [term])
     w["rows"] = paths
@@ -871,7 +871,7 @@ for sid in ROW_REMOVED:
 for sid, why in ROW_KEPT.items():
     ls = row_lines(out, sid)
     check("rows: line for %s is a keep naming %r" % (sid, why), len(ls) == 1 and ls[0].startswith("keep row ") and why in ls[0], "got %r" % ls)
-check("shared project id: the keep names both setups", any("forge-setup" in ln and "toy-shared" in ln for ln in row_lines(out, "toy-shared")),
+check("shared project id: the keep names both setups", any("plasma-setup" in ln and "toy-shared" in ln for ln in row_lines(out, "toy-shared")),
       "got %r" % row_lines(out, "toy-shared"))
 check("rows: it says how many it looked at", "looked at %d hidden row(s): %d to remove, %d kept" % (len(w["rows"]), len(ROW_REMOVED), len(w["rows"]) - len(ROW_REMOVED)) in out, out[-600:])
 want("rows dry-run: the last line is still the worktree summary", summary(out)[:len("looked at %d worktree(s)" % T)], "looked at %d worktree(s)" % T)
@@ -881,7 +881,7 @@ rc, out, err = run(w, "--apply")
 want("rows apply: exit code", rc, 0)
 check("rows apply, none refused: the summary says 0 failed",
       "looked at %d hidden row(s): %d removed, 0 failed, %d kept" % (len(w["rows"]), len(ROW_REMOVED), len(w["rows"]) - len(ROW_REMOVED)) in out, out[-700:])
-check("shared project id: setup-delete was called for toy-shared, want no call and a keep naming forge-setup", not any(a[3] == "toy-shared" for a in deletes(w)))
+check("shared project id: setup-delete was called for toy-shared, want no call and a keep naming plasma-setup", not any(a[3] == "toy-shared" for a in deletes(w)))
 want("rows apply: setup-delete calls are exactly the removable rows", sorted(a[3] for a in deletes(w)), sorted(ROW_REMOVED))
 want("rows apply: each call is `project setup-delete --setup <id> --force --json`", sorted(deletes(w)),
      sorted([["project", "setup-delete", "--setup", sid, "--force", "--json"] for sid in ROW_REMOVED]))
@@ -963,7 +963,7 @@ for label, setup in (
 # -- a lock reason naming a pid out of pid_t's range: the worktree stays locked, and the run does not crash ----------
 # CodeRabbit on PR 291: os.kill raised OverflowError, which pid_alive did not catch. Seen red before the fix:
 #   FAIL pid_alive(10**20) treats an out-of-range pid as alive -- raised OverflowError: Python int too large to convert to C int
-# The liveness question is forge.sysutil.pid_alive's now, which says an out-of-range pid is not alive: the script must still keep such
+# The liveness question is plasma.sysutil.pid_alive's now, which says an out-of-range pid is not alive: the script must still keep such
 # a lock (it names no process it could know is dead), so it never unlocks and removes on that answer.
 import importlib.util  # noqa: E402
 _spec = importlib.util.spec_from_file_location("prune_worktrees", RUN_SCRIPT)

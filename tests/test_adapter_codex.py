@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Codex adapter (forge/adapters/codex.py, forge/hooks.py, forge/mcp.py):
+"""Codex adapter (plasma/adapters/codex.py, plasma/hooks.py, plasma/mcp.py):
 
   hooks       ~/.codex/hooks.json renders `command` (POSIX) and `commandWindows` (Windows, no nested quotes, safe
               quoting for paths with spaces); Orca-shaped foreign hook rows survive applied syncs untouched
   mcp merge   <project>/.codex/config.toml merges by table/key: preserves foreign tables AND preserves an
-              Orca-written `enabled = false` (or other non-forge key) inside a forge-managed `[mcp_servers.<name>]`
-              table across syncs; when Codex or codex_harness is off, only forge's tables go
-  deny rules  <project>/.codex/rules/forge.rules renders Starlark `prefix_rule(pattern=[...], decision="forbidden",
+              Orca-written `enabled = false` (or other non-plasma key) inside a plasma-managed `[mcp_servers.<name>]`
+              table across syncs; when Codex or codex_harness is off, only plasma's tables go
+  deny rules  <project>/.codex/rules/plasma.rules renders Starlark `prefix_rule(pattern=[...], decision="forbidden",
               justification=...)` rules for secret stores; removed when Codex is off, codex_harness is off, or on
-              uninstall (never removing a hand-written file without forge's header)
+              uninstall (never removing a hand-written file without plasma's header)
   trust gate  `codex trust` doctor row checks ~/.codex/config.toml `[projects."<path>"]` `trust_level = "trusted"`
               for managed projects: PASS when trusted, FAIL naming the project and how to trust it when missing or
               untrusted, SKIP when Codex is off
@@ -35,29 +35,29 @@ TOY = sandbox.mkdtemp("adapter-codex-test-")
 HOME = os.path.join(TOY, "my home")
 CODEX_HOME = os.path.join(HOME, ".codex")
 os.makedirs(CODEX_HOME)
-sandbox.set_home(HOME)  # before forge import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME",
+sandbox.set_home(HOME)  # before plasma import: HOME-derived constants are computed there
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME",
             "MISE_CONFIG_DIR", "MISE_PYTHON_DEFAULT_PACKAGES_FILE"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib, sysutil  # noqa: E402
-# The cases switch consent on and test what forge does with them; off Linux forge does none of it
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib, sysutil  # noqa: E402
+# The cases switch consent on and test what plasma does with them; off Linux plasma does none of it
 # (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
 lib.LINUX_ONLY_INTEGRATIONS = ()
 
-lib.SETTINGS = os.path.join(TOY, "forge-0.json")
+lib.SETTINGS = os.path.join(TOY, "plasma-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
 
-from forge import adapters, cli, hooks, mcp, owned, skills, uninstall  # noqa: E402
+from plasma import adapters, cli, hooks, mcp, owned, skills, uninstall  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 lib.CODEX_HOME = CODEX_HOME
-lib.STATE = os.path.join(HOME, ".local", "state", "forge")
+lib.STATE = os.path.join(HOME, ".local", "state", "plasma")
 lib.LOCK = os.path.join(lib.STATE, "sync.lock")
 lib.PROJECTS = os.path.join(TOY, "config", "projects")
 os.makedirs(lib.PROJECTS, exist_ok=True)
@@ -72,12 +72,12 @@ def check(label, ok, detail=""):
         failures.append("%s -- %s" % (label, str(detail)[:700]))
 
 
-def set_forge_json(codex=True, harness=True, **extra):
+def set_plasma_json(codex=True, harness=True, **extra):
     _cfg_n[0] += 1
     doc = {"integrations": {"codex": codex, "consent": False},
            "codex_harness": harness, "user_settings": {}, "user_hooks": []}
     doc.update(extra)
-    path = os.path.join(TOY, "forge-%d.json" % _cfg_n[0])
+    path = os.path.join(TOY, "plasma-%d.json" % _cfg_n[0])
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(doc, fh)
     lib.SETTINGS = path
@@ -113,7 +113,7 @@ def has_nested_quotes(cmd):
 def test_hooks():
     """Codex hooks render `command` (POSIX) + `commandWindows` (PowerShell `& '...'` single-quoted,
     immune to spaces, `$foo`, `"`, `'`), with Orca-shaped foreign hook rows untouched across syncs."""
-    spaced_root = os.path.join(TOY, "my $foo O'Brien forge")
+    spaced_root = os.path.join(TOY, "my $foo O'Brien plasma")
     os.makedirs(os.path.join(spaced_root, "hooks"), exist_ok=True)
     toy_row = {"event": "UserPromptSubmit", "command": "python3 <ROOT>/hooks/toy_codex.py --flag",
                "timeout": 15, "marker": "toy_codex.py", "matcher": None, "agents": ["claude", "codex"]}
@@ -127,7 +127,7 @@ def test_hooks():
         for mode_label, win_flag in (("POSIX", False), ("Windows", True)):
             lib.ROOT = spaced_root
             sysutil.WINDOWS = win_flag
-            h = set_forge_json(codex=True, harness=True, user_hooks=[toy_row],
+            h = set_plasma_json(codex=True, harness=True, user_hooks=[toy_row],
                                integrations={"codex": True, "consent": False})
             doc = {"hooks": {
                 "UserPromptSubmit": [{"hooks": [copy.deepcopy(orca_row)]}],
@@ -136,22 +136,22 @@ def test_hooks():
             h.reconcile(doc, h.CODEX)
             all_entries = [(ev, entry) for ev, groups in doc.get("hooks", {}).items()
                            for g in groups for entry in g.get("hooks", [])]
-            forge_entries = [(ev, e) for ev, e in all_entries if e != orca_row]
+            plasma_entries = [(ev, e) for ev, e in all_entries if e != orca_row]
 
-            check("hooks (%s): forge wrote Codex hook entries" % mode_label, len(forge_entries) >= 1, forge_entries)
-            check("hooks (%s): every forge entry has string `command` and PowerShell `&` `commandWindows` and no `args`" % mode_label,
-                  bool(forge_entries) and all(
+            check("hooks (%s): plasma wrote Codex hook entries" % mode_label, len(plasma_entries) >= 1, plasma_entries)
+            check("hooks (%s): every plasma entry has string `command` and PowerShell `&` `commandWindows` and no `args`" % mode_label,
+                  bool(plasma_entries) and all(
                       isinstance(e.get("command"), str) and e["command"].strip()
                       and isinstance(e.get("commandWindows"), str) and e["commandWindows"].startswith("& '")
                       and "args" not in e
-                      for _, e in forge_entries),
-                  forge_entries)
-            check("hooks (%s): no forge entry has nested quotes in commandWindows" % mode_label,
-                  bool(forge_entries) and all(
+                      for _, e in plasma_entries),
+                  plasma_entries)
+            check("hooks (%s): no plasma entry has nested quotes in commandWindows" % mode_label,
+                  bool(plasma_entries) and all(
                       not has_nested_quotes(e.get("commandWindows", ""))
-                      for _, e in forge_entries),
-                  forge_entries)
-            spaced_entries = [e for _, e in forge_entries if "toy_codex.py" in e.get("command", "")]
+                      for _, e in plasma_entries),
+                  plasma_entries)
+            spaced_entries = [e for _, e in plasma_entries if "toy_codex.py" in e.get("command", "")]
             want_ps_script = "'%s'" % (spaced_root.replace("\\", "/").replace("'", "''") + "/hooks/toy_codex.py")
             check("hooks (%s): path with spaces, $foo, and apostrophe uses PowerShell single-quoted call operator" % mode_label,
                   len(spaced_entries) == 1
@@ -171,7 +171,7 @@ def test_hooks():
             seed(probe_script, "import sys\nprint('PS_OK:' + '|'.join(sys.argv[1:]))\n")
             lib.ROOT = spaced_root
             sysutil.WINDOWS = True
-            h = set_forge_json(codex=True, harness=True, user_hooks=[toy_row],
+            h = set_plasma_json(codex=True, harness=True, user_hooks=[toy_row],
                                integrations={"codex": True, "consent": False})
             ps_cmd = h.codex_hook_fields(h._expand(toy_row["command"]))["commandWindows"]
             # CI run 47716783923 (windows-latest): "subprocess.TimeoutExpired: Command '[...powershell.EXE', '-NoProfile', '-Command', ..." at timeout=20:
@@ -192,7 +192,7 @@ def test_hooks():
         # Full disk round-trip via write_codex_hooks on this host OS
         lib.ROOT = spaced_root
         sysutil.WINDOWS = saved_win
-        h = set_forge_json(codex=True, harness=True, user_hooks=[toy_row],
+        h = set_plasma_json(codex=True, harness=True, user_hooks=[toy_row],
                            integrations={"codex": True, "consent": False})
         seed(h.CODEX_HOOKS, json.dumps({"hooks": {
             "UserPromptSubmit": [{"hooks": [copy.deepcopy(orca_row)]}],
@@ -210,13 +210,13 @@ def test_hooks():
               "already current" in line2 and open(h.CODEX_HOOKS, "rb").read() == before, line2)
     finally:
         lib.ROOT, sysutil.WINDOWS = saved_root, saved_win
-        set_forge_json(codex=True, harness=True)
+        set_plasma_json(codex=True, harness=True)
 
 
 # ----------------------------------------------------------------------------------------- 2. MCP Merge
 def test_mcp_merge():
-    """`.codex/config.toml` merges by table/key: preserves Orca's `enabled = false` under a forge table
-    AND preserves foreign tables and top-level keys across repeated syncs; drops only forge's when off."""
+    """`.codex/config.toml` merges by table/key: preserves Orca's `enabled = false` under a plasma table
+    AND preserves foreign tables and top-level keys across repeated syncs; drops only plasma's when off."""
     proj = os.path.join(TOY, "proj-merge")
     git_repo(proj)
     cfg = os.path.join(proj, ".codex", "config.toml")
@@ -249,22 +249,22 @@ def test_mcp_merge():
     )
     seed(cfg, initial)
 
-    set_forge_json(codex=True, harness=True)
+    set_plasma_json(codex=True, harness=True)
     errors = []
     line = mcp.write_codex_project_mcp(lib.Ctx(True, None, True), prof, ["toy-a", "toy-b"], registry, secrets, errors)
     check("mcp merge: sync succeeds with no errors", not errors and "codex mcp" in (line or ""), (line, errors))
     doc = tomllib.loads(read(cfg))
-    check("mcp merge: Orca `enabled = false` preserved inside forge [mcp_servers.toy-a]",
+    check("mcp merge: Orca `enabled = false` preserved inside plasma [mcp_servers.toy-a]",
           doc.get("mcp_servers", {}).get("toy-a", {}).get("enabled") is False,
           doc.get("mcp_servers", {}).get("toy-a"))
-    check("mcp merge: extra non-forge key `startup_timeout_sec` preserved inside forge [mcp_servers.toy-a]",
+    check("mcp merge: extra non-plasma key `startup_timeout_sec` preserved inside plasma [mcp_servers.toy-a]",
           doc.get("mcp_servers", {}).get("toy-a", {}).get("startup_timeout_sec") == 45,
           doc.get("mcp_servers", {}).get("toy-a"))
-    check("mcp merge: forge updated toy-a args and resolved env secret",
+    check("mcp merge: plasma updated toy-a args and resolved env secret",
           doc.get("mcp_servers", {}).get("toy-a", {}).get("args") == ["a.js"]
           and doc.get("mcp_servers", {}).get("toy-a", {}).get("env") == {"TOKEN": "resolved-a-val"},
           doc.get("mcp_servers", {}).get("toy-a"))
-    check("mcp merge: forge added toy-b and dropped unselected registry server toy-retired",
+    check("mcp merge: plasma added toy-b and dropped unselected registry server toy-retired",
           "toy-b" in doc.get("mcp_servers", {}) and "toy-retired" not in doc.get("mcp_servers", {}),
           sorted(doc.get("mcp_servers", {})))
     check("mcp merge: foreign top-level key, foreign table, and foreign MCP server preserved",
@@ -281,12 +281,12 @@ def test_mcp_merge():
     check("mcp merge: second sync is already current and preserves bytes",
           not errors2 and "already current" in (line2 or "") and open(cfg, "rb").read() == before, (line2, errors2))
 
-    # Turning codex_harness off drops only forge's servers and policy, keeping foreign tables
-    set_forge_json(codex=True, harness=False)
+    # Turning codex_harness off drops only plasma's servers and policy, keeping foreign tables
+    set_plasma_json(codex=True, harness=False)
     errors3 = []
     mcp.drop_codex_project_mcp(lib.Ctx(True, None, True), prof, registry, errors3)
     after_off = tomllib.loads(read(cfg))
-    check("mcp merge -> harness off: forge servers & policy gone, foreign tables kept",
+    check("mcp merge -> harness off: plasma servers & policy gone, foreign tables kept",
           not errors3
           and sorted(after_off.get("mcp_servers", {})) == ["orca-todo"]
           and after_off.get("model") == "gpt-5"
@@ -295,7 +295,7 @@ def test_mcp_merge():
           after_off)
 
     # B2 regression 1: unparseable TOML fails closed and preserves existing bytes untouched
-    set_forge_json(codex=True, harness=True)
+    set_plasma_json(codex=True, harness=True)
     bad_toml = '[features]\nunified_exec = true\n[broken\n'
     seed(cfg, bad_toml)
     errs = []
@@ -376,20 +376,20 @@ def test_mcp_merge():
 
 # ---------------------------------------------------------------------------------------- 3. Deny Rules
 def test_deny_rules():
-    """`.codex/rules/forge.rules` renders Starlark `prefix_rule(..., decision="forbidden")` for secret stores,
+    """`.codex/rules/plasma.rules` renders Starlark `prefix_rule(..., decision="forbidden")` for secret stores,
     is removed when Codex is off / codex_harness is off / uninstall, and never deletes an unmanaged file."""
     codex = adapters.get("codex")
     proj = os.path.join(TOY, "proj-rules")
     git_repo(proj)
-    rules_path = os.path.join(proj, ".codex", "rules", "forge.rules")
+    rules_path = os.path.join(proj, ".codex", "rules", "plasma.rules")
     prof = {"project": "proj-rules", "project_path": proj, "servers": []}
     p_obj = adapters.base.Project(lib.Ctx(True, None, True), "proj-rules",
                                   os.path.join(lib.PROJECTS, "proj-rules.claude.json"),
                                   prof, [], {}, {}, [])
 
-    set_forge_json(codex=True, harness=True)
+    set_plasma_json(codex=True, harness=True)
     lines = codex.sync_project(p_obj)
-    check("deny rules: .codex/rules/forge.rules written when codex + codex_harness on",
+    check("deny rules: .codex/rules/plasma.rules written when codex + codex_harness on",
           os.path.isfile(rules_path), lines)
     text = read(rules_path) if os.path.isfile(rules_path) else ""
     parsed_ok = False
@@ -412,7 +412,7 @@ def test_deny_rules():
                       for kw in c.keywords)
               for c in calls),
           text[:400])
-    check("deny rules: covers forge credentials and standard secret stores (.npmrc, .aws/credentials, .ssh/id_rsa)",
+    check("deny rules: covers plasma credentials and standard secret stores (.npmrc, .aws/credentials, .ssh/id_rsa)",
           all(s in text for s in ("credentials", ".npmrc", ".aws/credentials", ".ssh/id_rsa")),
           text[:600])
 
@@ -422,18 +422,18 @@ def test_deny_rules():
                                   prof, [], {}, {}, [])
     dry_lines = codex.sync_project(dry_p)
     check("deny rules: dry-run after apply reports already current",
-          any("forge.rules" in l and "already current" in l for l in dry_lines), dry_lines)
+          any("plasma.rules" in l and "already current" in l for l in dry_lines), dry_lines)
 
-    # Codex off removes forge-managed forge.rules
-    set_forge_json(codex=False, harness=True)
+    # Codex off removes plasma-managed plasma.rules
+    set_plasma_json(codex=False, harness=True)
     codex.off_project(p_obj)
     check("deny rules: removed when Codex is turned off", not os.path.exists(rules_path), rules_path)
 
     # Re-create, then remove via uninstall (by construction, with no owned.json)
-    set_forge_json(codex=True, harness=True)
+    set_plasma_json(codex=True, harness=True)
     codex.sync_project(p_obj)
     check("deny rules: re-created when Codex back on (control)", os.path.isfile(rules_path), "")
-    set_forge_json(codex=False, harness=False)
+    set_plasma_json(codex=False, harness=False)
     fake_scope = type("Scope", (), {
         "has": lambda self, *what: "codex" in what or "whole" in what,
         "ppaths": [proj],
@@ -443,27 +443,27 @@ def test_deny_rules():
     run.commit()
     check("deny rules: removed by codex.uninstall", removed >= 1 and not os.path.exists(rules_path), (removed, os.path.exists(rules_path)))
 
-    # Negative control: a hand-written file without forge's header is NOT deleted when Codex is off
+    # Negative control: a hand-written file without plasma's header is NOT deleted when Codex is off
     custom_body = '# custom user rules\nprefix_rule(pattern=["rm"], decision="forbidden", justification="mine")\n'
     seed(rules_path, custom_body)
-    set_forge_json(codex=False, harness=False)
+    set_plasma_json(codex=False, harness=False)
     codex.off_project(p_obj)
-    check("deny rules: hand-written forge.rules without forge header is left alone when off",
+    check("deny rules: hand-written plasma.rules without plasma header is left alone when off",
           os.path.isfile(rules_path) and read(rules_path) == custom_body, "")
 
-    # SF3a: hand-written forge.rules without forge header is REFUSED (never overwritten) when Codex is ON
-    set_forge_json(codex=True, harness=True)
+    # SF3a: hand-written plasma.rules without plasma header is REFUSED (never overwritten) when Codex is ON
+    set_plasma_json(codex=True, harness=True)
     refused_lines = codex.sync_project(p_obj)
-    check("deny rules (SF3): hand-written unowned forge.rules is NOT overwritten when Codex is on",
-          any(l.lstrip().startswith("!") and "forge.rules" in l for l in refused_lines)
+    check("deny rules (SF3): hand-written unowned plasma.rules is NOT overwritten when Codex is on",
+          any(l.lstrip().startswith("!") and "plasma.rules" in l for l in refused_lines)
           and read(rules_path) == custom_body,
           (refused_lines, read(rules_path)))
 
     # SF3b: rendered rules cover forward-slash, Windows backslash, and relative credential paths
-    win_rules = codex.render_rules(root="C:\\src\\forge", windows=True)
+    win_rules = codex.render_rules(root="C:\\src\\plasma", windows=True)
     check("deny rules (SF3): Windows rules emit forward-slash, backslash, and relative credential paths",
-          "C:/src/forge/credentials/secrets.json" in win_rules
-          and "C:\\\\src\\\\forge\\\\credentials\\\\secrets.json" in win_rules
+          "C:/src/plasma/credentials/secrets.json" in win_rules
+          and "C:\\\\src\\\\plasma\\\\credentials\\\\secrets.json" in win_rules
           and '"credentials/secrets.json"' in win_rules
           and '"credentials\\\\secrets.json"' in win_rules,
           win_rules[:900])
@@ -472,7 +472,7 @@ def test_deny_rules():
     # by name. Red before the fix: "deny rules (council SF3/SF4): concrete secret files named: missing ['.agents/mcp_config.json',
     # '~/.gemini/config/mcp_config.json']".
     CONCRETE = [".agents/mcp_config.json", "~/.gemini/config/mcp_config.json"]
-    got_paths = codex._secret_rule_paths(root="/srv/toy/forge", windows=False)
+    got_paths = codex._secret_rule_paths(root="/srv/toy/plasma", windows=False)
     check("deny rules (council SF3/SF4): concrete secret files named: missing %s" % [x for x in CONCRETE if x not in got_paths],
           all(x in got_paths for x in CONCRETE), got_paths)
     check("deny rules (council SF3/SF4): .mcp.json and .codex/config.toml are named too", all(x in got_paths for x in (".mcp.json", ".codex/config.toml")), got_paths)
@@ -484,7 +484,7 @@ def test_deny_rules():
                                     capture_output=True, text=True, timeout=15)
         if probe_help.returncode == 0:
             probe_rules = os.path.join(TOY, "probe-execpolicy.rules")
-            seed(probe_rules, codex.render_rules(root=sandbox.FORGE, windows=sysutil.WINDOWS))
+            seed(probe_rules, codex.render_rules(root=sandbox.PLASMA, windows=sysutil.WINDOWS))
             r_npm = subprocess.run([codex_bin, "execpolicy", "check", "--pretty", "--rules", probe_rules, "--", "cat", "~/.npmrc"],
                                    capture_output=True, text=True, timeout=20)
             r_rel = subprocess.run([codex_bin, "execpolicy", "check", "--pretty", "--rules", probe_rules, "--", "cat", "credentials/secrets.json"],
@@ -510,12 +510,12 @@ def test_deny_rules():
         line_case = codex.write_codex_rules(lib.Ctx(True, None, True), prof_case, [])
         check("deny rules (SF5): uppercase .CODEX/RULES casing on Windows succeeds",
               isinstance(line_case, str) and not line_case.lstrip().startswith("!")
-              and os.path.isfile(os.path.join(proj_case, ".CODEX", "RULES", "forge.rules")),
+              and os.path.isfile(os.path.join(proj_case, ".CODEX", "RULES", "plasma.rules")),
               line_case)
         drop_case = codex.drop_codex_rules(lib.Ctx(True, None, True), prof_case)
-        check("deny rules (SF5): drop_codex_rules removes forge.rules under uppercase .CODEX/RULES on Windows",
+        check("deny rules (SF5): drop_codex_rules removes plasma.rules under uppercase .CODEX/RULES on Windows",
               isinstance(drop_case, str) and "removed" in drop_case
-              and not os.path.exists(os.path.join(proj_case, ".CODEX", "RULES", "forge.rules")),
+              and not os.path.exists(os.path.join(proj_case, ".CODEX", "RULES", "plasma.rules")),
               drop_case)
 
 
@@ -545,20 +545,20 @@ def test_trust_gate():
     user_toml = os.path.join(CODEX_HOME, "config.toml")
 
     # Case 1: Codex off -> SKIP
-    set_forge_json(codex=False, harness=False)
+    set_plasma_json(codex=False, harness=False)
     res_skip = trust_fn()
     check("trust gate: SKIP when Codex is off",
           res_skip.level == "SKIP" and "NOT RUN, NOT ARMED" in res_skip.detail, res_skip)
 
-    # Case 1b (SF2): Codex on, codex_harness false -> SKIP (forge writes nothing under .codex/)
-    set_forge_json(codex=True, harness=False)
+    # Case 1b (SF2): Codex on, codex_harness false -> SKIP (plasma writes nothing under .codex/)
+    set_plasma_json(codex=True, harness=False)
     res_skip_h = trust_fn()
     check("trust gate (SF2): SKIP when codex_harness is false",
           res_skip_h.level == "SKIP" and "NOT RUN, NOT ARMED" in res_skip_h.detail and "codex_harness" in res_skip_h.detail,
           res_skip_h)
 
     # Case 2 (SF2): Codex + codex_harness on, missing ~/.codex/config.toml -> WARN (not FAIL), naming how to trust
-    set_forge_json(codex=True, harness=True)
+    set_plasma_json(codex=True, harness=True)
     if os.path.exists(user_toml):
         os.remove(user_toml)
     res_missing = trust_fn()

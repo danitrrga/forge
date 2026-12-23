@@ -10,7 +10,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from forge import lib, skills  # noqa: E402
+from plasma import lib, skills  # noqa: E402
 
 failures = []
 
@@ -30,7 +30,7 @@ TABLE = {
     "common_exclude": ["excl.claude.json"],
 }
 GROUPS = {"web": ["w1", "w2"]}  # the group folders of skills/ (skills.groups): what `@web` means
-# A common_env value is written as config/forge.json has it (heal 04, E2): `~` stays, lib.resolved reads it as this HOME's.
+# A common_env value is written as config/plasma.json has it (heal 04, E2): `~` stays, lib.resolved reads it as this HOME's.
 # Red on 2bce86c: "FAIL: trimmed env = {'K': '<HOME>/x', 'OFF': 'v'}, want {'K': '~/x', 'OFF': 'v'}" (and the same for opt-out env).
 HOME_X = "~/x"
 
@@ -87,8 +87,8 @@ want("excluded perms/env", ("permissions" in out, "env" in out), (False, False))
 out, _ = run("ex.claude.json", {"skills_keep": ["old"]}, extras=False)
 want("no extras", out["skills_keep"], ["old", "c1", "c2"])
 
-# a design-looking skill name is no layer: the file access of a forge plugin comes from the plugin's file (forge/plugins.py), not from
-# a table of config/forge.json, so a project keeping `design-taste` gets no permission from the resolver
+# a design-looking skill name is no layer: the file access of a plasma plugin comes from the plugin's file (plasma/plugins.py), not from
+# a table of config/plasma.json, so a project keeping `design-taste` gets no permission from the resolver
 out, notes = run("d.claude.json", {"skills_keep": ["design-taste"]})
 want("no skill name brings permissions", out["permissions"]["allow"], ["Bash(a)", "Bash(b)"])
 want("no skill name brings directories", "additionalDirectories" in out["permissions"], False)
@@ -122,9 +122,9 @@ try:
     skills.expand_extras({"f": ["@nope"]}, {})
     failures.append("an unknown @SET did not raise")
 except ValueError as e:
-    want("unknown set message", str(e), "config/forge.json skill_keep.extras[f] names @nope, which is no group folder of skills/")
+    want("unknown set message", str(e), "config/plasma.json skill_keep.extras[f] names @nope, which is no group folder of skills/")
 
-# a skill_keep of None (config/forge.json without the table) is an empty table
+# a skill_keep of None (config/plasma.json without the table) is an empty table
 try:
     want("skill_keep None", skills.resolve_lists({"skills_keep": ["a"]}, None, "x.claude.json"), ({"skills_keep": ["a"]}, []))
 except Exception as e:  # noqa: BLE001

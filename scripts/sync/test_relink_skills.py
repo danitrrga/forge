@@ -3,7 +3,7 @@
 other links and the other mirror still get done, the run exits 1, and a real directory in the
 mirror is never deleted.
 
-A copy of the script and forge/lib.py runs from a temp dir laid out like forge (forge/, home/
+A copy of the script and plasma/lib.py runs from a temp dir laid out like plasma (plasma/, home/
 side by side, no projects), with a temp HOME whose ~/.claude/skills is read-only and holds one
 skill to link, one stale link to repoint, one dangling link to prune, one real directory and
 one correct link; ~/.codex/skills is writable and empty. It runs in an empty network namespace
@@ -53,27 +53,27 @@ WINDOWS = os.name == "nt"
 NOT_RUN = []  # cases this system cannot arm, printed with why; they leave the exit code alone
 
 SKILLS = ("alpha", "beta", "gamma", "delta")
-# relink reads integrations.codex, and the cases need it on. The fixture's forge.json has it on, and is in
-# every checkout; this machine's config/forge.json is not, and would turn the codex cases off with the
-# integration. Red before, on a copy_engine copy in a toy HOME (M1): "FileNotFoundError: .../config/forge.json"
+# relink reads integrations.codex, and the cases need it on. The fixture's plasma.json has it on, and is in
+# every checkout; this machine's config/plasma.json is not, and would turn the codex cases off with the
+# integration. Red before, on a copy_engine copy in a toy HOME (M1): "FileNotFoundError: .../config/plasma.json"
 # from make_root's copy of this checkout's file.
-FIXTURE_JSON = os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "forge.json")
+FIXTURE_JSON = os.path.join(sandbox.PLASMA, "tests", "fixtures", "config", "plasma.json")
 # Linux: every run in an empty network namespace as this uid. Elsewhere there is none: the runs are plain processes.
 NS = ("unshare", "-n", "--map-user=%d" % os.getuid(), "--map-group=%d" % os.getgid()) if sys.platform == "linux" else ()
 
 
-def _write_forge_json(root, common=SKILLS):
-    """Copy FIXTURE_JSON into root/config/forge.json with `common` in skill_keep.common_skills so
+def _write_plasma_json(root, common=SKILLS):
+    """Copy FIXTURE_JSON into root/config/plasma.json with `common` in skill_keep.common_skills so
     the Codex mirror (trimmed to common_skills) exercises the test's skills alongside Claude."""
     with open(FIXTURE_JSON, encoding="utf-8") as fh:
         doc = json.load(fh)
     doc.setdefault("skill_keep", {})["common_skills"] = list(common)
-    with open(os.path.join(root, "config", "forge.json"), "w", encoding="utf-8", newline="\n") as fh:
+    with open(os.path.join(root, "config", "plasma.json"), "w", encoding="utf-8", newline="\n") as fh:
         json.dump(doc, fh)
 
 
 def skill_dir(path):
-    """A skill folder: a folder without a SKILL.md is a group (forge/skills.py leaves), so the toy skills carry one."""
+    """A skill folder: a folder without a SKILL.md is a group (plasma/skills.py leaves), so the toy skills carry one."""
     os.makedirs(path)
     with open(os.path.join(path, "SKILL.md"), "w") as f:
         f.write("---\nname: %s\n---\n" % os.path.basename(path))
@@ -81,16 +81,16 @@ def skill_dir(path):
 
 def toy_world(tmp):
     """The checkout and the toy stack of the world at `tmp`."""
-    return os.path.join(tmp, "forge"), sandbox.stack_of(os.path.join(tmp, "home"))
+    return os.path.join(tmp, "plasma"), sandbox.stack_of(os.path.join(tmp, "home"))
 
 
 def bare_root():
-    """forge/ with the four skills and an empty toy HOME: no ~/.claude, no ~/.codex."""
+    """plasma/ with the four skills and an empty toy HOME: no ~/.claude, no ~/.codex."""
     tmp = sandbox.mkdtemp("relink-test-")
     root, stack = toy_world(tmp)
     os.makedirs(os.path.join(stack, "config", "projects"))
     sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"), stack=stack)
-    _write_forge_json(stack)  # relink reads integrations.codex and skill_keep.common_skills
+    _write_plasma_json(stack)  # relink reads integrations.codex and skill_keep.common_skills
     for n in SKILLS:
         skill_dir(os.path.join(stack, "skills", n))
     os.makedirs(os.path.join(tmp, "home"), exist_ok=True)
@@ -102,7 +102,7 @@ def make_root(read_only, codex=True):
     root, stack = toy_world(tmp)
     os.makedirs(os.path.join(stack, "config", "projects"))
     sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"), stack=stack)
-    _write_forge_json(stack)  # relink reads integrations.codex and skill_keep.common_skills
+    _write_plasma_json(stack)  # relink reads integrations.codex and skill_keep.common_skills
     for n in SKILLS:
         os.makedirs(os.path.join(stack, "skills", n))
         with open(os.path.join(stack, "skills", n, "SKILL.md"), "w") as f:
@@ -127,9 +127,9 @@ RULE = []  # runs that broke the exit rule, reported as failures by main()
 
 
 def run(tmp, *args, **extra):
-    """relink_skills.py on the toy world. Every run is held to forge/sync.py agent_config's exit
+    """relink_skills.py on the toy world. Every run is held to plasma/sync.py agent_config's exit
     rule, which this step keeps too: a line whose first non-space character is '!' means exit 1,
-    and no other line does (forge/cli.py's CHANGED shows the FAILED summary by its '!' alone).
+    and no other line does (plasma/cli.py's CHANGED shows the FAILED summary by its '!' alone).
     Red on 2d539e7^'s relink_skills.py, before the summary's "! " prefix: "exit rule:
     exit 1, no '!' line: relink_skills: 4 skills | 4 linked, 0 pruned | BLOCKED(real dir in
     mirror): <t>/home/.claude/skills/gamma | FAILED: <t>/home/.claude/skills/beta (Permission
@@ -137,7 +137,7 @@ def run(tmp, *args, **extra):
     skills | 4 would be linked, 0 would be pruned | FAILED: <t>/home/.codex/skills (File exists)"
     with its apply for a mirror that is a file."""
     env = sandbox.bare_env(os.path.join(tmp, "home"), tmp, **extra)
-    r = subprocess.run(list(NS) + [sys.executable, os.path.join(tmp, "forge", "scripts", "sync", "relink_skills.py")]
+    r = subprocess.run(list(NS) + [sys.executable, os.path.join(tmp, "plasma", "scripts", "sync", "relink_skills.py")]
                        + list(args), cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                        timeout=60)
     bang = re.search(r"(?m)^\s*!", r.stdout)
@@ -275,7 +275,7 @@ def main():
                 d = os.path.join(t, "home", m, "skills")
                 os.makedirs(d, exist_ok=True)
                 sandbox.link(os.path.join(stack, "skills", n), os.path.join(d, n))
-        cfg = os.path.join(stack, "config", "forge.json")
+        cfg = os.path.join(stack, "config", "plasma.json")
         with open(cfg) as f:
             doc = json.load(f)
         doc["integrations"]["gsd"] = gsd_on
@@ -305,7 +305,7 @@ def main():
             failures.append("%s: the claude mirror links %s" % (label, links(tmp, ".claude")))
 
     # No flag is a dry-run, like every generator; --apply writes. The script used to apply unless --dry-run was
-    # given, which is why `forge skills` had to pass a flag only for its dry-run. Seen failing on master (2bbcdb2):
+    # given, which is why `plasma skills` had to pass a flag only for its dry-run. Seen failing on master (2bbcdb2):
     #   FAIL no flag is a dry-run: exit 0, created ['.claude', '.codex'], summary (8, 0), want nothing made and 8 would be linked: relink_skills: 4 skills | 8 linked, 0 pruned
     tmp = bare_root()
     tmps.append(tmp)
@@ -329,7 +329,7 @@ def main():
     stack = toy_world(tmp)[1]
     for n in ("skipped-skill", "test-driven-development"):
         skill_dir(os.path.join(stack, "skills", n))
-    cfg = os.path.join(stack, "config", "forge.json")
+    cfg = os.path.join(stack, "config", "plasma.json")
     with open(cfg) as f:
         doc = json.load(f)
     doc["relink_skip"] = ["skipped-skill"]
@@ -342,12 +342,12 @@ def main():
         if links(tmp, m) != want_all:
             failures.append("relink_skip is not read (%s): links %s, want %s" % (m, links(tmp, m), want_all))
 
-    # The native-memory unlink is gone: a `memory` link under ~/.claude/projects/<forge key> that points at <root>/memories
+    # The native-memory unlink is gone: a `memory` link under ~/.claude/projects/<plasma key> that points at <root>/memories
     # is left alone by an apply (it ran there every apply, for a layout that no longer exists). Seen failing on master (2bbcdb2):
     #   FAIL a memory link into <root>/memories survives the apply: link kept False, output 'relink_skills: native memory unlinked (disabled — see CLAUDE.md) | relink_skills: 4 skills | 8 linked, 0 pruned'
     tmp = bare_root()
     tmps.append(tmp)
-    root = os.path.join(tmp, "forge")
+    root = os.path.join(tmp, "plasma")
     os.makedirs(os.path.join(root, "memories"))
     mem = os.path.join(tmp, "home", ".claude", "projects", re.sub(r"[\\/:]", "-", root), "memory")  # Claude Code's key of the folder
     os.makedirs(os.path.dirname(mem))
@@ -366,7 +366,7 @@ def main():
     root, stack = toy_world(tmp)
     for n in SKILLS:
         shutil.rmtree(os.path.join(stack, "skills", n))
-    _write_forge_json(stack, common=())  # the common layer is computed at load: no name here is a skill this world lacks
+    _write_plasma_json(stack, common=())  # the common layer is computed at load: no name here is a skill this world lacks
     for g, n in (("web", "defuddle"), ("web", "research")):
         skill_dir(os.path.join(stack, "skills", g, n))
     with open(os.path.join(stack, "skills", "web", "research", "SKILL.md"), "w") as f:
@@ -381,22 +381,22 @@ def main():
     if "dangling: @nope" not in r.stdout or "@web" in r.stdout.replace("dangling: @nope", ""):
         failures.append("verify_skill_refs: @web reported dangling, or @nope not: %s" % tail(r.stdout, 3))
     code = (
-        "import sys; sys.path.insert(0, %r); from forge import lib, cli; lib.ROOT = %r; r = cli.portable_config_row(); print(r.level + '|' + r.detail)"
-        % (sandbox.FORGE, root))
+        "import sys; sys.path.insert(0, %r); from plasma import lib, cli; lib.ROOT = %r; r = cli.portable_config_row(); print(r.level + '|' + r.detail)"
+        % (sandbox.PLASMA, root))
     r = subprocess.run([sys.executable, "-c", code], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
     if not r.stdout.startswith("FAIL|") or "skills/web/research/SKILL.md:allowed-tools" not in r.stdout or "2 of them skills" not in r.stdout:
         failures.append("portable config row: want a FAIL naming skills/web/research/SKILL.md:allowed-tools after reading 2 skills, got %s" % tail(r.stdout, 2))
 
-    # A forge plugin that Claude Code gets as <plugin>:<skill> (plugins.plans() wires it: a valid .claude-plugin/marketplace.json and a
+    # A plasma plugin that Claude Code gets as <plugin>:<skill> (plugins.plans() wires it: a valid .claude-plugin/marketplace.json and a
     # harness that says claude) has its skills not linked flat as well, or each shows twice. One without it (design) keeps its flat links,
     # and so does one with a plugin.json but no marketplace, or a marketplace but no `claude` in its harness (nothing wires it into a session, so the flat link is its only way in).
     # Red before: "claude plugin skills: linked [], want ['dsk', 'hsk', 'nsk']" (the plugin.json alone skipped the links).
     tmp = bare_root()
     tmps.append(tmp)
-    for plugin, claude, market in (("fwx", True, True), ("design", False, False), ("half", True, False), ("nocl", False, True)):
-        pdir = os.path.join(tmp, "home", ".forge", "plugins", plugin)
-        skill_dir(os.path.join(pdir, "skills", {"fwx": "fsk", "design": "dsk", "half": "hsk", "nocl": "nsk"}[plugin]))
-        with open(os.path.join(pdir, "forge-plugin.json"), "w") as f:
+    for plugin, claude, market in (("apex", True, True), ("design", False, False), ("half", True, False), ("nocl", False, True)):
+        pdir = os.path.join(tmp, "home", ".plasma", "plugins", plugin)
+        skill_dir(os.path.join(pdir, "skills", {"apex": "fsk", "design": "dsk", "half": "hsk", "nocl": "nsk"}[plugin]))
+        with open(os.path.join(pdir, "plasma-plugin.json"), "w") as f:
             json.dump({"harness": ["claude"] if claude else []}, f)
         os.makedirs(os.path.join(pdir, ".claude-plugin"))
         with open(os.path.join(pdir, ".claude-plugin", "plugin.json"), "w") as f:

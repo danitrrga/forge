@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """A toy HOME writes nothing when the environment points a write destination outside the toy world (DTC-57).
 
-The incident: `forge toolchain --fix` ran with a faked HOME while the real XDG_CONFIG_HOME was still in the
+The incident: `plasma toolchain --fix` ran with a faked HOME while the real XDG_CONFIG_HOME was still in the
 environment, so toolchain.mise_file() resolved to the real mise file and replaced it. lib.may_write() said yes:
 its toy-HOME rule only looked at where the projects point. It now also refuses when a variable the engine takes a
 write destination from (lib.WRITE_ENV) is set and points outside both HOME and the world.
 
 Seen failing against the code before the rule (lib.WRITE_ENV and the branch in may_write did not exist):
-  "may_write, XDG_CONFIG_HOME outside the world = (True, ''), want (False, 'forge: HOME is a sandbox (<home>) but
+  "may_write, XDG_CONFIG_HOME outside the world = (True, ''), want (False, 'plasma: HOME is a sandbox (<home>) but
    XDG_CONFIG_HOME points outside it (<outside>) -- nothing written')" (the same for MISE_CONFIG_DIR,
    MISE_PYTHON_DEFAULT_PACKAGES_FILE and CODEX_HOME, and for a sibling directory that only shares the world's name as a
    prefix);
-  "the incident: forge toolchain --fix, XDG_CONFIG_HOME outside = (exit, outside file, refusal printed) = (0,
+  "the incident: plasma toolchain --fix, XDG_CONFIG_HOME outside = (exit, outside file, refusal printed) = (0,
    '<the file, rewritten>', False), want (1, '<its old bytes>', True)" -- the outside file was replaced;
   "bare_env sets XDG_CONFIG_HOME = None" (and XDG_DATA_HOME, XDG_CACHE_HOME, MISE_CONFIG_DIR).
 Mutant (the loop in may_write removed): controls 1 and 2 fail with those same messages; the positive controls, the
@@ -31,12 +31,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from forge import cli, lib, toolchain  # noqa: E402
+from plasma import cli, lib, toolchain  # noqa: E402
 import sandbox  # noqa: E402
 import test_toolchain as tt  # noqa: E402
 
 failures = []
-REFUSAL = "forge: HOME is a sandbox (%s) but %s points outside it (%s) -- nothing written"
+REFUSAL = "plasma: HOME is a sandbox (%s) but %s points outside it (%s) -- nothing written"
 # the variables of lib.WRITE_ENV, each with the shape of what it names
 FILE_VARS = {"MISE_PYTHON_DEFAULT_PACKAGES_FILE"}
 TOY_VARS = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "MISE_CONFIG_DIR")
@@ -119,15 +119,15 @@ def project_file(stack, name, path):
 
 
 def geometry_cases(world, home, stack, outside):
-    """The toy world of an engine cloned in <home>/.forge: it writes, and every refusal it had still holds."""
+    """The toy world of an engine cloned in <home>/.plasma: it writes, and every refusal it had still holds."""
     app = os.path.join(world, "projects", "app")
     project_file(stack, "app", app)
     with with_env(**toy_env(home)):
-        want("may_write, engine at <home>/.forge/engine, its project inside the world", lib.may_write(), (True, ""))
-        # `forge project add` asks the same world of a folder that does not exist yet. Red (seen): "world_error, a new project inside the world of an
-        # engine at <home>/.forge/engine = 'HOME is a sandbox (<home>) and <world>/projects/demo is outside its world (<home>/.forge)', want None".
-        from forge import new
-        want("world_error, a new project inside the world of an engine at <home>/.forge/engine", new.world_error(os.path.join(world, "projects", "demo")), None)
+        want("may_write, engine at <home>/.plasma/engine, its project inside the world", lib.may_write(), (True, ""))
+        # `plasma project add` asks the same world of a folder that does not exist yet. Red (seen): "world_error, a new project inside the world of an
+        # engine at <home>/.plasma/engine = 'HOME is a sandbox (<home>) and <world>/projects/demo is outside its world (<home>/.plasma)', want None".
+        from plasma import new
+        want("world_error, a new project inside the world of an engine at <home>/.plasma/engine", new.world_error(os.path.join(world, "projects", "demo")), None)
         want("world_error, a new project outside that world is refused", bool(new.world_error(os.path.join(outside, "demo"))), True)
         project_file(stack, "app", outside)
         ok, why = lib.may_write()
@@ -156,7 +156,7 @@ def toolchain_run(w, argv, xdg_config_home, home):
                 "MISE_PYTHON_DEFAULT_PACKAGES_FILE": w.pip_file})
     saved = (toolchain.MANIFEST, cli.CHECKS, lib.STATE, lib.LOCK)
     toolchain.MANIFEST = w.config
-    lib.STATE = os.path.join(home, ".local", "state", "forge")
+    lib.STATE = os.path.join(home, ".local", "state", "plasma")
     lib.LOCK = os.path.join(lib.STATE, "sync.lock")
     out = io.StringIO()
     try:
@@ -172,9 +172,9 @@ def toolchain_run(w, argv, xdg_config_home, home):
 
 def incident_cases(tmp, home, outside):
     """2: the incident itself. 3: its positive control, the variable inside the toy HOME."""
-    old = tt.HEADER + "[tools]\n# a file that is not this test's, in forge's own format\n"
+    old = tt.HEADER + "[tools]\n# a file that is not this test's, in plasma's own format\n"
     xdg_outside = os.path.join(outside, "config")
-    theirs = os.path.join(xdg_outside, "mise", "conf.d", "forge.toml")
+    theirs = os.path.join(xdg_outside, "mise", "conf.d", "plasma.toml")
     os.makedirs(os.path.dirname(theirs))
     with open(theirs, "w") as fh:
         fh.write(old)
@@ -188,15 +188,15 @@ def incident_cases(tmp, home, outside):
     code, lines = toolchain_run(w, ("toolchain", "--fix"), xdg_outside, home)
     with open(theirs) as fh:
         after = fh.read()
-    want("the incident: forge toolchain --fix, XDG_CONFIG_HOME outside = (exit, outside file, refusal printed)",
+    want("the incident: plasma toolchain --fix, XDG_CONFIG_HOME outside = (exit, outside file, refusal printed)",
          (code, after, REFUSAL % (home, "XDG_CONFIG_HOME", xdg_outside) in lines), (1, old, True))
     want("the incident: the toy world's pip file is not written either", w.read(w.pip_file), None)
 
     # 3: the same run with XDG_CONFIG_HOME inside the toy HOME writes there
     inside = os.path.join(home, ".config")
-    mine = os.path.join(inside, "mise", "conf.d", "forge.toml")
+    mine = os.path.join(inside, "mise", "conf.d", "plasma.toml")
     code, lines = toolchain_run(w, ("toolchain", "--fix"), inside, home)
-    want("control: forge toolchain --fix, XDG_CONFIG_HOME inside the toy HOME = (exit, file written, no refusal)",
+    want("control: plasma toolchain --fix, XDG_CONFIG_HOME inside the toy HOME = (exit, file written, no refusal)",
          (code, w.read(mine) == toolchain.render_mise(tt.DOC["tools"]), any("points outside it" in l for l in lines)),
          (0, True, False))
 
@@ -212,8 +212,8 @@ def env_cases(tmp):
 
 
 def toy_homes_cases(home, outside):
-    """sandbox.assert_toy_homes(lib, home): the suites call it right after they import forge, so a lib.STACK or lib.MACHINE that is not
-    under the toy HOME (the real <stack>, ~/.forge) stops the suite before it runs. Seen failing first:
+    """sandbox.assert_toy_homes(lib, home): the suites call it right after they import plasma, so a lib.STACK or lib.MACHINE that is not
+    under the toy HOME (the real <stack>, ~/.plasma) stops the suite before it runs. Seen failing first:
     "AttributeError: module 'sandbox' has no attribute 'assert_toy_homes'"."""
     def verdict(**override):
         saved = {k: getattr(lib, k) for k in ("HOME", "STACK", "MACHINE")}
@@ -234,23 +234,23 @@ def toy_homes_cases(home, outside):
 
 
 def main():
-    # lib.SETTINGS and the settings cache: the toolchain run reads a toy forge.json, never this checkout's
+    # lib.SETTINGS and the settings cache: the toolchain run reads a toy plasma.json, never this checkout's
     restore = tt.toy_settings(sandbox.mkdtemp("toy-home-env-settings-"))
     tmp = sandbox.mkdtemp("toy-home-env-")
     outside = sandbox.mkdtemp("toy-home-env-outside-")  # not under the world: this is "somewhere real"
     world = os.path.join(tmp, "world")
     home = os.path.join(world, "home")
-    # The two homes: the engine is cloned at <home>/.forge/engine, the shape the install script and plugin zero make, so its
-    # world is the folder above the HOME, not the one above the checkout (<home>/.forge). Seen failing before lib.world_dir:
-    #   Windows: "may_write, toy HOME with the engine in ~/.forge = (False, 'forge: HOME is a sandbox (<home>) outside its world
-    #   (<home>/.forge) -- nothing written on Windows'), want (True, '')"; Linux: "... but projects point outside it (<name>)".
-    root = os.path.join(home, ".forge", "engine")
+    # The two homes: the engine is cloned at <home>/.plasma/engine, the shape the install script and plugin zero make, so its
+    # world is the folder above the HOME, not the one above the checkout (<home>/.plasma). Seen failing before lib.world_dir:
+    #   Windows: "may_write, toy HOME with the engine in ~/.plasma = (False, 'plasma: HOME is a sandbox (<home>) outside its world
+    #   (<home>/.plasma) -- nothing written on Windows'), want (True, '')"; Linux: "... but projects point outside it (<name>)".
+    root = os.path.join(home, ".plasma", "engine")
     stack = sandbox.stack_of(home)
     for d in (home, root, os.path.join(stack, "config", "projects"), os.path.join(world, "projects", "app")):
         os.makedirs(d)
     saved = (lib.ROOT, lib.HOME, lib.PROJECTS, lib.STACK, lib.MACHINE, lib.STATE, lib.LOCK)
     lib.ROOT, lib.HOME, lib.PROJECTS = root, home, os.path.join(stack, "config", "projects")
-    lib.STACK, lib.MACHINE = stack, os.path.join(home, ".forge")
+    lib.STACK, lib.MACHINE = stack, os.path.join(home, ".plasma")
     lib.STATE = os.path.join(lib.MACHINE, "state")
     lib.LOCK = os.path.join(lib.STATE, "sync.lock")
     try:

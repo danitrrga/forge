@@ -28,7 +28,7 @@ Keeping tests is still the project's; a project that moves to another runner rep
 A repo that already holds its own pyproject.toml or package.json gets no skeleton (test_kit.py).
 
 No uv, or no route to pypi.org, makes the python half NOT RUN; no pnpm makes the node half NOT RUN:
-exit 77, which `forge test` shows as a WARN, never a pass. A half that can run and fails is a FAIL.
+exit 77, which `plasma test` shows as a WARN, never a pass. A half that can run and fails is a FAIL.
 Nothing lands outside TMPDIR: uv's cache and interpreters and pnpm's store live in the toy's sandbox."""
 import os
 import re
@@ -38,8 +38,8 @@ import subprocess
 import sys
 
 KIT = os.path.dirname(os.path.realpath(__file__))
-FORGE = os.path.dirname(KIT)
-sys.path.insert(0, os.path.join(FORGE, "tests"))
+PLASMA = os.path.dirname(KIT)
+sys.path.insert(0, os.path.join(PLASMA, "tests"))
 sys.path.insert(0, KIT)
 import kit  # noqa: E402
 import sandbox  # noqa: E402

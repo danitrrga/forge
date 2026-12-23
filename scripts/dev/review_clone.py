@@ -7,7 +7,7 @@ with it (a reviewer's heredoc once overwrote that file). A clone has its own `.g
 not need a remote.)
 
 It is the opt-in fallback for a fully isolated review (its own `.git`, no remote). The default is an Orca worktree
-(`fwx worktree seat`, or `orca worktree create`); a clone made here must not be registered with Orca.
+(`apex worktree seat`, or `orca worktree create`); a clone made here must not be registered with Orca.
 
   review_clone.py create REF [--repo PATH] [--root DIR]
       Clone the repository of PATH (default: the one the current directory is in) at REF (a branch, a tag, a
@@ -15,11 +15,11 @@ It is the opt-in fallback for a fully isolated review (its own `.git`, no remote
       clone's path alone on stdout (everything else goes to stderr). Exit 0 done, 1 refused or failed.
   review_clone.py cleanup PATH...
   review_clone.py cleanup --all [--root DIR]
-      Delete clones this script made. A directory without the marker file `.git/forge-review-clone` is refused
+      Delete clones this script made. A directory without the marker file `.git/plasma-review-clone` is refused
       (exit 1) and left alone, so a mistyped PATH cannot delete a checkout. `--all` deletes every marked clone
       directly under --root and prints `looked at N clone(s): R removed`.
 
---root defaults to `forge-review-clones` in the system temp directory."""
+--root defaults to `plasma-review-clones` in the system temp directory."""
 import argparse
 import os
 import secrets
@@ -28,11 +28,11 @@ import subprocess
 import sys
 import tempfile
 
-MARKER = "forge-review-clone"
+MARKER = "plasma-review-clone"
 
 
 def default_root():
-    return os.path.join(tempfile.gettempdir(), "forge-review-clones")
+    return os.path.join(tempfile.gettempdir(), "plasma-review-clones")
 
 
 def say(msg):

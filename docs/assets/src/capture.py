@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Real forge output for the README images: builds the toy world tests/test_fresh_install.py uses (an engine-only
+"""Real plasma output for the README images: builds the toy world tests/test_fresh_install.py uses (an engine-only
 copy of this checkout, a toy HOME, three toy projects, stubbed npm/pnpm/codex/systemctl), runs the commands a
 newcomer runs, and writes transcript.json beside this file. Every line an image draws comes from that file, so an
-image never shows output forge does not print. Paths are rewritten to the README's own spelling (~/.forge/engine,
+image never shows output plasma does not print. Paths are rewritten to the README's own spelling (~/.plasma/engine,
 ~/stack, ~/code/<name>); nothing of the machine that ran it is kept.
 
     python3 docs/assets/src/capture.py        # then python3 docs/assets/src/build.py"""
@@ -12,13 +12,13 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-FORGE = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
-sys.path.insert(0, os.path.join(FORGE, "tests"))
+PLASMA = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+sys.path.insert(0, os.path.join(PLASMA, "tests"))
 import sandbox  # noqa: E402
 from test_fresh_install import World  # noqa: E402
 
 # The world a newcomer has after a week: one MCP server in the registry (no secret), one skill of their own, two projects,
-# and the api project file asking for both. Each step is a forge command or a file a user writes by hand.
+# and the api project file asking for both. Each step is a plasma command or a file a user writes by hand.
 REGISTRY = {"servers": {"playwright": {"type": "stdio", "command": "playwright-mcp", "args": ["--headless"]},
                         "docs": {"type": "stdio", "command": "docs-mcp", "args": []}}}
 SKILLS = {"review": "Review a diff before it is pushed.", "release": "Cut a release: changelog, tag, notes."}
@@ -69,12 +69,12 @@ def main():
                     json.dump(doc, fh, indent=2)
                     fh.write("\n")
             continue
-        code, text = w.forge(*[a.format(projects=projects) for a in argv])
-        for real, shown in ((w.root, "~/.forge/engine"), (projects, "~/code"), (w.home, "~"), (w.top, "")):
+        code, text = w.plasma(*[a.format(projects=projects) for a in argv])
+        for real, shown in ((w.root, "~/.plasma/engine"), (projects, "~/code"), (w.home, "~"), (w.top, "")):
             text = text.replace(real, shown)
         # A tool found outside the world (init's preflight prints where `claude` lives) is shown by its name only.
         text = re.sub(r"(?:/home|/usr|/opt)/\S+", lambda m: os.path.basename(m.group(0)), text)
-        out[key] = {"argv": ["forge"] + [a.replace("{projects}", "~/code") for a in argv], "exit": code,
+        out[key] = {"argv": ["plasma"] + [a.replace("{projects}", "~/code") for a in argv], "exit": code,
                     "lines": [l.rstrip() for l in text.splitlines()]}
     files = {}
     for rel in FILES:
@@ -82,7 +82,7 @@ def main():
         full = full if os.path.isabs(full) else w.stack(*full.split("/"))
         with open(full, encoding="utf-8") as fh:
             text = fh.read()
-        for real, shown in ((w.root, "~/.forge/engine"), (projects, "~/code"), (w.home, "~"), (w.top, "")):
+        for real, shown in ((w.root, "~/.plasma/engine"), (projects, "~/code"), (w.home, "~"), (w.top, "")):
             text = text.replace(real, shown)
             rel = rel.replace("{projects}", "~/code").replace("{home}", "~")
         files[rel] = text

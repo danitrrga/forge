@@ -5,12 +5,12 @@
 # A range from the remote's old sha would re-scan what a merged-in default branch already made public.
 # A branch deletion is not checked.
 # The engine is found from this file's own folder, never from the repository the hook was started in: core.hooksPath is absolute, and a
-# linked worktree (the docs branch's) has no bin/forge. `top` is the repository being committed to or pushed from.
+# linked worktree (the docs branch's) has no bin/plasma. `top` is the repository being committed to or pushed from.
 here=$(cd "$(dirname "$0")" && pwd) || exit 1
 engine=$(cd "$here/.." && pwd) || exit 1
-forge="$engine/bin/forge"
+plasma="$engine/bin/plasma"
 top=$(git rev-parse --show-toplevel) || exit 1
-# bin/forge through the first of python3, python and py -3 that runs with -P (as bin/forge.cmd does): a stock Windows has no python3, or only the Store's stub.
+# bin/plasma through the first of python3, python and py -3 that runs with -P (as bin/plasma.cmd does): a stock Windows has no python3, or only the Store's stub.
 py=
 pyflag=
 for c in python3 python; do
@@ -20,8 +20,8 @@ if [ -z "$py" ] && command -v py >/dev/null 2>&1 && py -3 -P -c '' >/dev/null 2>
     py=py
     pyflag=-3
 fi
-if [ ! -f "$forge" ] || [ -z "$py" ]; then
-    echo "pre-push: refused: $forge is missing or neither python3, python nor py runs, so the personal-data check cannot run" >&2
+if [ ! -f "$plasma" ] || [ -z "$py" ]; then
+    echo "pre-push: refused: $plasma is missing or neither python3, python nor py runs, so the personal-data check cannot run" >&2
     exit 1
 fi
 rc=0
@@ -31,8 +31,8 @@ while read -r local_ref local_sha remote_ref _remote_sha; do
     # about it: another remote can write under the same name and a changed URL leaves the old ones behind.
     # The docs branch lints in docs mode: a bare date is not flagged there; every other pattern is.
     docs=
-    [ "$remote_ref" = refs/heads/fwx-docs ] && docs=--docs
-    "$py" $pyflag -P "$forge" lint $docs --root "$top" --range "remote:$2..$local_sha" || rc=1
+    [ "$remote_ref" = refs/heads/apex-docs ] && docs=--docs
+    "$py" $pyflag -P "$plasma" lint $docs --root "$top" --range "remote:$2..$local_sha" || rc=1
 done
 if [ "$rc" -ne 0 ]; then
     echo "pre-push: refused: personal data in the commits being pushed, listed above" >&2

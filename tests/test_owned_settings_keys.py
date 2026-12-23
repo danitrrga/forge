@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """skills.write_settings_local and skills.mirror_for_codex claim more of what they write (step 10,
-increment I3, task T1), so a coming `forge uninstall` can take out everything forge put in a project's
+increment I3, task T1), so a coming `plasma uninstall` can take out everything plasma put in a project's
 settings.local.json and in the ignore file it edited. Beyond the permission items and project hooks of
-test_owned_settings_local.py, a run now also claims (forge/owned.py), owner the project's name unless said:
+test_owned_settings_local.py, a run now also claims (plasma/owned.py), owner the project's name unless said:
   kind key  ["skillOverrides"], ["enabledPlugins"], ["env"] (hash only: it holds resolved secrets),
-            ["permissions", k] for each non-list key forge writes (defaultMode), and
+            ["permissions", k] for each non-list key plasma writes (defaultMode), and
             ["enableAllProjectMcpServers"], ["enabledMcpjsonServers"], ["disabledMcpjsonServers"]
-  kind item ["line", entry] on the .gitignore (or .git/info/exclude) forge added `.agents/` to, part "skills";
+  kind item ["line", entry] on the .gitignore (or .git/info/exclude) plasma added `.agents/` to, part "skills";
             a line that was already there is never claimed, and a claim stays while the line stays.
-Only what forge writes in that run is claimed (a key the project does not declare is not). A key claim is never
+Only what plasma writes in that run is claimed (a key the project does not declare is not). A key claim is never
 pruned by sync (those keys already go by declaration). The registry never holds the secret, a dry-run records
 nothing, and a hand-edited env is no longer removable.
 
 Runs in-process against a toy HOME and toy projects; lib.may_write() is stubbed to allow, because this checkout
 may be a linked worktree, which never writes.
 
-Seen failing on 78d36ba (this file against that commit's forge/skills.py), 19 of 50 checks red; the first
+Seen failing on 78d36ba (this file against that commit's plasma/skills.py), 19 of 50 checks red; the first
 ones, one per claim:
   FAIL missing claim key ['skillOverrides'] -- present: [...]
   FAIL missing claim key ['enabledPlugins']
@@ -27,9 +27,9 @@ ones, one per claim:
 and the checks that read them after: owner, the digest of the value written, removable() of an unedited and an
 edited env, the claim kept on a second apply.
 The controls that pass there on purpose: no secret in the registry, a dry-run records nothing, a line that was
-already there is not claimed, a key the project does not declare is not claimed. A hook entry claimed by an earlier forge
+already there is not claimed, a key the project does not declare is not claimed. A hook entry claimed by an earlier plasma
 whose row no longer exists is taken out through its claim, and one edited by hand is named.
-Negative controls on the finished code (74 checks), each mutation put back from a copy of forge/skills.py, each
+Negative controls on the finished code (74 checks), each mutation put back from a copy of plasma/skills.py, each
 seen red: skillOverrides, enabledPlugins, permissions key, each of the three mcpjson claims and the hook row's claim
 dropped (1 red each, 3 for the row); env claiming the unresolved project value (2: the sum is not the digest of what
 was written); the row's owner not hindsight (1); a row claimed though it was not merged (1); an existing .agents/
@@ -51,12 +51,12 @@ HOME = os.path.join(TOY, "home")
 sandbox.make_skill(os.path.join(HOME, ".claude", "skills"), "g1")
 sandbox.make_skill(os.path.join(HOME, ".claude", "skills"), "g2")
 sandbox.set_home(HOME)  # before the import: lib.STATE is computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
-from forge import lib, owned, skills  # noqa: E402
+from plasma import lib, owned, skills  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")
 
@@ -64,7 +64,7 @@ APPLY = lib.Ctx(True, None, False)
 DRY = lib.Ctx(False, None, False)
 FAKE_TOKEN = "fake-settings-keys-token-91c2-NOT-REAL"
 REGISTRY = owned.path()
-OLD_CMD = "node /opt/toy/hs.js"  # a per-project hook an earlier forge wrote and claimed, its row long gone from the code
+OLD_CMD = "node /opt/toy/hs.js"  # a per-project hook an earlier plasma wrote and claimed, its row long gone from the code
 
 failures, n_checks, n_proj = [], [0], [0]
 
@@ -157,7 +157,7 @@ check("the registry holds no secret value", slurp(REGISTRY) != b"" and FAKE_TOKE
 check("a second run is already current", "already current" in run(p, **FULL)[0], line)
 check("a second run keeps every claim", claimed(slp(p)).keys() == now.keys(), sorted(set(now) ^ set(claimed(slp(p)))))
 
-# 2. removable(): an env nobody touched is forge's, one edited by hand is the user's.
+# 2. removable(): an env nobody touched is plasma's, one edited by hand is the user's.
 check("removable: the env as written", owned.removable(env_claim, doc(p)["env"]), env_claim)
 d = doc(p)
 d["env"]["PLAIN"] = "edited by hand"
@@ -201,8 +201,8 @@ check("keys no longer declared: the keys that stay in the file keep theirs (defa
       (sorted(claimed(slp(p))), doc(p)))
 
 # 5b. The three .mcp.json keys (and permissions.<k>) are written only while declared and never taken out (a
-# value approved in a session may sit there), so a key forge wrote stays in the file after the project stops declaring it, and its
-# claim must stay with it while it is still what forge wrote (a Codex review: "the claim disappears"); one
+# value approved in a session may sit there), so a key plasma wrote stays in the file after the project stops declaring it, and its
+# claim must stay with it while it is still what plasma wrote (a Codex review: "the claim disappears"); one
 # edited by hand since is the user's and loses the claim.
 drop_registry()
 p = project()
@@ -221,7 +221,7 @@ check("mcp keys no longer declared: the one edited by hand loses it", ("key", ("
 run(p, permissions={"allow": ["Bash(a:*)"]})
 check("a second run keeps the carried claims", claimed(slp(p)).keys() == got.keys(), sorted(set(got) ^ set(claimed(slp(p)))))
 
-# 6. A hook entry an earlier forge wrote for a row that is gone from the code is still claimed in the registry, and the claim is what
+# 6. A hook entry an earlier plasma wrote for a row that is gone from the code is still claimed in the registry, and the claim is what
 # takes it out: the one place the prune loop acts on a hook claim of settings.local.json. Planted by hand (nothing writes such a row now).
 def plant_old_row(p):
     drop_registry()
@@ -247,7 +247,7 @@ line, printed = run(p, **FULL)
 check("a claimed entry of a row gone from the code, edited by hand: it stays and is named",
       OLD_CMD in json.dumps(doc(p)["hooks"]) and OLD_CMD in printed and ", pruned" not in line, (printed, line))
 
-# 7. The .agents/ line: claimed on the file forge added it to, part "skills"; never when it was already there.
+# 7. The .agents/ line: claimed on the file plasma added it to, part "skills"; never when it was already there.
 
 
 def with_skill(p):
@@ -262,14 +262,14 @@ def mirror(p, ctx=APPLY, **keys):
 
 
 LINE = ["line", ".agents/"]
-# 7a. no .gitignore: forge creates it with the line and claims it; a second apply, which adds nothing, keeps it.
+# 7a. no .gitignore: plasma creates it with the line and claims it; a second apply, which adds nothing, keeps it.
 drop_registry()
 p = with_skill(project(git=True))
 gi = os.path.join(p, ".gitignore")
 mirror(p, DRY)
 check("dry-run: no registry", not os.path.exists(REGISTRY), REGISTRY)
 out = mirror(p)
-check("gitignore: forge added the line", "+gitignore" in out and ".agents/" in slurp(gi).decode(), out)
+check("gitignore: plasma added the line", "+gitignore" in out and ".agents/" in slurp(gi).decode(), out)
 want(gi, "item", LINE, " on the .gitignore", value=".agents/", part="skills")
 mirror(p)
 want(gi, "item", LINE, " on the .gitignore after a second apply", value=".agents/", part="skills")
@@ -295,7 +295,7 @@ drop_registry()
 p = with_skill(project(git=True))
 ex = os.path.join(p, ".git", "info", "exclude")
 out = mirror(p, writes_tracked_files=False)
-check("exclude: forge added the line", "+exclude" in out and "/.agents/" in slurp(ex).decode(), out)
+check("exclude: plasma added the line", "+exclude" in out and "/.agents/" in slurp(ex).decode(), out)
 check("exclude: the project's .gitignore was not written", not os.path.exists(os.path.join(p, ".gitignore")))
 want(ex, "item", ["line", "/.agents/"], " on the exclude file", value="/.agents/", part="skills")
 mirror(p, writes_tracked_files=False)

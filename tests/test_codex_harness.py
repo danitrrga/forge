@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""`codex_harness` in config/forge.json: whether Codex is configured like Claude Code. Read only with
+"""`codex_harness` in config/plasma.json: whether Codex is configured like Claude Code. Read only with
 integrations.codex on, and only the JSON true counts (absent, false and "yes" are off).
 
-  on:  forge writes its hook rows into ~/.codex/hooks.json (the rows whose targets name codex, the
+  on:  plasma writes its hook rows into ~/.codex/hooks.json (the rows whose targets name codex, the
        `user_hooks` rows that list it, the ward on the package's own SessionStart entry) and each
        project's MCP servers into <project>/.codex/config.toml.
-  off: neither is written. On --apply forge takes out only what it wrote: the hook entries whose command
+  off: neither is written. On --apply plasma takes out only what it wrote: the hook entries whose command
        EQUALS one it wrote, and in config.toml the [mcp_servers.<name>] tables (and their .env tables)
-       whose name is a registry server, the [shell_environment_policy] table of the shape forge writes (it
-       holds the project's env as resolved) and the once-ever config.toml.bak when it holds forge's; a
+       whose name is a registry server, the [shell_environment_policy] table of the shape plasma writes (it
+       holds the project's env as resolved) and the once-ever config.toml.bak when it holds plasma's; a
        foreign hook, a foreign table, a foreign key and a policy table of another shape stay, and the file
        stays too. Kept in both states: the .agents/skills links.
 
-Everything runs in-process against a toy HOME, a toy forge.json and a toy config/; nothing real is read or
+Everything runs in-process against a toy HOME, a toy plasma.json and a toy config/; nothing real is read or
 written.
 
 Seen failing on 3f9febe (no switch: Codex never gets a hook, and a project always gets its config.toml;
@@ -20,16 +20,16 @@ this file as it is, run in a plain copy of that commit), 32 of 55 checks red, th
 pass there (the switch off, codex off, the table lists Codex rows, config.toml with true, a missing
 project_path, which is an error in both states). Messages:
   true: "codex_harness true, no file: every Codex row is written -- hooks.json exists False, line '   ~/.codex/
-    hooks.json -> no hook of forge's (already current)', wrote [], want [...]" (the same for the second run,
+    hooks.json -> no hook of plasma's (already current)', wrote [], want [...]" (the same for the second run,
     the dry-run, the ward, the repair of a stale row and the user_hooks row)
   true -> false: "dry-run: says what it would take out, writes nothing -- line '   ~/.codex/hooks.json ->
-    no hook of forge's (already current)'" (nothing had been written to take out)
+    no hook of plasma's (already current)'" (nothing had been written to take out)
   the reader: "lib.codex_harness: true only with codex on and the JSON true -- {'codex on, true': 'no
     lib.codex_harness', ...}"
   false, absent, "yes", 1: "exit 0, no .codex/config.toml is created -- exit 0, .codex/config.toml exists
     True", and "the line says no MCP server is written for Codex -- lines ['   codex mcp -> .../config.toml
     (2 servers) +gitignore(created) (created)']"
-  true -> false over a file of forge's and a user's: "apply: toy-a and toy-b are gone, the foreign server and
+  true -> false over a file of plasma's and a user's: "apply: toy-a and toy-b are gone, the foreign server and
     its env stay -- servers ['toy-a', 'toy-b']" (the file was rewritten whole)
   the text edit and the two files that must be left alone: "no mcp.drop_codex_servers"; a link: "exit 1, lines
     ['   ! codex mcp -> ... NOT written: it resolves to ...']"
@@ -37,25 +37,25 @@ Negative controls on the finished code, each mutation put back from a copy of th
 went red: the switch ignored (24: every false check, hooks and MCP); loosened to truthy (6: "yes" and 1);
 the switch read while codex is off (1: the reader); the true branch of write_codex_hooks removed (7); the
 Codex ward emptied (1: the package's SessionStart entry stays); the false branch not taking entries out
-(2); sync writing config.toml whatever the switch says (17); sync never taking forge's servers out (13);
+(2); sync writing config.toml whatever the switch says (17); sync never taking plasma's servers out (13);
 the final parse-and-compare of drop_codex_servers removed (2: dotted keys, inline table); tables matched
 by any name and not the registry's (6: `mine` goes); a link in the path followed (1); the comment above
 the next table dropped with the block (2).
 Section 12 (the policy table and the .bak), seen failing on the commit before it: 22 of 84 checks red, the other
 62 are controls that pass there. Messages: "false, apply: no table, no secret in the file, ... the .bak is gone --
-lines ['   codex mcp -> ... (codex_harness off: no MCP server written; forge's out: toy-a) (updated)']" (the table
-stayed, and so did the .bak); "policy edit: ... -- False 'no mcp.drop_codex_policy'"; "false, a file of forge's
+lines ['   codex mcp -> ... (codex_harness off: no MCP server written; plasma's out: toy-a) (updated)']" (the table
+stayed, and so did the .bak); "policy edit: ... -- False 'no mcp.drop_codex_policy'"; "false, a file of plasma's
 and no .bak: the edit leaves no .bak behind -- dir ['config.toml', 'config.toml.bak']" (the old edit made one,
 holding the secret again). Negative controls on the finished code, each put back from a copy: .bak link check
-removed (1 red), every parsed .bak taken for forge's (1), any table taken for forge's (5), inherit not checked (1),
+removed (1 red), every parsed .bak taken for plasma's (1), any table taken for plasma's (5), inherit not checked (1),
 foreign set keys accepted (2), MCPORTER_CONFIG not accepted (2), parse-and-compare of the policy edit removed (1),
 the edit writing a .bak again (3), the .bak removed in a dry-run too (2), the policy never taken out (10), the
-.bak never removed (5), inherit-only accepted while forge would write a set (1).
+.bak never removed (5), inherit-only accepted while plasma would write a set (1).
 The .bak is judged by shape and not by today's registry or env, because it holds the OLDEST content and its names
 drift (a retired server, a key the project dropped): a regular file, not behind a link, whose only top-level
 keys are mcp_servers and a policy with `inherit = "core"`, or that names a registry server. Seen failing on the
 commit that matched names: "false, a .bak drifted: removed, the line says so -- ... (codex_harness off: no MCP
-server written, none of forge's in it)" (1 of 88 red, the three foreign .bak controls pass there). Negative
+server written, none of plasma's in it)" (1 of 88 red, the three foreign .bak controls pass there). Negative
 controls: other top-level keys allowed (1 red), inherit not checked (1), a policy not required (1), only
 registry names counted (2).
 """
@@ -75,22 +75,22 @@ TOY = sandbox.mkdtemp("codex-harness-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib  # noqa: E402
-# The cases switch consent on and test what forge does with them; off Linux forge does none of it
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib  # noqa: E402
+# The cases switch consent on and test what plasma does with them; off Linux plasma does none of it
 # (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
 lib.LINUX_ONLY_INTEGRATIONS = ()
-lib.SETTINGS = os.path.join(TOY, "forge-0.json")
+lib.SETTINGS = os.path.join(TOY, "plasma-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import hooks, mcp, sync  # noqa: E402
+from plasma import hooks, mcp, sync  # noqa: E402
 import privmode  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 hooks.CODEX_HOOKS = os.path.join(HOME, ".codex", "hooks.json")
 hooks.USER_SETTINGS = os.path.join(HOME, ".claude", "settings.json")
@@ -112,7 +112,7 @@ CLAUDE_ROW = {"event": "UserPromptSubmit", "command": "python3 <ROOT>/toy/claude
 
 
 def world(codex=True, harness="absent", **top):
-    """Point lib at a toy forge.json and reload hooks over it (its rows are computed at import).
+    """Point lib at a toy plasma.json and reload hooks over it (its rows are computed at import).
     `harness` is the value of codex_harness,
     or the string "absent" to leave the key out."""
     _n[0] += 1
@@ -121,7 +121,7 @@ def world(codex=True, harness="absent", **top):
     if harness != "absent":
         doc["codex_harness"] = harness
     doc.update(top)
-    path = os.path.join(TOY, "forge-%d.json" % _n[0])
+    path = os.path.join(TOY, "plasma-%d.json" % _n[0])
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(doc, fh)
     lib.SETTINGS = path
@@ -217,8 +217,8 @@ check("codex_harness true: a user_hooks row that lists codex is written, one tha
       any("codex_row.py" in c for cs in cmds(doc).values() for c in cs)
       and not any("claude_row.py" in c for cs in cmds(doc).values() for c in cs), "wrote %r" % (cmds(doc),))
 
-# 3. true -> false: exactly forge's entries go, the foreign one and the foreign key stay, and a second
-# run leaves the bytes (and no .bak of a file with nothing of forge's).
+# 3. true -> false: exactly plasma's entries go, the foreign one and the foreign key stay, and a second
+# run leaves the bytes (and no .bak of a file with nothing of plasma's).
 reset_hooks_file()
 run_hooks(h)
 doc = load_hooks() if os.path.exists(h.CODEX_HOOKS) else {"hooks": {}}
@@ -237,7 +237,7 @@ check("true -> false, dry-run: says what it would take out, writes nothing",
 line = run_hooks(h)
 after = load_hooks()
 left = sorted(c for cs in cmds(after).values() for c in cs)
-check("true -> false: exactly forge's entries are gone, the foreign ones stay",
+check("true -> false: exactly plasma's entries are gone, the foreign ones stay",
       left == ["node /opt/herdr/notify.js", "node /other/codex-stop-hook.js"] and after.get("theme") == "toy",
       "left %r, line %r" % (left, line))
 
@@ -253,7 +253,7 @@ hh = world(harness=False)
 seed(hh.CODEX_HOOKS, json.dumps({"hooks": {"UserPromptSubmit": [group("node /opt/herdr/notify.js", 5)]}}))
 before = open(hh.CODEX_HOOKS, "rb").read()
 run_hooks(hh)
-check("codex_harness false: a file with nothing of forge's is not rewritten, and gets no .bak",
+check("codex_harness false: a file with nothing of plasma's is not rewritten, and gets no .bak",
       open(hh.CODEX_HOOKS, "rb").read() == before and not os.path.exists(hh.CODEX_HOOKS + ".bak"), "")
 
 # 5. Codex off: the switch is not read. NOT RUN, NOT ARMED, and the file is left as it is.
@@ -289,13 +289,13 @@ def repo(d):
 def generate(name, apply=True, prepare=None, servers=("toy-a", "toy-b"), env=None, secrets=None):
     """One agent_config run over a toy config/ holding the one project `name` (its directory is
     <TOY>/<name>/projects/p). Returns (exit code, output, the project's directory). `prepare(dir)`
-    makes the project before the run. The toy forge.json in force is the last world() call's."""
+    makes the project before the run. The toy plasma.json in force is the last world() call's."""
     base = os.path.join(TOY, name)
     cfg, pdir = os.path.join(base, "config"), os.path.join(base, "config", "projects")
     project = os.path.join(base, "projects", "p")
     os.makedirs(pdir, exist_ok=True)
     seed(os.path.join(cfg, "mcp-registry.json"), json.dumps(REGISTRY))
-    seed(os.path.join(lib.MACHINE, "credentials", "secrets.json"), json.dumps(secrets or {}))  # the toy HOME's ~/.forge, one store for every run
+    seed(os.path.join(lib.MACHINE, "credentials", "secrets.json"), json.dumps(secrets or {}))  # the toy HOME's ~/.plasma, one store for every run
     os.makedirs(project, exist_ok=True)
     if prepare:
         prepare(project)
@@ -358,8 +358,8 @@ for label, value in (("false", False), ("absent", "absent"), ('"yes"', "yes"), (
     check("codex_harness %s: the line says no MCP server is written for Codex" % label,
           any("codex_harness off" in l for l in mcp_line(out)), "lines %r" % (mcp_line(out),))
 
-# 8. false over a config.toml of forge's own and a user's: apply takes out the two servers and nothing
-# else. The file is forge's old output (true), plus what a user added around and between it.
+# 8. false over a config.toml of plasma's own and a user's: apply takes out the two servers and nothing
+# else. The file is plasma's old output (true), plus what a user added around and between it.
 world(harness=True)
 code, out, proj = generate("mcp-switch", prepare=prep)
 cfg_path = os.path.join(proj, ".codex", "config.toml")
@@ -383,7 +383,7 @@ check("true -> false, apply: exit 0 and the line says it updated",
 check("true -> false, apply: toy-a and toy-b are gone, the foreign server and its env stay",
       t is not None and sorted(t.get("mcp_servers", {})) == ["mine"] and t["mcp_servers"]["mine"] == before_doc["mcp_servers"]["mine"],
       "servers %r" % (sorted((t or {}).get("mcp_servers", {})),))
-check("true -> false, apply: the foreign top key and table stay, and the [shell_environment_policy] forge wrote goes",
+check("true -> false, apply: the foreign top key and table stay, and the [shell_environment_policy] plasma wrote goes",
       t is not None and t.get("model") == "toy-model" and t.get("profiles") == before_doc["profiles"]
       and "shell_environment_policy" not in t,
       "keys %r" % (sorted(t or {}),))
@@ -391,17 +391,17 @@ text = read(cfg_path)
 check("true -> false, apply: the user's comments and text are kept as written",
       "# my own codex settings" in text and "# a server of mine" in text and 'command = "toy-own"' in text
       and "toy-a" not in text and "toy-b" not in text and "a.js" not in text, text)
-check("true -> false, apply: the file keeps mode 600 and no .bak is left holding what forge wrote",
+check("true -> false, apply: the file keeps mode 600 and no .bak is left holding what plasma wrote",
       privmode.is_private(cfg_path) and not os.path.exists(cfg_path + ".bak"), privmode.desc(cfg_path))
 if CAN_SYMLINK:
     check("true -> false, apply: the .agents/skills link is still there",
           os.path.islink(os.path.join(proj, ".agents", "skills", "s1")), "")
 before = open(cfg_path, "rb").read()
 code, out, proj = generate("mcp-switch", apply=True, prepare=prep)
-check("true -> false, a second apply leaves the bytes and says none of forge's is in it",
-      open(cfg_path, "rb").read() == before and any("none of forge's" in l for l in mcp_line(out)), "lines %r" % (mcp_line(out),))
+check("true -> false, a second apply leaves the bytes and says none of plasma's is in it",
+      open(cfg_path, "rb").read() == before and any("none of plasma's" in l for l in mcp_line(out)), "lines %r" % (mcp_line(out),))
 
-# 9. false over a file that is not forge's to read: a file that does not parse, and one that holds a
+# 9. false over a file that is not plasma's to read: a file that does not parse, and one that holds a
 # registry server's name in a shape the line reader cannot take out whole, are left as they are.
 for label, body in (("not TOML", "[mcp_servers\nbroken"),
                     ("dotted keys under [mcp_servers]", '[mcp_servers]\ntoy-a.command = "node"\n')):
@@ -430,7 +430,7 @@ for label, value in (("true", True), ("false", False)):
           "exit %r, line %r, folder made %r, key %r\n%s" % (code, said, os.path.exists(proj), keyed, out))
 
 # 9a. A config.toml that is a link is never rewritten through, as the writer never does: the file it points
-# at (a tracked one, say) keeps forge's server table and the line says it was not changed.
+# at (a tracked one, say) keeps plasma's server table and the line says it was not changed.
 world(harness=False)
 
 
@@ -450,7 +450,7 @@ if CAN_SYMLINK:
 
 # 9b. The text edit itself, on a file written the way a person writes one: bare and quoted keys, spaced
 # headers, a trailing comment, a comment above the table that follows a dropped one, a name that is not a
-# registry server (stays whatever its neighbours do), and no servers table of forge's at all.
+# registry server (stays whatever its neighbours do), and no servers table of plasma's at all.
 NAMES = {"toy-a", "toy-b"}
 dcs = getattr(mcp, "drop_codex_servers", lambda text, names: (None, [], "no mcp.drop_codex_servers"))  # a missing function is red checks
 TEXT = ('# top\nmodel = "m"\n\n# about toy-a\n[mcp_servers.toy-a]\ncommand = "node"\nargs = [\n  "x",\n]\n\n'
@@ -464,12 +464,12 @@ check("text edit: every comment stays, and so does what the dropped tables did n
       all(c in (new or "") for c in ("# top", "# about toy-a", "# keep me, I am about profiles", "[profiles.x]", 'model = "m"')),
       new)
 check("text edit: nothing of the dropped tables is left", not any(w in (new or "") for w in ('"node"', '"x"', 'K = "v"', 'url = "u"')), new)
-check("text edit: a text with none of forge's servers comes back byte for byte",
+check("text edit: a text with none of plasma's servers comes back byte for byte",
       dcs('[mcp_servers.mine]\ncommand = "z"\n', NAMES) == ('[mcp_servers.mine]\ncommand = "z"\n', [], None), "")
 check("text edit: the registry decides, not the file: with no names nothing goes",
       dcs(TEXT, set()) == (TEXT, [], None), "")
 new, dropped, why = dcs('[mcp_servers.toy-a]\ncommand = "node"\n', NAMES)
-check("text edit: a file that held only forge's server is left empty, not removed (the writer's choice is the file's)",
+check("text edit: a file that held only plasma's server is left empty, not removed (the writer's choice is the file's)",
       new == "" and dropped == ["toy-a"], "%r %r" % (new, dropped))
 new, dropped, why = dcs('[mcp_servers]\n[mcp_servers.toy-a]\ncommand = "node"\n', NAMES)
 check("text edit: an explicit [mcp_servers] header stays when its last child goes",
@@ -478,7 +478,7 @@ new, dropped, why = dcs('[mcp_servers.toy-a]\ncommand = "node"\n[mcp_servers]\nt
 check("text edit: a name set by an inline table in [mcp_servers] cannot be taken out whole, so nothing is changed",
       new is None and why and "shape" in why, "%r %r" % (new, why))
 
-# 10. false, no .codex at all: nothing is created, the line says none of forge's is there.
+# 10. false, no .codex at all: nothing is created, the line says none of plasma's is there.
 world(harness=False)
 code, out, proj = generate("mcp-none", prepare=prep)
 check("false, no .codex/: none is created", not os.path.exists(os.path.join(proj, ".codex")), "")
@@ -491,18 +491,18 @@ check("codex off, codex_harness true: no .codex/, no .agents/, and NOT RUN, NOT 
       and any("NOT RUN, NOT ARMED" in l and "codex" in l for l in out.splitlines()), out)
 
 # 12. [shell_environment_policy] and the .bak. With the switch off Codex gets nothing Claude-style from
-# forge: the policy table forge wrote (it holds the project's env as resolved, secrets included) goes with
-# the servers, and so does the once-ever .bak forge wrote, which holds the old values. Forge's table is
+# plasma: the policy table plasma wrote (it holds the project's env as resolved, secrets included) goes with
+# the servers, and so does the once-ever .bak plasma wrote, which holds the old values. Plasma's table is
 # recognised by its SHAPE, not its name: `inherit = "core"` and nothing else but a `set` table whose keys
-# are all ones forge would write for the project (the project's env keys and MCPORTER_CONFIG), or no `set`
-# at all when forge would write none. Values are not compared: a rotated secret or an edited project leaves
-# a table whose values are stale and still forge's, and still the one that must go. A table of any other
-# shape is a person's, and stays. A .bak is forge's when it is a regular file, not a link, and holds a
-# registry server or a table of that shape: what forge's first write replaced. The names below are the
+# are all ones plasma would write for the project (the project's env keys and MCPORTER_CONFIG), or no `set`
+# at all when plasma would write none. Values are not compared: a rotated secret or an edited project leaves
+# a table whose values are stale and still plasma's, and still the one that must go. A table of any other
+# shape is a person's, and stays. A .bak is plasma's when it is a regular file, not a link, and holds a
+# registry server or a table of that shape: what plasma's first write replaced. The names below are the
 # test's own; the secret is a made-up string.
 ENV = {"TOY_TOKEN": "${TOY_SECRET}", "TOY_PLAIN": "p"}
 SECRETS = {"TOY_SECRET": "toy-secret-value-xyz"}
-OLD_FORGE = ('[shell_environment_policy]\ninherit = "core"\n\n[shell_environment_policy.set]\nTOY_PLAIN = "old"\n'
+OLD_PLASMA = ('[shell_environment_policy]\ninherit = "core"\n\n[shell_environment_policy.set]\nTOY_PLAIN = "old"\n'
              'TOY_TOKEN = "toy-secret-value-old"\n\n[mcp_servers.toy-a]\ncommand = "node"\n')
 _pn = [0]
 
@@ -533,16 +533,16 @@ def fresh(prepare, **kw):
 
 
 # 12a. true with an env writes the table and keeps the .bak (control: nothing changes with the switch on),
-# then false takes the table, the secret and the .bak out. The old file is forge's earlier output, so the
+# then false takes the table, the secret and the .bak out. The old file is plasma's earlier output, so the
 # .bak holds its old secret, as a real one does.
 world(harness=True)
-code, out, proj = generate("pol-switch", prepare=with_config(OLD_FORGE), env=ENV, secrets=SECRETS)
+code, out, proj = generate("pol-switch", prepare=with_config(OLD_PLASMA), env=ENV, secrets=SECRETS)
 cfg_path = os.path.join(proj, ".codex", "config.toml")
 t = toml_of(proj)
 check("true, with an env: the policy table holds the resolved secret and the .bak holds the old one (control)",
       t is not None and t["shell_environment_policy"]["set"]["TOY_TOKEN"] == "toy-secret-value-xyz"
       and "toy-secret-value-old" in read(bak_of(proj)), "exit %r, %r" % (code, t))
-code, out, proj = generate("pol-switch", prepare=with_config(OLD_FORGE), env=ENV, secrets=SECRETS)
+code, out, proj = generate("pol-switch", prepare=with_config(OLD_PLASMA), env=ENV, secrets=SECRETS)
 check("true, a second run: policy and .bak stay as they are (control)",
       "toy-secret-value-xyz" in toml_text(proj) and os.path.exists(bak_of(proj)), "")
 seed(cfg_path, "# mine\nmodel = \"toy-model\"\n\n" + toml_text(proj))
@@ -552,32 +552,32 @@ before = open(cfg_path, "rb").read()
 code, out, proj = generate("pol-switch", apply=False, prepare=prep, env=ENV, secrets=SECRETS)
 check("false, dry-run: the line names the table and the .bak it would take out, and nothing is written",
       code == 0 and open(cfg_path, "rb").read() == before and os.path.exists(bak_of(proj))
-      and any("would update" in l and "forge's out: toy-a, toy-b, [shell_environment_policy]" in l
+      and any("would update" in l and "plasma's out: toy-a, toy-b, [shell_environment_policy]" in l
               and ".bak would be removed" in l for l in mcp_line(out)), "exit %r, lines %r" % (code, mcp_line(out)))
 check("false, dry-run: no line prints a value", all("toy-secret" not in l for l in out.splitlines()), out)
 code, out, proj = generate("pol-switch", apply=True, prepare=prep, env=ENV, secrets=SECRETS)
 check("false, apply: no table, no secret in the file, the foreign key stays, the .bak is gone, the line says so",
       code == 0 and "shell_environment_policy" not in toml_text(proj) and "toy-secret" not in toml_text(proj)
       and toml_of(proj) == {"model": "toy-model"} and not os.path.exists(bak_of(proj))
-      and any("(updated)" in l and "forge's out: toy-a, toy-b, [shell_environment_policy]" in l
+      and any("(updated)" in l and "plasma's out: toy-a, toy-b, [shell_environment_policy]" in l
               and ".bak removed" in l for l in mcp_line(out)), "exit %r, lines %r, text %r" % (code, mcp_line(out), toml_text(proj)))
 check("false, apply: the user's comment stays", "# mine" in toml_text(proj), toml_text(proj))
 before = open(cfg_path, "rb").read()
 code, out, proj = generate("pol-switch", apply=True, prepare=prep, env=ENV, secrets=SECRETS)
-check("false, a second apply changes nothing and says none of forge's is in it",
-      open(cfg_path, "rb").read() == before and any("none of forge's" in l for l in mcp_line(out)), "lines %r" % (mcp_line(out),))
+check("false, a second apply changes nothing and says none of plasma's is in it",
+      open(cfg_path, "rb").read() == before and any("none of plasma's" in l for l in mcp_line(out)), "lines %r" % (mcp_line(out),))
 
 # 12a2. With no .bak beforehand the edit itself makes none: it would hold the secret again.
-code, out, proj = fresh(with_config(OLD_FORGE))
-check("false, a file of forge's and no .bak: the edit leaves no .bak behind",
+code, out, proj = fresh(with_config(OLD_PLASMA))
+check("false, a file of plasma's and no .bak: the edit leaves no .bak behind",
       toml_of(proj) == {} and not os.path.exists(bak_of(proj)), "lines %r, dir %r" % (mcp_line(out), os.listdir(os.path.dirname(cfg_path))))
 
-# 12b. A policy table that is not forge's shape stays, with a line saying so; the servers still go.
+# 12b. A policy table that is not plasma's shape stays, with a line saying so; the servers still go.
 FOREIGN_POLICIES = (
     ("inherit all", '[shell_environment_policy]\ninherit = "all"\n[shell_environment_policy.set]\nTOY_PLAIN = "p"\n'),
-    ("a key forge would not write", '[shell_environment_policy]\ninherit = "core"\n[shell_environment_policy.set]\nMY_OWN = "1"\n'),
+    ("a key plasma would not write", '[shell_environment_policy]\ninherit = "core"\n[shell_environment_policy.set]\nMY_OWN = "1"\n'),
     ("an extra key", '[shell_environment_policy]\ninherit = "core"\nexclude = ["*KEY*"]\n'),
-    ("inherit only while forge would write a set", '[shell_environment_policy]\ninherit = "core"\n'),
+    ("inherit only while plasma would write a set", '[shell_environment_policy]\ninherit = "core"\n'),
 )
 for label, body in FOREIGN_POLICIES:
     text = body + '\n[mcp_servers.toy-a]\ncommand = "node"\n'
@@ -585,28 +585,28 @@ for label, body in FOREIGN_POLICIES:
     t = toml_of(proj)
     check("false, a policy with %s: it stays untouched, the server goes, the line says it was left alone" % label,
           code == 0 and t == {k: v for k, v in tomllib.loads(text).items() if k != "mcp_servers"}
-          and any("[shell_environment_policy] left alone" in l and "forge's out: toy-a" in l for l in mcp_line(out)),
+          and any("[shell_environment_policy] left alone" in l and "plasma's out: toy-a" in l for l in mcp_line(out)),
           "exit %r, lines %r, text %r" % (code, mcp_line(out), toml_text(proj)))
 
-# 12c. forge's table alone (no servers in the file), and a project with no env, where forge writes the
-# inherit key only: that table is forge's too. The line names it and no server.
+# 12c. plasma's table alone (no servers in the file), and a project with no env, where plasma writes the
+# inherit key only: that table is plasma's too. The line names it and no server.
 for label, env, body in (("with a set", ENV, '[shell_environment_policy]\ninherit = "core"\n\n[shell_environment_policy.set]\nTOY_PLAIN = "p"\n'),
                          ("inherit only, a project with no env", {}, '[shell_environment_policy]\ninherit = "core"\n')):
     code, out, proj = fresh(with_config('model = "m"\n\n' + body), env=env)
-    check("false, only forge's policy %s: it goes, the rest stays, the line names it alone" % label,
+    check("false, only plasma's policy %s: it goes, the rest stays, the line names it alone" % label,
           code == 0 and toml_of(proj) == {"model": "m"}
-          and any("forge's out: [shell_environment_policy]" in l and "toy-a" not in l for l in mcp_line(out)),
+          and any("plasma's out: [shell_environment_policy]" in l and "toy-a" not in l for l in mcp_line(out)),
           "exit %r, lines %r, text %r" % (code, mcp_line(out), toml_text(proj)))
 
 # 12d. The text edit itself.
 dcp = getattr(mcp, "drop_codex_policy", lambda text, names: (None, False, "no mcp.drop_codex_policy"))
-PT = ('# top\nmodel = "m"\n\n# about the env\n[shell_environment_policy]   # forge\ninherit = "core"\n\n'
+PT = ('# top\nmodel = "m"\n\n# about the env\n[shell_environment_policy]   # plasma\ninherit = "core"\n\n'
       '[ shell_environment_policy . set ]\nA = "1"\nMCPORTER_CONFIG = "x"\n\n# keep me\n[profiles.x]\ny = 1\n')
 new, taken, why = dcp(PT, {"A"})
 check("policy edit: both tables go whatever the spelling, every other line and comment stays",
       why is None and taken and tomllib.loads(new or "") == {"model": "m", "profiles": {"x": {"y": 1}}}
       and all(c in (new or "") for c in ("# top", "# about the env", "# keep me", "[profiles.x]")) and "inherit" not in (new or ""), "%r %r\n%s" % (taken, why, new))
-check("policy edit: MCPORTER_CONFIG is a key forge writes whatever the project says",
+check("policy edit: MCPORTER_CONFIG is a key plasma writes whatever the project says",
       dcp('[shell_environment_policy]\ninherit = "core"\n[shell_environment_policy.set]\nMCPORTER_CONFIG = "x"\n', set())[1] is True, "")
 check("policy edit: no table is no change, byte for byte",
       dcp('[profiles.x]\ny = 1\n', {"A"}) == ('[profiles.x]\ny = 1\n', False, None), "")
@@ -620,12 +620,12 @@ new, taken, why = dcp('[shell_environment_policy]\ninherit = "core"\nset = { A =
 check("policy edit: a set written inline is part of the table's block and goes with it",
       why is None and taken and new == "", "%r %r %r" % (new, taken, why))
 
-# 12e. The .bak. Forge's when it is a regular file holding something forge writes. A foreign one, an
+# 12e. The .bak. Plasma's when it is a regular file holding something plasma writes. A foreign one, an
 # unreadable one and a link stay; a .bak with no config.toml beside it is judged the same way.
 for label, body, gone in (("registry", '[mcp_servers.toy-a]\ncommand = "node"\n', True),
                           ("policy", '[shell_environment_policy]\ninherit = "core"\n[shell_environment_policy.set]\nTOY_PLAIN = "old"\n', True),
                           # The oldest content: a server since retired from the registry and a policy key the
-                          # project no longer carries. Forge's all the same (the writer always wrote the policy).
+                          # project no longer carries. Plasma's all the same (the writer always wrote the policy).
                           ("drifted", '[shell_environment_policy]\ninherit = "core"\n[shell_environment_policy.set]\nGONE_KEY = "old"\n\n'
                                       '[mcp_servers.retired]\ncommand = "x"\n[mcp_servers.retired.env]\nK = "v"\n', True),
                           ("foreign", 'model = "mine"\n[mcp_servers.mine]\ncommand = "z"\n', False),
@@ -642,7 +642,7 @@ code, out, proj = fresh(with_config(None, "[mcp_servers\nbroken"))
 check("false, a .bak that does not parse and no config.toml: left as it is, the line says it could not tell",
       code == 0 and read(bak_of(proj)) == "[mcp_servers\nbroken" and any(".bak left alone" in l for l in mcp_line(out)), "lines %r" % (mcp_line(out),))
 code, out, proj = fresh(with_config(None, '[mcp_servers.toy-a]\ncommand = "node"\n'))
-check("false, no config.toml, a .bak of forge's: removed, and no config.toml is created",
+check("false, no config.toml, a .bak of plasma's: removed, and no config.toml is created",
       code == 0 and not os.path.exists(bak_of(proj)) and not os.path.exists(os.path.join(proj, ".codex", "config.toml"))
       and any(".bak removed" in l for l in mcp_line(out)), "lines %r" % (mcp_line(out),))
 
@@ -687,9 +687,9 @@ check("false, a config.toml that does not parse: file and .bak are left as they 
 
 # 12h. Codex off: the switch is not read, and neither the policy nor the .bak is touched (control).
 world(codex=False, harness=False)
-code, out, proj = fresh(with_config(OLD_FORGE, OLD_FORGE))
+code, out, proj = fresh(with_config(OLD_PLASMA, OLD_PLASMA))
 check("codex off: config.toml and .bak are not touched (control)",
-      toml_text(proj) == OLD_FORGE and read(bak_of(proj)) == OLD_FORGE, "")
+      toml_text(proj) == OLD_PLASMA and read(bak_of(proj)) == OLD_PLASMA, "")
 
 failed = bool(failures)
 for f in failures:

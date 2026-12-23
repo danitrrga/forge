@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""forge/hooks.py SECRET_DENY: a platform-aware builder, Claude Code's own OAuth store in the list, and the
-`secret deny` row of `forge doctor`. Runs in-process against a toy HOME; nothing real is read or written.
+"""plasma/hooks.py SECRET_DENY: a platform-aware builder, Claude Code's own OAuth store in the list, and the
+`secret deny` row of `plasma doctor`. Runs in-process against a toy HOME; nothing real is read or written.
 
 1. hooks.secret_deny(root, windows): on Windows an absolute path is written `//<drive, lower-case>/<rest, forward
-   slashes>` (measured on native Windows, Claude Code 2.1.335: `Read(//c/work/a/forge/credentials/**)` refuses the
+   slashes>` (measured on native Windows, Claude Code 2.1.335: `Read(//c/work/a/plasma/credentials/**)` refuses the
    file; `/C:\\...` and `/c/...` do not, docs/harness-facts.md). Elsewhere the output is what `"/%s/..." % ROOT` always gave,
    byte for byte (the Linux list is spelled out below, not taken from hooks.py). The platform is a parameter, so both
    forms are tested here on Linux. `~/` rules are the same on both (`~` is %USERPROFILE%, measured).
-   Seen failing on master (this file against its forge/hooks.py), the first lines:
-     FAIL windows form: raised AttributeError: module 'forge.hooks' has no attribute 'secret_deny'
+   Seen failing on master (this file against its plasma/hooks.py), the first lines:
+     FAIL windows form: raised AttributeError: module 'plasma.hooks' has no attribute 'secret_deny'
      FAIL the OAuth store is denied to Read -- missing Read(~/.claude/.credentials.json)
      FAIL doctor row: no `secret deny` row in cli.CHECKS
 2. Read(~/.claude/.credentials.json), Claude Code's own OAuth store, is a rule (it was in none).
 3. The `secret deny` row: FAIL naming the fix when the user-scope settings.json lacks a SECRET_DENY rule (or is not
    there, or does not parse, or holds a `permissions` or `deny` that is not an object or a list, `null` included: the
-   fix is then by hand, since forge sync leaves that shape alone); PASS saying how many rules it looked at. There is no
+   fix is then by hand, since plasma sync leaves that shape alone); PASS saying how many rules it looked at. There is no
    SKIP: SECRET_DENY is built when hooks is imported, so a root the builder refuses raises ValueError there, before the
    row can run.
 Negative controls, each mutation put back, each seen red: the old `"/%s/..." % ROOT` form for a Windows root (1: the
@@ -32,20 +32,20 @@ TOY = sandbox.mkdtemp("secret-deny-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
-sys.path.insert(0, sandbox.FORGE)
-from forge import lib, sysutil  # noqa: E402
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib, sysutil  # noqa: E402
 
-lib.SETTINGS = os.path.join(TOY, "forge.json")
+lib.SETTINGS = os.path.join(TOY, "plasma.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import hooks  # noqa: E402
-from forge import cli  # noqa: E402
+from plasma import hooks  # noqa: E402
+from plasma import cli  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 hooks.USER_SETTINGS = SETTINGS
@@ -116,7 +116,7 @@ if isinstance(posix, list) and isinstance(got, list):
     check("the platform changes the two root rules only, then Windows adds its stores",
           posix[2:] + hooks.WINDOWS_STORES == got[2:] and len(posix) == 20, (len(posix), len(got)))
 # A root the form cannot name is an error, never a guess: `/C:\...` would be a rule that refuses nothing.
-for label, root in (("a POSIX root", "/srv/a/forge"), ("a UNC path", "\\\\server\\share\\forge"), ("a relative path", "forge")):
+for label, root in (("a POSIX root", "/srv/a/plasma"), ("a UNC path", "\\\\server\\share\\plasma"), ("a relative path", "plasma")):
     got = build(root, True)
     check("windows form: %s is a ValueError" % label,
           isinstance(got, str) and got.startswith("raised ValueError"), got if isinstance(got, str) else got[:2])
@@ -160,7 +160,7 @@ for gone in every:  # each rule, one at a time
     put({"permissions": {"deny": [x for x in every if x != gone]}})
     r = row()
     check("doctor row: %s missing is a FAIL naming it and the fix" % gone,
-          r.level == "FAIL" and gone in r.detail and "forge sync --apply --all" in r.detail and "1 of %d" % len(every) in r.detail,
+          r.level == "FAIL" and gone in r.detail and "plasma sync --apply --all" in r.detail and "1 of %d" % len(every) in r.detail,
           (r.level, r.detail))
 put({"permissions": {"deny": every[:5]}})
 r = row()
@@ -168,42 +168,42 @@ check("doctor row: several missing, all counted", r.level == "FAIL" and ("%d of 
       (r.level, r.detail))
 put({"theme": "dark"})
 r = row()
-check("doctor row: no permissions at all is a FAIL (the Windows machine's state)", r.level == "FAIL" and "forge sync" in r.detail,
+check("doctor row: no permissions at all is a FAIL (the Windows machine's state)", r.level == "FAIL" and "plasma sync" in r.detail,
       (r.level, r.detail))
 for label, doc in (("deny is a string", {"permissions": {"deny": "Read(//x)"}}), ("permissions is a list", {"permissions": ["x"]}),
                    ("the file does not parse", "{not json")):
     put(doc)
     r = row()
     check("doctor row: %s is a FAIL, not a PASS over nothing" % label, r.level == "FAIL", (r.level, r.detail))
-# A shape forge sync leaves alone ("! permissions is not an object, left alone"; `null` included, which setdefault keeps) must
-# not be sent to `forge sync --apply --all`, which cannot repair it: the fix is by hand, then sync.
+# A shape plasma sync leaves alone ("! permissions is not an object, left alone"; `null` included, which setdefault keeps) must
+# not be sent to `plasma sync --apply --all`, which cannot repair it: the fix is by hand, then sync.
 # Seen failing on the previous commit (a null key was read as an absent one):
-#   FAIL doctor row: permissions is null: the fix is by hand, then forge sync -- ('FAIL', '24 of 24 secret-read deny rules
+#   FAIL doctor row: permissions is null: the fix is by hand, then plasma sync -- ('FAIL', '24 of 24 secret-read deny rules
 #        are missing from ~/.claude/settings.json: Read(//tmp/...
-#   FAIL doctor row: deny is null: the fix is by hand, then forge sync -- (the same)
+#   FAIL doctor row: deny is null: the fix is by hand, then plasma sync -- (the same)
 for label, doc in (("permissions is null", {"permissions": None}), ("deny is null", {"permissions": {"deny": None}}),
                    ("deny is a string", {"permissions": {"deny": "Read(//x)"}}), ("permissions is a list", {"permissions": ["x"]}),
                    ("deny is an object", {"permissions": {"deny": {}}})):
     put(doc)
     r = row()
-    check("doctor row: %s: the fix is by hand, then forge sync" % label,
-          r.level == "FAIL" and "by hand" in r.detail and "permissions.deny" in r.detail and r.detail.rstrip().endswith("then forge sync --apply --all"),
+    check("doctor row: %s: the fix is by hand, then plasma sync" % label,
+          r.level == "FAIL" and "by hand" in r.detail and "permissions.deny" in r.detail and r.detail.rstrip().endswith("then plasma sync --apply --all"),
           (r.level, r.detail))
 for label, doc in (("permissions is absent", {"theme": "dark"}), ("deny is absent", {"permissions": {"allow": []}})):
     put(doc)
     r = row()  # a key that is not there is what sync does fix
     check("doctor row: %s: sync alone is the fix (control: the by-hand wording is only for a wrong shape)" % label,
-          r.level == "FAIL" and "by hand" not in r.detail and r.detail.endswith("-- forge sync --apply --all"), (r.level, r.detail))
+          r.level == "FAIL" and "by hand" not in r.detail and r.detail.endswith("-- plasma sync --apply --all"), (r.level, r.detail))
 drop()
 r = row()
-check("doctor row: no settings.json is a FAIL naming the fix", r.level == "FAIL" and "forge sync --apply --all" in r.detail,
+check("doctor row: no settings.json is a FAIL naming the fix", r.level == "FAIL" and "plasma sync --apply --all" in r.detail,
       (r.level, r.detail))
 
-# 5. The two homes (14.2): the secrets are in `~/.forge/credentials` and `<stack>/config/secrets*`, whatever the engine's path is.
+# 5. The two homes (14.2): the secrets are in `~/.plasma/credentials` and `<stack>/config/secrets*`, whatever the engine's path is.
 # Seen failing before the change (this section against the previous hooks.py, codex.py and agy.py):
-#   FAIL two homes, posix: no rule for ~/.forge/credentials/** -- raised TypeError: secret_deny() got an unexpected keyword argument 'stack'
-#   FAIL codex rules: no pattern for ~/.forge/credentials -- (the paths name <engine>/credentials only)
-#   FAIL agy rules: no read_file for ~/.forge/credentials -- (the paths name <engine>/credentials only)
+#   FAIL two homes, posix: no rule for ~/.plasma/credentials/** -- raised TypeError: secret_deny() got an unexpected keyword argument 'stack'
+#   FAIL codex rules: no pattern for ~/.plasma/credentials -- (the paths name <engine>/credentials only)
+#   FAIL agy rules: no read_file for ~/.plasma/credentials -- (the paths name <engine>/credentials only)
 def homes(root, stack, machine, windows):
     try:
         return hooks.secret_deny(root, windows=windows, stack=[stack], machine=[machine])
@@ -212,20 +212,20 @@ def homes(root, stack, machine, windows):
 
 
 SN = "stack"  # the stack's folder name in a path these rules name
-got = homes("/srv/a/engine", "/srv/h/" + SN, "/srv/h/.forge", False)
-want = ["Read(//srv/h/.forge/credentials/**)", "Read(//srv/h/%s/config/secrets*)" % SN]
+got = homes("/srv/a/engine", "/srv/h/" + SN, "/srv/h/.plasma", False)
+want = ["Read(//srv/h/.plasma/credentials/**)", "Read(//srv/h/%s/config/secrets*)" % SN]
 check("two homes, posix: no rule for the machine folder's credentials and the stack's secrets -- %s" % (got if isinstance(got, str) else ""),
       isinstance(got, list) and all(r in got for r in want), got)
 check("two homes, posix: the engine's own two rules stay while the move is not done (old checkouts keep their secrets there)",
       isinstance(got, list) and "Read(//srv/a/engine/credentials/**)" in got and "Read(//srv/a/engine/config/secrets*)" in got, got)
-got_w = homes("C:\\src\\a\\engine", "C:\\Users\\user\\" + SN, "C:\\Users\\user\\.forge", True)
-want_w = ["Read(//c/Users/user/.forge/credentials/**)", "Read(//c/Users/user/%s/config/secrets*)" % SN]
+got_w = homes("C:\\src\\a\\engine", "C:\\Users\\user\\" + SN, "C:\\Users\\user\\.plasma", True)
+want_w = ["Read(//c/Users/user/.plasma/credentials/**)", "Read(//c/Users/user/%s/config/secrets*)" % SN]
 check("two homes, windows: //c/ forms -- %s" % (got_w if isinstance(got_w, str) else ""),
       isinstance(got_w, list) and all(r in got_w for r in want_w), got_w)
 check("two homes, windows: no backslash and no upper-case drive in any rule",
       isinstance(got_w, list) and not [r for r in got_w if "\\" in r or "C:" in r], got_w)
 try:
-    both = hooks.secret_deny("/srv/a/engine", windows=False, stack=["/srv/h/" + SN, "/srv/real/kept"], machine=["/srv/h/.forge"])
+    both = hooks.secret_deny("/srv/a/engine", windows=False, stack=["/srv/h/" + SN, "/srv/real/kept"], machine=["/srv/h/.plasma"])
 except Exception as e:
     both = "raised %s: %s" % (type(e).__name__, e)
 check("two homes, a symlinked stack: the link's path and its real path both get the secrets rule -- %s" % (both if isinstance(both, str) else ""),
@@ -237,13 +237,13 @@ try:
               and "Read(%s/config/secrets*)" % sysutil.rule_path(lib.STACK) in hooks.SECRET_DENY)
 except AttributeError as e:
     mod_ok = "raised %s" % e
-check("the module's SECRET_DENY names this machine's two homes (no rule for ~/.forge/credentials/**)", mod_ok is True, (mod_ok, hooks.SECRET_DENY[:6]))
-# 6. The profile sessions' servers files (launch.py: ~/.forge/state/profile-settings/<project>/<profile>.mcp.json) hold the MCP servers' resolved
+check("the module's SECRET_DENY names this machine's two homes (no rule for ~/.plasma/credentials/**)", mod_ok is True, (mod_ok, hooks.SECRET_DENY[:6]))
+# 6. The profile sessions' servers files (launch.py: ~/.plasma/state/profile-settings/<project>/<profile>.mcp.json) hold the MCP servers' resolved
 # secrets and are named neither `.mcp.json` nor under credentials/: a Read of one was not denied.
-# Seen failing: FAIL profile-settings: no rule for ~/.forge/state/profile-settings/** -- ['Read(//srv/h/.forge/credentials/**)', ...]
+# Seen failing: FAIL profile-settings: no rule for ~/.plasma/state/profile-settings/** -- ['Read(//srv/h/.plasma/credentials/**)', ...]
 check("profile-settings: the machine folder's state/profile-settings/** is denied to Read (posix and windows)",
-      isinstance(got, list) and "Read(//srv/h/.forge/state/profile-settings/**)" in got
-      and isinstance(got_w, list) and "Read(//c/Users/user/.forge/state/profile-settings/**)" in got_w, (got, got_w))
+      isinstance(got, list) and "Read(//srv/h/.plasma/state/profile-settings/**)" in got
+      and isinstance(got_w, list) and "Read(//c/Users/user/.plasma/state/profile-settings/**)" in got_w, (got, got_w))
 check("profile-settings: the module's SECRET_DENY names this machine's",
       "Read(%s/state/profile-settings/**)" % sysutil.rule_path(lib.MACHINE) in hooks.SECRET_DENY, hooks.SECRET_DENY[:8])
 check("profile-settings: control, no rule for the rest of state/ (the lock and the logs stay readable)",
@@ -251,11 +251,11 @@ check("profile-settings: control, no rule for the rest of state/ (the lock and t
 check("lib.home_paths: a plain folder gives one path",
       getattr(lib, "home_paths", lambda p: None)(os.path.realpath(TOY)) == [os.path.realpath(TOY)], "")
 
-from forge.adapters import agy, codex  # noqa: E402
+from plasma.adapters import agy, codex  # noqa: E402
 
 for label, windows, root, stack, machine, home in (
-        ("posix", False, "/srv/a/engine", "/srv/h/forge", "/srv/h/.forge", "/srv/h"),
-        ("windows", True, "C:\\src\\a\\engine", "C:\\Users\\user\\forge", "C:\\Users\\user\\.forge", "C:\\Users\\user")):
+        ("posix", False, "/srv/a/engine", "/srv/h/plasma", "/srv/h/.plasma", "/srv/h"),
+        ("windows", True, "C:\\src\\a\\engine", "C:\\Users\\user\\plasma", "C:\\Users\\user\\.plasma", "C:\\Users\\user")):
     fwd = lambda x: x.replace("\\", "/")  # noqa: E731
     try:
         cpaths = codex._secret_rule_paths(root=root, windows=windows, stack=[stack], machine=[machine])
@@ -269,7 +269,7 @@ for label, windows, root, stack, machine, home in (
         check("agy rules, %s: no %s -- %s" % (label, want_a, arules if isinstance(arules, str) else ""),
               isinstance(arules, list) and want_a in arules, arules)
 check("agy and codex: this machine's rules (no arguments) name the two homes",
-      any(r.endswith("/.forge/credentials)") for r in agy.secret_deny_rules()) and any(p.endswith("/.forge/credentials") for p in codex._secret_rule_paths()),
+      any(r.endswith("/.plasma/credentials)") for r in agy.secret_deny_rules()) and any(p.endswith("/.plasma/credentials") for p in codex._secret_rule_paths()),
       (agy.secret_deny_rules()[:3], codex._secret_rule_paths()[:3]))
 if failures:
     print("%d of %d checks failed" % (len(failures), n_checks[0]))

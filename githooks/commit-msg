@@ -1,11 +1,11 @@
 #!/bin/sh
 # The personal-data patterns over the commit message, checked before it can be published.
 # The engine is found from this file's own folder, never from the repository the hook was started in: core.hooksPath is absolute, and a
-# linked worktree (the docs branch's) has no bin/forge.
+# linked worktree (the docs branch's) has no bin/plasma.
 here=$(cd "$(dirname "$0")" && pwd) || exit 1
 engine=$(cd "$here/.." && pwd) || exit 1
-forge="$engine/bin/forge"
-# bin/forge through the first of python3, python and py -3 that runs with -P (as bin/forge.cmd does): a stock Windows has no python3, or only the Store's stub.
+plasma="$engine/bin/plasma"
+# bin/plasma through the first of python3, python and py -3 that runs with -P (as bin/plasma.cmd does): a stock Windows has no python3, or only the Store's stub.
 py=
 pyflag=
 for c in python3 python; do
@@ -15,13 +15,13 @@ if [ -z "$py" ] && command -v py >/dev/null 2>&1 && py -3 -P -c '' >/dev/null 2>
     py=py
     pyflag=-3
 fi
-if [ ! -f "$forge" ] || [ -z "$py" ]; then
-    echo "commit-msg: refused: $forge is missing or neither python3, python nor py runs, so the personal-data check cannot run" >&2
+if [ ! -f "$plasma" ] || [ -z "$py" ]; then
+    echo "commit-msg: refused: $plasma is missing or neither python3, python nor py runs, so the personal-data check cannot run" >&2
     exit 1
 fi
 docs=
-[ "$(git symbolic-ref -q --short HEAD)" = fwx-docs ] && docs=--docs
-"$py" $pyflag -P "$forge" lint $docs --message "$1" || {
+[ "$(git symbolic-ref -q --short HEAD)" = apex-docs ] && docs=--docs
+"$py" $pyflag -P "$plasma" lint $docs --message "$1" || {
     echo "commit-msg: refused: personal data in the message, listed above; reword it" >&2
     exit 1
 }

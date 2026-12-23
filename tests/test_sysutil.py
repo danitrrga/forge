@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""forge/sysutil.py: every operating-system-specific thing forge does, the same way on Linux, Windows and macOS.
+"""plasma/sysutil.py: every operating-system-specific thing plasma does, the same way on Linux, Windows and macOS.
 
 Each check runs on the host it is on (CI runs this file on the three systems); the pure ones (containment, the deny-rule path form)
 also run with the other system's path rules, so Linux checks the Windows forms too. Exit 0 all passed, 1 a FAIL, 77 when the only
 thing missing is a real symbolic link on a machine that may not make one (Windows without Developer Mode, outside CI).
 
-Seen red on Windows 11 (54 checks, 28 FAIL), with a naive module whose every function is the one-liner forge used before it:
+Seen red on Windows 11 (54 checks, 28 FAIL), with a naive module whose every function is the one-liner plasma used before it:
   pid_alive as os.kill(pid, 0) (on Windows that is TerminateProcess):
     FAIL pid_alive: the child still runs after it was asked about: got exit code 3221225794
   is_inside through os.path.commonpath, C: against D::
@@ -13,7 +13,7 @@ Seen red on Windows 11 (54 checks, 28 FAIL), with a naive module whose every fun
   symlink as os.symlink, with WinError 1314 (lib.replace_symlink's call):
     FAIL symlink without the privilege: got OSError: [WinError 1314] A required privilege is not held by the client, want SymlinkError naming Developer Mode
   rule_path rendering the void form `/c/...`:
-    FAIL rule_path('C:\\src\\a\\forge', windows): got '/c/src/a/forge', want '//c/src/a/forge'
+    FAIL rule_path('C:\\src\\a\\plasma', windows): got '/c/src/a/plasma', want '//c/src/a/plasma'
   lock as a no-op, real_home from expanduser, make_private as os.chmod(0o600):
     FAIL lock: a second taker waits and times out while the first holds it: got taken
     FAIL real_home comes from the system, not HOME or USERPROFILE: got the temp folder HOME was set to, want the profile folder
@@ -31,7 +31,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import sandbox  # noqa: E402
-from forge import sysutil  # noqa: E402
+from plasma import sysutil  # noqa: E402
 
 FAILS = []
 NOT_RUN = []
@@ -73,7 +73,7 @@ def t_lock(tmp):
     path = os.path.join(tmp, "lock")
     holder = subprocess.Popen([sys.executable, "-c", (
         "import sys, time; sys.path.insert(0, %r)\n"
-        "from forge import sysutil\n"
+        "from plasma import sysutil\n"
         "with sysutil.lock(%r, timeout=5):\n"
         "    print('held', flush=True)\n"
         "    time.sleep(3)\n") % (ROOT, path)], stdout=subprocess.PIPE, text=True)
@@ -525,9 +525,9 @@ def t_interpreter(tmp):
 
 
 RULES = [
-    ("/srv/a/forge", False, "//srv/a/forge"),
-    ("C:\\src\\a\\forge", True, "//c/src/a/forge"),
-    ("C:/src/a/forge/", True, "//c/src/a/forge"),
+    ("/srv/a/plasma", False, "//srv/a/plasma"),
+    ("C:\\src\\a\\plasma", True, "//c/src/a/plasma"),
+    ("C:/src/a/plasma/", True, "//c/src/a/plasma"),
     ("D:\\x", True, "//d/x"),
     # `..`, doubled separators and the \\?\ prefix normalised on both branches (review of 10.2)
     ("/srv/a/../b", False, "//srv/b"),

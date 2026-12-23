@@ -2,7 +2,7 @@
 """Phase 10 part 8 (T2): AGENTS.md / AGENTS.local.md layout, migration (`--migrate`), and uninstall.
 
 Checks:
-  1. `forge sync --migrate` (and `scripts/sync/sync_system_doc.py --migrate`) is a dry-run by default:
+  1. `plasma sync --migrate` (and `scripts/sync/sync_system_doc.py --migrate`) is a dry-run by default:
      writes nothing, reports pending renames/unlinks/includes/gitignore.
   2. Rule 1 (`lib.may_write()`): a refused `--migrate --apply` writes nothing and prints MODE: DRY-RUN.
   3. `--migrate --apply` migrates managed projects (including non-git ~/dev and git repos):
@@ -17,14 +17,14 @@ Checks:
      `!` line) and leaves every file byte-identical.
   6. Normal `sync_system_doc.py --apply` on a fresh project writes a real `AGENTS.md` (no `CLAUDE.md`,
      no `AGENTS.md -> CLAUDE.md` symlink), working even without symlink privileges.
-  7. `forge uninstall --apply` strips forge's pointer block from a migrated project's `AGENTS.md`
+  7. `plasma uninstall --apply` strips plasma's pointer block from a migrated project's `AGENTS.md`
      (keeping user text and include lines) AND from an unmigrated project's `CLAUDE.md`.
 
 Red-first output before implementation (recorded on base 2c951cf):
-  FAIL dry-run migrate exits 0 -- (2, "... forge: error: unrecognized arguments: --migrate")
+  FAIL dry-run migrate exits 0 -- (2, "... plasma: error: unrecognized arguments: --migrate")
   FAIL dev: CLAUDE.md renamed to real AGENTS.md (not symlink) -- (True, False)
   FAIL fresh normal sync creates real AGENTS.md and no CLAUDE.md -- (0, "... create:CLAUDE.md, SKIP-agents-md(not linked: ...):AGENTS.md ...")
-  FAIL uninstall setup: migrated project synced -- (0, "... create:CLAUDE.md, SKIP-agents-md(non-forge content):AGENTS.md ...")
+  FAIL uninstall setup: migrated project synced -- (0, "... create:CLAUDE.md, SKIP-agents-md(non-plasma content):AGENTS.md ...")
 """
 import json
 import os
@@ -36,8 +36,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
-sys.path.insert(0, sandbox.FORGE)
-from forge import owned, sysutil  # noqa: E402
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import owned, sysutil  # noqa: E402
 
 SCRIPT = os.path.join("scripts", "sync", "sync_system_doc.py")
 INCLUDE_CLAUDE = "@AGENTS.local.md"
@@ -77,16 +77,16 @@ def run_cmd(argv, cwd, env):
 
 def make_world(tag):
     top = sandbox.mkdtemp("inst-files-%s-" % tag)
-    root = os.path.join(top, "forge")
+    root = os.path.join(top, "plasma")
     home = os.path.join(top, "home")
     dev = os.path.join(top, "dev")
     tmp = os.path.join(top, "tmp")
     for d in (home, dev, tmp):
         os.makedirs(d)
     sandbox.copy_engine(root)
-    stack, machine = sandbox.stack_of(home), os.path.join(home, ".forge")  # lib.STACK and lib.MACHINE of the toy HOME
+    stack, machine = sandbox.stack_of(home), os.path.join(home, ".plasma")  # lib.STACK and lib.MACHINE of the toy HOME
     sandbox.seed(root, stack=stack)
-    cfg_path = os.path.join(stack, "config", "forge.json")
+    cfg_path = os.path.join(stack, "config", "plasma.json")
     cfg = json.loads(read(cfg_path))
     cfg["integrations"] = {k: False for k in cfg.get("integrations", {})}
     cfg["codex_harness"] = False
@@ -142,28 +142,28 @@ def main():
     write(os.path.join(repo_owned, "CLAUDE.md"), "# repo-owned rules\n")
     write(os.path.join(repo_owned, ".gitignore"), ".claude/AGENT-SYSTEM.md\n")
 
-    forge_bin = os.path.join(root, "bin", "forge")
+    plasma_bin = os.path.join(root, "bin", "plasma")
     before = sandbox.manifest(dev)
 
     # Dry-run: must write nothing
-    rc, out = run_cmd([sys.executable, forge_bin, "sync", "--migrate", "--all"], root, env)
+    rc, out = run_cmd([sys.executable, plasma_bin, "sync", "--migrate", "--all"], root, env)
     check("dry-run migrate exits 0", rc == 0, (rc, out[-500:]))
     check("dry-run migrate writes nothing on disk", sandbox.manifest(dev) == before, "dev changed in dry-run")
     check("dry-run migrate names pending rename", "rename-claude-md" in out and "rename-claude-local" in out, out[-600:])
 
     # Refused --apply (Rule 1: different checkout installed)
-    other = os.path.join(top, "other-forge")
-    write(os.path.join(other, "bin", "forge"), "")
+    other = os.path.join(top, "other-plasma")
+    write(os.path.join(other, "bin", "plasma"), "")
     sandbox.installed_settings(home, other)
     rc_ref, out_ref = run_cmd([sys.executable, os.path.join(root, SCRIPT), "--migrate", "--all", "--apply"], root, env)
     check("refused --migrate --apply writes nothing and says DRY-RUN",
           sandbox.manifest(dev) == before and "MODE: DRY-RUN" in out_ref, (rc_ref, out_ref[-400:]))
     sandbox.installed_settings(home, root)
 
-    # Apply via `forge sync --migrate --all --apply`
+    # Apply via `plasma sync --migrate --all --apply`
     frozen_before = sandbox.manifest(frozen)
     repo_before = read(os.path.join(repo_owned, "CLAUDE.md"))
-    rc, out = run_cmd([sys.executable, forge_bin, "sync", "--migrate", "--all", "--apply"], root, env)
+    rc, out = run_cmd([sys.executable, plasma_bin, "sync", "--migrate", "--all", "--apply"], root, env)
     check("migrate --apply exits 0", rc == 0, (rc, out[-600:]))
 
     # dev (non-git parent doc -> ~/dev/AGENTS.md)
@@ -194,7 +194,7 @@ def main():
           not os.path.lexists(os.path.join(app, "CLAUDE.local.md")) and read(app_loc) == "# app personal notes\n",
           read(app_loc))
     check("app: AGENTS.md keeps user text, pointer block, and both include lines once",
-          "# app rules" in app_text and "FORGE-SYSTEM-POINTER" in app_text
+          "# app rules" in app_text and "PLASMA-SYSTEM-POINTER" in app_text
           and app_text.splitlines().count(INCLUDE_CLAUDE) == 1
           and app_text.splitlines().count(INCLUDE_AGY) == 1, app_text)
     check("app: .gitignore ignores .claude/AGENT-SYSTEM.md and AGENTS.local.md and keeps node_modules/",
@@ -218,7 +218,7 @@ def main():
 
     # Idempotency: second migrate --apply is a no-op
     snap_after = sandbox.manifest(dev)
-    rc2, out2 = run_cmd([sys.executable, forge_bin, "sync", "--migrate", "--all", "--apply"], root, env)
+    rc2, out2 = run_cmd([sys.executable, plasma_bin, "sync", "--migrate", "--all", "--apply"], root, env)
     check("second migrate --apply exits 0 with 0 changes and identical files",
           rc2 == 0 and "0 change(s) applied." in out2 and sandbox.manifest(dev) == snap_after, (rc2, out2[-400:]))
 
@@ -277,25 +277,25 @@ def main():
     write(os.path.join(mig, "AGENTS.md"), "# migrated rules\n")
     rc_u0, out_u0 = run_cmd([sys.executable, os.path.join(root4, SCRIPT), "--migrate", "--project", "migrated", "--apply"], root4, env4)
     check("uninstall setup: migrated project synced",
-          rc_u0 == 0 and "FORGE-SYSTEM-POINTER" in (read(os.path.join(mig, "AGENTS.md")) or ""), (rc_u0, out_u0[-400:]))
+          rc_u0 == 0 and "PLASMA-SYSTEM-POINTER" in (read(os.path.join(mig, "AGENTS.md")) or ""), (rc_u0, out_u0[-400:]))
     # Seed unmigrated CLAUDE.md holding the exact pointer block (copied from migrated AGENTS.md)
     mig_text = read(os.path.join(mig, "AGENTS.md")) or ""
-    b_idx = mig_text.index("<!-- BEGIN FORGE-SYSTEM-POINTER")
-    e_idx = mig_text.index("<!-- END FORGE-SYSTEM-POINTER -->") + len("<!-- END FORGE-SYSTEM-POINTER -->")
+    b_idx = mig_text.index("<!-- BEGIN PLASMA-SYSTEM-POINTER")
+    e_idx = mig_text.index("<!-- END PLASMA-SYSTEM-POINTER -->") + len("<!-- END PLASMA-SYSTEM-POINTER -->")
     block = mig_text[b_idx:e_idx]
     write(os.path.join(unmig, "CLAUDE.md"), "# unmigrated rules\n\n" + block + "\n")
-    rc_u, out_u = run_cmd([sys.executable, os.path.join(root4, "bin", "forge"), "uninstall", "--apply"], root4, env4)
+    rc_u, out_u = run_cmd([sys.executable, os.path.join(root4, "bin", "plasma"), "uninstall", "--apply"], root4, env4)
     mig_after = read(os.path.join(mig, "AGENTS.md")) or ""
     unmig_after = read(os.path.join(unmig, "CLAUDE.md")) or ""
     check("uninstall removes pointer block from migrated AGENTS.md while keeping user text and includes",
-          rc_u == 0 and "FORGE-SYSTEM-POINTER" not in mig_after and "# migrated rules" in mig_after
+          rc_u == 0 and "PLASMA-SYSTEM-POINTER" not in mig_after and "# migrated rules" in mig_after
           and INCLUDE_CLAUDE in mig_after and INCLUDE_AGY in mig_after, (rc_u, mig_after, out_u[-500:]))
     check("uninstall removes pointer block from unmigrated CLAUDE.md while keeping user text",
-          "FORGE-SYSTEM-POINTER" not in unmig_after and unmig_after == "# unmigrated rules\n", (unmig_after, out_u[-500:]))
+          "PLASMA-SYSTEM-POINTER" not in unmig_after and unmig_after == "# unmigrated rules\n", (unmig_after, out_u[-500:]))
 
     # --- 5. A checkout with core.symlinks=false holds a symlink git tracks as a plain file, and `git add` keeps the link's mode: the
-    # pointer written into it was committed as a link whose target is the whole document. forge writes nothing there and names the
-    # repair, which is run here as printed. With core.symlinks=true git records the real file, so forge writes it (the control).
+    # pointer written into it was committed as a link whose target is the whole document. plasma writes nothing there and names the
+    # repair, which is run here as printed. With core.symlinks=true git records the real file, so plasma writes it (the control).
     top5, root5, home5, dev5, env5 = make_world("tracked-link")
 
     def symlinks(value):  # above every config file, so neither this machine nor what `git init` wrote decides
@@ -349,11 +349,11 @@ def main():
         mode = git5(path, "ls-files", "-s", "--", "AGENTS.md")[1]
         check("tracked link, %s: the printed repair makes it a real file, keeps its text, and the sync writes it" % name,
               len(printed) == 2 and all(rc == 0 for rc, _ in steps) and repaired == doc and mode.startswith("100644 ")
-              and (read(agents) or "").startswith(doc) and "FORGE-SYSTEM-POINTER" in read(agents), (printed, mode, repaired, steps))
+              and (read(agents) or "").startswith(doc) and "PLASMA-SYSTEM-POINTER" in read(agents), (printed, mode, repaired, steps))
     path = tracked_link("links-on", doc, doc)
     rc, out = sync5("links-on", "true")
     check("tracked link with core.symlinks=true: the real file that replaced it gets the pointer",
-          rc == 0 and "FORGE-SYSTEM-POINTER" in (read(os.path.join(path, "AGENTS.md")) or ""), (rc, out[-400:]))
+          rc == 0 and "PLASMA-SYSTEM-POINTER" in (read(os.path.join(path, "AGENTS.md")) or ""), (rc, out[-400:]))
 
     print("%d checks, %d failed" % (n_checks[0], len(failures)))
     sandbox.cleanup(bool(failures))

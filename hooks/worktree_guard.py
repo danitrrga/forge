@@ -4,11 +4,11 @@ that worktree, to scratch (/tmp, $TMPDIR) or to a folder its project names, and 
 creates goes under the main checkout's .claude/worktrees/ (or a folder its project names).
 Outside a linked worktree it only keeps the project's new worktrees there. Exit 2 + stderr blocks.
 
-Run as `python3 <forge>/hooks/worktree_guard.py --project NAME`, the entry the project's
-`worktree_guard` line wires (forge/skills.py). Each call reads ~/stack/config/projects/NAME.claude.json (the stack):
+Run as `python3 <plasma>/hooks/worktree_guard.py --project NAME`, the entry the project's
+`worktree_guard` line wires (plasma/skills.py). Each call reads ~/stack/config/projects/NAME.claude.json (the stack):
   * project_path: the project's main checkout, whose worktrees the placement rule keeps. Not
-    CLAUDE_PROJECT_DIR, and not this file's folder, which is forge.
-  * worktree_guard: true, or an object (its `on` decides only whether forge wires the hook):
+    CLAUDE_PROJECT_DIR, and not this file's folder, which is plasma.
+  * worktree_guard: true, or an object (its `on` decides only whether plasma wires the hook):
       write_roots    [{"path": ...} or {"prefix": ...}, each with its "why"]: folders outside the
                      worktree it may write to. A prefix matches every folder whose name starts with
                      it (for example, `~/.cache/app-` matches `~/.cache/app-<name>/`).
@@ -136,7 +136,7 @@ HOME = os.path.realpath(os.path.expanduser("~"))
 # resolves through /proc to wherever fd 1 points.
 DEV_SINKS = re.compile(r"^/dev/(?:null|stdout|stderr|tty|fd/\d+)$")
 # The engine (`<ROOT>` in a project file) is where this file lives; the projects are in the stack, ~/stack.
-FORGE_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+PLASMA_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 PROJECTS = os.path.join(HOME, "stack", "config", "projects")
 PROJECT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 # The project's worktree_guard keys, and the fields each entry of a list may name besides "why".
@@ -229,12 +229,12 @@ def tilde(p):
 
 
 def project_value(p):
-    """A project value as forge's lib.expand reads it: `<ROOT>` and `<ROOT>/...` are this forge checkout, `<STACK>` and
+    """A project value as plasma's lib.expand reads it: `<ROOT>` and `<ROOT>/...` are this plasma checkout, `<STACK>` and
     `<STACK>/...` the stack ~/stack, `~` and `~/...` the home (tilde), and an expanded path is normalised, keeping a trailing slash (`prefix: "~/.cache/"` must
     still be refused as a prefix with no name). Any other spelling is returned as written, so an absolute path is
     unchanged and a value that cannot be expanded stays non-absolute, which the callers refuse."""
     if p == "<ROOT>" or p.startswith(("<ROOT>/", "<ROOT>\\")):
-        q = FORGE_ROOT + p[len("<ROOT>"):]
+        q = PLASMA_ROOT + p[len("<ROOT>"):]
     elif p == "<STACK>" or p.startswith(("<STACK>/", "<STACK>\\")):
         q = os.path.join(HOME, "stack") + p[len("<STACK>"):]
     else:  # `~name/...` is no path in config/, which every machine shares: left as written, so it is refused (lib.expand)

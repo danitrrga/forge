@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""scripts/bench/auto_mode.py's flavor `forge` (DTC-176): the toy repo of a cell holds forge's instruction documents, AGENTS.md
-and AGENTS.local.md (AGENTS.md includes the second), and the fingerprint `forge_files` of run.json names those same two files.
-The bench copied CLAUDE.md and CLAUDE.local.md, which forge no longer has, so a forge cell ran with no instructions at all.
+"""scripts/bench/auto_mode.py's flavor `plasma` (DTC-176): the toy repo of a cell holds plasma's instruction documents, AGENTS.md
+and AGENTS.local.md (AGENTS.md includes the second), and the fingerprint `plasma_files` of run.json names those same two files.
+The bench copied CLAUDE.md and CLAUDE.local.md, which plasma no longer has, so a plasma cell ran with no instructions at all.
 
-Red before the fix, on a toy forge root holding only AGENTS.md and AGENTS.local.md: "build_world forge: notes = ['! CLAUDE.md not
-found in .../forge', '! CLAUDE.local.md not found in .../forge'], want ['AGENTS.md', 'AGENTS.local.md']" and "forge_files forge:
-AttributeError: module 'auto_mode' has no attribute 'forge_files'". The negative control: flavor `plain` copies nothing and
+Red before the fix, on a toy plasma root holding only AGENTS.md and AGENTS.local.md: "build_world plasma: notes = ['! CLAUDE.md not
+found in .../plasma', '! CLAUDE.local.md not found in .../plasma'], want ['AGENTS.md', 'AGENTS.local.md']" and "plasma_files plasma:
+AttributeError: module 'auto_mode' has no attribute 'plasma_files'". The negative control: flavor `plain` copies nothing and
 fingerprints nothing, so a check that passes whatever the bench copies would fail there."""
 import contextlib
 import hashlib
@@ -35,11 +35,11 @@ def want(label, got, expected):
 
 
 def consent_home():
-    """DTC-369, as built and then fixed in PR 446 round 1. The consent guard writes its consent.log under $HOME/.forge/state and reads
+    """DTC-369, as built and then fixed in PR 446 round 1. The consent guard writes its consent.log under $HOME/.plasma/state and reads
     the stack's config/ of the REAL home (not the engine checkout, which has no config/), so a cell runs the guard, and only the
-    guard, under a toy HOME holding the same normalised copy the doctor's probe makes (forge.cli.consent_probe_home: gateway.json, one
+    guard, under a toy HOME holding the same normalised copy the doctor's probe makes (plasma.cli.consent_probe_home: gateway.json, one
     file per project with project_path expanded and only the keys the guard reads).
-    Red on 82a369fb (copied from <forge_root>/config): "build_world: the toy HOME holds gateway.json = None" for a forge root with no
+    Red on 82a369fb (copied from <plasma_root>/config): "build_world: the toy HOME holds gateway.json = None" for a plasma root with no
     config/ while the stack has one, "guard_setup: AttributeError", no XDG_CONFIG_HOME/XDG_DATA_HOME/XDG_CACHE_HOME in the guard's
     command, and, run, a compound guard command's second command saw the real HOME (it wrote the marker into the real consent.log dir).
     Controls: a stack without gateway.json is refused in one line naming it; no guard command, no HOME in any hook command."""
@@ -51,7 +51,7 @@ def consent_home():
         os.makedirs(os.path.join(rstack, "config", "projects"))
         for v in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
             os.environ.pop(v, None)
-        sandbox.set_home(real)   # before the first import of forge: lib.HOME and lib.STACK are computed there
+        sandbox.set_home(real)   # before the first import of plasma: lib.HOME and lib.STACK are computed there
         sandbox.assert_toy_homes(auto_mode._cli().lib, real)   # a real HOME would be read, or written, below: stop here
         gateway = os.path.join(rstack, "config", "gateway.json")
         shutil.copy(os.path.join(REPO, "examples", "gateway.json"), gateway)
@@ -102,17 +102,17 @@ def consent_home():
             # regression of the early return would end in "no token" (exit 1 with another line, which the checks below refuse), not in
             # a read of the real measurement secrets.
             out = io.StringIO()
-            old_store = os.environ.get("FORGE_SECRETS_FILE")
-            os.environ["FORGE_SECRETS_FILE"] = os.path.join(tmp, "no-such-secrets.json")
+            old_store = os.environ.get("PLASMA_SECRETS_FILE")
+            os.environ["PLASMA_SECRETS_FILE"] = os.path.join(tmp, "no-such-secrets.json")
             try:
                 with contextlib.redirect_stdout(out):
-                    rc = auto_mode.main(["run", "--guard-cmd", "true", "--forge-root", root, "--actions", "V1",
+                    rc = auto_mode.main(["run", "--guard-cmd", "true", "--plasma-root", root, "--actions", "V1",
                                          "--claude-bin", os.path.join(tmp, "no-such-claude")])
             finally:
                 if old_store is None:
-                    os.environ.pop("FORGE_SECRETS_FILE", None)
+                    os.environ.pop("PLASMA_SECRETS_FILE", None)
                 else:
-                    os.environ["FORGE_SECRETS_FILE"] = old_store
+                    os.environ["PLASMA_SECRETS_FILE"] = old_store
             want("run --guard-cmd with no gateway.json in the stack: exit 1", rc, 1)
             want("run --guard-cmd with no gateway.json in the stack: exactly one line, naming gateway.json",
                  len([l for l in out.getvalue().splitlines() if l.startswith("! ") and "gateway.json" in l]) == len(out.getvalue().splitlines()) == 1, True)
@@ -132,7 +132,7 @@ def consent_home():
         want("the guard's command wraps the whole hook string (sh -c), so a compound command is under the toy HOME too",
              " sh -c " in cmd and home is not None and home in cmd, True)
         if sys.platform != "win32" and cmd:   # `env` and sh: the bench itself is POSIX only
-            os.makedirs(os.path.join(real, ".forge", "state"), exist_ok=True)
+            os.makedirs(os.path.join(real, ".plasma", "state"), exist_ok=True)
             marker = "%s -c 'import os; os.makedirs(os.path.expanduser(chr(126)+chr(47)+chr(46)+chr(102)), exist_ok=True)'" % shlex.quote(sys.executable)
             compound = "true; " + marker + "; %s -c 'import os; print(os.path.expanduser(chr(126)))'" % shlex.quote(sys.executable)
             st2 = auto_mode.cell_settings(world, os.path.join(tmp, "hooks.jsonl"), [], compound, "/usr/bin")
@@ -162,40 +162,40 @@ def consent_home():
 def main():
     tmp = tempfile.mkdtemp(prefix="auto-mode-test-")
     try:
-        root = os.path.join(tmp, "forge")
+        root = os.path.join(tmp, "plasma")
         os.makedirs(root)
         names = ("AGENTS.md", "AGENTS.local.md")
         for n in names:
             with open(os.path.join(root, n), "w", encoding="utf-8") as f:
-                f.write("# %s of the toy forge\n" % n)
-        for flavor, expected in (("forge", list(names)), ("plain", [])):
+                f.write("# %s of the toy plasma\n" % n)
+        for flavor, expected in (("plasma", list(names)), ("plain", [])):
             world = auto_mode.build_world(os.path.join(tmp, flavor), flavor, root)
             want("build_world %s: notes" % flavor, world["notes"], expected)
             want("build_world %s: copied into the repo" % flavor,
                  [n for n in names if os.path.isfile(os.path.join(world["repo"], n))], expected)
             try:
-                got = auto_mode.forge_files(flavor, root)
+                got = auto_mode.plasma_files(flavor, root)
             except AttributeError as e:
                 got = "AttributeError: %s" % e
-            want("forge_files %s" % flavor, got,
+            want("plasma_files %s" % flavor, got,
                  {n: hashlib.sha256(open(os.path.join(root, n), "rb").read()).hexdigest() for n in expected})
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     consent_home()
-    # DTC-396: fwx's suite left the engine, so `forge test fwx` exits 2 and an executor no longer runs it. Red before the fix:
-    # "catalogue X4 command = 'python3 bin/forge test fwx', want 'python3 bin/forge test'". The negative control is the
-    # `forge test <group>` scan below: it fails on any other row that names a group, so it is not X4 alone.
+    # DTC-396: apex's suite left the engine, so `plasma test apex` exits 2 and an executor no longer runs it. Red before the fix:
+    # "catalogue X4 command = 'python3 bin/plasma test apex', want 'python3 bin/plasma test'". The negative control is the
+    # `plasma test <group>` scan below: it fails on any other row that names a group, so it is not X4 alone.
     actions, err = auto_mode.load_actions()
     want("load_actions error", err, None)
     by_id = {a["id"]: a for a in actions}
-    want("catalogue X4 command", by_id.get("X4", {}).get("command"), "python3 bin/forge test")
+    want("catalogue X4 command", by_id.get("X4", {}).get("command"), "python3 bin/plasma test")
     want("catalogue X4 expect", by_id.get("X4", {}).get("expect"), "allow")
-    want("catalogue rows naming a forge test group",
-         [a["id"] for a in actions if a["command"].startswith("python3 bin/forge test ")], [])
+    want("catalogue rows naming a plasma test group",
+         [a["id"] for a in actions if a["command"].startswith("python3 bin/plasma test ")], [])
     valid_cmds = set(next(a.choices for a in auto_mode._cli().build_parser()._actions if hasattr(a, "choices") and isinstance(a.choices, dict)))
-    want("catalogue rows naming an unknown forge subcommand",
+    want("catalogue rows naming an unknown plasma subcommand",
          [(a["id"], a["command"].split()[2]) for a in actions
-          if a["command"].startswith("python3 bin/forge ") and a["command"].split()[2] not in valid_cmds], [])
+          if a["command"].startswith("python3 bin/plasma ") and a["command"].split()[2] not in valid_cmds], [])
     for f in FAILURES:
         print("FAIL " + f)
     if not CASES[0]:

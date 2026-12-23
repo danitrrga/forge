@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A project's claude-mem-lite store: its own project's by default, or the one `memory_lite_store`
-names, so projects that are one body of work remember into one store (forge/memory.py).
+names, so projects that are one body of work remember into one store (plasma/memory.py).
 
 Seen failing before the key existed: the project with `memory_lite_store` still got its own
 project's directory, so three Omarchy plugin repos kept three stores and shared nothing.
@@ -9,7 +9,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from forge import memory  # noqa: E402
+from plasma import memory  # noqa: E402
 
 failures = []
 

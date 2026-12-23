@@ -1,13 +1,13 @@
 # Finish setting up {{NAME}} for the agent framework
 
-You are a coding agent in {{FOLDER}}, a `{{TEMPLATE}}` project that forge has just set up with its plugins on. Two
-fields cannot be known without looking at the project, so forge left them unset, and `forge doctor {{NAME}}` says `NOT RUN, NOT ARMED`
+You are a coding agent in {{FOLDER}}, a `{{TEMPLATE}}` project that plasma has just set up with its plugins on. Two
+fields cannot be known without looking at the project, so plasma left them unset, and `plasma doctor {{NAME}}` says `NOT RUN, NOT ARMED`
 for them until they are set.
 
 ## Goal
 
 Propose a value for each of the two fields below, each checked by running it here, and hand them back as one JSON block. Write
-nothing in forge: the project's file (`config/projects/{{NAME}}.claude.json`) is forge's data, and its owner pastes your block into it.
+nothing in plasma: the project's file (`config/projects/{{NAME}}.claude.json`) is plasma's data, and its owner pastes your block into it.
 
 ## Interview the user
 
@@ -32,7 +32,7 @@ replacement in the same block.
 
 ## Also
 
-This folder has no `CLAUDE.md` or `AGENTS.md`, so the `instruction files` row of `forge doctor {{NAME}}` is a SKIP (NOT RUN, NOT ARMED) until the
+This folder has no `CLAUDE.md` or `AGENTS.md`, so the `instruction files` row of `plasma doctor {{NAME}}` is a SKIP (NOT RUN, NOT ARMED) until the
 project has one. Offer to write it; that is the project's own work and belongs in this repository.
 
 ## Hand back

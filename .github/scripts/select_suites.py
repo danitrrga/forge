@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Whether the engine suite of .github/workflows/checks.yml (`forge test`, about 12 minutes) is needed by a pull request, from the paths it changes.
+"""Whether the engine suite of .github/workflows/checks.yml (`plasma test`, about 12 minutes) is needed by a pull request, from the paths it changes.
 
 The suite is most of a CI run and runs unless every changed path is documentation no test reads. `engine` (lint, the fresh
-install and the test of `forge test`) and every job of ci.yml run always. Three rules keep a skipped suite from hiding a break:
+install and the test of `plasma test`) and every job of ci.yml run always. Three rules keep a skipped suite from hiding a break:
 
 1. Only a pull request is ever narrowed: a push to the default branch, a manual run or any other event selects the suite.
 2. Skipping is an allowlist (SKIP), never a guess: any other path, a new folder included, selects the suite.

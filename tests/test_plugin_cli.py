@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""14.3 C3: a forge plugin's `bin/` is on PATH for every harness, not only Claude Code (forge/plugins.py bin_plan and bin_sync, called by
-scripts/sync/relink_skills.py i.e. `forge skills`; the `plugin cli` row of `forge doctor`, forge/cli.py plugin_cli_row).
+"""14.3 C3: a plasma plugin's `bin/` is on PATH for every harness, not only Claude Code (plasma/plugins.py bin_plan and bin_sync, called by
+scripts/sync/relink_skills.py i.e. `plasma skills`; the `plugin cli` row of `plasma doctor`, plasma/cli.py plugin_cli_row).
 
-Claude Code puts an enabled plugin's `bin/` on its own PATH; Antigravity and Codex do not, and fwx's skills call a bare `fwx`. So
-`forge skills` makes each entry of each installed plugin's `bin/` reachable from `~/.local/bin`: a symlink on Linux and macOS; on Windows,
+Claude Code puts an enabled plugin's `bin/` on its own PATH; Antigravity and Codex do not, and apex's skills call a bare `apex`. So
+`plasma skills` makes each entry of each installed plugin's `bin/` reachable from `~/.local/bin`: a symlink on Linux and macOS; on Windows,
 for an entry with a `.cmd` beside it, a `<name>.cmd` shim that calls the plugin's `.cmd` by the path through the plugin folder's link.
 Dry-run until apply. It never overwrites a file it did not write (a symlink into the plugins home, or a shim carrying the marker line), and
 removes only what it wrote, for a plugin that is gone.
 
-In-process, in a toy world: lib.HOME is a toy folder, the plugins are real folders of its ~/.forge/plugins, PATH is set per case.
+In-process, in a toy world: lib.HOME is a toy folder, the plugins are real folders of its ~/.plasma/plugins, PATH is set per case.
 The Windows shape runs with plugins._windows faked where this is not Windows (the shim is text there); on Windows the shim is also
 run through cmd.exe, which checks that the arguments and the exit code pass through. The POSIX shape needs symbolic links.
 
-Fix round 3: a link in ~/.local/bin is forge's only when its own name is the file it names (an alias under another name survives an apply);
+Fix round 3: a link in ~/.local/bin is plasma's only when its own name is the file it names (an alias under another name survives an apply);
 the case-blind `taken` key is tested (real Windows: toyc.cmd renamed Toyc.cmd keeps its shim); the temp file of a shim is created exclusively
 (a link planted at its name is not written through); a PATH entry that sysutil cannot read (a ':' in its tail on Windows) is skipped, and PATH
 is not read at all with the gate off.
@@ -20,7 +20,7 @@ is not read at all with the gate off.
 Fix round 2 (a second review): a bin/ entry whose name is not a plain command name, or that is a symlink leaving the plugin's folder, is refused
 and named; the row searches PATH's absolute folders only (never the current folder, which Windows searches first; quoted entries read
 as the folder), so CWD = ~/.local/bin does not fake a PASS and CWD = the plugin's bin/ does not fake a FAIL; a plugin with nothing
-reachable still prints what it left out, and the row says so; every plugin folder here is a symlink to its checkout, as ~/.forge/plugins/fwx
+reachable still prints what it left out, and the row says so; every plugin folder here is a symlink to its checkout, as ~/.plasma/plugins/apex
 is, so a link or shim naming the real path instead of plugins/<name> is caught.
 
 Fix round 1 (PR review, each seen red first, the lines are in the commit message): the step and the row only run with a non-Claude harness on
@@ -28,11 +28,11 @@ Fix round 1 (PR review, each seen red first, the lines are in the commit message
 into the plugin's bin/ was written through, so the plugin's own .cmd was overwritten); the shim is one batch layer (the plugin's .cmd
 text with %~dp0 made the plugins-home path), run through a real cmd.exe with ^ & % and quotes in the arguments; the plugin's own bin/ on
 PATH neither counts as the link nor hides a missing one; an entry whose name already resolves elsewhere on PATH is refused, never shadowed;
-a symlink is forge's only when it names exactly <plugins>/<name>/bin/<file>; a stale link or shim is rewritten; `.cmd` files are no
+a symlink is plasma's only when it names exactly <plugins>/<name>/bin/<file>; a stale link or shim is rewritten; `.cmd` files are no
 entries on POSIX; Windows names are compared case-blind.
 
 Seen failing first, on the code before the step existed (every case, the first ones):
-  AttributeError: module 'forge.plugins' has no attribute '_windows'   (the first call of the suite's sync())
+  AttributeError: module 'plasma.plugins' has no attribute '_windows'   (the first call of the suite's sync())
 Negative controls are cases here: a foreign file in ~/.local/bin is left alone (posix and windows), an uninstalled plugin's link or shim is
 removed and a foreign one beside it is kept, the row FAILs when ~/.local/bin is not on PATH and when the link was never made, and SKIPs
 (NOT RUN, NOT ARMED) with no plugin `bin/`."""
@@ -48,14 +48,14 @@ TOY = sandbox.mkdtemp("plugin-cli-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 import json  # noqa: E402
 import shutil  # noqa: E402
-from forge import cli, lib, plugins, sysutil  # noqa: E402
+from plasma import cli, lib, plugins, sysutil  # noqa: E402
 
-assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
 
 failures = []
@@ -65,7 +65,7 @@ HOST_GIT = shutil.which("git")  # before the cases set PATH
 BIN = os.path.join(HOME, ".local", "bin")
 SYMLINKS = sysutil.can_symlink()
 EMPTY = os.path.join(TOY, "empty")
-CMD_TEXT = '@echo off\r\nsetlocal\r\n"%s" "%%~dp0toyc" %%*\r\nexit /b %%errorlevel%%\r\n' % sys.executable  # what fwx.cmd does, in short
+CMD_TEXT = '@echo off\r\nsetlocal\r\n"%s" "%%~dp0toyc" %%*\r\nexit /b %%errorlevel%%\r\n' % sys.executable  # what apex.cmd does, in short
 
 
 def check(label, ok, detail=""):
@@ -83,8 +83,8 @@ def write(path, text, mode=None):
 
 
 def plugin(name, entries=(), cmds=(), cmd_text=None):
-    """~/.forge/plugins/<name> with a forge-plugin.json, bin/<entry> for each of `entries` and bin/<entry>.cmd (`cmd_text`, else CMD_TEXT) for each of `cmds`.
-    Where symbolic links work the folder is a link to a checkout elsewhere, as ~/.forge/plugins/fwx is (`forge plugin add`): what forge writes must name
+    """~/.plasma/plugins/<name> with a plasma-plugin.json, bin/<entry> for each of `entries` and bin/<entry>.cmd (`cmd_text`, else CMD_TEXT) for each of `cmds`.
+    Where symbolic links work the folder is a link to a checkout elsewhere, as ~/.plasma/plugins/apex is (`plasma plugin add`): what plasma writes must name
     the plugins/<name> path, never the real one."""
     root = os.path.join(lib.MACHINE, "plugins", name)
     if SYMLINKS:
@@ -92,7 +92,7 @@ def plugin(name, entries=(), cmds=(), cmd_text=None):
         os.makedirs(real, exist_ok=True)
         os.makedirs(os.path.dirname(root), exist_ok=True)
         sysutil.symlink(real, root)
-    write(os.path.join(root, "forge-plugin.json"), '{"harness": ["claude"]}\n')
+    write(os.path.join(root, "plasma-plugin.json"), '{"harness": ["claude"]}\n')
     for e in entries:
         write(os.path.join(root, "bin", e), "#!/usr/bin/env python3\n", 0o755)
     for e in cmds:
@@ -101,8 +101,8 @@ def plugin(name, entries=(), cmds=(), cmd_text=None):
 
 
 def integrations(**on):
-    """config/forge.json of the toy world: these integrations (agy and codex default off), read afresh by lib.on."""
-    lib.SETTINGS = os.path.join(lib.STACK, "config", "forge.json")
+    """config/plasma.json of the toy world: these integrations (agy and codex default off), read afresh by lib.on."""
+    lib.SETTINGS = os.path.join(lib.STACK, "config", "plasma.json")
     write(lib.SETTINGS, json.dumps({"integrations": dict({"codex": False, "agy": False, "consent": False}, **on)}))
     lib.settings.cache_clear()
 
@@ -207,7 +207,7 @@ else:
     check("posix control: each foreign file is said and skipped", sum("left alone" in l for l in lines) == 2 and not failed, (lines, failed))
     set_path(BIN)
     r = row(windows=False)
-    check("posix control: the row FAILs on a foreign file", r.level == "FAIL" and "not forge's" in r.detail, (r.level, r.detail))
+    check("posix control: the row FAILs on a foreign file", r.level == "FAIL" and "not plasma's" in r.detail, (r.level, r.detail))
 
     # control: an uninstalled plugin's link is removed, a foreign link beside it stays; a plugin's removed entry goes too
     reset()
@@ -238,27 +238,27 @@ else:
     sync(True, windows=False)
     check("posix: a .cmd file of bin/ is no entry", listing() == ["toyc"], listing())
 
-    # N5: a symlink is forge's only when it names exactly <plugins>/<name>/bin/<file>
+    # N5: a symlink is plasma's only when it names exactly <plugins>/<name>/bin/<file>
     reset()
     plugin("toy", entries=("toyc", "other"))
     os.makedirs(BIN)
-    os.symlink(os.path.join(lib.MACHINE, "plugins", "toy", "forge-plugin.json"), os.path.join(BIN, "toyc"))  # into the plugins home, not into a bin/
+    os.symlink(os.path.join(lib.MACHINE, "plugins", "toy", "plasma-plugin.json"), os.path.join(BIN, "toyc"))  # into the plugins home, not into a bin/
     os.symlink(os.path.join(plugin_bin(), "sub", "other"), os.path.join(BIN, "other"))  # deeper than bin/<file>
     lines, failed = sync(True, windows=False)
-    check("posix control N5: a symlink into the plugins home that is not bin/<file> is left alone", target(os.path.join(BIN, "toyc")).endswith("forge-plugin.json") and
+    check("posix control N5: a symlink into the plugins home that is not bin/<file> is left alone", target(os.path.join(BIN, "toyc")).endswith("plasma-plugin.json") and
           target(os.path.join(BIN, "other")).endswith(sysutil.canonical(os.path.join("bin", "sub", "other"))) and sum("left alone" in l for l in lines) == 2, (lines, listing()))
 
-    # N7: a link of forge's naming an old source is rewritten
+    # N7: a link of plasma's naming an old source is rewritten
     reset()
     plugin("toy", entries=("toyc",))
     os.makedirs(BIN)
-    os.symlink(os.path.join(plugin_bin("gone"), "toyc"), os.path.join(BIN, "toyc"))  # forge's link of a plugin that is gone, the same command
+    os.symlink(os.path.join(plugin_bin("gone"), "toyc"), os.path.join(BIN, "toyc"))  # plasma's link of a plugin that is gone, the same command
     lines, failed = sync(False, windows=False)
     check("posix update: a dry-run says it would link and leaves the old link", any("would be linked" in l for l in acts(lines)) and target(os.path.join(BIN, "toyc")).endswith(sysutil.canonical(os.path.join("gone", "bin", "toyc"))), lines)
     lines, failed = sync(True, windows=False)
-    check("posix update: a link of forge's naming an old source is rewritten", not failed and target(os.path.join(BIN, "toyc")) == sysutil.canonical(os.path.join(plugin_bin(), "toyc")), lines)
+    check("posix update: a link of plasma's naming an old source is rewritten", not failed and target(os.path.join(BIN, "toyc")) == sysutil.canonical(os.path.join(plugin_bin(), "toyc")), lines)
 
-    # C1: a link of the person's own naming a plugin's file under another name is no forge link: an apply leaves it
+    # C1: a link of the person's own naming a plugin's file under another name is no plasma link: an apply leaves it
     reset()
     plugin("toy", entries=("toyc",))
     sync(True, windows=False)
@@ -281,33 +281,33 @@ check("windows: apply writes a .cmd shim per .cmd and an sh shim per sh script (
 check("windows: an entry without a .cmd is said to be reachable from Git Bash only", any("bare" in l and "no .cmd" in l and "Git Bash only" in l for l in lines), lines)
 sh_shim = open(os.path.join(BIN, "toyc"), newline="").read() if os.path.isfile(os.path.join(BIN, "toyc")) else ""
 check("windows: the sh shim execs the plugin's script by the path through its link, forward slashes, LF lines, with the marker line",
-      sh_shim == "#!/bin/sh\n# %s: toy (written by `forge skills`, removed with the plugin)\nexec '%s' \"$@\"\n" % (plugins.BIN_MARK, (plugin_bin() + "/toyc").replace("\\", "/"))
+      sh_shim == "#!/bin/sh\n# %s: toy (written by `plasma skills`, removed with the plugin)\nexec '%s' \"$@\"\n" % (plugins.BIN_MARK, (plugin_bin() + "/toyc").replace("\\", "/"))
       and "checkouts" not in sh_shim, sh_shim)
 real_windows, plugins._windows = plugins._windows, (lambda: True)  # as sync(windows=True) fakes it
 try:
     owner = plugins._ours(os.path.join(BIN, "toyc"))
 finally:
     plugins._windows = real_windows
-check("windows: the sh shim is forge's own (removed with the plugin)", owner == "toy", owner)
+check("windows: the sh shim is plasma's own (removed with the plugin)", owner == "toy", owner)
 shim = open(os.path.join(BIN, "toyc.cmd"), newline="").read() if os.path.isfile(os.path.join(BIN, "toyc.cmd")) else ""
 here = plugin_bin() + "\\"
 check("windows G4: the shim names plugins/<name>, not the real path of a linked plugin folder", "checkouts" not in shim, shim)
 check("windows: the shim is the plugin's .cmd text, %~dp0 made the plugin folder's bin\\ (by the path through its link), with the marker line",
-      shim == "@echo off\r\nrem %s: toy (written by `forge skills`, removed with the plugin)\r\n%s" % (plugins.BIN_MARK, CMD_TEXT.replace("%~dp0", here)) and "%~dp0" not in shim, shim)
+      shim == "@echo off\r\nrem %s: toy (written by `plasma skills`, removed with the plugin)\r\n%s" % (plugins.BIN_MARK, CMD_TEXT.replace("%~dp0", here)) and "%~dp0" not in shim, shim)
 lines, failed = sync(True, windows=True)
 check("windows: a second apply writes nothing", any("0 linked" in l for l in lines) and not failed, lines)
 
-# N7: a shim of forge's with an old body is rewritten
+# N7: a shim of plasma's with an old body is rewritten
 with open(os.path.join(BIN, "toyc.cmd"), "wb") as fh:
     fh.write(b"@echo off\r\nrem %s: toy (old)\r\n@echo old\r\n" % plugins.BIN_MARK.encode())
 lines, failed = sync(False, windows=True)
 check("windows update: a dry-run says it would link and leaves the old shim", any("would be linked" in l for l in acts(lines)) and b"@echo old" in bytes_of(os.path.join(BIN, "toyc.cmd")), lines)
 lines, failed = sync(True, windows=True)
-check("windows update: a shim of forge's with an old body is rewritten", not failed and b"@echo old" not in bytes_of(os.path.join(BIN, "toyc.cmd")), lines)
+check("windows update: a shim of plasma's with an old body is rewritten", not failed and b"@echo old" not in bytes_of(os.path.join(BIN, "toyc.cmd")), lines)
 
 # N6: a % in the plugin folder's path is doubled in the shim
 real_machine = lib.MACHINE
-lib.MACHINE = os.path.join(TOY, "100%", ".forge")
+lib.MACHINE = os.path.join(TOY, "100%", ".plasma")
 try:
     plugin("pct", cmds=("toyc",))
     lines, failed = sync(True, windows=True)
@@ -340,7 +340,7 @@ if SYMLINKS:
     reset()
     plugin("toy", cmds=("toyc", "other"))
     os.makedirs(BIN)
-    os.symlink(os.path.join(plugin_bin("gone"), "toyc.cmd"), os.path.join(BIN, "toyc.cmd"))  # forge's form, its plugin gone: dangling
+    os.symlink(os.path.join(plugin_bin("gone"), "toyc.cmd"), os.path.join(BIN, "toyc.cmd"))  # plasma's form, its plugin gone: dangling
     try:
         lines, failed = sync(True, windows=True)
         raised = None
@@ -443,7 +443,7 @@ if REAL_WINDOWS:
 else:
     NOT_RUN.append("the shim run through cmd.exe (not Windows): the shim's text is checked, its arguments and exit code are not")
 
-# #456: the sh shim, run by Git Bash by its bare name (as Claude Code's Bash tool runs `fwx`): arguments and the exit code pass through.
+# #456: the sh shim, run by Git Bash by its bare name (as Claude Code's Bash tool runs `apex`): arguments and the exit code pass through.
 # Seen failing before the sh shim: "bash: toyc: command not found" (exit 127).
 GIT_BASH = None
 if REAL_WINDOWS and HOST_GIT:
@@ -463,7 +463,7 @@ if GIT_BASH:
 else:
     NOT_RUN.append("the sh shim run by Git Bash (not Windows, or no Git Bash beside git)")
 
-# --- `forge skills` itself: scripts/sync/relink_skills.py calls the step, also when the checkout holds no skill ------------------------
+# --- `plasma skills` itself: scripts/sync/relink_skills.py calls the step, also when the checkout holds no skill ------------------------
 import contextlib  # noqa: E402
 import io  # noqa: E402
 reset()
@@ -471,7 +471,7 @@ plugin("toy", cmds=("toyc",) if REAL_WINDOWS else (), entries=() if REAL_WINDOWS
 if REAL_WINDOWS or SYMLINKS:
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        mod = lib.load_module("relink_skills_under_test", os.path.join(sandbox.FORGE, "scripts", "sync", "relink_skills.py"))
+        mod = lib.load_module("relink_skills_under_test", os.path.join(sandbox.PLASMA, "scripts", "sync", "relink_skills.py"))
         code = mod.main(["--all"])
     check("relink_skills dry-run: names the entry it would link and exits 0", code == 0 and "plugin cli toy" in out.getvalue() and "would be linked" in out.getvalue() and not os.path.lexists(BIN), (code, out.getvalue()))
 
@@ -490,7 +490,7 @@ for shape, windows in (("posix", False), ("windows", True)):
     plugin("toy", entries=("toyc",), cmds=("toyc",) if windows else ())
     set_path(os.path.join(TOY, "elsewhere"))
     r = row(windows=windows)
-    check("row %s: FAILs naming `forge skills --apply` when the link was never made" % shape, r.level == "FAIL" and "forge skills --apply" in r.detail, (r.level, r.detail))
+    check("row %s: FAILs naming `plasma skills --apply` when the link was never made" % shape, r.level == "FAIL" and "plasma skills --apply" in r.detail, (r.level, r.detail))
     sync(True, windows=windows)
     r = row(windows=windows)
     check("row %s control: FAILs naming the folder when ~/.local/bin is not on PATH" % shape, r.level == "FAIL" and "not on PATH" in r.detail and "~" in r.detail, (r.level, r.detail))
