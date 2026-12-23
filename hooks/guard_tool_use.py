@@ -884,8 +884,8 @@ KEYRING = {"secret-tool": ("search", "lookup"), "pass": ("show",), "security": (
            "glab": ("auth status --show-token",), "git": ("credential fill",),
            "gcloud": ("auth print-access-token", "auth print-identity-token", "auth application-default print-access-token"),
            "claude": ("mcp get",)}
-# `-t`, alone or in a cluster, is the same option; what follows an `h` or an `f` is that option's value.
-SHOW_TOKEN = re.compile(r"^(?:--show-token|-[^-hf]*t)", re.I)
+# `-t`, alone or in a cluster, is `--show-token`; what follows an `h` or an `f` is that option's value.
+SHOW_TOKEN = re.compile(r"^-[^-hf]*t", re.I)
 KEYRING_TEXT = ("this would print a stored credential (a keyring entry, a login token or an MCP server's environment) into the "
                 "transcript, and no path check can catch it. Instead, to see whether a login works, run `gh auth status`; gh, git and "
                 "gcloud use their login by themselves, so no command needs the token. `claude mcp list` shows whether a server works. "
@@ -893,10 +893,14 @@ KEYRING_TEXT = ("this would print a stored credential (a keyring entry, a login 
 
 
 def runs(args, command):
-    """Whether the words after a program are `command`: its words in order, any option and the value it may take between them."""
-    want, value = command.split(), False
+    """Whether the words after a program are `command`: its words in order, any option and the value it may take between them,
+    and its flag, when it has one, anywhere."""
+    words, dashes, flag = command.partition("--")
+    if flag and not any(a.lower().startswith(dashes + flag) or (flag == "show-token" and SHOW_TOKEN.match(a)) for a in args):
+        return False
+    want, value = words.split(), False
     for a in args:
-        if want and (a.lower() == want[0] or (want[0] == "--show-token" and SHOW_TOKEN.match(a))):
+        if want and a.lower() == want[0]:
             want, value = want[1:], False
         elif a.startswith("-"):
             value = "=" not in a

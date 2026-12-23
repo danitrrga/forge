@@ -503,6 +503,10 @@ BASH_ALLOW += ['gh auth token > "$T"', 'gh auth status', 'gh auth status -a -h g
 # home). Red before: "SHOULD BLOCK but rc=0: 'claude mcp get x'".
 BASH_BLOCK += [('claude mcp get x', KEYRING), ('claude --debug mcp get x', KEYRING), ('claude mcp get x | grep KEY', KEYRING)]
 BASH_ALLOW += ['claude mcp list', 'claude mcp get x > /tmp/f', 'claude mcp remove get']
+# The option that makes a command print counts wherever it stands: gh takes it before `status` too.
+# Red before: "SHOULD BLOCK but rc=0: 'gh auth -at status'".
+BASH_BLOCK += [('gh auth -at status', KEYRING), ('gh auth --show-token=true status', KEYRING)]
+BASH_ALLOW += ['gh auth -a status']
 
 # A refusal whose cause is in a heredoc body points at the Write tool; the others do not.
 # The second, unparseable for its apostrophe (the raw fallback), refused by K4: red before the hint was added to K4,
