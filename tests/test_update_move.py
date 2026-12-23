@@ -18,6 +18,9 @@ Red on the finished swap with one thing taken out:
   the question about the disk     FAIL a git folder on another disk: refused = False, want True
   GIT_ATTR_SOURCE                 FAIL forward: files that differ = ['go.bat'], want []   (its CRLF rule is new in that version)
   the question about links        FAIL a folder that is a link: the file behind it is there = False, want True
+  the two names of one file       FAIL an edit of a name that changes its case: refused = False, want True   (Windows and macOS)
+Red before those two names were one file for the swap, on macOS, where a rename onto `case.txt` keeps that name:
+  FAIL refused in the middle: files that changed = ['Case.txt', 'case.txt'], want []
 """
 import concurrent.futures
 import contextlib
@@ -235,6 +238,7 @@ def in_the_way(toys):
     """An edit of a file that changes, of one that goes, a deletion, and files of the person's where new ones go."""
     old, new = toys.old, toys.new
     for label, rel in (("a local edit", "change.txt"), ("an edit of a file that goes", "gone/deep/old.txt"),
+                       ("an edit of a name that changes its case", "Case.txt"),
                        ("an untracked file", "new/deep/added.txt"), ("an ignored file", "kept.local")):
         repo = toys.repo()
         put(repo, rel, "mine\n")
