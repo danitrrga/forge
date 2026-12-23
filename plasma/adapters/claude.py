@@ -77,7 +77,8 @@ def sync_project(p):
         out.append(ov)
     out += ["   ! " + e for e in env_errors]
     if settings_ok:
-        out += deny_lines
+        if not lib.BANG.match(ov or ""):  # a refused file got no rule
+            out += deny_lines
         out += list(plugins.write(ctx, p.name, prof, p.secrets))
     return out
 

@@ -1236,6 +1236,11 @@ if CAN_SYMLINK:
           "symlinked .claude with no secrets: exit %r, link kept %s, target exists %s, output %r"
           % (code, os.path.islink(os.path.join(d, ".claude")), os.path.exists(target_slp),
              [l for l in out.splitlines() if "overrides ->" in l]))
+    # Red when a refusal was followed by them: "FAIL a refused settings file: 3 `+ deny` line(s) for rules it did not get".
+    added = [l for l in out.splitlines() if l.startswith("  + deny ")]
+    check(not added, "a refused settings file: %d `+ deny` line(s) for rules it did not get" % len(added))
+    code, out, _ = case("sl-normal-nosecret", {"a": {"env": {"PLAIN": "hello"}}})
+    check(code == 0 and "  + deny " in out, "a written settings file has its `+ deny` lines (control): exit %r, output %r" % (code, out))
 else:
     UNARMED.append('a symlinked .claude with no secrets')
 
