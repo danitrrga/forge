@@ -41,7 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-from plasma import plugins, sysutil  # noqa: E402
+from plasma import new, plugins, sysutil  # noqa: E402
 
 SECTIONS = ["project file", "instructions", "plugins", ".apex/", "hooks and guards", "repository (repo kit, ruleset and review gate)",
             "plugin setup", "missing", "doctor"]
@@ -372,6 +372,47 @@ def a_no_guard(w):
     check("no-guard calls nothing", not w.gh_calls(), "calls %s" % w.gh_calls())
     check("no-guard missing", "review gate" in section(out, "missing") and "waits for the runner" in section(out, "missing"), tail(section(out, "missing")))
     check("no-guard caller", not os.path.exists(os.path.join(d, ".github", "workflows", "review-gate.yml")), "a gate caller was written")
+    # Seen failing: "no-guard writes no kit file -- .github, lefthook.yml, uv.toml".
+    kit = [n for n in (".github", "lefthook.yml", "uv.toml") if os.path.lexists(os.path.join(d, n))]
+    check("no-guard writes no kit file", not kit, ", ".join(kit))
+
+
+def a_own_kit_file(w):
+    """A file of the person's own where the kit has one stays, the kit writes nothing and `missing` says it; the run is no failure.
+    Red (seen): "own lefthook.yml: exit" -- exit 1, missing: repo kit  python.exe exited 1: ... already has lefthook.yml -- nothing written."""
+    d = w.existing()
+    write(os.path.join(d, "lefthook.yml"), "mine: true\n")
+    code, out = w.plasma("project", "add", d, "--apply")
+    missing = section(out, "missing")
+    check("own lefthook.yml: exit", code == 0, "exit %d, missing: %s" % (code, tail(missing)))
+    check("own lefthook.yml: missing names it", any("repo kit" in l and "lefthook.yml" in l for l in missing.splitlines()), tail(missing))
+    check("own lefthook.yml: kept, and no kit file beside it", open(os.path.join(d, "lefthook.yml"), encoding="utf-8").read() == "mine: true\n"
+          and not os.path.lexists(os.path.join(d, ".github")), "%s" % os.listdir(d))
+
+
+def a_kit_variant(w):
+    """The kit of a Node.js folder is npm's or pnpm's by its `packageManager`, else by its lock file, and pnpm's with neither.
+    Red (seen, the kit was always pnpm's): "npm kit: its files -- checks.yml runs npm ci False, pnpm-workspace.yaml there True"."""
+    for label, manager, locks, want in (("neither", None, (), "node-pnpm"), ("pnpm-lock.yaml", None, ("pnpm-lock.yaml", "package-lock.json"), "node-pnpm"),
+                                        ("package-lock.json", None, ("package-lock.json",), "node-npm"),
+                                        ("packageManager npm", "npm@11.4.0", ("pnpm-lock.yaml",), "node-npm"),
+                                        ("packageManager pnpm", "pnpm@10.12.1", ("package-lock.json",), "node-pnpm")):
+        folder = os.path.join(w.top, label)
+        write_json(os.path.join(folder, "package.json"), {"packageManager": manager} if manager else {})
+        for lock in locks:
+            write(os.path.join(folder, lock), "{}\n")
+        got = new.kit_variant(folder, None, False)
+        check("kit variant: %s" % label, got == want, "got %s, want %s" % (got, want))
+    d = w.existing()
+    os.remove(os.path.join(d, "pyproject.toml"))
+    write_json(os.path.join(d, "package.json"), {"name": "myapp"})
+    write_json(os.path.join(d, "package-lock.json"), {})
+    out = w.plasma("project", "add", d, "--apply")[1]
+    checks = os.path.join(d, ".github", "workflows", "checks.yml")
+    npm_ci = os.path.isfile(checks) and "run: npm ci" in open(checks, encoding="utf-8").read()
+    pnpm_file = os.path.lexists(os.path.join(d, "pnpm-workspace.yaml"))
+    check("npm kit: its files", npm_ci and not pnpm_file, "checks.yml runs npm ci %s, pnpm-workspace.yaml there %s: %s" % (
+        npm_ci, pnpm_file, tail(section(out, "repository (repo kit, ruleset and review gate)"))))
 
 
 def guard_hooks(w, folder):
@@ -590,7 +631,7 @@ def a_setup_failures(w):
 
 def main():
     for label, fn in (("the old command", a_old_command), ("plan", a_plan), ("make", a_make), ("adopt", a_adopt), ("team", a_team),
-                      ("setup env", a_setup_env), ("setup failures", a_setup_failures), ("no guard", a_no_guard), ("command guard", a_command_guard),
+                      ("setup env", a_setup_env), ("setup failures", a_setup_failures), ("no guard", a_no_guard), ("a kit file of their own", a_own_kit_file), ("the kit of a Node.js folder", a_kit_variant), ("command guard", a_command_guard),
                       ("command guard, team", a_command_guard_team), ("command guard, shared", a_command_guard_shared),
                       ("no command guard", a_no_command_guard), ("no guard keeps the guard", a_no_guard_keeps_command_guard), ("a refused guard", a_refused),
                       ("a policy that blocks the gate", a_blocked_policy),

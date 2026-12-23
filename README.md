@@ -268,7 +268,8 @@ rest goes on.
   holds that file, `plasma project add` reads them from it. `--plugin P` (repeat) lists a Plasma plugin of `plugins/`, and each one's setup
   commands run with `--apply`.
 - The repository's guard (the repo kit, the ruleset, the review gate's caller and, on a public repository, the Actions policy that allows `pull_request_target`) is set up with the project; `--no-guard
-  --no-guard-reason WHY` leaves it out and says why under `missing`.
+  --no-guard-reason WHY` leaves it out and says why under `missing`. The repo kit of a Node.js project uses npm when its `packageManager` or
+  its lock file says npm, and pnpm otherwise. When the folder has a file of its own where the kit has one, the kit writes nothing and `missing` names the file.
 
 `plasma new @NAME` (profiles only, below) makes a session profile; `plasma new NAME` and `plasma new PATH` exit 2 naming `plasma project add`.
 

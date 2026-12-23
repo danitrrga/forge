@@ -10,8 +10,8 @@ What is written, in order: the folder (a made project: .gitignore, README.md, gi
 keeps documents there, and `plasma sync --apply NAME`. Those first writes are all or nothing: a failure or a signal takes out what this
 run made. The steps after that talk to other programs (the repo kit, GitHub, each plugin's `setup` commands, `plasma doctor`): one that
 fails is listed under `missing` with the words of the program that refused, and the rest of the run goes on. `--no-guard [WHY]` leaves
-the guard out: the project file has no `default_branch_protected`, no review gate caller is written, and `missing` names the review
-gate with WHY.
+the guard out: the project file has no `default_branch_protected`, no repo kit and no review gate caller is written, and `missing` names
+the review gate with WHY.
 
 A plugin's `setup` commands (its plasma-plugin.json) run with <PROJECT> the project's name; that is how a plugin makes what it
 needs for the project without plasma naming it.
@@ -365,10 +365,10 @@ TEMPLATES_DIR = os.path.join(lib.ROOT, "examples", "templates")
 TEMPLATE_KEYS = ("description", "servers", "plugins", "checks", "skill_sets")
 PLACEHOLDER = re.compile(r"\{\{([A-Za-z][A-Za-z0-9_]*)\}\}")
 README = "# {{NAME}}\n"
-# The repo kit's runtime (repo-kit/kit.py) of each template; a template that is no key has none, and the kit is listed under `missing`.
-KIT_RUNTIME = {"python": "python", "node": "node", "next": "node", "tauri": "node"}
-# What an adopted folder's manifest says its runtime is.
-KIT_MANIFESTS = (("pyproject.toml", "python"), ("package.json", "node"))
+# The repo kit's variant (a folder of repo-kit/files) of each template; a template that is no key has none, and the kit is listed under `missing`.
+KIT_VARIANT = {"python": "python-uv", "node": "node-pnpm", "next": "node-pnpm", "tauri": "node-pnpm"}
+# What an adopted folder's manifest says its variant is (a package.json: node-npm when the project uses npm).
+KIT_MANIFESTS = (("pyproject.toml", "python-uv"), ("package.json", "node-pnpm"))
 KIT_CI = os.path.join(".github", "workflows", "ci.yml")
 APEX_README = ("# .apex\n\nThe agent documents of this project: plans, status and checkpoints. They are committed with the project, "
               "so every session and every member reads the same ones.\n")
@@ -581,11 +581,29 @@ def project_fields(a, template):
     return fields
 
 
-def kit_runtime(target, template_name, make):
-    """The repo kit runtime of the project: its template's, or (a folder that exists) the one its manifest says; None when it has none."""
+def uses_npm(target):
+    """Whether the Node.js project in `target` uses npm: its `packageManager` says so, or, without one, its only lock file is npm's."""
+    package = lib.read_json(os.path.join(target, "package.json"), quiet=True)
+    manager = package.get("packageManager") if isinstance(package, dict) else None
+    if isinstance(manager, str):
+        return manager.split("@")[0] == "npm"
+    has = lambda name: os.path.isfile(os.path.join(target, name))  # noqa: E731
+    return (has("package-lock.json") or has("npm-shrinkwrap.json")) and not has("pnpm-lock.yaml")
+
+
+def kit_variant(target, template_name, make):
+    """The repo kit variant of the project: its template's, or (a folder that exists) the one its manifest says; None when it has none."""
     if make:
-        return KIT_RUNTIME.get(template_name)
-    return next((rt for manifest, rt in KIT_MANIFESTS if os.path.isfile(os.path.join(target, manifest))), None)
+        return KIT_VARIANT.get(template_name)
+    variant = next((v for manifest, v in KIT_MANIFESTS if os.path.isfile(os.path.join(target, manifest))), None)
+    return "node-npm" if variant == "node-pnpm" and uses_npm(target) else variant
+
+
+def kit_clashes(target, variant):
+    """The paths of the kit that `target` already has: the kit overwrites no file, and with one there it writes none."""
+    roots = [os.path.join(lib.ROOT, "repo-kit", "files", d) for d in ("common", variant)]
+    rels = [os.path.relpath(os.path.join(d, n), root) for root in roots for d, _, names in os.walk(root) for n in names]
+    return sorted(rel.replace(os.sep, "/") for rel in rels if os.path.lexists(os.path.join(target, rel)))
 
 
 def doctor_fails(text):
@@ -657,7 +675,7 @@ def add(a, gh=None):  # noqa: C901
         return no(2, "nothing written, the project file would not be valid: %s" % why)
     listed = list(fields.get("plugins") or [])
     keeps = [n for n in listed if (plugins.load(n)[0] or {}).get("ignore")]
-    runtime = kit_runtime(target, a.template, make)
+    variant = kit_variant(target, a.template, make)
     try:
         handoff = handoff_text(name, target, a.template, fields.get("checks", [])) if listed else None
     except ValueError as e:
@@ -767,18 +785,27 @@ def add(a, gh=None):  # noqa: C901
 
     out.section("repository (repo kit, ruleset and review gate)")
     git_ok = lib.in_git_repo(target) if os.path.isdir(target) else make and not a.no_git
-    if os.path.isfile(os.path.join(target, KIT_CI)):
+    if variant:
+        runtime, manager = variant.split("-")
+        kit = ["repo-kit/kit.py", "render", "--into", target, "--runtime", runtime, "--package-manager", manager]
+    if a.no_guard:
+        out.say("repo kit     left out (--no-guard)")
+    elif os.path.isfile(os.path.join(target, KIT_CI)):
         out.say("repo kit     already there (%s exists): kept as it is" % KIT_CI.replace(os.sep, "/"))
-    elif runtime is None:
+    elif variant is None:
         out.say("repo kit     no kit variant for this project")
         out.lack("repo kit", "no kit runtime for %s: render it by hand with repo-kit/kit.py" % ("template %s" % a.template if make else "this folder (no pyproject.toml or package.json)"), False)
     elif not git_ok:
         out.say("repo kit     needs a git repository")
-        out.lack("repo kit", "%s is not a git repository: git init, then repo-kit/kit.py render --into %s --runtime %s" % (target, shlex.quote(target), runtime), False)
+        out.lack("repo kit", "%s is not a git repository: git init, then %s" % (target, shlex.join(kit)), False)
+    elif kit_clashes(target, variant):
+        there = ", ".join(kit_clashes(target, variant))
+        out.say("repo kit     left out: the folder has its own %s" % there)
+        out.lack("repo kit", "the folder has its own %s and the kit overwrites no file, so none of the kit was written: move that away and run %s, "
+                             "or copy what you want from repo-kit/files" % (there, shlex.join(kit)), False)
     else:
-        kit = [sys.executable, os.path.join(lib.ROOT, "repo-kit", "kit.py"), "render", "--into", target, "--runtime", runtime]
-        out.step("render the %s repo kit into the folder (CI, git hook, Dependabot, PR template; a path that exists stops it)" % runtime,
-                 lambda: run_command(kit), "repo kit")
+        out.step("render the %s repo kit into the folder (CI, git hook, Dependabot, PR template)" % variant,
+                 lambda: run_command([sys.executable, os.path.join(lib.ROOT, *kit[0].split("/"))] + kit[1:]), "repo kit")
     guard_section(out, a, name, target, fields, gh)
 
     out.section("plugin setup")
