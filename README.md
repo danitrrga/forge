@@ -316,8 +316,8 @@ You edit the sources. Every run rewrites the outputs, so a hand edit there is lo
 
 A project file, `config/projects/<name>.claude.json`, holds the project's path, the MCP servers it gets from
 `config/mcp-registry.json`, the skills and plugins it keeps, permissions, env and hooks. The accepted fields
-and their types are `PROJECT_FIELDS` in `plasma/lib.py`, and `plasma sync` names a field of the wrong type
-instead of guessing.
+and their types are `PROJECT_FIELDS` in `plasma/lib.py`, and `plasma sync` names a field of the wrong type,
+or one it does not know, instead of guessing.
 
 `plasma sync` writes the per-project keys in `~/.claude.json`, each project's `.claude/settings.local.json`,
 the hook rows in `~/.claude/settings.json` (merged, never replaced) and, with Codex on, `~/.codex/` and each

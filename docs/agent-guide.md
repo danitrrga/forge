@@ -71,7 +71,8 @@ integration off plasma writes none of its files and removes only what it wrote i
 
 A project is one file, `config/projects/NAME.claude.json`: its path, the servers it takes from the registry, the skills and plugins it keeps,
 permissions, env and hooks. The accepted fields and their types are `PROJECT_FIELDS` in `plasma/lib.py`; a field of the wrong type is named
-in an error and the project is left out of every sync until it is fixed (`project` row of `plasma doctor NAME`). A few fields change what plasma may
+in an error and the project is left out of every sync until it is fixed (`project` row of `plasma doctor NAME`). A field plasma does not know is
+named with the closest one it knows, and the sync goes on; a name that begins with `_` is a note. A few fields change what plasma may
 touch: `frozen` (plasma writes nothing), `writes_tracked_files` (plasma may write files git tracks in the project; by default it writes none),
 `command_guard` and `worktree_guard` (the hooks of section 6), `memory` (a backend, below) and `shared` (a team's file inside the repository).
 
@@ -266,7 +267,7 @@ and `generated` exist only there.
 
 ### doctor: project
 `plasma doctor NAME` only: the project's file `config/projects/NAME.claude.json` reads and every field has its type. A FAIL names the field; fix the file by hand, since until then every sync leaves the
-project out. See `PROJECT_FIELDS` in `plasma/lib.py`.
+project out. A WARN names a field plasma does not know, with the closest one it knows: correct the name, or begin it with `_` if it is a note. See `PROJECT_FIELDS` in `plasma/lib.py`.
 
 ### doctor: generated
 `plasma doctor NAME` only: the dry-run of `plasma sync NAME` writes nothing. A WARN counts pending writes, which a session start in the project writes. A FAIL means the dry-run exits non-zero, with `!` lines

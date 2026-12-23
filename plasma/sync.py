@@ -275,6 +275,9 @@ def _run(argv, rule, world):
         sel = [s for s in want if s in registry]
         errors = []
         print("== %s  (%d servers) ==" % (os.path.basename(pf), len(sel)))
+        odd = lib.unknown_fields(prof)
+        if odd:
+            print("   " + odd)
         if prof.get("frozen"):
             # A frozen project gets nothing from plasma: no settings.local.json, .codex, .agents
             # links, and its ~/.claude.json key is left exactly as it is. A project is frozen

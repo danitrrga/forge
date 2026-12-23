@@ -2006,8 +2006,10 @@ def project_checks(name, prof, why):
                  "fix the file by hand; until then every sync leaves the project out")]
     fix = {row: f for row, _, f in CHECKS}
     frozen = "; frozen: plasma writes nothing for it" if prof.get("frozen") else ""
+    odd = lib.unknown_fields(prof)
     rows = [
-        ("project", lambda: lib.Result("PASS", "project", "%s reads, every field well-typed%s" % (where, frozen)), ""),
+        ("project", lambda: lib.Result("WARN" if odd else "PASS", "project", "%s reads, every field well-typed%s%s" % (
+            where, frozen, "; " + odd if odd else "")), ""),
         ("generated", lambda: generated_current(name, prof), "plasma sync --apply " + name),
         ("skill names", lambda: skill_name_clashes(name), fix["skill names"]),
         ("project roots", lambda: nested_project_roots(name), fix["project roots"]),
@@ -2117,7 +2119,7 @@ def run_steps(command, steps, apply, scope):
 def cmd_sync(a):
     """plasma sync [NAME | --all] [--apply]. A NAME no project has is refused here, before any generator runs: only some
     generators refuse a name they do not know, so without this a misspelling would run the others for nothing.
-    A project that cannot be read is let through: the generators name it ('! could not read')."""
+    A project whose file cannot be used is refused here too, with the reason."""
     if a.apply and not a.project and not a.all:
         # No scope would write every project and the user-scope files; agents did it by mistake. The session-start hook
         # runs the generators directly (not through here), so it is unaffected.
@@ -2126,8 +2128,8 @@ def cmd_sync(a):
     if a.project:
         skipped = []
         known = lib.projects(skipped)
-        if a.project not in known and a.project not in lib.unreadable_projects(skipped):
-            print("! plasma sync: unknown project: %s (known: %s)" % (a.project, ", ".join(sorted(known))))
+        if a.project not in known:
+            print("! plasma sync: " + lib.no_project(a.project, known, skipped))
             return 1
     lib.settings()  # a config/plasma.json that is missing or refused stops here with its one line, not once in each generator
     steps = [("system doc migration", "scripts/sync/sync_system_doc.py", "--apply", ["--migrate"])] if getattr(a, "migrate", False) else SYNC
@@ -2434,9 +2436,10 @@ def cmd_metrics(a):
     --usage and --init-diff are plasma/usage.py's (metrics_usage, metrics_init_diff).
     Reads only. A project with no project_path, a transcript folder that does not exist, or no node
     is a FAIL naming the project: the scripts would otherwise fail on a key nobody can see."""
-    profs = lib.projects()
+    skipped = []
+    profs = lib.projects(skipped)
     if a.project not in profs:
-        print("! plasma metrics: unknown project: %s (known: %s)" % (a.project, ", ".join(sorted(profs))))
+        print("! plasma metrics: " + lib.no_project(a.project, profs, skipped))
         return 1
     path = profs[a.project].get("project_path")
     projects = os.path.join(lib.HOME, ".claude", "projects")

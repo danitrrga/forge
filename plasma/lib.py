@@ -614,6 +614,21 @@ def with_shared(prof):
     return {**prof, **fields}, None
 
 
+def unknown_fields(prof):
+    """One line naming the fields of `prof` that nothing reads, each with the closest known name, or None: a typo, or a field of a newer
+    plasma, so never a refusal. A name that begins with `_` is a note. A plugin the project lists brings fields too: its manifest's `env`
+    says which one names the secret of a variable (plugins.with_env)."""
+    from plasma import plugins, suggest
+    specs = [plugins.load(n)[0] for n in prof.get("plugins") or []]
+    known = set(PROJECT_FIELDS).union(*(spec["env"].values() for spec in specs if spec)) - {None}
+    odd = sorted(f for f in prof if f not in known and not f.startswith("_"))
+    if not odd:
+        return None
+    near = [(f, suggest.closest(f, known)) for f in odd]
+    return "this plasma does not know the field %s: nothing reads it" % ", ".join(
+        "%s (did you mean %s?)" % (f, n) if n else f for f, n in near)
+
+
 def project_error(prof):
     """None when every PROJECT_FIELDS field `prof` carries has its type, else the first that does
     not, as "<field> is not a <type>"."""
@@ -819,6 +834,14 @@ def load_module(name, path):
 def unreadable_projects(skipped):
     """{project name: why} of the (file name, why) pairs projects() appended to `skipped`."""
     return {f[:-len(".claude.json")]: why for f, why in skipped}
+
+
+def no_project(name, known, skipped):
+    """Why `name` is none of the projects `known`: its file was left out (`skipped`, projects()), or there is none."""
+    why = unreadable_projects(skipped).get(name)
+    if why:
+        return "config/projects/%s.claude.json: %s -- nothing done; fix the file and run this again" % (name, why)
+    return "unknown project: %s (known: %s)" % (name or "(none given)", ", ".join(sorted(known)))
 
 
 def hook_entries(doc):
@@ -1753,9 +1776,10 @@ def _project_arg(argv):
         return argv, None
     i = argv.index("--project")
     name = argv[i + 1] if i + 1 < len(argv) and not argv[i + 1].startswith("--") else None
-    known = projects()
+    skipped = []
+    known = projects(skipped)
     if name not in known:
-        sys.exit("plasma: unknown project: %s (known: %s)" % (name or "(none given)", ", ".join(sorted(known))))
+        sys.exit("plasma: " + no_project(name, known, skipped))
     return argv, name
 
 

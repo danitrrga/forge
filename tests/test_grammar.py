@@ -166,6 +166,35 @@ try:
               "unknown project: nope" in out and "toy-a" in out and "toy-b" in out, tail(out))
         check("(b) sync nope: no generator ran", "== plasma:" not in out, tail(out))
     check("(b) sync nope wrote nothing", {n: tree(n) for n in projects} == before)
+    # A project file that cannot be used is no unknown project: the reason is said once and no generator runs. Red before: "(b) sync broken
+    # (a syntax error): says why -- plasma sync: failed -- agent config, system doc" (and "unknown project: broken" from each of the two).
+    file_of = lambda n: os.path.join(cfg, "projects", n + ".claude.json")
+    for label, text, why in (("a syntax error", '{"project": "broken",}', "line 1"),
+                             ("a type error", '{"project": "broken", "servers": "x"}', "servers is not a list of strings")):
+        with open(file_of("broken"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+        for args in (["sync", "broken"], ["sync", "broken", "--apply"], ["metrics", "broken"]):
+            code, out = plasma(*args)
+            check("(b) %s (%s): says why" % (" ".join(args), label), code == 1 and "config/projects/broken.claude.json" in out and why in out
+                  and "unknown project" not in out and "== plasma:" not in out, "%d: %s" % (code, tail(out)))
+    os.remove(file_of("broken"))
+
+    # A field plasma does not know is said, not refused; a note (`_`), a field a listed plugin's env names and a right file get no line.
+    # Red before: "(b) a misspelt field: sync names it and the closest one -- 0, []".
+    write_json(os.path.join(machine, "plugins", "toy-plug", "plasma-plugin.json"), {"harness": [], "env": {"TOY_KEY": "toy_key"}})
+    good = json.load(open(file_of("toy-b")))
+    write_json(file_of("toy-b"), dict(good, plugins=["toy-plug"], toy_key="TOY_SECRET", _note="x", skils_keep=["*"], zzz=1))
+    code, out = plasma("sync", "toy-b")
+    said = [l.strip() for l in out.splitlines() if "does not know" in l]
+    check("(b) a misspelt field: sync names it and the closest one", code == 0 and said == [
+        "this plasma does not know the field skils_keep (did you mean skills_keep?), zzz: nothing reads it"], "%d, %s" % (code, said))
+    code, out = plasma("doctor", "toy-b")
+    row = [l for l in out.splitlines() if l.split()[1:2] == ["project"] and "config/projects/" in l]
+    check("(b) a misspelt field: the doctor's project row warns of it", len(row) == 1 and row[0].startswith("WARN")
+          and "skils_keep (did you mean skills_keep?)" in row[0] and "toy_key" not in row[0], row)
+    write_json(file_of("toy-b"), good)
+    code, out = plasma("sync", "--all")
+    check("(b) right files: no line about a field", "does not know" not in out, tail(out))
     code, out = plasma("sync", "toy-a", "--all")
     check("(b) sync toy-a --all: argparse refuses, exit 2", code == 2, tail(out))
 
