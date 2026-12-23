@@ -63,7 +63,7 @@ V1 = {".gitattributes": ATTRIBUTES, ".gitignore": "*.local\n", "same.txt": "same
 V2 = {".gitattributes": ATTRIBUTES + "*.bat text eol=crlf\n", ".gitignore": "*.local\n", "same.txt": "same\n", "change.txt": "two\n",
       "run.cmd": "echo longer than one\necho two\necho end\n", "tool.sh": "#!/bin/sh\necho two\n", "becomes.sh": "#!/bin/sh\n",
       "new/deep/added.txt": "added\n", "a \u00f1.txt": "two\n", "file-then-folder/leaf.txt": "two\n", "folder-then-file": "two\n",
-      "case.txt": "one\n", "go.bat": "echo two\n", "kept.local": "tracked now\n"}
+      "case.txt": "two\n", "go.bat": "echo two\n", "kept.local": "tracked now\n"}
 RUNS1, RUNS2 = {"tool.sh"}, {"tool.sh", "becomes.sh"}
 
 
@@ -326,7 +326,7 @@ def two_disks(toys):
     """A git folder on another disk: the files could be deleted and not replaced, so nothing starts."""
     repo, old, new, real_stat = toys.repo(), toys.old, toys.new, os.stat
     before = files(repo)
-    with patched(os, "stat", lambda p, *a, **k: types.SimpleNamespace(st_dev=-1) if str(p).endswith("plasma-swap") else real_stat(p, *a, **k)):
+    with patched(os, "stat", lambda p, *a, **k: types.SimpleNamespace(st_dev=-1) if p == repo else real_stat(p, *a, **k)):
         why = swap.move(repo, old, new)
     refused("a git folder on another disk", repo, old, before, why, "two disks")
 
