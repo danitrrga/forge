@@ -155,6 +155,22 @@ def named_python_case():
     return bad
 
 
+def pip_folder_case():
+    """`python -m pip` puts its working folder first on sys.path, so a `pip.py` of the project a session starts in would run in pip's place:
+    both pip calls run from HOME. The calls are recorded, nothing runs. Red before:
+    "pip runs in = [('list', None), ('install', None)], want [('list', '<home>'), ('install', '<home>')]"."""
+    seen, saved = [], toolchain.tool_run
+    toolchain.tool_run = lambda argv, timeout, cwd=None, env=None: (seen.append((argv, cwd)) or (0, "[]", ""))
+    try:
+        toolchain.pip_state("python3")
+        toolchain.install({"tools": [], "pip": [("PyYAML", "6.0.3")]})
+    finally:
+        toolchain.tool_run = saved
+    got = [(argv[3], cwd) for argv, cwd in seen if argv[1:3] == ["-m", "pip"]]
+    expected = [("list", lib.HOME), ("install", lib.HOME)]
+    return [] if got == expected else ["pip runs in = %r, want %r" % (got, expected)]
+
+
 def nothing_to_ask_case():
     """A manifest that lists nothing for mise here and no library runs no program: a plugin pin alone never needs mise (#454, #457).
     Red before: "nothing for mise or pip: (checked, programs run) = ([...], [['mise', 'which', 'python3']]), want ([...], [])"."""
@@ -176,7 +192,7 @@ def nothing_to_ask_case():
 
 windows_interpreter_case()
 windows_case()
-failures = named_python_case() + nothing_to_ask_case()
+failures = named_python_case() + pip_folder_case() + nothing_to_ask_case()
 if sys.platform == "win32":
     for msg in failures:
         print("FAIL", msg)
