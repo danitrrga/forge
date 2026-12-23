@@ -4,6 +4,8 @@
   swap    plasma/swap.py `newest` and `move`, on toy repositories whose remote is a folder
   trial   plasma/swap.py `guard_trial`: which command guards a new version may arrive with
   stack   plasma/update.py: the stack with local work of each kind, and `plasma update plasma --apply` with a guard that fails its trial
+  update  the whole `plasma update`, called in this process in a toy home whose engine is a small stand-in program
+  real    a copy of the real engine in a toy home of its own, updated by its own command to a good version and to a broken one
 
 Runs on Windows, macOS and Linux. The held file is a Windows case (elsewhere an open file stops nobody): it says NOT RUN there.
 
@@ -42,10 +44,12 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import types
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fakebin  # noqa: E402
 import sandbox  # noqa: E402
 
 TMP = sandbox.mkdtemp("update-move-")
@@ -55,7 +59,7 @@ sandbox.set_home(HOME)
 os.environ.update(sandbox.GIT_ENV)
 os.environ.pop("CLAUDE_PROJECT_DIR", None)
 sys.path.insert(0, sandbox.PLASMA)
-from plasma import cli, lib, swap, sysutil, update  # noqa: E402
+from plasma import cli, lib, plugins, swap, sysutil, update  # noqa: E402
 
 sandbox.assert_toy_homes(lib, HOME)
 swap.PATIENCE = 0.3
@@ -693,7 +697,441 @@ def engine_cases(worlds):
     want("an engine that is the person's own folder: (exit code, HEAD, left alone)", (code, head(stack), "left alone" in out), (0, stack_old, True))
 
 
-GROUPS = {"swap": swap_group, "trial": trial_group, "stack": stack_group}
+# ---------------------------------------------------------------- update
+STAND_IN = '''import json, os, sys
+root, home = os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.expanduser("~")
+with open(os.path.join(root, "behaviour.json")) as fh:
+    does = json.load(fh)
+step, setup, settings = sys.argv[1], os.path.join(home, ".claude", "setup.txt"), os.path.join(home, ".claude", "settings.json")
+with open(os.path.join(os.path.dirname(home), "calls.log"), "a") as fh:
+    fh.write(json.dumps([does["version"], " ".join(sys.argv[1:]), "GIT_DIR" in os.environ]) + "\\n")
+if does.get("import"):
+    __import__(does["import"])
+if step == "sync":
+    with open(os.path.join(home, "stack", "note.txt")) as note, open(setup, "w") as fh:
+        fh.write(does["version"] + " " + note.read())
+    if does.get("breaks settings"):
+        open(settings, "w").close()
+if step == "doctor":
+    rows = [["PASS", "guard app", "fine"]] + does.get("rows", [])
+    broken = os.path.exists(os.path.join(home, ".plasma", "plugins", "toy", "broken"))
+    for row in rows + [["FAIL" if broken else "PASS", "plugins", "toy"]]:
+        print("%-4s  %-22s %s" % tuple(row))
+    if not does.get("no summary"):
+        print("SUMMARY: some")
+if step in does.get("fails", {}):
+    sys.exit("! " + does["fails"][step])
+'''
+MISE = """import json, os, sys
+a, state = sys.argv[1:], os.path.join(os.path.dirname(os.path.abspath(__file__)), "installed.json")
+with open(state) as fh:
+    have = json.load(fh)
+if a == ["latest", "node"]:
+    print("2.0.0")
+elif a == ["ls", "--json"]:
+    print(json.dumps({"node": [{"version": v, "installed": True, "active": v == have[-1]} for v in have]}))
+elif a[:1] == ["install"] and a[1:] == ["node@2.0.0"]:
+    with open(state, "w") as fh:
+        json.dump(have + ["2.0.0"], fh)
+else:
+    sys.exit("fake mise: unexpected argv %r" % (a,))
+"""
+PROGRAMS = ("python3", "git", "sh")  # all that is on PATH beside the fake mise; git starts `sh` to clone and to fetch
+PLUGIN_OLD, PLUGIN_NEW = "c" * 40, "d" * 40
+ASK = """import os, sys
+runs = os.path.join(os.path.dirname(os.path.expanduser("~")), "runs.txt")
+if os.path.exists(runs):
+    with open(runs) as fh:
+        said = fh.read()
+    sys.exit(said[len("error "):]) if said.startswith("error ") else print(said)
+"""
+TOY = {"plasma-plugin.json": json.dumps({"busy": ["ask.py"]}), "ask.py": ASK}
+OLD_ROWS = [["FAIL", "old problem", "since long"], ["FAIL", "twice", "one"], ["PASS", "twice", "two"], ["FAIL", "toolchain", "one tool"]]
+
+
+def engine_files(version, **does):
+    return {"bin/plasma": STAND_IN, "hooks/guard_tool_use.py": GUARD % REFUSES, "same.txt": "same\n",
+            "a.txt": version + "\n", "behaviour.json": json.dumps(dict({"version": version, "rows": OLD_ROWS}, **does)) + "\n"}
+
+
+class Machine:
+    """The toy HOME with a stand-in engine in ~/.plasma/engine, a stack and a plugin at their old versions, and what each remote has. `case`
+    gives a fresh one whose newer versions are the ones it is told."""
+
+    def __init__(self):
+        for var in lib.WRITE_ENV:
+            os.environ.pop(var, None)
+        self.engine, self.link = os.path.join(HOME, ".plasma", "engine"), os.path.join(HOME, ".plasma", "plugins", "toy")
+        self.app, self.kept, self.archives = os.path.join(TMP, "app"), os.path.join(TMP, "update-home"), {}
+        os.makedirs(self.app)
+        sandbox.rmtree(HOME)
+        os.makedirs(HOME)
+        tools = json.loads(pinned())
+        tools["tools"].append(plugins.pin_entry("toy", "o/toy", PLUGIN_OLD))
+        self.pins = json.dumps(tools, indent=2) + "\n"
+        self.at = {}
+        for name, repo, files in (("engine", self.engine, engine_files("old")), ("stack", lib.STACK, {
+                PINS: self.pins, LOCK: locked("1"), "note.txt": "old\n", "config/plasma.json": '{"integrations": {}}\n',
+                "config/projects/app.claude.json": json.dumps({"project_path": self.app, "plugins": ["toy"]})})):
+            _, self.at[name], _ = behind("update " + name, files, {"unused.txt": "\n"}, repo)
+        for sha in (PLUGIN_OLD, PLUGIN_NEW):
+            self.archives[sha] = dict(TOY, **{"which.txt": sha})
+        for rel, text in self.archives[PLUGIN_OLD].items():
+            put(os.path.join(HOME, ".plasma", "data", "plugins", "toy", PLUGIN_OLD), rel, text)
+        os.makedirs(os.path.dirname(self.link))
+        sandbox.installed_settings(HOME, self.engine)
+        put(HOME, ".claude/setup.txt", "old old\n")
+        shutil.copytree(HOME, self.kept, symlinks=True)
+
+    def case(self, engine=None, stack=None, plugin=None):
+        """The home as it was, and remotes whose newest commit has these files (None: nothing newer)."""
+        sandbox.rmtree(HOME)
+        shutil.copytree(self.kept, HOME, symlinks=True)
+        sandbox.link(os.path.join(HOME, ".plasma", "data", "plugins", "toy", PLUGIN_OLD), self.link)
+        self.forget("calls.log", "runs.txt")
+        self.new = {}
+        for name, files in (("engine", engine), ("stack", stack)):
+            seed = os.path.join(TMP, "update %s-seed" % name)
+            sandbox.git(seed, "reset", "-q", "--hard", self.at[name])
+            self.new[name] = add(seed, files, "from another machine") if files else self.at[name]
+            sandbox.git(seed, "push", "-q", "-f", os.path.join(TMP, "update %s-remote.git" % name), "HEAD")
+        self.newest = PLUGIN_OLD
+        if plugin is not None:
+            self.newest, self.archives[PLUGIN_NEW] = PLUGIN_NEW, dict(TOY, **{"which.txt": PLUGIN_NEW}, **plugin)
+
+    @staticmethod
+    def forget(*names):
+        for name in names:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(os.path.join(TMP, name))
+
+    def archive(self, url, token):
+        out, sha = io.BytesIO(), url.rsplit("/", 1)[1].split(".")[0]
+        with tarfile.open(fileobj=out, mode="w:gz") as tar:
+            for rel, text in self.archives[sha].items():
+                member = tarfile.TarInfo("toy-%s/%s" % (sha, rel))
+                member.size = len(text)
+                tar.addfile(member, io.BytesIO(text.encode()))
+        return out.getvalue()
+
+    def run(self, *argv, **at):
+        """(exit code, what the command itself printed) of `plasma ARGV`, called in this process as the old engine would."""
+        with patched(plugins, "_get", self.archive), \
+                patched(plugins, "_run", lambda argv, timeout, env=None: (0, self.newest + "\tHEAD\n", "")):
+            return said_by(self.main, list(argv), **dict({"ROOT": self.engine}, **at))
+
+    @staticmethod
+    def main(argv):
+        try:
+            return cli.main(argv)
+        except SystemExit as e:  # an option the parser does not know
+            return e.code
+
+    def heads(self):
+        with open(os.path.join(os.path.realpath(self.link), "which.txt")) as fh:
+            return {"engine": head(self.engine), "stack": head(lib.STACK), "plugin": fh.read()}
+
+    def calls(self):
+        """[(version, what it was asked)] of the programs that ran, and that none saw git's own variables."""
+        if not os.path.exists(os.path.join(TMP, "calls.log")):
+            return []
+        with open(os.path.join(TMP, "calls.log")) as fh:
+            lines = [json.loads(l) for l in fh]
+        want("a program the update started saw GIT_DIR", any(l[2] for l in lines), False)
+        return [(version, asked) for version, asked, _ in lines]
+
+
+def whole(folder, git_too=False):
+    """{path: bytes, or where a link leads} below `folder`; without git's folders, plasma's state, downloads and mise's file unless
+    `git_too`; never the update's lock."""
+    out = {}
+    for d, dirs, names in os.walk(folder):
+        rel = os.path.relpath(d, folder).replace(os.sep, "/")
+        for n in list(dirs):
+            if os.path.islink(os.path.join(d, n)):
+                out[rel + "/" + n] = os.path.realpath(os.path.join(d, n))
+        if not git_too:
+            dirs[:] = [n for n in dirs if n not in (".git", ".config") and rel + "/" + n not in (".plasma/state", ".plasma/data")]
+        for n in names:
+            if n != "update.lock":  # Windows lets nobody read it while it is held
+                with open(os.path.join(d, n), "rb") as fh:
+                    out[rel + "/" + n] = fh.read()
+    return out
+
+
+SETUP = ["skills --apply", "sync --apply --all", "doctor"]
+TOOLS = "update node http:toy --apply"
+
+
+def update_group():
+    if not sysutil.can_symlink():
+        notrun.append("update: this account may not make a link, and a plugin is reached by one")
+        return
+    bins, path = os.path.join(TMP, "update-bin"), os.environ["PATH"]
+    fakebin.script(bins, "mise", MISE)
+    put(bins, "installed.json", '["1.0.0"]')
+    os.environ["PATH"] = fakebin.path_with(bins, PROGRAMS)
+    try:
+        update_cases(Machine())
+    finally:
+        os.environ["PATH"] = path
+
+
+def update_cases(m):
+    old = {"engine": m.at["engine"], "stack": m.at["stack"], "plugin": PLUGIN_OLD}
+    news = {"stack": {"note.txt": "new\n"}, "plugin": {}}
+    everything_moves(m, old, news)
+    broken_versions(m, old, news)
+    stays_away(m, old, news)
+    only_reported(m, old, news)
+    interrupted(m, old, news)
+    held_engine(m, old, news)
+
+
+def everything_moves(m, old, news):
+    m.case(engine_files("new"), **news)
+    os.environ["GIT_DIR"] = os.path.join(TMP, "update stack-seed", ".git")  # as a git hook leaves it
+    try:
+        code, out = m.run("update")
+    finally:
+        del os.environ["GIT_DIR"]
+    want("everything moves: engine HEAD", head(m.engine), m.new["engine"])
+    want("everything moves", m.heads(), dict(m.new, plugin=PLUGIN_NEW))
+    want("everything moves: exit code", code, 0)
+    want("everything moves: the setup", whole(HOME).get(".claude/setup.txt"), b"new new\n")
+    want("everything moves: programs", m.calls(), [("old", s) for s in SETUP] + [("new", s) for s in ["toolchain --fix"] + SETUP + [TOOLS]])
+    said = ["engine %s -> %s" % (old["engine"][:7], m.new["engine"][:7]), "plugin toy ccccccc -> ddddddd", "stack %s -> " % old["stack"][:7], "restart",
+            'git -C "%s" push' % lib.STACK]
+    want("everything moves: not said", [s for s in said if s not in out], [])
+    want("everything moves: named to commit", [l.strip() for l in out.splitlines() if " commit " in l],
+         ['git -C "%s" commit -m "plasma update" -- %s' % (lib.STACK, PINS)])
+
+    # Again: nothing to move, and the setup is written and checked all the same.
+    m.forget("calls.log", os.path.join(HOME, ".claude", "setup.txt"))
+    code, out = m.run("update", "--all", "--apply")
+    want("nothing new: (exit code, versions, the setup)", (code, m.heads(), whole(HOME).get(".claude/setup.txt")), (0, dict(m.new, plugin=PLUGIN_NEW), b"new new\n"))
+    want("nothing new: programs", m.calls(), [("new", s) for s in ["toolchain --fix"] + SETUP + [TOOLS]])
+    want("nothing new: said", "nothing to move" in out, True)
+
+    # The pin is the newest and the link is on an older install, as a pin that came with the stack leaves it.
+    m.case()
+    m.archives[PLUGIN_NEW], m.newest = dict(TOY, **{"which.txt": PLUGIN_NEW}), PLUGIN_NEW
+    put(lib.STACK, PINS, m.pins.replace(PLUGIN_OLD, PLUGIN_NEW))
+    code, out = m.run("update", "--apply")
+    want("a link on an older install: (exit code, plugin)", (code, m.heads()["plugin"]), (0, PLUGIN_NEW))
+
+
+def went_back(m, label, old, before, code, out, *names):
+    """The command ended with 1, every file of the home is as it was, the old version looked at it last, and the reason is said."""
+    want(label + ": engine HEAD", head(m.engine), old["engine"])
+    want(label + ": versions", m.heads(), old)
+    want(label + ": exit code", code, 1)
+    want(label + ": files that changed", changed(before, whole(HOME)), [])
+    want(label + ": the last programs", m.calls()[-4:], [("old", s) for s in SETUP + ["toolchain --fix"]])
+    want(label + ": not said", [n for n in names + ("the old version is back, and works as before",) if n not in out], [])
+
+
+def broken_versions(m, old, news):
+    guard = {"hooks/guard_tool_use.py": "import no_such_module_here\n" + GUARD % REFUSES}
+    kinds = {
+        "skills fails in the new version": (engine_files("new", fails={"skills": "no skills"}), {}, "no skills"),
+        "sync fails in the new version": (engine_files("new", fails={"sync": "no sync"}), {}, "no sync"),
+        "a new version that cannot start": (engine_files("new", **{"import": "no_such_module_here"}), {}, "no_such_module_here"),
+        "doctor ends without its summary": (engine_files("new", **{"no summary": True}), {}, "SUMMARY"),
+        "a row with more FAILs": (engine_files("new", rows=OLD_ROWS + [["FAIL", "twice", "three"]]), {}, "FAIL  twice                  three"),
+        "a broken plugin": (None, {"broken": "\n"}, "FAIL  plugins                toy"),
+        "an engine whose guard does not work": (dict(engine_files("new"), **guard), {}, "no_such_module_here"),
+    }
+    for label, (engine, plugin, reason) in kinds.items():
+        m.case(engine, **dict(news, plugin=plugin))
+        put(m.engine, "same.txt", "an edit of the person's\n")
+        put(lib.STACK, LOCK, locked("not committed"))
+        before = whole(HOME)
+        code, out = m.run("update")
+        went_back(m, label, old, before, code, out, reason)
+        want(label + ": an old problem is given as the reason", "since long" in out, False)
+
+    # The new version leaves settings.json unreadable, on a home that counts as the account's own: no writer of plasma's works until it is back.
+    m.case(engine_files("new", **{"breaks settings": True}), **news)
+    before = whole(HOME)
+    with patched(sysutil, "real_home", lambda: HOME):
+        code, out = m.run("update")
+    went_back(m, "a settings.json left unreadable", old, before, code, out, "sync")
+
+
+def stays_away(m, old, news):
+    """Work is running, or it is not known: nothing is touched, git's folders included."""
+    def untouched(label, argv, names, not_there=(), exit_code=1, **at):
+        before = whole(HOME, git_too=True)
+        code, out = m.run(*argv, **at)
+        want(label + ": exit code", code, exit_code)
+        want(label + ": files that changed", changed(before, whole(HOME, git_too=True)), [])
+        want(label + ": programs", m.calls(), [])
+        want(label + ": not said", [n for n in names if n not in out], [])
+        want(label + ": said", [n for n in not_there if n in out], [])
+
+    m.case(engine_files("new"), **news)
+    put(TMP, "runs.txt", "RUN-7 since noon, `toy resume RUN-7`\n")
+    for argv in (("update",), ("update", "toy", "--apply"), ("plugin", "update", "toy", "--apply"), ("update", "plasma", "--apply")):
+        untouched("an open run, %s" % " ".join(argv), argv, ["app", "toy", "RUN-7 since noon, `toy resume RUN-7`"], ["did not answer"])
+    put(TMP, "runs.txt", "error cannot read the runs")
+    untouched("no answer", ("update",), ["app", "toy did not answer", "cannot read the runs", "`plasma plugin add o/toy`"], ["is open"])
+    m.forget("runs.txt")
+
+    untouched("a dry-run", ("update", "--dry-run"), ["engine: %s -> %s" % (old["engine"][:7], m.new["engine"][:7]), "stack: %s -> " % old["stack"][:7],
+                                                     "plugin toy: ccccccc -> ddddddd", "1.0.0 -> 2.0.0"], exit_code=0)
+    want("a dry-run: the lock was made", os.path.exists(os.path.join(HOME, ".plasma", "state")), False)
+    untouched("a dry-run that applies", ("update", "--dry-run", "--apply"), ["--dry-run"])
+    with sysutil.lock(os.path.join(lib.STATE, "update.lock"), 0):
+        untouched("a second update at the same time", ("update",), ["another"])
+        untouched("a second update at the same time, by name", ("update", "toy", "--apply"), ["another"])
+    untouched("a checkout that may not write", ("update",), ["toy refusal"], may_write=lambda: (False, "toy refusal"))
+
+    # The engine has a commit of its own: it cannot follow, and nothing else moves.
+    sandbox.git(m.engine, "commit", "-q", "--allow-empty", "-m", "mine")
+    mine = m.heads()
+    code, out = m.run("update")
+    want("an engine that cannot follow: (exit code, versions, programs, said)", (code, m.heads(), m.calls(), "local commits" in out), (1, mine, [], True))
+
+    # A run that opens while the old version is being checked.
+    m.case(engine_files("new"), **news)
+    answers = iter([([], [], []), ([("app", "toy", "RUN-8")], [], [])])
+    with patched(plugins, "busy", lambda: next(answers)):
+        code, out = m.run("update")
+    want("a run that opens meanwhile: (exit code, versions, named)", (code, m.heads(), "RUN-8" in out), (1, old, True))
+
+
+def only_reported(m, old, news):
+    """What does not undo an update: old problems, a row the old version did not have, the two rows judged apart, a tool that does not install."""
+    m.case(engine_files("new", rows=OLD_ROWS + [["FAIL", "new row", "never seen"], ["FAIL", "toolchain", "another tool"], ["FAIL", "pr guard", "no answer"]]), **news)
+    code, out = m.run("update")
+    want("problems that undo nothing: (exit code, versions)", (code, m.heads()), (0, dict(m.new, plugin=PLUGIN_NEW)))
+    want("problems that undo nothing: not said", [s for s in ("never seen", "another tool", "no answer") if s not in out], [])
+    want("problems that undo nothing: old ones said as new", [s for s in ("since long", "one tool") if s in out], [])
+    for step in ("toolchain", "update"):
+        m.case(engine_files("new", fails={step: "node does not install"}), **news)
+        code, out = m.run("update")
+        want("%s fails: (exit code, versions, what to run)" % step, (code, m.heads(), "a tool needs you" in out), (1, dict(m.new, plugin=PLUGIN_NEW), True))
+
+    # Folders of the person's own are said first and stay; a stack with their edit in the way stays, and the rest moves.
+    m.case(engine_files("new"), {"note.txt": "new\n"}, {})
+    put(lib.STACK, "note.txt", "mine\n")
+    code, out = m.run("update")
+    want("an edit in the stack's way: (exit code, versions)", (code, m.heads()), (0, {"engine": m.new["engine"], "stack": old["stack"], "plugin": PLUGIN_NEW}))
+    want("an edit in the stack's way: named", "note.txt" in out, True)
+    m.case(None, **news)
+    own = os.path.join(TMP, "own toy")
+    if not os.path.isdir(own):
+        shutil.copytree(os.path.realpath(m.link), own)
+    os.unlink(m.link)
+    sandbox.link(own, m.link)
+    code, out = m.run("update")
+    want("a plugin of the person's own: (exit code, where it leads)", (code, os.path.realpath(m.link)), (0, os.path.realpath(own)))
+    first = next((l for l in out.splitlines() if "toy" in l), "")
+    want("a plugin of the person's own: not said first", [s for s in ("left alone", "`plasma plugin add o/toy`") if s not in first], [])
+
+
+def interrupted(m, old, news):
+    """Ctrl+C while the new version is being checked, and one while the plugins move."""
+    real = lib.run
+
+    def stop_at_new_sync(args, **k):
+        if "sync" in args and head(m.engine) == m.new["engine"]:
+            raise KeyboardInterrupt
+        return real(args, **k)
+
+    def stop(*a):
+        raise KeyboardInterrupt
+
+    for label, where in (("Ctrl+C in the check", (lib, "run", stop_at_new_sync)), ("Ctrl+C between two moves", (plugins, "move_pin", stop))):
+        m.case(engine_files("new"), **news)
+        before = whole(HOME)
+        with patched(*where):
+            code, out = m.run("update")
+        went_back(m, label, old, before, code, out, "KeyboardInterrupt")
+
+
+def held_engine(m, old, news):
+    """A file of the engine is held when it must go back: the commands that are printed finish it."""
+    if not WINDOWS:
+        notrun.append("an engine that is held when it goes back: an open file stops no rename on this system")
+        return
+    m.case(engine_files("new", fails={"sync": "no sync"}, rows=[]), **news)
+    put(m.engine, "same.txt", "an edit of the person's\n")
+    before, real, held = whole(HOME), lib.run, []
+
+    def run(args, **k):
+        if not held and "sync" in args and head(m.engine) == m.new["engine"]:
+            held.append(open(os.path.join(m.engine, "a.txt"), "rb"))
+        return real(args, **k)
+
+    with patched(lib, "run", run):
+        code, out = m.run("update")
+    for fh in held:
+        fh.close()
+    want("a held engine: (exit code, held, engine HEAD)", (code, len(held), head(m.engine)), (1, 1, m.new["engine"]))
+    typed = [l.strip() for l in out.splitlines() if l.startswith("    git ")]
+    want("a held engine: the commands end", [subprocess.run(c, shell=True, env={**os.environ, **LEVEL}, capture_output=True).returncode for c in typed], [0] * 3)
+    after = whole(HOME)
+    want("a held engine: files that changed", [p for p in changed(before, after) if p != ".claude/setup.txt"], [])
+    want("a held engine: versions", m.heads(), old)
+
+
+# ---------------------------------------------------------------- real
+def real_group():
+    """The real engine, copied to ~/.plasma/engine of a toy home of its own, updates itself: to a good version, then to one that no import
+    survives."""
+    if not sysutil.can_symlink():
+        notrun.append("real: this account may not make a link, and `plasma init` stops without")
+        return
+    world = os.path.join(TMP, "real")
+    home, seed, bare, bins = (os.path.join(world, n) for n in ("home", "seed", "remote.git", "bin"))
+    engine, pins = os.path.join(home, ".plasma", "engine"), os.path.join(home, "stack", "config", "toolchain.json")
+    sandbox.copy_engine(seed)
+    sandbox.git(seed, "init", "-q")
+    first = add(seed, {}, "the first")
+    sandbox.git(world, "clone", "-q", "--bare", seed, bare)
+    os.makedirs(os.path.dirname(engine))
+    sandbox.git(world, "clone", "-q", bare, engine)
+    fakebin.script(bins, "mise", MISE)
+    put(bins, "installed.json", '["1.0.0"]')
+    os.makedirs(os.path.join(world, "tmp"))
+    env = sandbox.bare_env(home, os.path.join(world, "tmp"), PATH=fakebin.path_with(bins, PROGRAMS))
+
+    def plasma(*args):
+        r = subprocess.run([sys.executable, os.path.join(engine, "bin", "plasma"), *args], env=env, cwd=world, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        return r.returncode, r.stdout
+
+    def end(out):
+        return "" if not out else "\n" + out[-3000:]
+
+    code, out = plasma("init", "--yes", "--without", "codex,agy")
+    want("the toy home of the real engine" + end(out if code else ""), code, 0)
+    put(home, "stack/config/toolchain.json", json.dumps({"tools": [{"name": "node", "version": "1.0.0", "why": "toy"}], "pip": []}, indent=2) + "\n")
+
+    good = add(seed, {"plasma/new_in_this_version.py": "WORD = 'new'\n"}, "a good version")
+    sandbox.git(seed, "push", "-q", bare, "HEAD")
+    code, out = plasma("update")
+    want("good version: exit code" + end(out if code else ""), code, 0)
+    want("good version: engine HEAD", head(engine), good)
+    with open(pins) as fh:
+        want("good version: the tool's pin", json.load(fh)["tools"][0]["version"], "2.0.0")
+
+    with open(os.path.join(seed, "plasma", "cli.py"), encoding="utf-8") as fh:
+        cli_text = fh.read()
+    add(seed, {"plasma/cli.py": "import no_such_module_here\n" + cli_text}, "a version that cannot be imported")
+    sandbox.git(seed, "push", "-q", bare, "HEAD")
+    before = whole(home)
+    code, out = plasma("update")
+    want("broken version: exit code" + end(out if code != 1 else ""), code, 1)
+    want("broken version: engine HEAD", (head(engine), first != good), (good, True))
+    want("broken version: not said", [s for s in ("no_such_module_here", "the old version is back, and works as before") if s not in out], [])
+    want("broken version: files that changed", [p for p in changed(before, whole(home)) if "__pycache__" not in p and not p.startswith((".cache", ".plasma/logs"))], [])
+    want("broken version: the old one runs", plasma("--version")[0], 0)
+
+
+GROUPS = {"swap": swap_group, "trial": trial_group, "stack": stack_group, "update": update_group, "real": real_group}
 
 
 def main(argv):
@@ -705,7 +1143,7 @@ def main(argv):
         at = looked[0]
         GROUPS[name]()
         print("%s: %d check(s)" % (name, looked[0] - at))
-        want("checks of the group " + name, looked[0] > at, True)
+        want("checks of the group " + name, looked[0] > at or not sysutil.can_symlink(), True)
     for n in notrun:
         print("NOT RUN " + n)
     for f in failures:

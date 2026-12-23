@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Step 6 of .apex/durable/toolchain-design.md: `plasma update [NAME... | --all] [--apply]` (plasma/update.py) moves the
-`track: latest` entries of config/toolchain.json, then installs, relinks and relocks.
+"""Step 6 of .apex/durable/toolchain-design.md: `plasma update NAME... --apply` (plasma/update.py) moves the `track: latest` entries of
+config/toolchain.json, then installs, relinks and relocks; `--dry-run` shows it. The whole `plasma update`: tests/test_update_move.py.
 
 The world is a toy under /tmp and nothing of this machine is reachable (DTC-57: `plasma toolchain --fix` in a toy world
 once replaced the owner's real mise file through XDG_CONFIG_HOME): HOME, every XDG_* and MISE_* directory and
@@ -10,7 +10,7 @@ and urllib's urlopen raises, so a build that reached the network fails. `world()
 plasma would write is outside the toy. `plasma skills` is a recorder (its real steps are scripts run from the checkout).
 
 Written first and run against a plasma/update.py that did not exist: "plasma: error: argument command: invalid choice:
-'update'" (every case). Each behaviour below was then broken once in the finished code and seen failing (14 mutations,
+'update'" (every case). Each behaviour below was then broken once in the finished code and seen failing (13 mutations,
 each put back):
   release-age guard dropped        "every mise latest ran with MISE_MINIMUM_RELEASE_AGE=0 from HOME = {('age=None', ...)}, want {('age=0', ...)}"
   not asked from HOME              the same case: "cwd=<the checkout>, want cwd=<the toy home>"
@@ -19,7 +19,6 @@ each put back):
   python minor ignores new python  "python moving to 3.16: a cp316 wheel is enough ... = (['pip:native', 'skipped,', ...], False), want (['pip:native', '1.0.0', '->', '2.0.0'], True)"
   skills step always               "apply of a tool only: (exit, skills runs, lock written)" and the ordering case
   no stop at the first failure     "a failing toolchain --fix: exit 1 = 0, want 1"
-  --apply with no scope allowed    "--apply with no NAME and no --all: (exit, manifest unchanged, nothing asked) = (0, False, ['mise latest ..."
   may_write ignored                "--apply where may_write refuses: (exit, manifest unchanged, nothing asked) = (1, False, ['mise latest python ..."
   pip verdict ignored              "a pip install that exits 0 and changes nothing is a failure, not a pass = (0, False, True), want (1, True, False)"
   archive path check removed       "a skill that moved upstream: held ... = (0, False, 'bbbb...', False), want (0, True, 'aaaa...', True)"
@@ -286,6 +285,10 @@ class World:
         self.env["FAKE_WHERE"] = json.dumps({"python@%s" % v: os.path.join(self.base, "installs", "python", v) for v in held})
         return states
 
+    def entries(self):
+        """Every entry by name, as plain `plasma update` gives them to the program that moves them."""
+        return [e["name"] for e in self.doc["tools"] if not e.get("plugin")] + ["pip:" + e["name"] for e in self.doc["pip"]]
+
     def write_manifest(self, doc):
         with open(self.manifest, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
@@ -304,7 +307,7 @@ class World:
         e = dict(self.env, **env)
         saved = {k: os.environ.get(k) for k in e}
         keep = (lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen,
-                lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS, plugins._get, sysutil.which)
+                lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS, plugins._get, sysutil.lock, sysutil.which)
         pages = web() if web_pages is None else web_pages
         seen = {"fetched": [], "skills": [], "downloads": []}
 
@@ -346,6 +349,8 @@ class World:
         lib.may_write = lambda: may_write
         update.fetch, cli.cmd_skills, urllib.request.urlopen = fake_fetch, fake_skills, no_network
         plugins._get, sysutil.which = fake_download, host_which
+        if win32:  # the host has no msvcrt to lock with
+            sysutil.lock = lambda path, timeout=60: contextlib.nullcontext()
         os.environ.update(e)
         out = io.StringIO()
         try:
@@ -367,7 +372,7 @@ class World:
                 else:
                     os.environ[k] = v
             (lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen,
-             lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS, plugins._get, sysutil.which) = keep
+             lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS, plugins._get, sysutil.lock, sysutil.which) = keep
             lib.settings.cache_clear()
         return code, out.getvalue(), seen
 
@@ -404,13 +409,13 @@ def cases(tmp):
     # no manifest: NOT RUN, NOT ARMED, exit 0 (a checkout that pins nothing)
     w = World(tmp, "none")
     os.remove(w.manifest)
-    code, out, _ = w.run("update")
+    code, out, _ = w.run("update", "--dry-run")
     want("no config/toolchain.json: (exit, NOT RUN line)", (code, "NOT RUN, NOT ARMED" in out), (0, True))
 
     # dry-run: one line per entry, nothing written, nothing installed
     w = World(tmp, "dry")
     before = w.read(w.manifest)
-    code, out, seen = w.run("update")
+    code, out, seen = w.run("update", "--dry-run")
     want("dry-run: exit 0", code, 0)
     want("dry-run: a changed tool", line(out, "node").split(), ["node", "26.0.0", "->", "26.1.0", "latest"])
     want("dry-run: an unchanged tool says so", "(up to date)" in line(out, "npm:same-tool"), True)
@@ -432,7 +437,7 @@ def cases(tmp):
     # a git hook's GIT_DIR must not aim the ls-remote at another repository's config.
     # Red on 410d3a76 (WSL): "dry-run: ls-remote ran without the hook's GIT_DIR (two runs, both asked) = ['ls-remote-env GIT_DIR=None', 'ls-remote-env GIT_DIR=<decoy>/.git'], want ['ls-remote-env GIT_DIR=None', 'ls-remote-env GIT_DIR=None']"
     # (the same GIT_DIR reached git ls-remote of an archive, and of plasma plugin add/update, through the caller's environment).
-    w.run("update", GIT_DIR=os.path.join(w.base, "decoy", ".git"))
+    w.run("update", "--dry-run", GIT_DIR=os.path.join(w.base, "decoy", ".git"))
     want("dry-run: ls-remote ran without the hook's GIT_DIR (two runs, both asked)",
          [l for l in w.calls() if l.startswith("ls-remote-env")], ["ls-remote-env GIT_DIR=None"] * 2)
     want("dry-run: the archive was downloaded once, PyPI asked for the three libraries",
@@ -451,18 +456,17 @@ def cases(tmp):
     code, out, _ = w.run("update", "node", "--all")
     want("NAME with --all is refused", code, 1)
 
-    # --apply needs a scope, and may_write: both refuse before anything is asked or written
-    for label, argv, kw in (("--apply with no NAME and no --all", ("update", "--apply"), {}),
-                            ("--apply where may_write refuses", ("update", "--all", "--apply"), {"may_write": (False, "plasma: toy refusal -- nothing written")})):
-        w = World(tmp, "refused")
+    # may_write refuses every form that writes before anything is asked or written
+    for argv in (("update",), ("update", "--apply"), ("update", "--all", "--apply"), ("update", "node", "--apply")):
+        w, label = World(tmp, "refused"), "%s where may_write refuses" % " ".join(argv)
         before = w.read(w.manifest)
-        code, out, seen = w.run(*argv, **kw)
+        code, out, seen = w.run(*argv, may_write=(False, "plasma: toy refusal -- nothing written"))
         want("%s: (exit, manifest unchanged, nothing asked)" % label, (code, w.read(w.manifest) == before, w.calls(), seen["fetched"]), (1, True, [], []))
-        want("%s: says why" % label, ("name the entries" in out) or ("toy refusal" in out), True)
+        want("%s: says why" % label, "toy refusal" in out, True)
 
-    # --apply --all: the file, then toolchain --fix (ONE mise install), the pip install, skills, lock, in that order
+    # every entry by name, as plain `plasma update` asks it of the new version: the file, then toolchain --fix (ONE mise install), the pip install, skills, lock, in that order
     w = World(tmp, "apply")
-    code, out, seen = w.run("update", "--all", "--apply")
+    code, out, seen = w.run("update", *w.entries(), "--apply")
     want("apply: exit 0", (code, out[-300:]) if code else code, 0)
     want_doc = doc_base()
     want_doc["tools"][0]["version"], want_doc["tools"][1]["version"] = "26.1.0", "3.15.3"
@@ -488,7 +492,7 @@ def cases(tmp):
 
     # the first failing step stops the run, the file is already written, the rest is named
     w = World(tmp, "stop")
-    code, out, seen = w.run("update", "--all", "--apply", FAKE_MISE_INSTALL_FAIL="1")
+    code, out, seen = w.run("update", *w.entries(), "--apply", FAKE_MISE_INSTALL_FAIL="1")
     want("a failing toolchain --fix: exit 1", code, 1)
     want("a failing toolchain --fix: skills and lock did not run", (seen["skills"], os.path.exists(w.lock_file)), ([], False))
     want("a failing toolchain --fix: says where it stopped and what to run from there",
@@ -498,16 +502,16 @@ def cases(tmp):
     code, out, seen = w.run("update", "pip:PyYAML", "--apply", FAKE_NOOP="1")
     want("a pip install that exits 0 and changes nothing is a failure, not a pass", (code, "stopped at `pip install PyYAML==6.0.1`" in out, os.path.exists(w.lock_file)), (1, True, False))
     w = World(tmp, "skillsfail")
-    code, out, seen = w.run("update", "--all", "--apply", skills_exit=1)
+    code, out, seen = w.run("update", *w.entries(), "--apply", skills_exit=1)
     want("a failing plasma skills: exit 1, lock not run, named", (code, os.path.exists(w.lock_file), "stopped at `plasma skills --apply`" in out), (1, False, True))
 
     # an entry that cannot be asked is a `!` line and exit 1, the others are still answered
     w = World(tmp, "error")
-    code, out, _ = w.run("update", FAKE_LATEST=json.dumps(dict(LATEST, **{"npm:same-tool": "not a version"})))
+    code, out, _ = w.run("update", "--dry-run", FAKE_LATEST=json.dumps(dict(LATEST, **{"npm:same-tool": "not a version"})))
     want("a bad mise latest: exit 1, a `!` line, the rest answered", (code, line(out, "npm:same-tool").startswith("!"), "26.1.0" in out), (1, True, True))
-    code, out, _ = w.run("update", FAKE_LATEST=json.dumps({"node": "26.1.0"}))
+    code, out, _ = w.run("update", "--dry-run", FAKE_LATEST=json.dumps({"node": "26.1.0"}))
     want("mise latest failing for an entry: its stderr is named", (code, "`mise latest python` failed (exit 1)" in out), (1, True))
-    code, out, _ = w.run("update", web_pages={})
+    code, out, _ = w.run("update", "--dry-run", web_pages={})
     want("no PyPI answer: exit 1, a `!` line for the library", (code, line(out, "pip:PyYAML").startswith("!")), (1, True))
 
     # archives: the same commit downloads nothing; a skill that moved upstream is held and the manifest keeps its pin
@@ -530,13 +534,13 @@ def cases(tmp):
     pages = web()
     pages[update.PYPI % "ahead"] = pypi("4.9.0", "ahead-4.9.0-py3-none-any.whl")
     latest = json.dumps(dict(LATEST, **{"npm:ahead-tool": "1.9.9", "npm:rc-tool": "3.0.0-rc.1"}))
-    code, out, _ = w.run("update", web_pages=pages, FAKE_LATEST=latest)
+    code, out, _ = w.run("update", "--dry-run", web_pages=pages, FAKE_LATEST=latest)
     want("a tool pinned newer than latest: held with both versions, not an update",
          (code, "skipped, held: pin 2.0.0 is newer than upstream's latest 1.9.9" in line(out, "npm:ahead-tool"), "->" in line(out, "npm:ahead-tool")), (0, True, False))
     want("a pre-release latest is older than the release pinned", "held: pin 3.0.0 is newer than upstream's latest 3.0.0-rc.1" in line(out, "npm:rc-tool"), True)
     want("a pip library pinned newer than latest: held", "held: pin 5.0.0 is newer than upstream's latest 4.9.0" in line(out, "pip:ahead"), True)
     want("the entries that are behind still update", ("->" in line(out, "node"), "->" in line(out, "pip:PyYAML")), (True, True))
-    code, out, _ = w.run("update", "--all", "--apply", web_pages=pages, FAKE_LATEST=latest)
+    code, out, _ = w.run("update", *w.entries(), "--apply", web_pages=pages, FAKE_LATEST=latest)
     pins = {e["name"]: e["version"] for k in ("tools", "pip") for e in json.loads(w.read(w.manifest))[k]}
     want("--apply leaves the held pins as they were and moves the others",
          (code, pins["npm:ahead-tool"], pins["npm:rc-tool"], pins["ahead"], pins["node"]), (0, "2.0.0", "3.0.0", "5.0.0", "26.1.0"))
@@ -601,7 +605,7 @@ def cases(tmp):
     states = w.install_pythons(dict(OLD_PY, **{"3.16.0": [("requests", "2.0.0")]}), reject=("native==2.0.0",))
     pages = web()
     pages[update.PYPI % "native"] = pypi("2.0.0", "native-2.0.0-cp316-cp316-manylinux_2_28_%s.whl" % update.ARCH)
-    code, out, seen = w.run("update", "--all", "--apply", web_pages=pages, FAKE_LATEST=json.dumps(dict(LATEST, python="3.16.0")))
+    code, out, seen = w.run("update", *w.entries(), "--apply", web_pages=pages, FAKE_LATEST=json.dumps(dict(LATEST, python="3.16.0")))
     want("python 3.15 -> 3.16: exit 0", (code, out[-400:]) if code else code, 0)
     want("python 3.16: the installs ran in the new python, in one call",
          [l for l in w.calls() if "pip install" in l], ["python3.16.0 -m pip install --disable-pip-version-check PyYAML==6.0.1 native==2.0.0"])
@@ -633,7 +637,7 @@ def cases(tmp):
     pages = web()
     pages[update.PYPI % "native"] = pypi("2.0.0", "native-2.0.0-cp316-cp316-manylinux_2_28_%s.whl" % update.ARCH)
     pages[update.PYPI % "two"] = pypi("2.0.0", "two-2.0.0-cp315-cp315-manylinux_2_28_%s.whl" % update.ARCH)
-    code, out, _ = w.run("update", web_pages=pages, FAKE_LATEST=json.dumps(dict(LATEST, python="3.16.0")))
+    code, out, _ = w.run("update", "--dry-run", web_pages=pages, FAKE_LATEST=json.dumps(dict(LATEST, python="3.16.0")))
     want("python moving to 3.16: a cp316 wheel is enough, a cp315 one is held",
          (line(out, "pip:native").split()[:4], "held at 1.0.0: 2.0.0 has no wheel for python 3.16" in line(out, "pip:two")),
          (["pip:native", "1.0.0", "->", "2.0.0"], True))
@@ -642,7 +646,7 @@ def cases(tmp):
 
     # no mise on PATH: the tool rows say NOT RUN, NOT ARMED and the exit is 1, never a pass
     w = World(tmp, "nomise", with_mise=False)
-    code, out, _ = w.run("update")
+    code, out, _ = w.run("update", "--dry-run")
     want("no mise: exit 1 and NOT RUN, NOT ARMED on the tools", (code, "NOT RUN, NOT ARMED: mise is not on PATH" in line(out, "node")), (1, True))
 
     # --check prints the pins and asks no one (the output itself is tested in test_lockfile.py); it refuses a scope, --apply, and --md alone.
@@ -798,11 +802,10 @@ def plugin_cases(tmp):
 
     # win32: the pin moves, the pip libraries are a SKIP naming Linux wheels only
     w = plugin_world(tmp, "win", pips=True)
-    code, out, seen_win = w.run("update", "--all", "--apply", win32=True)
+    code, out, seen_win = w.run("update", "apex", *w.entries(), "--apply", win32=True)
     pip_line = line(out, "pip:PyYAML")
-    want("win32 --all: (exit, pin moved, link follows)", (code, pin_version(w), os.path.realpath(w.link) == os.path.realpath(w.new)), (0, PIN_NEW, True))
-    want("--all: the stack goes before the entries it pins", 0 <= out.find("stack: ") < out.find("pip:PyYAML"), True)
-    want("win32 --all: the pip libraries are a SKIP that names Linux wheels only, PyPI is not asked",
+    want("win32: (exit, pin moved, link follows)", (code, pin_version(w), os.path.realpath(w.link) == os.path.realpath(w.new)), (0, PIN_NEW, True))
+    want("win32: the pip libraries are a SKIP that names Linux wheels only, PyPI is not asked",
          ("NOT RUN, NOT ARMED" in pip_line and "Linux wheels only" in pip_line, [u for u in seen_win["fetched"] if "pypi" in u]), (True, []))
 
     # NAME moves that plugin and no longer the stack beside it (how the stack and the engine move: tests/test_update_move.py)
