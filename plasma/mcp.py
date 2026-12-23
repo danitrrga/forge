@@ -139,20 +139,26 @@ def with_denied_tools(prof, sel, registry):
 # `"%dp0%\<script>" %*` (or `"%~dp0\<script>" %*` before 2019), with node either `%dp0%\node.exe` beside it or node on PATH.
 _NPM_SCRIPT = re.compile(r'"%~?dp0%?\\([^"%]+)"\s+%\*')
 _NPM_NODE = re.compile(r'(?:"_prog=node"|^\s*node\s+"%~?dp0)', re.IGNORECASE | re.MULTILINE)
+# The npx.cmd and npm.cmd that come with Node itself: npm's first line, the script beside the file in a variable, and that variable
+# started by the last line.
+_NODE_CMD = re.compile(r"""\A:: Created by npm, please don't edit manually\.\n.*^SET "(NP[MX]_CLI_JS)=%~dp0\\([^"%]+)"$"""
+                       r"""(?=.*^"%NODE_EXE%" "%\1%" %\*\s*\Z)""", re.MULTILINE | re.DOTALL)
 
 
 def npm_shim_argv(shim):
     """([node.exe, script], None) for the npm cmd-shim `shim` (an absolute path), both absolute: the script its fixed format
     names, node the node.exe beside it or else node on an absolute PATH folder (sysutil.program). (None, why) for a batch
     file that is no npm shim, or whose script or node is not on this machine. Read, never run: cmd would re-parse every
-    argument (`&`, `%VAR%`), so plasma writes the argv the shim would have built, with no shell."""
+    argument (`&`, `%VAR%`), so plasma writes the argv the shim would have built, with no shell. Node's own npx.cmd asks npm
+    for its global prefix and prefers a newer npm installed there; only npm can answer that, so the npm beside it is written."""
     try:
         with open(shim, encoding="utf-8", errors="replace") as fh:
             text = fh.read(65536)
     except OSError as e:
         return None, "its program %s cannot be read (%s)" % (shim, e.strerror or e)
-    scripts = sorted(set(_NPM_SCRIPT.findall(text)))
-    if len(scripts) != 1 or not _NPM_NODE.search(text):
+    own = _NODE_CMD.search(text)
+    scripts = [own.group(2)] if own else sorted(set(_NPM_SCRIPT.findall(text)))
+    if len(scripts) != 1 or not (own or _NPM_NODE.search(text)):
         return None, "its program %s is a batch file that is no npm cmd-shim, which Windows does not start without cmd" % shim
     folder = os.path.dirname(shim)
     script = os.path.normpath(os.path.join(folder, scripts[0].replace("\\", os.sep)))
