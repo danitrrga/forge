@@ -610,6 +610,292 @@ left = [sorted((load(w.cj)["projects"].get(k) or {}).get("mcpServers") or {}) fo
 check("unnamed, older record: uninstall app --apply took its own servers out alone -- %s" % left,
       code == 0 and len(mine) == 1 and left == [[], ["toy-py"]], sandbox.tail(out, 4))
 
+# ---------------------------------------------------------------- another project is there
+def link_dir(target, link):
+    if os.name == "nt":  # a junction needs no Developer Mode
+        import _winapi
+        _winapi.CreateJunction(target, link)
+    else:
+        os.symlink(target, link)
+
+
+def project(w, name, path=None, **fields):
+    """Writes the project file of `name` (its fields so far and `fields`), or deletes it with no path and no fields."""
+    f = os.path.join(w.stack, "config", "projects", name + ".claude.json")
+    if path is None and not fields:
+        os.remove(f)
+        return
+    base = load(f) if os.path.exists(f) else {"project": name, "servers": ["toy-py"], "env": {"TOY": "1"}, "skills_keep": ["toy-common"],
+                                              "plugins_keep": [], "command_guard": True}
+    write_json(f, dict(base, **dict({"project_path": path} if path else {}, **fields)))
+
+
+def shared_world(tag):
+    """A World whose app has a server that runs on every system, not synced yet."""
+    w = World(tag, sync=False)
+    reg_file = os.path.join(w.stack, "config", "mcp-registry.json")
+    reg = load(reg_file)
+    reg["servers"]["toy-py"] = {"command": sys.executable, "args": ["-c", "pass"]}
+    write_json(reg_file, reg)
+    project(w, "app", servers=["toy-py"])
+    return w
+
+
+def folder(w, name):
+    d = os.path.join(w.top, "projects", name)
+    shutil.copytree(w.app, d)
+    return d
+
+
+def sync(w, label):
+    code, out = w.plasma("sync", "--all", "--apply")
+    check("%s: the sync writes the projects" % label, code == 0, sandbox.tail(out, 6))
+
+
+def contents(w, d):
+    """What a project at the real folder `d` has: {file: its bytes, or a link's target}, its ~/.claude.json entry under "servers"."""
+    out = {"servers": (load(w.cj)["projects"].get(d.replace("\\", "/")) or {}).get("mcpServers")}
+    for top, dirs, names in os.walk(d):
+        for p in (os.path.join(top, n) for n in dirs + names):
+            if os.path.islink(p):
+                out[os.path.relpath(p, d)] = os.readlink(p)
+            elif os.path.isfile(p):
+                with open(p, "rb") as fh:
+                    out[os.path.relpath(p, d)] = fh.read()
+    return out
+
+
+def differ(a, b):
+    return sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+
+
+SETTINGS = os.path.join(".claude", "settings.local.json")
+
+# Two projects in one real folder, one through a link: each is left whole by the other's uninstall, and once the other is no project the
+# folder is the one's own again (its files are on record under the link and the real folder: with each spelling loaded apart, the last one
+# written brought settings back, red as "with other gone, uninstall app takes the settings"). Red on 9e5c0a2: "shared folder: uninstall app leaves what is other's too -- ['.agents\\skills\\x',
+# '.claude\\AGENT-SYSTEM.md', '.claude\\settings.local.json', ..., '.git\\info\\exclude', '.gitignore', 'AGENTS.md']", the same with the names
+# swapped, and "one line says other is there -- exit 0 []".
+w = shared_world("shared-folder")
+real = w.app + "-real"
+os.rename(w.app, real)
+link_dir(real, w.app)
+project(w, "other", real)
+sync(w, "shared folder")
+project(w, "app", frozen=True)
+project(w, "other", frozen=True)
+had = contents(w, real)
+check("control: the shared folder has settings and servers to lose", SETTINGS in had and had["servers"], sorted(had))
+for name, there in (("app", "other"), ("other", "app")):
+    code, out = w.plasma("uninstall", name, "--apply")
+    now = contents(w, real)
+    check("shared folder: uninstall %s leaves what is %s's too -- %s" % (name, there, differ(had, now)), had == now, sandbox.tail(out, 12))
+    named = [l for l in out.splitlines() if "is left as it is" in l]
+    check("shared folder: uninstall %s ends cleanly and one line says %s is there -- exit %d %s" % (name, there, code, named),
+          code == 0 and len(named) == 1 and there in named[0], out)
+# A project file that cannot be read names no folder, so nobody can say what is that project's.
+# Red on 9e5c0a2: "unreadable other project: uninstall app is refused and names its file -- exit 0 [...]".
+other_file = os.path.join(w.stack, "config", "projects", "other.claude.json")
+text = read(other_file)
+write(other_file, text[:-3])
+code, out = w.plasma("uninstall", "app", "--apply")
+now = contents(w, real)
+check("unreadable other project: uninstall app is refused and names its file -- exit %d %s" % (code, differ(had, now)),
+      code == 1 and had == now and bang_lines(out, "other.claude.json"), out)
+os.remove(other_file)
+code, out = w.plasma("uninstall", "app", "--apply")
+now = contents(w, real)
+check("shared folder, control: with other gone, uninstall app takes the settings -- exit %d %s" % (code, now.get(SETTINGS)),
+      code == 0 and SETTINGS not in now, out)  # the servers are on record as other's, whose sync wrote them last
+
+# A project that is gone was in two folders: the one a live project has now stays whole, the other is cleaned.
+# Red on 9e5c0a2: "gone project: the folder a live project has now is left whole -- exit 0 ['.agents\\skills\\x', '.claude\\AGENT-SYSTEM.md',
+# '.claude\\settings.local.json', ...]".
+w = shared_world("gone")
+first, real, via = folder(w, "first"), folder(w, "second"), os.path.join(w.top, "projects", "via")
+link_dir(real, via)
+project(w, "app", first)
+sync(w, "gone, first folder")
+project(w, "app", via)
+sync(w, "gone, second folder")
+project(w, "app")
+project(w, "other", real)
+sync(w, "gone, the live project")
+had = contents(w, real)
+check("control: the gone project's folders have settings and the live one servers", SETTINGS in had and had["servers"] and SETTINGS in contents(w, first))
+code, out = w.plasma("uninstall", "app", "--apply")
+now = contents(w, real)
+check("gone project: the folder a live project has now is left whole -- exit %d %s" % (code, differ(had, now)), code == 0 and had == now, out)
+now = contents(w, first)
+left = [n for n in (SETTINGS, os.path.join(".claude", "AGENT-SYSTEM.md")) if n in now]
+check("gone project, control: its own folder is cleaned -- %s" % left, not left and "BEGIN PLASMA" not in now["AGENTS.md"].decode(), out)
+
+# A gone project's folder is on record twice, as its files' path and as its servers' key: it is cleaned once, whole.
+# Red on 9e5c0a2, where the second spelling wrote back what the first had removed: "gone project alone in its folder: its settings and
+# servers go -- exit 0 b'{ "skillOverrides": {}, "permissions": {"deny": [...]}, "env": {...} }'".
+solo = folder(w, "solo")
+project(w, "solo", solo)
+sync(w, "gone, a project alone in its folder")
+check("control: it has settings and servers to lose", SETTINGS in contents(w, solo) and contents(w, solo)["servers"])
+project(w, "solo")
+code, solo_out = w.plasma("uninstall", "solo", "--apply")
+now = contents(w, solo)
+check("gone project alone in its folder: its settings and servers go -- exit %d %s" % (code, now.get(SETTINGS)),
+      code == 0 and SETTINGS not in now and not now["servers"], solo_out)
+
+# The same for one reached through a link, on record under the link and under the real folder: each item is named and counted once.
+# Red on a477fe1: "gone project solo: its link, guard entry, system document and pointer block are named and counted once -- [3, 1, 2, 1] of 8
+# lines, (13, 8)", and the same for "linked".
+linked = os.path.join(w.top, "projects", "linked")
+link_dir(folder(w, "linked-real"), linked)
+project(w, "linked", linked)
+sync(w, "gone, a project reached through a link")
+project(w, "linked")
+code, linked_out = w.plasma("uninstall", "linked", "--apply")
+for name, text in (("solo", solo_out), ("linked", linked_out)):
+    made = [l for l in text.partition("== made by construction ==")[2].splitlines() if "-> remove" in l]
+    named = [sum(what in l for l in made) for what in ("skills -> remove 1 link", "1 guard entry", "AGENT-SYSTEM.md", "the pointer block")]
+    check("gone project %s: its link, guard entry, system document and pointer block are named and counted once -- %s of %d lines, %s"
+          % (name, named, len(made), looked(text)), named == [1] * 4 and len(made) == 4 and looked(text)[1] == 4, text)
+
+# Another process writes ~/.claude.json between uninstall's read and its write, as any open Claude Code session does: the file is not
+# written, so its claims stay on record and the second run, which the first one asks for, still knows the servers.
+# Red on a477fe1: "its claims alone stay on record -- []" and "the second run takes the servers -- exit 1 ['toy-py']", refused with "busy: no
+# project with a project_path and no claim of it in the record".
+busy = folder(w, "busy")
+project(w, "busy", busy)
+sync(w, "gone, a project whose ~/.claude.json is in use")
+project(w, "busy")
+driver = r"""
+import argparse, os, sys
+sys.path.insert(0, %r)
+from plasma import uninstall
+commit = uninstall.Run.commit
+def raced(run):
+    os.utime(%r, ns=(10**18, 10**18))
+    commit(run)
+uninstall.Run.commit = raced
+sys.exit(uninstall.main(argparse.Namespace(integration=None, project="busy", apply=True)))
+""" % (w.root, w.cj)
+r = subprocess.run([sys.executable, "-c", driver], cwd=w.root, env=w.env, capture_output=True, text=True, timeout=600)
+now = contents(w, busy)
+check("~/.claude.json in use, control: the first run fails, asks for another, leaves the servers and takes the files -- exit %d" % r.returncode,
+      r.returncode == 1 and bang_lines(r.stdout, ".claude.json", "run it again") and now["servers"] and SETTINGS not in now, r.stdout + r.stderr)
+left = [f for f, cs in load(w.registry)["claims"].items() if any(c["owner"] == "busy" for c in cs)]
+check("~/.claude.json in use: its claims alone stay on record -- %s" % [os.path.basename(f) for f in left], left == [w.cj])
+code, out = w.plasma("uninstall", "busy", "--apply")
+now = contents(w, busy)
+check("~/.claude.json in use: the second run takes the servers -- exit %d %s" % (code, sorted(now["servers"] or {})), code == 0 and not now["servers"], out)
+
+# Two folders of one repository share its .git/info/exclude: the line of the folder a frozen project has now stays, the gone project's own
+# goes. Red with the owner's lines taken whatever folder they name: "one repository: ... -- exit 0 ['/b/.claude/settings.local.json*']".
+mono = folder(w, "mono")
+a, b = os.path.join(mono, "a"), os.path.join(mono, "b")
+for name, d in (("mover", b), ("mover", a)):
+    write(os.path.join(d, "AGENTS.md"), "# part\n")
+    project(w, name, d)
+    sync(w, "one repository, %s" % os.path.basename(d))
+project(w, "mover")
+project(w, "stays", b, frozen=True)
+exclude = os.path.join(mono, ".git", "info", "exclude")
+had, lines = contents(w, b), read(exclude).splitlines()
+check("control: the repository's exclude file has a line of each folder -- %s" % lines, all(any(l.startswith(p) for l in lines) for p in ("/a/", "/b/")))
+code, out = w.plasma("uninstall", "mover", "--apply")
+gone_lines = sorted(set(lines) - set(read(exclude).splitlines()))
+check("one repository: the frozen project's folder and ignore lines stay -- exit %d %s" % (code, differ(had, contents(w, b)) + [l for l in gone_lines if l.startswith("/b/")]),
+      code == 0 and had == contents(w, b) and not any(l.startswith("/b/") for l in gone_lines), out)
+check("one repository, control: the gone project's settings and ignore line go -- %s" % gone_lines,
+      SETTINGS not in contents(w, a) and any(l.startswith("/a/") for l in gone_lines), out)
+
+# A project at the home folder, or above it: the user-scope files under it are every project's.
+# Red on 9e5c0a2: "project at the home folder: the user-scope files and app's stay -- exit 0 ['.claude.json', '.claude.json.bak',
+# '.claude\\settings.json', '.codex\\hooks.json', '.gemini\\antigravity-cli\\settings.json', ..., 'app servers']", and above it: "no user-scope
+# file is in the plan -- exit 0 ['   ~\\.claude.json -> would remove 2 claim(s)', '   ~\\.claude\\settings.json -> would remove 32 claim(s)', ...]".
+w = shared_world("home-project")
+w.set_integration("agy", True)
+project(w, "top", w.home)
+sync(w, "home project")
+project(w, "top", frozen=True)
+
+
+def user_scope():
+    """The user-scope files plasma writes, ~/.claude.json less the home project's own entry, and app's files."""
+    out = {"app " + k: v for k, v in contents(w, w.app).items()}
+    for p in [w.settings, w.settings + ".bak", w.codex_hooks, w.cj + ".bak"] + [
+            os.path.join(d, n) for d, _, ns in os.walk(os.path.join(w.home, ".gemini")) for n in ns]:
+        out[os.path.relpath(p, w.home)] = read(p) if os.path.exists(p) else None
+    doc = load(w.cj)
+    doc["projects"].pop(w.home.replace("\\", "/"), None)
+    out[".claude.json"] = doc
+    return out
+
+
+had = user_scope()
+check("control: the user-scope files are there -- %s" % sorted(k for k in had if not k.startswith("app ")),
+      all(had[k] for k in (os.path.join(".claude", "settings.json"), os.path.join(".codex", "hooks.json"), ".claude.json.bak"))
+      and any(k.startswith(".gemini") for k in had) and SETTINGS in contents(w, w.home))
+# Above the home folder a toy HOME may not write (lib.may_write), so the plan of the dry-run answers.
+project(w, "top", w.top)
+code, out = w.plasma("uninstall", "top")
+planned = [l for l in out.splitlines() if "would remove" in l]
+wrong = [l for l in planned if re.search(r"settings\.json|hooks\.json|\.gemini|\.claude\.json", l)
+         and not l.endswith(".claude.json -> would remove 1 claim(s)")]  # its own server; app's is the second
+check("project above the home folder: no user-scope file is in the plan -- exit %d %s" % (code, wrong), code == 0 and planned and not wrong, out)
+project(w, "top", w.home)
+code, out = w.plasma("uninstall", "top", "--apply")
+now = user_scope()
+check("project at the home folder: the user-scope files and app's stay -- exit %d %s" % (code, differ(had, now)), code == 0 and had == now, out)
+now = contents(w, w.home)
+check("project at the home folder, control: its own settings and servers go", SETTINGS not in now and not now["servers"], out)
+
+# A settings.local.json that is a link is judged by the file it leads to: another project's stays whole, the user's own loses only the guard
+# entry that names the project, one inside the project is emptied, and the links plasma made (.agents/skills, whose targets are outside) go
+# as before.
+# Seen failing with a file judged by the folder of its link: "settings linked to another project's: uninstall second leaves that project whole
+# -- exit 0 ['.claude\\settings.local.json']". The user's own is kept by _is_user_scope too; with that off as well: "settings linked to the
+# user's own: uninstall touser takes its guard entry alone -- exit 0 ['skillOverrides']". With every guard entry of a linked file taken, the
+# first fails the same way; with none taken: "uninstall touser takes its guard entry alone -- exit 0 ['hooks']".
+if CAN_LINK:
+    w = shared_world("linked-settings")
+    ends = {n: folder(w, n) for n in ("second", "touser", "within")}
+    for n, d in ends.items():
+        project(w, n, d)
+    sync(w, "linked settings")
+    for n in ["app"] + list(ends):
+        project(w, n, frozen=True)
+    slps = {n: os.path.join(d, SETTINGS) for n, d in ends.items()}
+    user = dict(load(slps["touser"]), **load(w.settings))  # the user's file holds the same values, so only its place tells them apart
+    guarded = user["hooks"].get("PreToolUse", []) + load(slps["touser"])["hooks"]["PreToolUse"]
+    write_json(w.settings, dict(user, hooks=dict(user["hooks"], PreToolUse=guarded)))
+    inner = os.path.join(ends["within"], "settings-of-mine.json")
+    shutil.copy(slps["within"], inner)
+    for target, at in ((w.slp, slps["second"]), (w.settings, slps["touser"]), (inner, slps["within"])):
+        os.remove(at)
+        sandbox.link(target, at)
+    skill = os.path.join(".agents", "skills")
+    made = {n: [k for k in contents(w, d) if k.startswith(skill + os.sep)] for n, d in [("app", w.app)] + list(ends.items())}
+    had = contents(w, w.app)
+    check("linked settings, control: app has deny rules to lose, each project a skill link -- %s" % made,
+          load(w.slp)["permissions"]["deny"] and all(made.values()))
+    code, out = w.plasma("uninstall", "second", "--apply")
+    now = contents(w, w.app)
+    check("settings linked to another project's: uninstall second leaves that project whole -- exit %d %s" % (code, differ(had, now)), code == 0 and had == now, out)
+    code, out = w.plasma("uninstall", "touser", "--apply")
+    now = load(w.settings)
+    check("settings linked to the user's own: uninstall touser takes its guard entry alone -- exit %d %s" % (code, differ(user, now)), code == 0 and user == now, out)
+    code, out = w.plasma("uninstall", "within", "--apply")
+    check("settings linked to a file of the same project, control: its values go -- exit %d %s" % (code, load(inner)), code == 0 and load(inner) == {}, out)
+    left = [k for n, d in ends.items() for k in contents(w, d) if k.startswith(skill + os.sep)]
+    check("linked settings, control: the skill links plasma made in the three projects go -- %s" % left, not left)
+    # app's file is on record under second's link too, and holds a rule only app's claims name: both spellings are one file, written once.
+    # Seen failing with each spelling a file of its own: "uninstall app takes its values -- exit 0 {'permissions': {'allow':
+    # ['Bash(toy:*)']}, 'hooks': {'PreToolUse': [...]}}".
+    code, out = w.plasma("uninstall", "app", "--apply")
+    now = load(w.slp) if os.path.exists(w.slp) else {}
+    check("settings another project links to: uninstall app takes its values -- exit %d %s" % (code, now), code == 0 and now == {}, out)
+else:
+    print("NOT RUN, NOT ARMED: this system refuses symbolic links, so no settings.local.json that is a link was tested")
+
 # F2: an unreadable record is refused, and the record and the state directory stay for repair.
 # Red on 34c191b: exit 0 for --apply; '! could not read .../owned.json ... nothing will be removed', then
 # '~/.plasma/state -> remove', owned.json gone and every claimed value left in place.

@@ -21,7 +21,9 @@ nothing at all; --apply writes through lib (lib.may_write) under lib.lock, ~/.cl
 wrote it since it was read. It never reads credentials/: it decides by digests.
 An ownership record that cannot be read stops every scope (exit 1, the record stays for repair); no record at
 all is "only what plasma makes by construction", and a whole uninstall that finds nothing says nothing is left
-(exit 0). `plasma uninstall NAME` leaves what lies under another project's project_path inside NAME's. A link where a
+(exit 0). `plasma uninstall NAME` leaves every folder another project file resolves to, frozen or not, inside NAME's or the same
+one (a line names that), and the user-scope files when NAME's folder is the home or above it; it is refused while a project file
+cannot be read, since the folder it names is not known. A link where a
 directory was (~/.cache/plasma, the state directory) is removed as a link; a settings.local.json or hooks.json
 that is a link and is left empty is written through, never unlinked. In a settings.local.json that a link takes out of the project,
 `plasma uninstall NAME` takes only the guard entries that name NAME: the file may be another project's.
@@ -44,6 +46,8 @@ SKILL_DIRS = adapters.skill_dirs(only_active=False)
 SLP = os.path.join(".claude", "settings.local.json")
 # Antigravity's JSON files that plasma writes whole: left as {} by an uninstall they go, never its antigravity-cli/settings.json.
 AGY_EMPTY_FILES = tuple(os.path.join(lib.HOME, ".gemini", "config", n) for n in ("skills.json", "hooks.json", "plugins.json"))
+# What plasma writes for every project at once: never a project's, not even one whose folder is the home or above it.
+USER_SCOPE = (CLAUDE_JSON, USER_SETTINGS, CODEX_HOOKS, os.path.join(lib.HOME, ".gemini"))
 AGY_MCP_TAIL = os.sep + os.path.join(".agents", "mcp_config.json")
 
 
@@ -65,6 +69,16 @@ def _clean_path(pp, *rel):
         if _is_link_or_junction(p):
             return False
     return sysutil.leads_out(p, pp) is None
+
+
+def _is_user_scope(path):
+    """Whether `path` is one of USER_SCOPE or the .bak of one (lib.write_text puts it beside the real file)."""
+    return any(_inside(path, u) or sysutil.same(path, os.path.realpath(u) + ".bak") for u in USER_SCOPE)
+
+
+def _place(path, link=False):
+    """Where what is claimed at `path` really is: the file a link leads to, or with `link` (a claim of the file or link itself) the link."""
+    return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)) if link else os.path.realpath(path)
 
 
 def _session_start(entry):
@@ -123,10 +137,13 @@ def _drop_hooks(doc, drop):
 
 class Run:
     """One uninstall: what it loaded, what it will write, what it said. Every file is read once, changed in
-    memory and written (or deleted) once, at commit."""
+    memory and written (or deleted) once, at commit: `files` holds it under the first spelling of its path met (a project
+    reached through a link has its files on record under the link and under the real folder)."""
 
     def __init__(self, apply):
         self.apply, self.files, self.failed, self.changes = apply, {}, False, []
+        self.spelling = {}
+        self.unwritten = set()  # the files commit had to leave as they were: their claims stay on record
         self.state_after_lock = False  # Windows: the state folder and its lock go once the lock is let go
 
     def say(self, line):
@@ -139,9 +156,14 @@ class Run:
     def verb(self, what):
         return what if self.apply else "would " + what
 
+    def key(self, path, link=False):
+        """The spelling `files` holds `path` under (`link` as for _place)."""
+        return self.spelling.setdefault(sysutil.canonical(_place(path, link)), path)
+
     def json(self, path):
         """The JSON object at `path`, loaded once, or None when there is none; lib.Unreadable for one that
         cannot be read, which is never written."""
+        path = self.key(path)
         if path not in self.files:
             mtime = os.stat(path).st_mtime_ns if os.path.exists(path) else None
             doc = lib.read_owned(path, None)
@@ -149,16 +171,17 @@ class Run:
         return self.files[path]["doc"]
 
     def text(self, path):
+        path = self.key(path)
         if path not in self.files:
             text = lib.read_text(path)
             self.files[path] = {"kind": "text", "doc": text, "was": text}
         return self.files[path]["doc"]
 
     def set_text(self, path, text):
-        self.files[path]["doc"] = text
+        self.files[self.key(path)]["doc"] = text
 
     def delete(self, path, tree=False):
-        self.files[path] = {"kind": "tree" if tree else "delete"}
+        self.files[self.key(path, link=True)] = {"kind": "tree" if tree else "delete"}
 
     def commit(self):
         """Write or delete every file changed in memory; nothing for a dry-run. Returns nothing: a file that
@@ -196,6 +219,7 @@ class Run:
                 if path == CLAUDE_JSON and os.path.exists(path) and os.stat(path).st_mtime_ns != f["mtime"]:
                     # Every open Claude Code session writes this file too (mcp.ClaudeJson.commit's rule).
                     self.fail("%s changed by another process while uninstalling; not written, run it again" % lib.short(path))
+                    self.unwritten.add(path)
                     continue
                 lib.write_json(path, f["doc"], mode="keep")
             else:
@@ -211,7 +235,8 @@ class Scope:
         self.whole = not (a.integration or a.project)
         self.name = "integration " + a.integration if a.integration else "project " + a.project if a.project else "everything"
         self.refusal = None
-        profs = lib.projects()
+        skipped = []
+        profs = lib.projects(skipped)
         if a.integration and lib.on(a.integration):
             self.refusal = "%s is on in config/plasma.json: set it false first" % a.integration
         prof = profs.get(a.project) if a.project else None
@@ -225,19 +250,26 @@ class Scope:
             keys = set(mcp.recorded(on_claude, {a.project}, []))
             dirs = {os.path.dirname(os.path.dirname(f)) for f, cs in (claims or {}).items()
                     if f.endswith(os.sep + SLP) and any(c["owner"] == a.project for c in cs)}
-            self.ppaths = sorted(keys | dirs)
+            ppaths = sorted(keys) + sorted(dirs)
         elif a.project:
-            self.ppaths = [os.path.normpath(prof["project_path"])] if prof.get("project_path") else []
+            ppaths = [os.path.normpath(prof["project_path"])] if prof.get("project_path") else []
         else:
-            self.ppaths = sorted({os.path.normpath(p["project_path"]) for p in profs.values() if p.get("project_path")})
-        if a.project and not self.ppaths and not self.refusal:
+            ppaths = sorted({os.path.normpath(p["project_path"]) for p in profs.values() if p.get("project_path")})
+        if a.project and not ppaths and not self.refusal:
             self.refusal = "%s: no project with a project_path and no claim of it in the record" % a.project
+        if a.project and skipped:
+            self.refusal = "%s: the folder that project file names is not known, so neither is what is that project's: repair it first" % (
+                ", ".join("config/projects/%s could not be read (%s)" % x for x in skipped))
+        # A folder another project resolves to is that project's: none of it is in scope, and `shared` ({folder: its projects}) names it.
+        self.others = {n: os.path.realpath(p["project_path"]) for n, p in profs.items()
+                       if n != a.project and p.get("project_path")} if a.project else {}
+        there = {p: sorted(n for n, o in self.others.items() if sysutil.same(o, p)) for p in ppaths}
+        self.shared = {os.path.realpath(p): names for p, names in there.items() if names}
+        # One spelling per real folder, the last: a gone project's files are on record under the spelling of `dirs`, not of `keys`.
+        self.ppaths = list({sysutil.canonical(os.path.realpath(p)): p for p in ppaths if not there[p]}.values())
         self.real = [os.path.realpath(p) for p in self.ppaths]
-        # Another project's tree inside this project's is its own: a path belongs to the longest project_path.
-        others = {os.path.realpath(p["project_path"]) for n, p in profs.items() if n != a.project and p.get("project_path")}
-        self.nested = [o for o in others if any(o != d and _inside(o, d) for d in self.real)] if a.project else []
         # Its servers are where the record says, an old folder's key included, less a key another project resolves to now.
-        keys = set(mcp.recorded(on_claude, self.owners, self.ppaths))
+        keys = set(mcp.recorded(on_claude, self.owners, ppaths))
         free = mcp.not_in_use(keys, [p for n, p in profs.items() if n != a.project])
         self.keys, self.kept = {"mcp:" + k for k in free}, sorted(keys.difference(free)) if a.project else []
 
@@ -245,9 +277,15 @@ class Scope:
         """Whether a by-construction item belonging to any of `what` (whole, codex, project) is in scope."""
         return (self.whole and "whole" in what) or (self.integration in what) or (bool(self.project) and "project" in what)
 
-    def under(self, path):
-        d = os.path.realpath(os.path.dirname(path))
-        return any(_inside(d, p) for p in self.real) and not any(_inside(d, n) for n in self.nested)
+    def theirs(self, path, link=False):
+        """Whether `path` is another project's: of the project folders it lies in, the deepest is another's (`link` as for _place)."""
+        d = os.path.dirname(_place(path, link))
+        mine = [p for p in self.real if _inside(d, p)]
+        return any(_inside(d, o) and not any(_inside(p, o) for p in mine) for o in self.others.values())
+
+    def under(self, path, link=False):
+        d = os.path.dirname(_place(path, link))
+        return any(_inside(d, p) for p in self.real) and not self.theirs(path, link) and not _is_user_scope(path)
 
     def _takes(self, file, c):
         if self.whole:
@@ -255,21 +293,23 @@ class Scope:
         if self.project:
             if owned.is_block(c):
                 # An ignore block: the owner's, in the project's own .gitignore or in the .git/info/exclude of the repository
-                # the project sits in (a file shared with its other projects, whose own blocks stay).
+                # the project sits in or of one below it (a file shared with its other projects, whose own blocks stay: the tag names the folder).
+                if os.path.basename(file) != "exclude":
+                    return c["owner"] in self.owners and self.under(file)
                 repo = os.path.realpath(os.path.dirname(os.path.dirname(os.path.dirname(file))))  # like self.real: git prints a Windows path with `/`
-                return c["owner"] in self.owners and (self.under(file) or (
-                    os.path.basename(file) == "exclude" and any(_inside(p, repo) for p in self.real)))
+                return (c["owner"] in self.owners and (any(_inside(p, repo) for p in self.real) or self.under(file))
+                        and not self.theirs(os.path.join(repo, owned.block_tag(c), "x")))
             if os.path.basename(file) == "exclude" and owned.is_line(c):
                 # An ignore line in a repository's .git/info/exclude: the owner's, like a block (the file is shared with the repository's
                 # other projects, whose own lines stay, a nested one's included).
                 repo = os.path.realpath(os.path.dirname(os.path.dirname(os.path.dirname(file))))
+                named = os.path.join(repo, str(c["at"][1]).strip("/").replace("/", os.sep), "x")
                 if c["owner"] in self.owners:
-                    return any(_inside(p, repo) for p in self.real)
+                    return (any(_inside(p, repo) for p in self.real) or self.under(file)) and not self.theirs(named)
                 # An integration's line (/.codex/, /.agents/: the owner is codex or agy): by the folder the line names, which
                 # must lie under this project and not under a nested one.
-                named = os.path.join(repo, str(c["at"][1]).strip("/").replace("/", os.sep), "x")
                 return self.under(named)
-            return self.under(file) or (file == CLAUDE_JSON and c.get("part") in self.keys)
+            return self.under(file, link=c["kind"] == "file") or (file == CLAUDE_JSON and c.get("part") in self.keys)
         # A row that several integrations share goes with the last of them: it is taken by any of them, only when none of
         # the others is still on (its claim names whichever was on when it was written).
         names = hooks.claim_integrations(c)
@@ -290,7 +330,7 @@ class Scope:
                 if _holds_user_servers(f):  # the user's own servers from before plasma: never deleted, named in the report
                     continue
                 whole_file = base in claims and taken.get(base) == sum(1 for x in claims[base] if x.get("part") != "bak")
-                if self.whole or (self.under(f) if self.project else whole_file and taken.get(base)):
+                if self.whole or (self.under(f, link=True) if self.project else whole_file and taken.get(base)):
                     out.append((f, c))
         return out
 
@@ -298,7 +338,7 @@ class Scope:
 def _found(run, file, c):
     """owned.current over the run's loaded copy of `file`."""
     if c["kind"] == "file":
-        if file in run.files:  # already deleted by this run
+        if run.key(file, link=True) in run.files:  # already deleted by this run
             return False, None
         return owned.current(file, c)
     if owned.is_text(c):
@@ -603,11 +643,13 @@ def _uninstall(run, scope, claims, had_state):
         left = sorted(c["at"][-1] for c in claims[CLAUDE_JSON] if c.get("part") == "mcp:" + k and owned.unchanged(CLAUDE_JSON, c, doc))
         if left:
             run.say("   servers left under %s: %s (another project is there now)" % (k, ", ".join(left)))
+    for d, names in scope.shared.items():
+        run.say("   %s is left as it is: it is the folder of %s too" % (lib.short(d), ", ".join(names)))
     run.say("== made by construction ==")
     items = _by_construction(run, scope)
     run.commit()
     if claims is not None and not (scope.whole and not run.failed) and handled and run.apply:
-        gone = {id(c) for _, c in handled}
+        gone = {id(c) for f, c in handled if run.key(f) not in run.unwritten}
         for f in dict.fromkeys(f for f, _ in handled):
             owned.record(f, [c for c in claims[f] if id(c) not in gone], True)
     if scope.whole and run.failed:
@@ -643,6 +685,8 @@ def _uninstall(run, scope, claims, had_state):
             run.say("   " + lib.short(b))
     run.say("looked at %d claim(s) and %d item(s) plasma made by construction" % (len(chosen), items))
     if claims is None and not items:
+        if scope.shared:  # nothing of its own to look at: the line above says whose the folder is
+            return 1 if run.failed else 0
         if not (scope.whole and not run.failed):
             run.say("FAIL: looked at zero: no ownership record and nothing plasma made by construction")
             return 1
