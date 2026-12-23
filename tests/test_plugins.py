@@ -15,6 +15,7 @@ Seen failing on the code before the scripts reader (a plugin's `scripts` read by
   FAIL a three-script plugin gives exactly the six rules -- {}"""
 import json
 import os
+import shutil
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -269,6 +270,55 @@ if row is not None:
     row = plugins_row(a={}, b={"skills_keep": ["mine"]})
     check("plugins row: SKIP, NOT RUN, NOT ARMED, when no project lists a plugin", row.level == "SKIP" and row.detail.startswith("NOT RUN, NOT ARMED"), row)
 
+# 10a. `busy`: the command that says which runs are open, asked in every project here that lists the plugin.
+# Seen failing before the key: "FAIL a plugin's `busy` is read -- plugins/asked/plasma-plugin.json: unknown manifest key busy (the keys are ...)".
+for bad in (["../x.py"], ["/x.py"], ["a b"], "busy.py", [1]):
+    plugin_file("asked", {"busy": bad})
+    why = plugins.load("asked")[1]
+    check("busy %r is refused" % (bad,), why is not None and "busy is not a command whose first word is a relative path in the plugin" in why, why)
+write(os.path.join(lib.MACHINE, "plugins", "asked", "busy.py"), """import os, sys
+here = os.path.basename(os.getcwd())
+if here in ("proj-running", "proj-frozen"):
+    sys.stdout.buffer.write(b"run 1 " + sys.argv[1].encode() + b"\\n\\nrun caf\\xe9\\n")
+elif here == "proj-broken":
+    sys.exit("usage: busy.py\\nbusy.py: no answer today")
+elif here == "proj-mute":
+    sys.exit(3)
+""")
+plugin_file("asked", {"busy": ["busy.py", "--open"]})
+plugin_file("gone", {"busy": ["gone.py"]})
+plugin_file("evil", "{not json")
+spec, why = plugins.load("asked")
+check("a plugin's `busy` is read", spec is not None and spec["busy"] == ["busy.py", "--open"], why)
+projects_of(running={"plugins": ["toy", "asked"]}, frozen={"plugins": ["asked"], "frozen": True}, idle={"plugins": ["asked", "toy", "evil"]},
+            broken={"plugins": ["asked"]}, mute={"plugins": ["asked"]}, hung={"plugins": ["asked"]}, lacking={"plugins": ["gone"]},
+            away={"plugins": ["asked"], "project_path": os.path.join(TOY, "not-here")}, unlisted={})
+real_run = plugins.subprocess.run
+
+
+def hang(argv, **kw):
+    if os.path.basename(kw.get("cwd") or "") == "proj-hung":
+        raise plugins.subprocess.TimeoutExpired("busy.py", kw["timeout"])
+    return real_run(argv, **kw)
+
+
+plugins.subprocess.run = hang
+try:
+    running, unanswered, not_asked = plugins.busy()
+finally:
+    plugins.subprocess.run = real_run
+check("busy: each line is an open run, in a frozen project too", running == [(p, "asked", line) for p in ("frozen", "running") for line in ("run 1 --open", "run caf\ufffd")], running)
+said = {project: (plugin, why) for project, plugin, why in unanswered}
+check("busy: no answer is an error, a program that is not there or 30 s, and nothing else", sorted(said) == ["broken", "hung", "lacking", "mute"], unanswered)
+check("busy: the command's own last line", said.get("broken") == ("asked", "busy.py: no answer today"), said)
+check("busy: a failure without a word gives its exit code", said.get("mute") == ("asked", "exit 3"), said)
+check("busy: 30 seconds without an answer", "timed out after 30 seconds" in said.get("hung", ("", ""))[1], said)
+check("busy: a program that is not there", said.get("lacking", ("", ""))[0] == "gone" and "gone.py is not there" in said["lacking"][1], said)
+check("busy: a plugin without the key, or that cannot be read, is named once", [n for n, _ in not_asked] == ["evil", "toy"]
+      and "not valid JSON" in not_asked[0][1] and "busy" in not_asked[1][1], not_asked)
+for name in ("asked", "gone"):
+    shutil.rmtree(os.path.join(lib.MACHINE, "plugins", name))
+
 # 10b. the generator itself (plasma sync) applies a listed plugin: its rules, its directory, its skill kept in a trimmed project.
 # Seen failing before the fix: FAIL plasma sync writes the plugin's run.py rules -- None (plasma/sync.py's own reader skipped lib._with_plugins).
 import contextlib  # noqa: E402
@@ -299,7 +349,6 @@ check("plasma sync keeps the plugin's skill on in a trimmed project", written.ge
 # 11. relink_skills.py links each installed plugin's skills into ~/.claude/skills beside skills/'s own, skills/ winning a name both hold
 import re  # noqa: E402
 import subprocess  # noqa: E402
-import shutil  # noqa: E402
 RELINK = os.path.join("scripts", "sync", "relink_skills.py")
 RW = os.path.join(TOY, "rw")
 RW_ROOT, RW_HOME, RW_TMP = (os.path.join(RW, d) for d in ("plasma", "home", "tmp"))
