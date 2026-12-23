@@ -657,21 +657,21 @@ def test_aggregate():
     expect("aggregate, failure not read", check_aggregate(kits.replace("'failure'", "'nothing'")), "ended in failure: exit 0, want 1")
 
 
-def group_of(text, **github):
-    """The concurrency group of a workflow text for one run: each `${{ a || b }}` is its first name with a value in `github`, whose keys
-    are the names without `github.` and with `_` for a dot. A name that `github` lacks is a KeyError."""
+def group_of(text, names):
+    """The concurrency group of a workflow text for one run: each `${{ a || b }}` is the first of its names with a value in `names`, whose
+    keys are GitHub's own (`github.run_id`). A name that `names` lacks is a KeyError."""
     line = re.search(r"^concurrency:\n  group: (.*)$", text, re.M).group(1)
-    return re.sub(r"\$\{\{ (.*?) \}\}", lambda m: next((v for v in (
-        github[n.strip().replace("github.", "", 1).replace(".", "_")] for n in m.group(1).split("||")) if v), ""), line)
+    return re.sub(r"\$\{\{ (.*?) \}\}", lambda m: next((v for v in [names[n.strip()] for n in m.group(1).split("||")] if v), ""), line)
 
 
 def check_groups(text):
     """What is wrong with the concurrency groups of a ci.yml text: two pushes to the default branch have two, two pushes of one PR have one."""
     def push(run):
-        return group_of(text, workflow="CI", event_pull_request_number="", ref="refs/heads/main", run_id=run)
+        return group_of(text, {"github.workflow": "CI", "github.event.pull_request.number": "", "github.ref": "refs/heads/main", "github.run_id": run})
 
     def pr(number, run):
-        return group_of(text, workflow="CI", event_pull_request_number=number, ref="refs/pull/%s/merge" % number, run_id=run)
+        return group_of(text, {"github.workflow": "CI", "github.event.pull_request.number": number, "github.ref": "refs/pull/%s/merge" % number,
+                               "github.run_id": run})
     out = []
     if push("101") == push("102"):
         out.append("two pushes to the default branch share the group %s" % push("101"))
@@ -691,6 +691,13 @@ def test_groups():
     for names, want in (("github.event.pull_request.number || github.ref", "two pushes to the default branch share the group CI-refs/heads/main"),
                         ("github.run_id", "two pushes of one PR have the groups CI-103 and CI-104")):
         expect("groups, by %s" % names, check_groups(re.sub(r"^(  group: .*-\$\{\{ ).*( \}\})$", lambda m: m.group(1) + names + m.group(2), kits, flags=re.M)), want)
+    for wrong in ("run_id", "github.run.id"):
+        try:
+            got = check_groups(kits.replace("|| github.run_id }}", "|| %s }}" % wrong))
+        except KeyError as e:
+            got = e.args[0]
+        if got != wrong:
+            failures.append("control groups, by %s, no name of GitHub's: got %r, want a KeyError" % (wrong, got))
 
 
 def test_tracked():
