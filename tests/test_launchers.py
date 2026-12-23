@@ -239,9 +239,9 @@ def cmd_cases(tmp):
 
 # Each lookup that is followed by a start, asked for a program by name: {place: whether it had one to start}.
 LOOKUPS = """
-import importlib.util, json, os, sys
+import argparse, contextlib, importlib.util, io, json, os, sys
 sys.path.insert(0, sys.argv[1])
-from plasma import guard, launch, lib, plugins
+from plasma import cli, guard, launch, lib, plugins
 spec = importlib.util.spec_from_file_location("prune_worktrees", os.path.join(sys.argv[1], "scripts", "maintenance", "prune_worktrees.py"))
 prune = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prune)
@@ -251,11 +251,18 @@ def gh():
     except guard.GhError as e:
         return "not installed" not in str(e)
     return True
+def metrics():
+    lib.projects = lambda: {"toy": {"project_path": os.getcwd()}}
+    os.makedirs(os.path.join(lib.HOME, ".claude", "projects", cli.transcript_key(os.getcwd())), exist_ok=True)
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+        cli.main(["metrics", "toy"])
+    return "node is not on PATH" not in said.getvalue()
 def terminal(word):
     lib.settings = lambda: {"profiles": {"terminal": [word]}}
     return launch._terminal()[0] is not None
 print(json.dumps({"plugins": plugins._run(["plasma-tool", "rev-parse"], 30)[0] is not None, "guard": gh(),
-                  "prune": prune.run(["plasma-tool", "rev-parse"])[0] != 127, "terminal": terminal("plasma-tool"),
+                  "prune": prune.run(["plasma-tool", "rev-parse"])[0] != 127, "metrics": metrics(), "terminal": terminal("plasma-tool"),
                   "terminal, with its extension": terminal("plasma-tool.exe"), "terminal, its whole path": terminal(sys.argv[2])}))
 """
 
@@ -274,6 +281,7 @@ def path_cases(tmp):
         shutil.copy2(exe, os.path.join(work, name + ".exe"))
     whole = os.path.join(held, "plasma-tool.exe")
     shutil.copy2(exe, whole)
+    shutil.copy2(exe, os.path.join(held, "node.exe"))
     # hooks/ponytail_subagent.py answers a session whose git dir holds the role reviewer: `rev-parse` names such a folder.
     gitdir, cfg = os.path.join(tmp, "path gitdir"), os.path.join(tmp, "path claude")
     os.makedirs(gitdir)
@@ -323,8 +331,9 @@ def path_cases(tmp):
             r = subprocess.run([shutil.which("sh"), os.path.join("githooks", "pre-commit")], cwd=top, env=env, capture_output=True, text=True, timeout=60)
             want("githooks/pre-commit: %s (stderr: %s)" % (label, r.stderr.strip()[-200:]), (r.returncode, r.stdout.split("\n")), (0, [expected, expected, ""]))
 
-    # The places that look a program up and then start it.
-    for label, path, there in ((absent, without, []), (control, holding, ["plugins", "prune", "terminal", "terminal, with its extension"])):
+    # The places that look a program up and then start it. Red with `metrics` looked up by shutil.which: "the lookups: a program that
+    # no folder of PATH holds = ['metrics', 'terminal, its whole path'], want ['terminal, its whole path']".
+    for label, path, there in ((absent, without, []), (control, holding, ["metrics", "plugins", "prune", "terminal", "terminal, with its extension"])):
         r = child(["-c", LOOKUPS, PLASMA, whole], path)
         got = sorted(k for k, v in json.loads(r.stdout).items() if v) if r.returncode == 0 else r.stderr.strip()[-300:]
         want("the lookups: %s" % label, got, sorted(there + ["terminal, its whole path"]))

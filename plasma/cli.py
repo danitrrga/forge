@@ -713,7 +713,7 @@ def worktree_probe(command):
                     (": " + last) if last else "")
         return None
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        sysutil.rmtree(tmp, ignore_errors=True)
 
 
 def worktree_guard_problem(name, prof):
@@ -2454,7 +2454,7 @@ def cmd_metrics(a):
     key = transcript_key(path)
     if not os.path.isdir(os.path.join(projects, key)):
         return fail("no transcript folder %s (project_path %s)" % (os.path.join(projects, key), path))
-    node = shutil.which("node")
+    node = sysutil.which("node")
     if not node:
         return fail("node is not on PATH")
     if a.baseline:
