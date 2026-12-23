@@ -307,10 +307,10 @@ class Plan:
                 out.setdefault(skill, (plugin, listed))
         return out
 
-    def still_on(self, name, lead="still on"):
+    def still_on(self, name):
         """Why skill `name` is on whatever the flags say, or None when no plugin keeps it."""
         plugin, listed = self.from_plugins().get(name, (None, None))
-        return "%s: plugin '%s' keeps it; `plugins` in %s lists the plugin" % (lead, plugin, listed) if plugin else None
+        return "on anyway: plugin '%s' keeps it; `plugins` in %s lists the plugin" % (plugin, listed) if plugin else None
 
     def record(self, op, typ, name, layer="", changed=True, note=""):
         self.items.append({"op": op, "type": typ, "name": name, "layer": layer, "changed": changed, **({"note": note} if note else {})})
@@ -407,10 +407,6 @@ class Plan:
         if kept is None or name in kept:
             self.record("on", "skill", name, changed=False, note="already kept")
             return
-        why = None if name in self.opted_out() else self.still_on(name, "already on")  # taking an opt-out out does change a layer
-        if why:
-            self.record("on", "skill", name, changed=False, note=why)
-            return
         layer = ""
         if name in self.opted_out():
             opt = self.table("common_opt_out", {})
@@ -425,7 +421,7 @@ class Plan:
             else:
                 self.proj["skills_keep"] = list(self.proj.get("skills_keep") or []) + [name]
                 layer = "skills_keep in %s" % self.project_rel()
-        self.record("on", "skill", name, layer)
+        self.record("on", "skill", name, layer, note=self.still_on(name))
 
     def registry(self):
         doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"), quiet=True)
@@ -533,13 +529,12 @@ class Plan:
 
     def profile_skill_on(self, name):
         self.need_skill(name)
-        why = self.still_on(name, "already on")
-        if why or name in self.resolved():
-            self.record("on", "skill", name, changed=False, note=why or "already in this profile")
+        if name in self.resolved():
+            self.record("on", "skill", name, changed=False, note=self.still_on(name) or "already in this profile")
             return
         row = self.profile_row()
         row["skills"] = list(row.get("skills", [])) + [name]
-        self.record("on", "skill", name, self.profile_where())
+        self.record("on", "skill", name, self.profile_where(), note=self.still_on(name))
 
     # -- all of it
     def apply(self, changes):
@@ -578,10 +573,7 @@ class Plan:
         self.verify(changes)
 
     def verify(self, changes):
-        """What was asked holds in what the tables now give, and the project file is still a valid one. An `on` that was no change held when
-        it was read, after every `off`; a plugin may be what holds it, which kept() leaves out."""
-        held = [("on", i["type"], i["name"]) for i in self.items if i["op"] == "on" and not i["changed"]]
-        changes = [c for c in changes if c not in held]
+        """What was asked holds in what the tables now give, and the project file is still a valid one."""
         if self.profile:
             if self.items_changed():
                 resolved = self.resolved()
