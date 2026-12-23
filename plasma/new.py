@@ -432,15 +432,17 @@ def load_template(template, name):
     return doc, files
 
 
-def handoff_text(name, folder, template, checks):
-    """The handover document, examples/new-handoff.md with {{NAME}}, {{FOLDER}}, {{TEMPLATE}} and {{CHECKS}} filled in. ValueError, with
-    one line, when the file cannot be read or a {{KEY}} has no value."""
+def handoff_text(name, folder, template, checks, shared):
+    """The handover document, examples/new-handoff.md with {{NAME}}, {{FOLDER}}, {{TEMPLATE}}, {{CHECKS}} and {{FILE}} (where the
+    two values go: the team's file when `shared`) filled in. ValueError, with one line, when the file cannot be read or a {{KEY}} has no value."""
     from plasma import cli  # at call time: plasma/cli.py imports this module
     try:
         text = cli.example_text(HANDOFF)
     except OSError as e:
         raise ValueError("examples/%s cannot be read: %s" % (HANDOFF, e))
     out, errors, _ = substitute("examples", {HANDOFF: text}, {"NAME": name, "FOLDER": folder, "TEMPLATE": template or "adopted",
+                                                              "FILE": "`%s`, the file the team commits in this repository" % SHARED_FILE if shared
+                                                              else "`config/projects/%s.claude.json`, the project's file in plasma's data" % name,
                                                               "CHECKS": ", ".join("`%s`" % c for c in checks) or "none"})
     if errors:
         raise ValueError("; ".join(errors))
@@ -677,7 +679,7 @@ def add(a, gh=None):  # noqa: C901
     keeps = [n for n in listed if (plugins.load(n)[0] or {}).get("ignore")]
     variant = kit_variant(target, a.template, make)
     try:
-        handoff = handoff_text(name, target, a.template, fields.get("checks", [])) if listed else None
+        handoff = handoff_text(name, target, a.template, fields.get("checks", []), shared or a.team) if listed else None
     except ValueError as e:
         return no(2, "nothing written, %s" % e)
     if a.apply:
