@@ -325,9 +325,10 @@ def step_toolchain():
 
 @contextlib.contextmanager
 def with_python(version):
-    """While it runs, the bin directory of mise's python@<version> is first on PATH, so that pip and the check ask the
-    python that `plasma toolchain --fix` just installed and not the one this process started with. Yields why not (the
-    directory could not be found) or None; no version: nothing changes."""
+    """While it runs, the bin directory of mise's python@<version> is first on PATH. It decides only when mise names no
+    python3 (toolchain.python_exe asks mise first): plain `python3`, which pip and the check then ask, is the python that
+    `plasma toolchain --fix` just installed and not the one this process started with. Yields why not (the directory
+    could not be found) or None; no version: nothing changes."""
     if not version:
         yield None
         return

@@ -1,7 +1,8 @@
 """plasma -- one command for the agent-config platform.
 
   plasma init             first run for a new checkout: config/plasma.json, a project file for the checkout itself,
-                         an empty registry and secrets file, then sync --apply --all and doctor
+                         an empty registry and secrets file; then it first installs what the stack's config/toolchain.json pins,
+                         when it has one, and runs sync --apply --all and doctor
   plasma project add DIR|NAME  set up a project: config/projects/NAME.claude.json, sync, repo kit, review gate, plugin setup
   plasma sync [NAME | --all] [--apply]  regenerate every project's config (or NAME's), in a fixed order, one run at a time
   plasma skills [--apply] the online skills, the skill links (~/.claude/skills) and the plugin CLIs (~/.local/bin), which belong to the machine, not to a project
@@ -2672,6 +2673,16 @@ def cmd_init(a):
     # is not there, an integration that is off) never gets this far: init_choices leaves Codex off without codex,
     # and the generators and the doctor print NOT RUN, NOT ARMED / SKIP and exit 0.
     failed = []
+    if os.path.exists(toolchain.MANIFEST):
+        # First, because the doctor that ends init fails on a pin that is not installed, and a plugin pin brings skills for the next step.
+        doc, _ = toolchain.entries()  # a list that cannot be read names nothing here: the step says why
+        pins = ["%s %s" % (e["name"], e["version"]) for e in doc.get("tools", []) if toolchain.wanted(e)[0]]
+        pins += ["pip:%s %s" % (e["name"], e["version"]) for e in doc.get("pip", [])]
+        if pins:
+            print("plasma init installs what this stack pins: %s -- it downloads what is missing, which can take several minutes" % ", ".join(pins))
+        code = init_step("toolchain", ["bin/plasma", "toolchain", "--fix"])
+        if code:
+            failed.append(("toolchain", code))
     code = init_step("skills", ["bin/plasma", "skills", "--apply"])  # the skill mirror used to come from sync
     if code:
         failed.append(("skills", code))
@@ -2683,6 +2694,8 @@ def cmd_init(a):
         failed.append(("doctor", code))
     if failed:
         print("! plasma init: failed -- %s" % ", ".join("%s (exit %d)" % f for f in failed))
+        if failed[0][0] == "toolchain":  # a second init refuses, so it cannot finish this one
+            print("to finish, once what the toolchain step says is fixed: plasma toolchain --fix, then plasma skills --apply")
     print("put your own skills in %s/<name>/SKILL.md (your stack's own git versions them), then run plasma skills --apply" % lib.stack_dir("skills"))
     print("next: plasma project add <path>")
     return 1 if failed else 0
@@ -2924,7 +2937,8 @@ def build_parser():
     c.add_argument("--docs", action="store_true", help="the docs branch's mode (the git hooks pick it for apex-docs): a bare date is not flagged, every other pattern is")
     c.add_argument("--root", help="scan this other git repository instead of the checkout (its tracked files, plasma's lists)")
     c.set_defaults(fn=lambda a: _publish().cmd_lint(a))
-    i = sub.add_parser("init", help="first run: the two homes (~/stack, your setup; ~/.plasma, plasma's machine folder), sync --apply --all, doctor")
+    i = sub.add_parser("init", help="first run: the two homes (~/stack, your setup; ~/.plasma, plasma's machine folder), then it first installs what "
+                                    "the stack's config/toolchain.json pins, when it has one, and runs sync --apply --all, doctor")
     i.add_argument("--yes", action="store_true", help="take what init found (Codex) without asking")
     i.add_argument("--with", dest="with_names", type=names_list, default=[], metavar="a,b", help="switch these integrations on")
     i.add_argument("--without", dest="without_names", type=names_list, default=[], metavar="a,b", help="leave these integrations off")

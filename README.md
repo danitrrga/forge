@@ -148,19 +148,52 @@ The agent you already have (Claude Code, in Orca) installs Plasma: ask it to, or
 download it and read it before you run it, since Plasma never pipes a download into a shell. It checks git and Python (and says the command that installs
 a missing one), fetches mise at a pinned version and checks its SHA-256, clones the engine into `~/.plasma/engine`, makes `plasma` resolve in every shell
 the agent types in (Git Bash and PowerShell on Windows) and runs `plasma init`, which makes your stack at `~/stack`. It does not install Claude Code, and a
-second run changes nothing and says so. `--from REPO` (Windows: `-From REPO`) clones your own stack repository into `~/stack`.
+second run changes nothing and says so. `--from REPO` (Windows: `-From REPO`) clones your own stack repository into `~/stack` and installs the
+tools and libraries that stack pins, so name only a stack you trust.
 
 ### Linux
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/danitrrga/plasma/master/install.sh
 sh install.sh                      # ends by saying what it set up and what is missing
+```
+
+Then open a new terminal, since the one you ran it in may not find `plasma` yet:
+
+```sh
 plasma plugin add danitrrga/apex   # apex, the agentic workflow, is a repository of its own
 plasma project add <dir>           # register a project; `plasma new @NAME` then makes a profile for `plasma start @NAME`
 plasma doctor                      # what is broken, and how to fix it
 ```
 
-macOS: the installer does not support it yet.
+### macOS
+
+The same commands as on [Linux](#linux), on a Mac with Apple silicon or an Intel processor.
+
+1. Have two things first; `install.sh` stops before it writes anything when one is missing, and says what to run:
+   - git, from Apple's Command Line Tools: `xcode-select --install`.
+   - Python 3.11.4 or newer, from Homebrew (`brew install python3`) or [python.org](https://www.python.org/downloads/): Apple's own is too old.
+     Open a new terminal after installing it.
+2. After `sh install.sh`, open a new terminal and run the `plasma` commands there. Unless `~/.local/bin` is on PATH already, the installer adds it at
+   the end of `~/.zshrc`. If your shell is not zsh, first add the line to its startup file yourself: for bash (`~/.bash_profile`)
+   `export PATH="$HOME/.local/bin:$PATH"`, for fish (`~/.config/fish/config.fish`) `fish_add_path ~/.local/bin`.
+3. Start Claude Code from a terminal, not from the Dock. Plasma's hooks run the `python3` of the PATH that Claude Code started with. An app opened
+   from the Dock does not get your shell's PATH, so it finds Apple's Python: the hooks cannot run on it, and the command guard then refuses every
+   command. `python3 --version` in that terminal must say 3.11.4 or newer, also when you use pyenv or nvm.
+
+### Pinned tools in your own terminals (Linux and macOS)
+
+`config/toolchain.json` of your stack pins tools, and mise installs them. Plasma leaves your shell as it is, so your terminals do not find those
+tools until you activate mise. If you want them there, add the line of your shell at the end of its startup file:
+
+```sh
+eval "$(~/.local/bin/mise activate zsh)"      # zsh: ~/.zshrc
+eval "$(~/.local/bin/mise activate bash)"     # bash: ~/.bashrc
+```
+
+If you had mise before Plasma, write `mise` in place of `~/.local/bin/mise`. The cost: mise then picks each version by folder. In a project that
+pins a Python older than 3.11.4, `python3` is that old one, and in a Claude Code started there Plasma's hooks do not work and the command guard
+can refuse every command. Leave the line out if you use Claude Code in such a project.
 
 ### Windows 11
 
@@ -175,6 +208,11 @@ macOS: the installer does not support it yet.
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/danitrrga/plasma/master/install.ps1 -OutFile install.ps1
 powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+Then open a new terminal, since the one you ran it in may not find `plasma` yet:
+
+```powershell
 plasma plugin add danitrrga/apex   # with agy or codex on, it also puts `apex` in ~/.local/bin
 plasma project add <dir>           # register a project; `plasma new @NAME` then makes a profile for `plasma start @NAME`
 plasma doctor
@@ -247,8 +285,10 @@ and only for a tool it found: manage Codex's config too. `--yes` takes every det
 `--with a,b` and `--without a,b` switch integrations, and `--from REPO` clones a repository into `~/stack` as your stack.
 It then writes your data into the two homes: `config/plasma.json` (your switches), a project file for the checkout
 itself, an empty MCP registry, `credentials/secrets.json` (mode 600), `config/AGENT-SYSTEM.md` and an empty
-`skills/`. Then it runs `plasma skills --apply`, then `plasma sync --apply --all`, which installs the SessionStart hook, and
-exits with `plasma doctor`'s status.
+`skills/`. When the stack holds `config/toolchain.json`, it names the tools and libraries pinned there and installs them with
+`plasma toolchain --fix`, which downloads and can take several minutes. Then it runs `plasma skills --apply`, then
+`plasma sync --apply --all`, which installs the SessionStart hook, and last `plasma doctor`. It exits 1 when any of these steps
+fails, and the others still run. After a failed toolchain step, finish with `plasma toolchain --fix`, then `plasma skills --apply`.
 
 `plasma project add DIR|NAME [--template T] [--path DIR] [--name NAME] [--writes-tracked-files] [--team] [--plugin P] [--no-guard
 --no-guard-reason WHY] [--no-git] [--apply]` sets a project up to the whole system, new or already there. Without `--apply` it prints
@@ -496,7 +536,7 @@ schtasks /create /tn "plasma prune" /sc hourly /tr "python <checkout>\bin\plasma
 
 ## Requirements
 
-- Linux, or Windows 11 with Developer Mode on (the installer does not support macOS yet).
+- Linux (x64), macOS (Apple silicon or Intel), or Windows 11 with Developer Mode on.
 - Python 3.11.4 or newer (Plasma unpacks a plugin with tarfile's data filter), git, and Claude Code (`claude`).
 - Optional: `codex` for the Codex integration, `node` for the read-injection scanner hook.
 

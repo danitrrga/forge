@@ -154,6 +154,8 @@ downloads and unpacks it itself (no mise), then makes its `bin/` commands reacha
 ### plasma toolchain
 `plasma toolchain [--fix]` checks the third-party tools that `config/toolchain.json` pins (mise installs the tools, plasma itself the plugin pins, pip the libraries; mise's `plasma.toml` and the pip file are needed only when
 the list holds something for them). `--fix` installs what is missing at its pinned version and never upgrades what is present; neither uninstalls anything. The `toolchain` row runs the same check.
+On Linux and macOS the libraries are looked up in, and installed into, the Python mise names (`mise which python3`, asked from the home folder), not the system's; plain `python3` is asked only when mise names none,
+and pip may then refuse (PEP 668, `externally-managed-environment`). On Windows it is the Python plasma runs in. The output's line `mise: ...; python: ...` names the one that was asked.
 
 ### plasma start
 `plasma start NAME [ARGS...]` starts `claude` with the environment of the launcher NAME of `config/plasma.json`; `plasma start @NAME [--dry-run]` starts it with a profile of this
@@ -203,7 +205,9 @@ bare date is not flagged. Exit 0 is clean, 1 a hit, and 2 a text that was not ch
 ### plasma init
 `plasma init [--yes] [--with a,b] [--without a,b] [--from REPO]` is the first run. It checks python, git, `claude`, `pnpm` and `codex`, then writes the two homes: `~/stack` (`config/plasma.json`,
 a project file for the engine's checkout, an empty registry, `config/AGENT-SYSTEM.md`, an empty `skills/`; `--from REPO` clones a repository there as the stack, refused when `~/stack` holds anything) and
-`~/.plasma` (`credentials/secrets.json`, mode 600). Then it runs `plasma skills --apply`, `plasma sync --apply --all` and exits with `plasma doctor`'s status.
+`~/.plasma` (`credentials/secrets.json`, mode 600). When the stack holds `config/toolchain.json`, it names the tools and libraries this system gets and runs `plasma toolchain --fix` (it downloads: several minutes,
+with nothing printed until it ends). Then it runs `plasma skills --apply`, `plasma sync --apply --all` and `plasma doctor`. A step that fails does not stop the others; init then exits 1 and names the failed steps.
+To finish after a failed toolchain step, fix what it says and run `plasma toolchain --fix`, then `plasma skills --apply`: a second `plasma init` refuses, and a second `install.sh` only runs the doctor.
 On a machine that is already initialised it refuses (exit 1, `already initialised -- run plasma doctor`), except when the `git hooks` row FAILs: it then sets `core.hooksPath` and nothing else (exit 0).
 
 ### plasma new
@@ -238,10 +242,18 @@ stay when the project's folder is the home or above it; while a project file can
 
 ## 8. Setup recipes
 
-**A fresh machine.** The person's agent runs `install.sh` (Linux) or `install.ps1` (Windows) from the engine's repository: it checks git and Python, fetches mise at a pinned version and
-checks its SHA-256, clones the engine into `~/.plasma/engine`, makes `plasma` resolve from `~/.local/bin` in Git Bash and PowerShell, runs `plasma init` (`--from REPO` for the person's own stack) and ends by
+**A fresh machine.** The person's agent runs `install.sh` (Linux and macOS) or `install.ps1` (Windows) from the engine's repository: it checks git and Python, fetches mise at a pinned version and
+checks its SHA-256, clones the engine into `~/.plasma/engine`, makes `plasma` resolve from `~/.local/bin` (on Windows in Git Bash and PowerShell), runs `plasma init` (`--from REPO` for the person's own stack, whose pinned tools it installs) and ends by
 saying where it left things. Then `plasma plugin add danitrrga/apex`, `plasma project add DIR`, `plasma doctor`; `plasma new @NAME` makes a profile before `plasma start @NAME` has one to start. The scripts and these commands do the writes into `~/stack` and `~/.plasma`; anything else there is
 a file-tool edit from a session of the plasma project (section 6). Windows needs Developer Mode on (`developer mode` row).
+
+**macOS.** `install.sh` runs on Apple silicon and Intel. First: git from Apple's Command Line Tools (`xcode-select --install`) and Python 3.11.4 or newer from Homebrew or python.org, since Apple's own is too old.
+The PATH line goes into `~/.zshrc` alone; a person with another shell adds it by hand. Claude Code is started from a terminal, not from the Dock: the hooks run the `python3` of the PATH it started with, and with Apple's
+they fail and the command guard refuses every command. The macOS part of `README.md` has the details and the line for other shells.
+
+**The pinned tools in a person's own terminals** (Linux and macOS). plasma does not activate mise in the shell. A person who wants the tools there adds `eval "$(~/.local/bin/mise activate zsh)"` at the end of `~/.zshrc`
+(bash: `eval "$(~/.local/bin/mise activate bash)"` in `~/.bashrc`; `mise` in place of the path when they had their own mise). The cost: mise then picks versions by folder, so in a project that pins a Python older than
+3.11.4 the hooks of a Claude Code started there run on that Python: they do not work, and the command guard can refuse every command.
 
 **A second machine with the same stack.** A project whose folder is elsewhere there needs a link at its `project_path` (the `projects here` row prints the command); plasma writes its MCP servers under
 the folder's real path, where Claude Code reads them. To leave a tool out on one system, give its entry in the stack's `config/toolchain.json` an `os` list (`"os": ["linux"]`; also `windows`, `macos`): two machines with the
@@ -326,8 +338,11 @@ server is a FAIL naming the URL). The check never writes a memory. **With no cli
 ### doctor: toolchain
 `config/toolchain.json`'s tools (mise; a plugin pin is plasma's own download), npm and pip libraries and files are installed at their pinned
 versions, a file counting as current when the list holds nothing for it. On Windows with Smart App Control on, mise cannot run (it is not signed)
-and the FAIL says so; only a tool pinned for mise needs it. A FAIL lists each failing entry; a WARN a pip library present at another version, which nothing here changes. Fix:
-`plasma toolchain --fix` installs what is missing and never upgrades what is present.
+and the FAIL says so; only a tool pinned for mise needs it. A FAIL lists each failing entry; a WARN a pip library present at another version, or a tool for which the person's own mise config asks another version;
+nothing here changes either. Fix: `plasma toolchain --fix` installs what is missing and never upgrades what is present.
+On Linux and macOS a PASS for a library speaks of the Python mise names, not of the system's `python3`, which may lack it. The person's own mise config can change which Python that is: a version it asks for that is
+installed is the one looked at (`python` is then a WARN); with one that is not installed, or `system`, mise names none, so plain `python3` is looked at and `--fix` can end in pip's refusal. Fix for that: `mise install`
+the version that config asks for, or take the request out of it, then run `plasma toolchain --fix` again.
 
 ### doctor: owned
 The ownership record (`~/.plasma/state/owned.json`): every value plasma last wrote is compared with its file. A WARN names a claim whose value changed or went since plasma wrote it, by file and `at`, never a value; a FAIL

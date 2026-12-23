@@ -11,8 +11,8 @@
 # `plasma init`, which makes the stack at ~/stack (-From clones your own stack repository there). It does not install Claude Code.
 # A second run changes nothing and says so.
 #
-# The mise version and its SHA-256 below are the pin of .github/workflows/checks.yml: tests/test_install_scripts.py fails when the
-# three readers (this file, install.sh, checks.yml) differ. PLASMA_INSTALL_REPO names another repository to clone the engine from (a
+# The mise version and the SHA-256 of its Windows archive below are also in .github/workflows/checks.yml, as the version and the three
+# archives of install.sh (Linux and macOS) are: tests/test_install_scripts.py fails when a script and checks.yml differ. PLASMA_INSTALL_REPO names another repository to clone the engine from (a
 # fork, a mirror, a test's toy remote). `-Source` only defines the functions, for the test, which replaces the ones that write to the
 # registry or the network.
 param([string]$From = '', [switch]$Source)
@@ -225,6 +225,9 @@ exit 1
     # The stack: plasma init makes ~/stack (or clones your own).
     if (Test-Path -LiteralPath (Join-Path $stack 'config\plasma.json')) {
         Say "the stack is already at $stack, kept"
+        # A stack from a run whose plasma init failed partway is not a finished setup: the answer is plasma doctor's, not the folder's.
+        & (Join-Path $bin 'plasma.cmd') doctor
+        if ($LASTEXITCODE -ne 0) { Stop-Install "plasma doctor fails (exit $LASTEXITCODE): the setup is not finished, its FAIL lines are above; fix them, then run install.ps1 again" }
     } else {
         if ($From) { & (Join-Path $bin 'plasma.cmd') init --yes --from $From } else { & (Join-Path $bin 'plasma.cmd') init --yes }
         if ($LASTEXITCODE -ne 0) { Stop-Install "plasma init failed (exit $LASTEXITCODE): its output is above; run plasma doctor" }

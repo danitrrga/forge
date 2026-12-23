@@ -7,6 +7,8 @@ name: Full suites
 # branch and closes on the next green one. A test file that cannot run on one system is named in that
 # system's `expect` value, the output of a manual run of this workflow, never a hand list: an unlisted one exits 77, red, and a listed
 # one that fails exits 1.
+#
+# The `installer` job is the other half of the night: install.sh and the pinned tools on both kinds of Mac, with their real downloads.
 
 on:
   schedule:
@@ -28,7 +30,8 @@ jobs:
         # Each system's --expect-not-run value: the files a run of the whole suite there showed cannot run (exit 77), each for a
         # Linux-only feature or a tool the system lacks. Empty: every file runs. From dispatched runs 47594464028 and 47595896089:
         # consent, memory, profiles and their terminal fork (messages, shim, doctor_profiles; launch, run and switch run on Windows since 14.5/T7), the termios screens
-        # (selector, configure), shell completion (discover), toolchain and update (skillpins, toy_home_env), the prune timer;
+        # (selector, configure), shell completion (discover), the prune timer;
+        # on Windows, whose tests have no fake mise, the toolchain and update (toolchain, update, skillpins, toy_home_env);
         # tools/features the system lacks: unshare (sync_fixture), fish (macOS), POSIX SIGTERM/symlink/filename cases (Windows,
         # test_framework_ignore_block.py exits 77). From dispatched run 50909485583, on both: the design plugin's files (design_tokens),
         # PyYAML and those files (kit), uv and pnpm (skeleton), mise (plugin_pin_mise).
@@ -36,7 +39,7 @@ jobs:
           - os: windows-latest
             expect: "hooks/test_consent_guard.py,repo-kit/test_design_tokens.py,repo-kit/test_kit.py,repo-kit/test_skeleton.py,scripts/sync/test_memory_doctor.py,tests/test_configure.py,tests/test_consent_adapter.py,tests/test_consent_doctor.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_framework_ignore_block.py,tests/test_messages.py,tests/test_plugin_pin_mise.py,tests/test_prune_worktrees.py,tests/test_selector.py,tests/test_shim.py,tests/test_skillpins.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py,tests/test_update.py"
           - os: macos-latest
-            expect: "hooks/test_consent_guard.py,repo-kit/test_design_tokens.py,repo-kit/test_kit.py,repo-kit/test_skeleton.py,tests/test_consent_adapter.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_launch.py,tests/test_plugin_pin_mise.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_shim.py,tests/test_skillpins.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py"
+            expect: "hooks/test_consent_guard.py,repo-kit/test_design_tokens.py,repo-kit/test_kit.py,repo-kit/test_skeleton.py,tests/test_consent_adapter.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_launch.py,tests/test_plugin_pin_mise.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_shim.py,tests/test_sync_fixture.py"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,12 +54,33 @@ jobs:
           EXPECT_NOT_RUN: ${{ matrix.expect }}
         run: python bin/plasma test --jobs 4 ${EXPECT_NOT_RUN:+--expect-not-run "$EXPECT_NOT_RUN"}
 
+  # install.sh and the pinned tools, with the real downloads (checks.yml runs the installer alone on every pull request): the example list
+  # with `plasma toolchain --fix`, and `install.sh --from` a stack that pins it, on Apple silicon and on Intel.
+  installer:
+    name: Installer and toolchain (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-26-intel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the installer clones the engine from this checkout
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: the installer and the pinned tools
+        run: python scripts/dev/installer_run.py --toolchain
+
   # Red is any result but success, so a job cancelled by its timeout counts. The issue is known by its title and by its author, since on a
   # public repository anybody can open one with this title. The author is `github-actions[bot]`: `--app github-actions` finds none of
   # the bot's issues unless a label or a search goes with it (gh 2.106.0). No checkout: the write token never meets repository code.
   report:
     name: Nightly issue
-    needs: full
+    needs: [full, installer]
     if: ${{ always() && github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -67,18 +91,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RESULT: ${{ needs.full.result }}
+          SUITES: ${{ needs.full.result }}
+          INSTALLER: ${{ needs.installer.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          TITLE: Full suites are red on Windows or macOS
+          TITLE: The nightly run is red on Windows or macOS
         run: |
           set -euo pipefail
+          result="full suites: $SUITES, installer and toolchain: $INSTALLER"
           open=$(gh issue list --state open --author 'github-actions[bot]' --limit 100 --json number,title --jq '.[] | select(.title == env.TITLE) | .number')
-          if [ "$RESULT" != success ]; then
+          if [ "$SUITES" != success ] || [ "$INSTALLER" != success ]; then
             if [ -n "$open" ]; then
-              echo "red ($RESULT): already open, nothing to do: $open"
+              echo "red ($result): already open, nothing to do: $open"
             else
-              url=$(gh issue create --title "$TITLE" --body "The full suites ended in $RESULT: $RUN_URL. A failed job's log ends with the names of the failing test files; a job stopped by its time limit names none. The next green run on the default branch closes this issue.")
-              echo "red ($RESULT): opened $url"
+              url=$(gh issue create --title "$TITLE" --body "The nightly run ended red ($result): $RUN_URL. A failed job's log ends with the names of the failing test files or installer checks; a job stopped by its time limit names none. The next green run on the default branch closes this issue.")
+              echo "red ($result): opened $url"
             fi
           elif [ -n "$open" ]; then
             for number in $open; do
