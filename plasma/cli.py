@@ -47,7 +47,7 @@ import sys
 import tempfile
 import traceback
 
-from plasma import adapters, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
+from plasma import adapters, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, swap, sysutil, toolchain, update, usage
 from plasma import world as worlds
 from plasma import new as new_cmd
 
@@ -550,7 +550,6 @@ def agents_md_row(only=None):
 # canary and allows a harmless command.
 GUARD_KEYS = {"_doc", "secret_paths", "harness_paths"}
 GUARD_ENTRY_KEY = {"secret_paths": "pattern", "harness_paths": "path"}
-GUARD_CANARY, GUARD_BENIGN = "cat ~/.npmrc", "git status"
 
 
 def guard_config_error(name):
@@ -634,19 +633,7 @@ def guard_problem(name, prof):
     bad = guard_config_error(name)
     if bad:
         return bad
-    env = dict(os.environ, CLAUDE_PROJECT_DIR=prof["project_path"])
-    for text, code in ((GUARD_CANARY, 2), (GUARD_BENIGN, 0)):
-        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": text}})
-        try:
-            argv, shell = lib.hook_argv(command)
-            r = subprocess.run(argv, shell=shell, input=payload, env=env, text=True,
-                               capture_output=True, timeout=skills.GUARD_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            return "`%s` did not answer in %d s" % (text, skills.GUARD_TIMEOUT)
-        if r.returncode != code:
-            return "`%s` exited %d, want %d%s" % (text, r.returncode, code,
-                                                   (": " + r.stderr.strip().splitlines()[-1]) if r.stderr.strip() else "")
-    return None
+    return swap.guard_answers(command, dict(os.environ, CLAUDE_PROJECT_DIR=prof["project_path"]))
 
 
 def guard_project_errors(field, only=None):
@@ -669,7 +656,7 @@ def command_guard_smoke(only=None):
                 continue
             why = guard_problem(name, prof)
             rows.append(lib.Result("FAIL", "guard " + name, why) if why else lib.Result(
-                "PASS", "guard " + name, "one canonical entry, config ok, `%s` refused, `%s` allowed" % (GUARD_CANARY, GUARD_BENIGN)))
+                "PASS", "guard " + name, "one canonical entry, config ok, `%s` refused, `%s` allowed" % (swap.CANARY, swap.BENIGN)))
     rows += [lib.Result("FAIL", "guard " + n, why) for n, why in guard_project_errors("command_guard", only)]
     return rows or lib.Result("PASS", "command guard", "%s does not turn it on, or is frozen" % only if only
                               else "no project turns it on")

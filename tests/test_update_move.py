@@ -16,10 +16,12 @@ for a refusal:
   FAIL a guard that is not there: accepted = True, want False
 """
 import contextlib
+import errno
 import os
 import shutil
 import subprocess
 import sys
+import types
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -259,9 +261,9 @@ def swap_group():
     before, real, done = files(repo), os.replace, []
 
     def replace(src, dst):
-        if dst.endswith("tool.sh") and not done:
-            done.append(sorted(changed(before, files(repo))))
-            raise OSError(13, "refused by the test", dst)
+        if dst.endswith("tool.sh"):
+            done.append(changed(before, files(repo)))
+            raise OSError(errno.EIO, "refused by the test", dst)
         return real(src, dst)
 
     with patched(os, "replace", replace):
@@ -269,6 +271,30 @@ def swap_group():
     want("refused in the middle: something had changed by then", bool(done and done[0]), True)
     refused("refused in the middle", repo, old, before, why, "tool.sh")
     is_at("refused in the middle", repo, old, V1, RUNS1)
+
+    # And one of those refuses to go back: it is named, the file that never moved is not, and the same call finishes later.
+    times = []
+
+    def replace_once(src, dst):
+        if dst.endswith("change.txt"):
+            times.append(dst)
+            if len(times) == 2:
+                raise OSError(errno.EIO, "refused by the test", dst)
+        return replace(src, dst)
+
+    with patched(os, "replace", replace_once):
+        why = swap.move(repo, old, new)
+    want("one does not go back: files that changed", changed(before, files(repo)), ["change.txt"])
+    want("one does not go back: the reason names", "did not go back: change.txt." in (why or ""), True)
+    want("one does not go back, later: why not", swap.move(repo, old, new), None)
+    is_at("one does not go back, later", repo, new, V2, RUNS2)
+
+    # A git folder on another disk: the files could be deleted and not replaced, so nothing starts.
+    repo, real_stat = toys.repo(), os.stat
+    before = files(repo)
+    with patched(os, "stat", lambda p, *a, **k: types.SimpleNamespace(st_dev=-1) if str(p).endswith("plasma-swap") else real_stat(p, *a, **k)):
+        why = swap.move(repo, old, new)
+    refused("a git folder on another disk", repo, old, before, why, "two disks")
 
     # The trial sees the whole new version before anything moves, and its no is the answer.
     repo, seen = toys.repo(), []
