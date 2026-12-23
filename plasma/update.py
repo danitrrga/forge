@@ -456,7 +456,7 @@ def put_back(path, data):
     if data is None and os.path.exists(path):
         swap._patient(os.unlink, path)
     elif data != content(path):
-        with open(path + ".plasma-update", "wb") as fh:
+        with open(path + ".plasma-update", "wb", opener=lambda p, flags: os.open(p, flags, 0o600)) as fh:  # settings.json can hold a secret
             fh.write(data)
         if os.path.exists(path):
             shutil.copymode(path, path + ".plasma-update")
@@ -837,8 +837,8 @@ def toolchain_part(a, names):
     count = lambda s: sum(r.status == s for r in rows)  # noqa: E731
     print("%d to update, %d up to date, %d skipped, %d could not be asked" % (len(updates), count("same"), count("skip"), len(errors)))
     if not a.apply:
-        if updates:
-            print("nothing written; pass --apply with NAME... or --all to write config/toolchain.json and install them")
+        if updates and names:
+            print("nothing written; pass --apply to write config/toolchain.json and install them")
         return 1 if errors else 0
     if not updates:
         return 1 if errors else 0

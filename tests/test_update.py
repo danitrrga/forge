@@ -307,7 +307,7 @@ class World:
         e = dict(self.env, **env)
         saved = {k: os.environ.get(k) for k in e}
         keep = (lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen,
-                lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS, plugins._get, sysutil.lock, sysutil.which)
+                lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS, plugins._get, sysutil.lock, lib.PROJECTS, sysutil.which)
         pages = web() if web_pages is None else web_pages
         seen = {"fetched": [], "skills": [], "downloads": []}
 
@@ -341,7 +341,8 @@ class World:
 
         # self.root holds config/ (the toolchain manifest, the lock): it is the toy stack, lib.STACK
         lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, toolchain.MANIFEST = self.engine or self.root, self.home, self.root, os.path.join(self.base, "plasma.json"), self.manifest
-        lib.MACHINE = os.path.join(self.home, ".plasma")
+        # PROJECTS too: an update asks the plugins of every project, and read from the real home "linked plugin: (exit, one line ...) = (0, 2, ...), want (0, 1, ...)"
+        lib.MACHINE, lib.PROJECTS = os.path.join(self.home, ".plasma"), os.path.join(self.root, "config", "projects")
         # Both set, never the host's: left real, every pip case failed on macOS: "FAIL dry-run: a pip library with a wheel moves =
         # ['pip:PyYAML', 'skipped,', 'NOT', 'RUN,'], want ['pip:PyYAML', '6.0.0', '->', '6.0.1']".
         sysutil.LINUX, sysutil.WINDOWS = not win32, win32
@@ -372,7 +373,7 @@ class World:
                 else:
                     os.environ[k] = v
             (lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen,
-             lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS, plugins._get, sysutil.lock, sysutil.which) = keep
+             lib.MACHINE, sysutil.LINUX, sysutil.WINDOWS, plugins._get, sysutil.lock, lib.PROJECTS, sysutil.which) = keep
             lib.settings.cache_clear()
         return code, out.getvalue(), seen
 

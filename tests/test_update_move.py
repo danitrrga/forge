@@ -33,6 +33,19 @@ and on the finished plasma/update.py with one thing taken out:
   `frozen` in by_hand             FAIL a frozen entry edited by hand: HEAD = <new>, want <old>
   the question in only_ours       FAIL an entry the person added: HEAD = <new>, want <old>
   the content put back            FAIL another local edit: files that changed = ['config/plasma.lock.json', 'config/toolchain.json'], want []
+Red of the group `update` before the command, and on the finished one with one thing changed:
+  before                          FAIL everything moves: engine HEAD = <old>, want <new>
+  the way back                    FAIL skills fails in the new version: engine HEAD = <new>, want <old>
+  settings.json by lib.write_text FAIL a settings.json left unreadable: versions = {..., 'plugin': <new>}, want {..., 'plugin': <old>}
+                                  (StoreRefused: "refusing to write <home>/.plasma/plugins/toy, a real store of this account: cannot tell which ...")
+  git's variables for a child     FAIL a program the update started saw GIT_DIR = True, want False
+  the rows judged apart           FAIL problems that undo nothing: (exit code, versions) = (1, <old>), want (0, <new>)
+  the second question about runs  FAIL a run that opens meanwhile: (exit code, versions, named) = (0, <new>, False), want (1, <old>, True)
+  a stack that stayed is forgotten  FAIL a row with more FAILs: not said ... "the old version is back, but not as it was: ... in the way: note.txt"
+Red of the group `real`:
+  before                          FAIL good version: the tool's pin = '1.0.0', want '2.0.0'
+  the lock for names of tools too FAIL good version: the tool's pin = '1.0.0', want '2.0.0'
+  the check in the old program    FAIL broken version: exit code = 0, want 1
 """
 import concurrent.futures
 import contextlib
@@ -45,6 +58,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import types
 
 sys.dont_write_bytecode = True
@@ -888,10 +902,10 @@ def apart(names):
             lines = r.stdout.splitlines()
             failures.extend(l[len("FAIL "):] for l in lines if l.startswith("FAIL "))
             notrun.extend(l[len("NOT RUN "):] for l in lines if l.startswith("NOT RUN "))
-            counted = [int(l.split()[1]) for l in lines if l.startswith(name + ": ")]
-            looked[0] += sum(counted)
+            counted = [l for l in lines if l.startswith(name + ": ")]
+            looked[0] += sum(int(l.split()[1]) for l in counted)
             want("%s: it ended%s" % (name, "" if counted else "\n" + r.stdout), (len(counted), r.returncode in (0, 1)), (1, True))
-            print("%s: %d check(s)" % (name, sum(counted)))
+            print("\n".join(counted))
 
 
 def update_group():
@@ -950,7 +964,8 @@ def went_back(m, label, old, before, code, out, *names):
     want(label + ": exit code", code, 1)
     want(label + ": files that changed", changed(before, whole(HOME)), [])
     want(label + ": the last programs", m.calls()[-4:], [("old", s) for s in SETUP + ["toolchain --fix"]])
-    want(label + ": not said", [n for n in names + ("the old version is back, and works as before",) if n not in out], [])
+    not_said = [n for n in names + ("the old version is back, and works as before",) if n not in out]
+    want(label + ": not said" + ("" if not not_said else " in\n" + out[-600:] + "\n"), not_said, [])
 
 
 def broken_versions(m, old, news, half=0):
@@ -965,9 +980,13 @@ def broken_versions(m, old, news, half=0):
         "an engine whose guard does not work": (dict(engine_files("new"), **guard), {}, "no_such_module_here"),
     }
     for label, (engine, plugin, reason) in list(kinds.items())[half::2]:
-        m.case(engine, **(dict(news, plugin=plugin) if plugin or label.startswith("sync") else {}))
+        stays = label.startswith("a row")  # the stack cannot move, and the plugin's pin is written into it all the same
+        m.case(engine, **(dict(news, plugin=plugin) if plugin or stays or label.startswith("sync") else {}))
         put(m.engine, "same.txt", "an edit of the person's\n")
         put(lib.STACK, LOCK, locked("not committed"))
+        if stays:
+            put(lib.STACK, "note.txt", "old\nand mine\n")
+            put(HOME, ".claude/setup.txt", "old old\nand mine\n")
         before = whole(HOME)
         code, out = m.run("update")
         went_back(m, label, old, before, code, out, reason)
@@ -1056,7 +1075,7 @@ def only_reported(m, old, news):
 
 
 def interrupted(m, old, news):
-    """Ctrl+C while the new version is being checked, and one while the plugins move."""
+    """Ctrl+C while the new version is being checked, and one while the plugins move; then a file that is held on the way back."""
     real = lib.run
 
     def stop_at_new_sync(args, **k):
@@ -1073,6 +1092,7 @@ def interrupted(m, old, news):
         with patched(*where):
             code, out = m.run("update")
         went_back(m, label, old, before, code, out, "KeyboardInterrupt")
+    held_engine(m, old, news)
 
 
 def held_engine(m, old, news):
@@ -1157,7 +1177,7 @@ def real_group():
 
 GROUPS = {"swap": swap_group, "trial": trial_group, "stack": stack_group, "update": update_group, "real": real_group}
 PARTS = {"update:moves": everything_moves, "update:broken": broken_versions, "update:broken-too": lambda *a: broken_versions(*a, half=1),
-         "update:stays-away": stays_away, "update:reported": only_reported, "update:interrupted": interrupted, "update:held": held_engine}
+         "update:stays-away": stays_away, "update:reported": only_reported, "update:interrupted": interrupted}
 
 
 def main(argv):
@@ -1168,9 +1188,9 @@ def main(argv):
     if not argv:
         apart([g for g in GROUPS if g != "update"] + list(PARTS))
     for name in argv:
-        at = looked[0]
+        at, start = looked[0], time.monotonic()
         GROUPS[name]() if name in GROUPS else part_of_update(PARTS[name])
-        print("%s: %d check(s)" % (name, looked[0] - at))
+        print("%s: %d check(s) in %d s" % (name, looked[0] - at, time.monotonic() - start))
         want("checks of the group " + name, looked[0] > at or not sysutil.can_symlink(), True)
     for n in notrun:
         print("NOT RUN " + n)
