@@ -23,7 +23,8 @@ An ownership record that cannot be read stops every scope (exit 1, the record st
 all is "only what plasma makes by construction", and a whole uninstall that finds nothing says nothing is left
 (exit 0). `plasma uninstall NAME` leaves what lies under another project's project_path inside NAME's. A link where a
 directory was (~/.cache/plasma, the state directory) is removed as a link; a settings.local.json or hooks.json
-that is a link and is left empty is written through, never unlinked.
+that is a link and is left empty is written through, never unlinked. In a settings.local.json that a link takes out of the project,
+`plasma uninstall NAME` takes only the guard entries that name NAME: the file may be another project's.
 
 Left in place and said: a .bak older than the record, a project's `.codex/` and `.agents/skills/` that plasma made
 (they stay, empty and unnamed), and the checkout itself (the command that deletes it is printed, never run)."""
@@ -63,10 +64,7 @@ def _clean_path(pp, *rel):
         p = os.path.join(p, part)
         if _is_link_or_junction(p):
             return False
-    try:
-        return sysutil.is_inside(os.path.realpath(p), os.path.realpath(pp))
-    except ValueError:
-        return False
+    return sysutil.leads_out(p, pp) is None
 
 
 def _session_start(entry):
@@ -404,7 +402,7 @@ def _by_construction(run, scope):
     for pp in scope.ppaths:
         if not scope.has("whole", "project"):
             continue
-        n += _project_files(run, pp)
+        n += _project_files(run, pp, scope.owners)
     if scope.whole and os.path.isdir(CACHE):
         n += 1
         run.delete(CACHE, tree=True)
@@ -417,8 +415,16 @@ def _read(p):
         return fh.read()
 
 
-def _project_files(run, pp):
-    """A project's guard entries, its copy of AGENT-SYSTEM.md and its pointer block. Returns how many it found."""
+def _guard_project(entry):
+    """The NAME of a guard entry's `--project NAME` (skills.guard_command), or None."""
+    line = lib.hook_line(entry)
+    words = lib.hook_parts(line) or skills.shell_words(line) or line.split()
+    return dict(zip(words, words[1:])).get("--project")
+
+
+def _project_files(run, pp, owners=()):
+    """A project's guard entries, its copy of AGENT-SYSTEM.md and its pointer block. Returns how many it found. `owners`: the names of the
+    one project a run is for (Scope.owners), empty in a run for everything."""
     n = 0
     slp = os.path.join(pp, SLP)
     claude_ok = _clean_path(pp, ".claude")
@@ -431,7 +437,18 @@ def _project_files(run, pp):
         doc = None
     if doc is not None:
         scripts = [row[0] for row in skills.GUARDS]
-        k = _drop_hooks(doc, lambda g, h: any(skills._runs_plasma_guard(lib.hook_line(h), s) for s in scripts))
+        shared = owners and sysutil.leads_out(slp, pp)  # the file may be another project's too
+
+        def ours(g, h):
+            if not any(skills._runs_plasma_guard(lib.hook_line(h), s) for s in scripts):
+                return False
+            name = _guard_project(h)
+            if not shared or name in owners:
+                return True
+            run.say("  ! %s: a guard entry of %s left in place, the file is a link to %s"
+                    % (lib.short(slp), "project " + name if name else "no named project", lib.short(shared)))
+            return False
+        k = _drop_hooks(doc, ours)
         if k:
             run.say("   %s -> %s %d guard entry(ies)" % (lib.short(slp), run.verb("remove"), k))
         n += k

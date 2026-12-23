@@ -425,6 +425,52 @@ check("plasma sync writes the permissions file's rule", "Bash(rich-tool run:*)" 
 check("plasma sync writes the ignore block naming the settings file", ".claude/rich.json" in (lib.read_text(os.path.join(TOY, "proj-rp", ".gitignore")) or ""), buf.getvalue()[-500:])
 check("setup commands carry the project's name", plugins.setup_commands("rich", "rp")[0] == "rich-tool init rp", plugins.setup_commands("rich", "rp"))
 
+# A link inside the project that leads out of it: the settings file is not written there, no ignore block is made for it, and the line says
+# where it resolves to. Seen failing when only the file itself was looked at:
+# "FAIL the folder leads out of the project: the plugin's line says where --    plugin rich -> .../proj-outfolder/.claude/rich.json (updated)".
+def write_rich(name, prepare):
+    """The lines of plugins.write --apply for a toy project `name` (a git repository) whose folder prepare(path) has set up; (lines, path)."""
+    prof = projects_of(**{name: {"skills_keep": ["mine"], "plugins": ["rich"], "plugins_keep": []}})[0][name]
+    path = prof["project_path"]
+    sandbox.git(path, "init", "-q", "-b", "trunk")
+    prof["project_path"] = prepare(path) or path
+    return "\n".join(plugins.write(lib.Ctx(True, {name}, False), name, prof)), path
+
+
+for what in ("the folder", "the file"):
+    if what == "the file" and not sandbox._sysutil().can_symlink():
+        print("NOT RUN, NOT ARMED: a plugin's settings file itself as a link (this system refuses symbolic links)")
+        continue
+    other = os.path.join(TOY, "other-" + what[4:], "rich.json")
+    write(other, "mine\n")
+
+    def prepare(path):
+        if what == "the folder":
+            os.rmdir(os.path.join(path, ".claude"))
+            sandbox.link_dir(os.path.dirname(other), os.path.join(path, ".claude"))
+        else:
+            sandbox.link(other, os.path.join(path, ".claude", "rich.json"))
+    lines, path = write_rich("out" + what[4:], prepare)
+    check("%s leads out of the project: the plugin's line says where" % what,
+          "NOT written: it resolves to %s" % lib.short(os.path.realpath(other)) in lines, lines)
+    check("%s leads out of the project: the plugin's file there is as it was" % what, lib.read_text(other) == "mine\n", lib.read_text(other))
+    check("%s leads out of the project: no ignore block is written" % what, not os.path.exists(os.path.join(path, ".gitignore")), lines)
+
+
+def behind_link(path):
+    sandbox.link_dir(path, path + "-link")
+    return path + "-link"
+
+
+def inner_link(path):
+    os.rename(os.path.join(path, ".claude"), os.path.join(path, "conf"))
+    sandbox.link_dir(os.path.join(path, "conf"), os.path.join(path, ".claude"))
+
+
+for label, prepare in (("a project behind a link", behind_link), ("a .claude that links inside the project", inner_link)):
+    lines, path = write_rich(prepare.__name__, prepare)
+    check("%s gets the plugin's settings file (control)" % label, (lib.read_json(os.path.join(path, ".claude", "rich.json")) or {}).get("rounds") == 7, lines)
+
 # a project's own `plugin_settings` lies over the stack's table, for that project alone, through plasma sync
 # Seen failing before the field was read:
 #   FAIL a project's plugin_settings changes the one value it names, at every depth -- 'models': {'planner': {'small': 'opus', 'big': 'opus'}, ...

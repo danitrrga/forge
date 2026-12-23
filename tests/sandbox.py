@@ -541,3 +541,12 @@ def link_tool(bin_dir, name, target):
 def link(target, path):
     """A symbolic link `path` to `target`, through sysutil.symlink (the one place that says how to turn Developer Mode on)."""
     _sysutil().symlink(target, path)
+
+
+def link_dir(target, path):
+    """A directory link `path` to `target`: a symlink, or on Windows an NTFS junction (no privilege needed, os.path.islink() is False for it)."""
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(os.path.abspath(target), path)
+    else:
+        os.symlink(target, path)

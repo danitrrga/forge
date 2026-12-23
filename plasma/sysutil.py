@@ -336,6 +336,16 @@ def is_inside(path, root, pathmod=None):
     return p == r or p.startswith(r if r.endswith(m.sep) else r + m.sep)
 
 
+def leads_out(path, root):
+    """The real path of `path` when a link below `root` takes it out of `root`, else None. Both sides are resolved, so a `root` that is
+    itself reached through a link is no reason. A target is_inside has no answer for counts as out."""
+    real = os.path.realpath(path)
+    try:
+        return None if is_inside(real, root) else real
+    except ValueError:
+        return real
+
+
 def same(a, b):
     """Whether `a` and `b` name the same place: both resolved on this host, then compared in canonical() form (case-blind on Windows
     and macOS, separators and device prefixes unified on Windows)."""
