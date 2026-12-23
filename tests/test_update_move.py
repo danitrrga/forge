@@ -33,6 +33,11 @@ and on the finished plasma/update.py with one thing taken out:
   `frozen` in by_hand             FAIL a frozen entry edited by hand: HEAD = <new>, want <old>
   the question in only_ours       FAIL an entry the person added: HEAD = <new>, want <old>
   the content put back            FAIL another local edit: files that changed = ['config/plasma.lock.json', 'config/toolchain.json'], want []
+  a whole recipe for the rebase   FAIL pins committed and not pushed: the commands = [... 'pull --rebase', 'checkout --ours -- ...', 'add ...',
+                                  'rebase --continue', 'push'], want [... 'pull --rebase', ... 'push']
+  three commands to finish by hand  FAIL a held engine: the commands = ([... 'reset -q ...', 'restore ...', 'reset -q ...'], False, False),
+                                  want ([... 'reset --hard ...'], True, True)
+  moved: lines at the end too       FAIL everything moves: times each move is said = [2, 2, 2], want [1, 1, 1]
 Red of the group `update` before the command, and on the finished one with one thing changed:
   before                          FAIL everything moves: engine HEAD = <old>, want <new>
   the way back                    FAIL skills fails in the new version: engine HEAD = <new>, want <old>
@@ -41,7 +46,7 @@ Red of the group `update` before the command, and on the finished one with one t
   git's variables for a child     FAIL a program the update started saw GIT_DIR = True, want False
   the rows judged apart           FAIL problems that undo nothing: (exit code, versions) = (1, <old>), want (0, <new>)
   the second question about runs  FAIL a run that opens meanwhile: (exit code, versions, named) = (0, <new>, False), want (1, <old>, True)
-  a stack that stayed is forgotten  FAIL a row with more FAILs: not said ... "the old version is back, but not as it was: ... in the way: note.txt"
+  the question about HEAD         FAIL a row with more FAILs: not said ... "the old version is back, but not as it was: ... in the way: note.txt"
 Red of the group `real`:
   before                          FAIL good version: the tool's pin = '1.0.0', want '2.0.0'
   the lock for names of tools too FAIL good version: the tool's pin = '1.0.0', want '2.0.0'
@@ -581,7 +586,7 @@ def behind(name, base, theirs, clone=None):
 def stack_worlds():
     """{case: what `behind` made for it}, four at a time; the cases themselves patch plasma.lib and go one after the other."""
     guard, works = "hooks/guard_tool_use.py", GUARD % REFUSES
-    wanted = {name: (BASE, THEIRS) for name in [*GIVES_WAY, *STAYS, "pushed late", "own entry committed", "a dry-run", "beside the engine"]}
+    wanted = {name: (BASE, THEIRS) for name in [*GIVES_WAY, *STAYS, "pushed late", "a dry-run", "beside the engine"]}
     wanted["a lock never committed"] = ({PINS: BASE[PINS], "other.txt": "one\n"}, {LOCK: locked("3")})
     for name, theirs in (("the engine", works + "# newer\n"), ("the engine with a bad guard", "import no_such_module_here\n" + works)):
         wanted[name] = ({guard: works, "a.txt": "one\n"}, {guard: theirs, "a.txt": "two\n"}, os.path.join(HOME, ".plasma", name))
@@ -657,38 +662,33 @@ def stack_group():
 
 
 def rebased(worlds):
-    """Pins committed and not pushed: nothing moves, and the commands it prints end level with the remote."""
+    """Pins committed and not pushed: nothing moves, and the two commands it prints, with the incoming version taken at each stop as its
+    sentence says, end level with the remote."""
     label = "pins committed and not pushed"
     stack, old, new = worlds["pushed late"]
     add(stack, MINE, "pins of this machine")
     mine = add(stack, {PINS: pinned("2.1.0", "d"), LOCK: locked("2.1"), "other.txt": "mine\n"}, "more pins of this machine")
-    put(stack, LOCK, locked("2.2"))
     code, out = said_by(stack_step, True, STACK=stack)
     want(label + ": (exit code, stack HEAD)", (code, head(stack)), (0, mine))
+    printed = [l.strip() for l in out.splitlines() if l.startswith("    git ")]
+    want(label + ": the commands", printed, ['git -C "%s" %s' % (stack, c) for c in ("pull --rebase", "push")])
+    want(label + ": says what to take at a stop", [s for s in (PINS, LOCK, "only pins", "take the incoming version") if s not in out], [])
 
     def typed(command):
         return subprocess.run(command, shell=True, env={**os.environ, **LEVEL}, capture_output=True, text=True).returncode
 
-    commit_open, pull, *stopped, push = [l.strip() for l in out.splitlines() if l.startswith("    git ")] or ["exit 1"] * 3
-    typed(commit_open)
+    pull, push = printed if len(printed) == 2 else ["exit 1"] * 2
     typed(pull)
     rounds = 0
     while os.path.isdir(os.path.join(stack, ".git", "rebase-merge")) and rounds < 5:
         rounds += 1
-        for command in stopped:
-            typed(command)
-    want(label + ": times the rebase stopped", rounds, 3)
+        for command in ("checkout --ours -- %s %s" % (PINS, LOCK), "add %s %s" % (PINS, LOCK), "rebase --continue"):
+            typed('git -C "%s" %s' % (stack, command))
+    want(label + ": times the rebase stopped", rounds, 2)
     want(label + ": push", typed(push), 0)
     want(label + ": HEAD is the remote's", head(stack), head(os.path.join(TMP, "pushed late-remote.git")))
     want(label + ": files that differ", changed({p: t.encode() for p, t in {**BASE, **THEIRS, "other.txt": "mine\n"}.items()}, files(stack)), [])
     want(label + ": git status", sandbox.git(stack, "status", "--porcelain", "-b"), "## master...origin/master\n")
-
-    # With a change of the person's in the manifest, no command it prints takes the incoming manifest over it.
-    stack, old, new = worlds["own entry committed"]
-    add(stack, ENTRY, "an entry of the person's")
-    code, out = said_by(stack_step, True, STACK=stack)
-    ours = [l for l in out.splitlines() if "--ours" in l]
-    want("own entry committed: files that would take the incoming version", [(LOCK in l, PINS in l) for l in ours], [(True, False)])
 
 
 def engine_cases(worlds):
@@ -936,9 +936,9 @@ def everything_moves(m, old, news):
     want("everything moves: exit code", code, 0)
     want("everything moves: the setup", whole(HOME).get(".claude/setup.txt"), b"new new\n")
     want("everything moves: programs", m.calls(), [("old", s) for s in SETUP] + [("new", s) for s in ["toolchain --fix"] + SETUP + [TOOLS]])
-    said = ["engine %s -> %s" % (old["engine"][:7], m.new["engine"][:7]), "plugin toy ccccccc -> ddddddd", "stack %s -> " % old["stack"][:7], "restart",
-            'git -C "%s" push' % lib.STACK]
-    want("everything moves: not said", [s for s in said if s not in out], [])
+    moves = ["%s -> %s" % (old["engine"][:7], m.new["engine"][:7]), "ccccccc -> ddddddd", "%s -> %s" % (old["stack"][:7], m.new["stack"][:7])]
+    want("everything moves: times each move is said", [out.count(s) for s in moves], [1, 1, 1])
+    want("everything moves: not said", [s for s in ("restart", 'git -C "%s" push' % lib.STACK) if s not in out], [])
     want("everything moves: named to commit", [l.strip() for l in out.splitlines() if l.startswith("    git ") and " commit " in l],
          ['git -C "%s" commit -m "plasma update" -- %s' % (lib.STACK, PINS)])
 
@@ -1115,10 +1115,15 @@ def held_engine(m, old, news):
         fh.close()
     want("a held engine: (exit code, held, engine HEAD)", (code, len(held), head(m.engine)), (1, 1, m.new["engine"]))
     typed = [l.strip() for l in out.splitlines() if l.startswith("    git ")]
-    want("a held engine: the commands end", [subprocess.run(c, shell=True, env={**os.environ, **LEVEL}, capture_output=True).returncode for c in typed], [0] * 3)
+    want("a held engine: the commands", (typed, "    plasma update" in out.splitlines(), "drops" in out),
+         (['git -C "%s" reset --hard %s' % (m.engine, old["engine"])], True, True))
+    want("a held engine: the commands end", [subprocess.run(c, shell=True, env={**os.environ, **LEVEL}, capture_output=True).returncode for c in typed], [0])
+    # Only the person's edit is gone, as the words said, and the update it names goes on from there.
     after = whole(HOME)
-    want("a held engine: files that changed", [p for p in changed(before, after) if p != ".claude/setup.txt"], [])
+    want("a held engine: files that changed", [p for p in changed(before, after) if p != ".claude/setup.txt"], [".plasma/engine/same.txt"])
     want("a held engine: versions", m.heads(), old)
+    code, out = m.run("update")
+    went_back(m, "a held engine, the update after it", old, dict(before, **{".plasma/engine/same.txt": after[".plasma/engine/same.txt"]}), code, out, "no sync")
 
 
 # ---------------------------------------------------------------- real

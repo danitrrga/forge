@@ -12,16 +12,9 @@ leaves it (`frozen`, the why says why). What "latest" means depends on the entry
   pip library   the newest release on PyPI, only when it has a wheel for the python minor the manifest pins
                 (a library that would not install leaves a new python with none: .apex/durable/toolchain-design.md section 5)
 
-Plain `plasma update` (`--apply` and `--all --apply` say the same) moves everything, writes the setup and checks it (`everything`): the stack
-~/stack, the plugins and last the engine, plugin zero, each to its newest commit; then the new version writes the setup and `plasma doctor`
-looks at it, and when it is worse than before the old version comes back whole; then the new version moves the entries above. The engine, a
-clone under ~/.plasma, and the stack move by the swap of plasma/swap.py, the engine once the command guard of the new version has passed its
-trial, a plugin by its pin (plugins.move_pin). What this command wrote into the stack and nobody committed gives way to what comes in; a
-change of the person's leaves the stack where it is, and a folder of the person's own is left alone. While a plugin says that a run is open,
-or does not answer, nothing is touched.
-
-NAME alone, `--all` alone and `--dry-run` look, print one line per entry and write nothing. `NAME --apply` moves that entry, plugin
-(`plasma plugin update NAME` is the same) or `plasma`, the engine, and writes no setup. For entries it writes config/toolchain.json and then
+Plain `plasma update` (`--apply` and `--all --apply` say the same) moves everything, writes the setup and checks it, and goes back when the new
+version is worse (`everything`). NAME alone, `--all` alone and `--dry-run` look, print one line per entry and write nothing. `NAME --apply` moves that
+entry, plugin (`plasma plugin update NAME` is the same) or `plasma`, the engine, and writes no setup. For entries it writes config/toolchain.json and then
 runs what makes the machine match it, stopping at the first step that fails and saying what to run from there:
 `plasma toolchain --fix`, the install of each changed pip library (--fix never upgrades one that is present),
 `plasma skills --apply` when an archive changed, `plasma lock --apply`.
@@ -405,11 +398,6 @@ def follow(label, repo, found, apply, move):
     return 0
 
 
-def engine_trial(folder):
-    why = swap.guard_trial(folder)
-    return why and "the new version is broken: %s. The engine did not move; try again when a newer version is out" % why
-
-
 def engine_here():
     """Whether the engine, plugin zero, is the clone under ~/.plasma that an update moves; a line says so when it is the developer's own checkout."""
     inside = sysutil.is_inside(lib.ROOT, lib.MACHINE) and not sysutil.same(lib.ROOT, lib.MACHINE)
@@ -420,7 +408,7 @@ def engine_here():
 
 
 def engine_step(apply, found=None):
-    return follow("engine", lib.ROOT, found or swap.newest(lib.ROOT, fetch=apply), apply, lambda old, new: swap.move(lib.ROOT, old, new, engine_trial))
+    return follow("engine", lib.ROOT, found or swap.newest(lib.ROOT, fetch=apply), apply, lambda old, new: swap.move(lib.ROOT, old, new, swap.guard_trial))
 
 
 def by_hand(manifest):
@@ -484,28 +472,6 @@ def move_stack(old, new):
     return why and '%s. To keep an edit of yours: `git -C "%s" commit -am "my changes"`, and run this again' % (why, lib.STACK)
 
 
-def stack_help():
-    """What the person types when the branch of the stack cannot follow: it has no upstream, or commits that are not there."""
-    git = '    git -C "%s" ' % lib.STACK
-    try:
-        base = swap._git(lib.STACK, "merge-base", "@{u}", "HEAD").strip()
-    except swap.Refused:
-        print("  a branch gets its upstream with:\n%spush -u origin HEAD" % git)
-        return
-    if not swap._git(lib.STACK, "rev-list", base + "..HEAD"):
-        return
-    ahead = swap._git(lib.STACK, "diff", "--name-only", "--diff-filter=d", base, "HEAD", "--", PINS, LOCK).splitlines()
-    ours = [rel for rel in ahead if only_ours(rel, base, swap._git(lib.STACK, "show", "HEAD:" + rel))]
-    print("  your commits go on top of the incoming ones with:")
-    if swap._git(lib.STACK, "status", "--porcelain", "-uno"):  # a rebase does not start over open edits
-        print('%scommit -am "my changes"' % git)
-    print("%spull --rebase" % git)
-    if ours:
-        print("  each time that stops at %s, take the incoming versions (the next update works them out again):" % " or ".join(ours))
-        print("%scheckout --ours -- %s\n%sadd %s\n%srebase --continue" % (git, " ".join(ours), git, " ".join(ours), git))
-    print("  a stop at another file is yours to settle, or to leave with `rebase --abort`; when all is on top:\n%spush" % git)
-
-
 def stack_found(fetch):
     """swap.newest of the stack, ~/stack; None, and a line that says so, when it is not a git repository."""
     if os.path.exists(os.path.join(lib.STACK, ".git")):
@@ -516,7 +482,15 @@ def stack_found(fetch):
 def stack_step(apply, found):
     """A second machine keeps up with the stack by it. One that cannot follow stays as it is and is no failure: the exit code is 0 always."""
     if found and follow("stack", lib.STACK, found, apply, move_stack):
-        stack_help()
+        git = '    git -C "%s" ' % lib.STACK
+        try:
+            ahead = swap._git(lib.STACK, "rev-list", "@{u}..HEAD")  # none: the branch can follow, and something else stopped it
+        except swap.Refused:
+            print("  a branch gets its upstream with:\n%spush -u origin HEAD" % git)
+            return 0
+        if ahead:
+            print("  your commits go on top of the incoming ones with:\n%spull --rebase\n%spush" % (git, git))
+            print("  when that stops at %s or %s and your commits changed only pins there, take the incoming version: the next update works them out again" % (PINS, LOCK))
     return 0
 
 
@@ -604,14 +578,6 @@ def worse(before, now):
     return broken, other
 
 
-def state(repo):
-    """What tells a checkout that moved, or moved half way, from one that did not: its commit and what differs from it."""
-    try:
-        return swap._git(repo, "status", "--porcelain=v2", "--branch", "-uall")
-    except swap.Refused as e:
-        return str(e)
-
-
 class Kept:
     """What going back needs, taken once the old version has written the setup."""
 
@@ -619,69 +585,51 @@ class Kept:
         self.settings = os.path.join(lib.HOME, ".claude", "settings.json")
         self.files = {p: content(p) for p in [self.settings] + [os.path.join(lib.STACK, rel) for rel in (PINS, LOCK)]}
         self.links = {n: os.path.realpath(plugins.folder(n)) for n in plugin_names() if os.path.islink(plugins.folder(n))}
-        self.repos = []  # (its folder, old, new, its state before, its move), the last one the first to go back
+        self.repos = []  # (its folder, old, new, its move), the last one the first to go back
 
     def move_all(self, engine, stack, names):
-        """The stack, the plugins `names` and last the engine; swap.Refused when one of them did not get there."""
+        """The stack, the plugins `names` and last the engine; swap.Refused when a plugin or the engine did not move. A stack that stays is named,
+        and the rest moves."""
         if stack and stack[1]:
-            self.repos.append((lib.STACK, stack[0], stack[1], state(lib.STACK), move_stack))
+            self.repos.append((lib.STACK, stack[0], stack[1], move_stack))
             stack_step(True, stack)
-            now = state(lib.STACK)
-            if now == self.repos[-1][3]:
-                self.repos.pop()  # it stays where it is, named, and the rest moves
-            elif stack[1] not in now:
-                raise swap.Refused("the stack moved only half way")
         for n in names:
             if plugins.move_pin(n, True):
                 raise swap.Refused("plugin %s did not move" % n)
         if engine and engine[1]:
-            self.repos.append((lib.ROOT, engine[0], engine[1], state(lib.ROOT), lambda old, new: swap.move(lib.ROOT, old, new)))
+            self.repos.append((lib.ROOT, engine[0], engine[1], lambda old, new: swap.move(lib.ROOT, old, new)))
             if engine_step(True, engine):
                 raise swap.Refused("the engine did not move")
 
-    def restore(self):
-        """Everything as it was. (what did not go back and why, the commands that finish it when that is the engine)."""
-        stuck, by_hand = [], []
-
-        def tried(do, *args):
-            try:
-                why = do(*args)
-            except OSError as e:
-                why = str(e)
-            if why:
-                stuck.append(why)
-            return why
-
-        if not lib.may_write()[0]:
-            tried(put_back, self.settings, self.files[self.settings])
-        for repo, old, new, was, move in reversed(self.repos):
-            if state(repo) != was and tried(move, new, old) and repo == lib.ROOT:
-                by_hand = finish_by_hand(repo, old, new)
-        for path in list(self.files)[1:]:
-            tried(put_back, path, self.files[path])
-        for n in plugin_names():
-            link = plugins.folder(n)
-            if n in self.links and self.links[n] != os.path.realpath(link):
-                tried(plugins._link, n, self.links[n])
-            elif n not in self.links and plugins._pin_link(link, n):
-                tried(lib.unlink, link)
-        return stuck, by_hand
-
-
-def finish_by_hand(repo, old, new):
-    """The commands that take a checkout back from any mix of `old` and `new`, once nobody holds its files; other files stay as they are."""
-    listed = os.path.join(swap._git(repo, "rev-parse", "--absolute-git-dir").strip(), "plasma-back")
-    swap._git(repo, "diff", "--name-only", "--no-renames", "--output=" + listed, old, new)
-    return ['git -C "%s" %s' % (repo, c) for c in (
-        "reset -q " + new, 'restore --staged --worktree --source=%s "--pathspec-from-file=%s"' % (old, listed), "reset -q " + old)]
-
-
 def go_back(kept, before):
-    """The old version comes back, writes the setup and looks at it. The exit code, 1."""
-    stuck, by_hand = kept.restore()
-    if by_hand:
-        print("! the engine is not back: %s\nClose what holds it, then type:" % "\n".join(stuck))
-        print("\n".join("    " + c for c in by_hand + ["plasma " + " ".join(c) for c in CHECK]))
+    """Everything as it was, then the old version writes the setup and looks at it. The exit code, 1."""
+    stuck, engine_left = [], None
+
+    def tried(do, *args):
+        try:
+            why = do(*args)
+        except OSError as e:
+            why = str(e)
+        if why:
+            stuck.append(why)
+        return why
+
+    if not lib.may_write()[0]:
+        tried(put_back, kept.settings, kept.files[kept.settings])
+    for repo, old, new, move in reversed(kept.repos):
+        if swap._git(repo, "rev-parse", "HEAD").strip() != old and tried(move, new, old) and repo == lib.ROOT:
+            engine_left = old
+    for path in list(kept.files)[1:]:
+        tried(put_back, path, kept.files[path])
+    for n in plugin_names():
+        link = plugins.folder(n)
+        if n in kept.links and kept.links[n] != os.path.realpath(link):
+            tried(plugins._link, n, kept.links[n])
+        elif n not in kept.links and plugins._pin_link(link, n):
+            tried(lib.unlink, link)
+    if engine_left:
+        print("! the engine is not back: %s\nClose what holds it, then type (the first drops every edit of yours in that folder):" % "\n".join(stuck))
+        print('    git -C "%s" reset --hard %s\n    plasma update' % (lib.ROOT, engine_left))
         return 1
     print("\n== the setup with the old version ==")
     stuck += worse(before, check())[0]
@@ -746,11 +694,6 @@ def everything():
     if entries:
         print("\n== the tools ==")
         tidy = not child("update", *entries, "--apply").returncode and tidy
-    for repo, old, new, _, _ in kept.repos if kept else []:
-        print("moved: %s %s -> %s" % ("engine" if repo == lib.ROOT else "stack", old[:7], new[:7]))
-    for n, entry in plugins.pins().items():
-        if n in follows and entry["version"] != found[n][0]:
-            print("moved: plugin %s %s -> %s" % (n, found[n][0][:7], entry["version"][:7]))
     if problems:
         print("problems that undo nothing:\n" + "\n".join(problems))
     mine = [l[3:] for l in swap._git(lib.STACK, "status", "--porcelain", "-uall", "--", PINS, LOCK).splitlines()] if stack else []

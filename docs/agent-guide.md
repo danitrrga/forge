@@ -216,16 +216,12 @@ back, the command prints what finishes it.
 and push. Pins left uncommitted do not block the next update; any other edit in the way does, and so do local commits: the stack stays as it is and the command prints what to type. For local commits:
 
 ```sh
-git -C ~/stack commit -am "my changes"     # only with open edits: a rebase does not start over them
 git -C ~/stack pull --rebase
-# only where the command printed these three, each time the rebase stops at one of the two files: your commits changed only pins there, and the next update works them out again
-git -C ~/stack checkout --ours -- config/toolchain.json config/plasma.lock.json
-git -C ~/stack add config/toolchain.json config/plasma.lock.json
-git -C ~/stack rebase --continue
 git -C ~/stack push
 ```
 
-A stop at another file is the person's to settle, or to leave with `git -C ~/stack rebase --abort`.
+When the rebase stops at `config/toolchain.json` or `config/plasma.lock.json` and the person's commits changed only pins there, take the incoming version: the next update works the pins out again. A stop at anything
+else is the person's to settle, or to leave with `git -C ~/stack rebase --abort`.
 
 ### plasma session-start
 `plasma session-start` is the SessionStart hook: it syncs only the project the session opened in, reports only what changed or failed and always exits 0.
