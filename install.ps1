@@ -225,6 +225,9 @@ exit 1
     # The stack: plasma init makes ~/stack (or clones your own).
     if (Test-Path -LiteralPath (Join-Path $stack 'config\plasma.json')) {
         Say "the stack is already at $stack, kept"
+        # A stack from a run whose plasma init failed partway is not a finished setup: the answer is plasma doctor's, not the folder's.
+        & (Join-Path $bin 'plasma.cmd') doctor
+        if ($LASTEXITCODE -ne 0) { Stop-Install "plasma doctor fails (exit $LASTEXITCODE): the setup is not finished, its FAIL lines are above; fix them, then run install.ps1 again" }
     } else {
         if ($From) { & (Join-Path $bin 'plasma.cmd') init --yes --from $From } else { & (Join-Path $bin 'plasma.cmd') init --yes }
         if ($LASTEXITCODE -ne 0) { Stop-Install "plasma init failed (exit $LASTEXITCODE): its output is above; run plasma doctor" }

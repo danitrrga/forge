@@ -648,12 +648,24 @@ def ps_cases():
     r = subprocess.run([PS, "-NoProfile", "-Command", "plasma --help"], cwd=w.top, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     check("PowerShell `plasma --help` prints the usage (exit %s, %r)" % (r.returncode, (r.stdout + r.stderr)[-200:]), r.returncode == 0 and "usage" in (r.stdout + r.stderr).lower())
     check_option_b("install.ps1", w, out)
-    before = sandbox.manifest(w.home, skip=(w.path(".plasma", "state"),), mask=True)
+    # the logs: plasma doctor's journal, as in install.sh's second run
+    skip = (w.path(".plasma", "state"), w.path(".plasma", "logs"), w.path(".plasma", "logs", "alerts.jsonl"))
+    before = sandbox.manifest(w.home, skip=skip, mask=True)
     rc2, out2 = w.run(body, source=True)
     want("install.ps1 second run: exit code (%s)" % out2[-300:], rc2, 0)
     check("install.ps1 second run says nothing changed", "nothing changed" in out2, "got %r" % out2[-300:])
-    after = sandbox.manifest(w.home, skip=(w.path(".plasma", "state"),), mask=True)
+    after = sandbox.manifest(w.home, skip=skip, mask=True)
     check("install.ps1 second run: no file of the home differs", before == after, "differs: %s" % sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))[:5])
+    # a stack whose setup is broken is not "already installed", as in install.sh's third run (#462). Red before:
+    # "FAIL install.ps1 third run, a FAIL in plasma doctor: exit 1 ... got 0" and "... no claim that all is well -- install.ps1: nothing changed: plasma is already installed".
+    secrets = w.path(".plasma", "credentials", "secrets.json")
+    check("install.ps1: the toy world has credentials/secrets.json (control for the third run)", os.path.isfile(secrets), "no file at %s" % secrets)
+    if os.path.isfile(secrets):
+        os.remove(secrets)
+        rc3, out3 = w.run(body, source=True)
+        check("install.ps1 third run, a FAIL in plasma doctor: exit 1 (%s)" % out3[-300:], rc3 == 1 and "plasma doctor fails" in out3, "got %s" % rc3)
+        check("install.ps1 third run, a FAIL in plasma doctor: no claim that all is well", "plasma is already installed" not in out3 and "next steps" not in out3,
+              " | ".join(l for l in out3.splitlines() if "plasma is already installed" in l or "next steps" in l))
     r = subprocess.run([os.path.join(bin_home, "plasma.cmd"), "skills", "--apply"], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     check("install.ps1: `plasma skills --apply` runs (rc %s)" % r.returncode, r.returncode == 0, (r.stdout + r.stderr)[-300:])
     check("install.ps1: `plasma skills --apply` leaves plasma and plasma.cmd in place", all(os.path.isfile(os.path.join(bin_home, n)) for n in ("plasma", "plasma.cmd")))
