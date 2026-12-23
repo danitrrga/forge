@@ -9,6 +9,22 @@ path, then the arguments as they were typed, and the stub's exit code back out o
 
 The bin/plasma.cmd cases need cmd.exe: elsewhere they print NOT RUN and the githooks cases carry the file.
 
+Why bin/plasma.cmd is written as it is (kept here, since its size matters):
+  - `python3` is not looked for: a stock Windows has none, or the Store's stub. Each candidate is probed first, since the Store's
+    `python` stub is on PATH and runs nothing.
+  - NoDefaultCurrentDirectoryInExePath: a bare name is looked up on PATH only, never in the working folder (a python.bat there would run).
+  - The arguments pass through cmd.exe's own parsing once (no `call` before the program, which would parse them twice and expand %VAR%
+    in them): an argument holding `"` together with & | < > ^ can still be read by cmd as a command. A program that passes arguments
+    it did not write runs `python bin/plasma ...` instead.
+  - cmd.exe reads the file again after each line, at the place where it was, so an update that replaces the file would have it run
+    whatever stands there now. `& call exit /b %%errorlevel%%` is read with the run line, and nothing after it; `call` reads the exit
+    code after the program ended, where a plain `& exit /b %errorlevel%` gives the one from before it. No space before the `&`: it
+    would become part of an argument whose quote is still open. A quote left open swallows that ending: the line below it ends the file.
+  - Under 990 bytes with CRLF: the files before this one go on at byte 1077 or 1268 of the file that replaces them, and past its end
+    cmd stops with the right exit code.
+Red on the file before: "replaced while it ran: runs = 2, want 1" and "size with CRLF = 1441, under 990 = False, want True"; with
+`& exit /b` as the ending: "exit 77, replaced while it ran: exit code = 0, want 77".
+
 Red before (githooks/pre-commit ran "$plasma" directly), Linux:
   FAIL pre-commit, python only: the stub's arguments = None, want ['<toy>/bin/plasma', 'lint', '--staged']
   (its stderr: /usr/bin/env: 'python3': No such file or directory)
@@ -158,7 +174,7 @@ def text_cases():
         lines = fh.read().splitlines()
     size = sum(len(l) + 2 for l in lines)
     want("bin/plasma.cmd: size with CRLF = %d, under 990" % size, size < 990, True)
-    ends = [l.decode().partition(" %* ")[2] for l in lines if l.startswith((b"python -P ", b"py -3 -P "))]
+    ends = [l.decode().partition(" %*")[2] for l in lines if l.startswith((b"python -P ", b"py -3 -P "))]
     want("bin/plasma.cmd: what follows the arguments on both run lines", ends, ["& call exit /b %%errorlevel%%"] * 2)
 
 
@@ -292,6 +308,8 @@ def cmd_cases(tmp):
             got = launch(launcher, bin_dir, args)
             want("bin/plasma.cmd, %s, %s: the argv bin/plasma got, against a one-line forwarder" % (py, label), got[0], expected[0])
             want("bin/plasma.cmd, %s, %s: what ran, against a one-line forwarder" % (py, label), got[2], expected[2])
+        # Red without the `exit /b` line under each run line: exit code = 1, want 3 (cmd went on to the next interpreter).
+        want("bin/plasma.cmd, %s, a quote left open: exit code" % py, launch(launcher, bin_dir, ['a"b'])[1], 3)
     env = sandbox.bare_env(os.path.join(tmp, "home"), tmp, PATH=system, PATHEXT=".COM;.EXE;.BAT;.CMD")
     r = subprocess.run([launcher, "doctor"], env=env, capture_output=True, text=True)
     want("bin/plasma.cmd, no Python: exit code", r.returncode, 1)
