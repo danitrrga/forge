@@ -384,6 +384,47 @@ run_head(cfg, ["toyapp"], fjson)
 check("plugins_keep taken out: only the listed plugin's row is left", settings_of(project).get("enabledPlugins") == {"apex@apex": True},
       settings_of(project).get("enabledPlugins"))
 
+# ---------------------------------------------------------------------------------------------------------- 4b. a listed plugin that cannot be read
+# Red while the sync said nothing: "FAIL refused: exit 1 and one `!` line with the reason -- (0, [])", "FAIL refused: what the earlier sync wrote
+# stays -- ['agy agent toy-reviewer.md', 'agy plugins.json', 'apex.json', 'info/exclude', 'settings.local.json']", "FAIL missing: exit 1 and one `!` line naming
+# `plasma plugin add` -- (0, [])".
+installed_apex = os.path.join(lib.MACHINE, "plugins", "apex")
+manifest = os.path.join(installed_apex, "plasma-plugin.json")
+good = open(manifest, encoding="utf-8").read()
+def plugin_bangs(out):
+    return [l for l in bangs(out) if l.startswith("   ! plugin apex -> ")]
+
+
+project = make_project(os.path.join(TOY, "toyproj-refused-file"))
+agy_json = plasma_json()
+cfg = make_world(os.path.join(TOY, "world-refused-file"), agy_json, {"toyapp": dict(RICH, project_path=project, plugins=["apex"], writes_tracked_files=False)})
+code, out = run_head(cfg, ["toyapp"], agy_json)
+before = snapshot(project, HOME)
+check("refused, control: the first sync wrote the plugin's files", code == 0 and all(before[k] for k in ("apex.json", "settings.local.json", "agy plugins.json")),
+      (code, sorted(k for k, v in before.items() if v)))
+with open(manifest, "w", encoding="utf-8") as fh:
+    json.dump(dict(json.loads(good), surprise=1), fh)
+code, out = run_head(cfg, ["toyapp"], agy_json)
+said = plugin_bangs(out)
+check("refused: exit 1 and one `!` line with the reason", code == 1 and len(said) == 1 and "plugin apex" in said[0] and "unknown manifest key surprise" in said[0], (code, said))
+after = snapshot(project, HOME)
+check("refused: what the earlier sync wrote stays", after == before, sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k)))
+fresh = make_project(os.path.join(TOY, "toyproj-refused-first"))
+make_world(os.path.join(TOY, "world-refused-file"), agy_json, {"toyapp": dict(RICH, project_path=fresh, plugins=["apex"])})
+code, out = run_head(cfg, ["toyapp"], agy_json)
+check("refused at a project's first sync: said once, and the project still gets its own settings", len(plugin_bangs(out)) == 1 and "deny" in settings_of(fresh).get("permissions", {}),
+      (plugin_bangs(out), sorted(settings_of(fresh)) if os.path.exists(os.path.join(fresh, ".claude", "settings.local.json")) else None))
+with open(manifest, "w", encoding="utf-8") as fh:
+    fh.write(good)
+
+os.rename(installed_apex, installed_apex + ".away")
+try:
+    code, out = run_head(cfg, ["toyapp"], agy_json)
+    said = plugin_bangs(out)
+    check("missing: exit 1 and one `!` line naming `plasma plugin add`", code == 1 and len(said) == 1 and "plugin apex" in said[0] and "plasma plugin add" in said[0], (code, said))
+finally:
+    os.rename(installed_apex + ".away", installed_apex)
+
 # ---------------------------------------------------------------------------------------------------------- 5. the manifest drives it
 # Control: the same plugin with `settings` and `ignore` off writes neither (a toy checkout holding a copy of the manifest only).
 toy_root = os.path.join(TOY, "toyroot")

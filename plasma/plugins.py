@@ -498,6 +498,11 @@ def plans(prof):
     return out
 
 
+def refused(prof):
+    """[(name, why)] of the plugins `prof` lists that are installed here and whose file `load` refuses."""
+    return [(n, load(n)[1]) for n in prof.get("plugins") or [] if os.path.isdir(folder(n)) and load(n)[0] is None]
+
+
 def with_env(prof, secrets):
     """`prof` with each variable a listed plugin's `env` names added to its env as `${<secret>}` when the store holds the secret (the
     project's own field named by the manifest, else the variable's own name; write_settings_local resolves it, as it does every
@@ -595,12 +600,15 @@ def write(ctx, name, prof, secrets=None):
     """The lines of the per-project step of every plugin the project lists: the settings file of one that asks for it
     (`<project>/.claude/<plugin>.json`, written whole at each sync, never through a link) and its ignore block, the secrets its `env`
     wants, and the marketplace registration of one loaded by Claude Code. What the project does not list is taken out: the files and the
-    ignore block an earlier run wrote (by claim, an edited one stays and is named)."""
+    ignore block an earlier run wrote (by claim, an edited one stays and is named). A listed plugin that is missing here or refused is one `!`
+    line with the reason."""
     from plasma import ignoreblock, marketplace  # here: relink_skills.py loads this module in a toy root with lib alone
     out, ppath, keep, ignore = [], prof["project_path"], set(), False
     for n in prof.get("plugins") or []:
-        spec, _ = load(n)
+        spec, why = load(n)
         if spec is None:
+            out.append("   ! plugin %s -> %s" % (n, why if os.path.isdir(folder(n)) else
+                                                 "not installed here, so the project gets nothing of it: `plasma plugin add OWNER/REPO` installs it"))
             continue
         file = os.path.join(ppath, ".claude", n + ".json")
         if spec["settings"] or spec["ignore"]:
