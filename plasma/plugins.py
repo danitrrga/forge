@@ -18,6 +18,10 @@ a table of `workflow` (the reusable workflow), `script` (the gate script it runs
 folder holding the packages the script imports), each a path in the plugin; `plasma guard` finds the provider by this section, never by a name). `<PLUGIN>` in a string is this plugin's folder, `<PLUGIN:other>`
 another plugin's.
 
+`catalogue` and `busy` are commands of the plugin (a list whose first word is a Python file of it), run in the folder of a project that lists it.
+`catalogue` prints the tag catalogue the project reads, as JSON. `busy` prints one line for each run open in that project, with how to carry it on
+or drop it, and nothing when there is none; an exit other than 0, or no exit within 30 seconds, is no answer. An update asks it first (`busy()`).
+
 A plugin's folder is a link to what `plasma plugin add` made: with REPO a pin of REPO's archive (an `http:<name>` entry of
 config/toolchain.json, its `headers` naming the key as `{{ env.VAR | default(value='') }}`), which plasma downloads and unpacks itself into
 ~/.plasma/data/plugins/<name>/<commit> (no mise: Windows' Smart App Control blocks an unsigned mise.exe, and a plugin needs nothing but the
@@ -45,7 +49,7 @@ from plasma import lib, sysutil
 FILE = "plasma-plugin.json"
 TOKEN = "<PLUGIN>"
 CROSS = re.compile(r"<PLUGIN:([a-z0-9][a-z0-9._-]*)>")
-KEYS = ("skills", "scripts", "instructions", "harness", "permissions_file", "ignore", "settings", "setup", "guide", "worktrees", "env", "catalogue", "gate")
+KEYS = ("skills", "scripts", "instructions", "harness", "permissions_file", "ignore", "settings", "setup", "guide", "worktrees", "env", "catalogue", "busy", "gate")
 GATE_KEYS = ("workflow", "script", "catalogue", "lib")
 HARNESSES = ("claude", "codex", "agy")
 REPO = re.compile(r"^(?:https://github\.com/)?([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9._-]+?)(?:\.git)?(?:@([0-9a-f]{40}))?$")
@@ -180,11 +184,13 @@ def load(name):
         return None, "plugins/%s/%s: guide is not a relative path in the plugin" % (name, FILE)
     if any(not isinstance(doc.get(k, False), bool) for k in ("ignore", "settings", "worktrees")):
         return None, "plugins/%s/%s: ignore, settings and worktrees are true or false" % (name, FILE)
-    env, catalogue = doc.get("env", {}), doc.get("catalogue", [])
+    env = doc.get("env", {})
     if not isinstance(env, dict) or not all(isinstance(k, str) and ENVVAR.match(k) and isinstance(v, str) for k, v in env.items()):
         return None, "plugins/%s/%s: env is not a table of variable name to the project field that names its secret" % (name, FILE)
-    if not _strings(catalogue) or (catalogue and (not SCRIPT.match(catalogue[0]) or catalogue[0].startswith("/") or ".." in catalogue[0].split("/"))):
-        return None, "plugins/%s/%s: catalogue is not a command whose first word is a relative path in the plugin" % (name, FILE)
+    for key in ("catalogue", "busy"):
+        cmd = doc.get(key, [])
+        if not _strings(cmd) or (cmd and (not SCRIPT.match(cmd[0]) or cmd[0].startswith("/") or ".." in cmd[0].split("/"))):
+            return None, "plugins/%s/%s: %s is not a command whose first word is a relative path in the plugin" % (name, FILE, key)
     why = next(filter(None, (_script_error(name, r) for r in scripts)), None)
     if why:
         return None, "plugins/%s/%s: %s" % (name, FILE, why)
@@ -200,7 +206,7 @@ def load(name):
             "additionalDirectories": [TOKEN] if scripts else [],
             "instructions": doc.get("instructions", ""), "harness": list(harness), "ignore": doc.get("ignore", False),
             "settings": doc.get("settings", False), "worktrees": doc.get("worktrees", False), "env": dict(env),
-            "catalogue": list(catalogue), "gate": dict(gate) if gate else None, "permissions_file": doc.get("permissions_file"), "setup": [cross(c, lambda n: lib.portable(folder(n))) for c in setup], "guide": guide}, None
+            "catalogue": list(doc.get("catalogue", [])), "busy": list(doc.get("busy", [])), "gate": dict(gate) if gate else None, "permissions_file": doc.get("permissions_file"), "setup": [cross(c, lambda n: lib.portable(folder(n))) for c in setup], "guide": guide}, None
 
 
 def cross(text, where):
@@ -724,24 +730,52 @@ def fields_row(only=None):
                       "config/projects/<name>.claude.json)" % (looked, "; ".join("%s: %s" % (n, ", ".join(ks)) for n, ks in unset.items())))
 
 
-def _catalogue(plugin, project_path):
-    """(source, tags, globs, None) from the plugin's `catalogue` command run in the project, or (None, 0, 0, why). plasma never imports the
-    plugin: its command line is the one door. `why` is the message the command printed, or says it could not be run."""
-    spec, _ = load(plugin)
-    cmd = spec["catalogue"]
+def _ask(plugin, cmd, project_path):
+    """(what `cmd`, a command of the plugin's file, printed when run in the project, None), or (None, the lines that say why it gave no answer): its own
+    on an exit other than 0, else one that starts with NOT RUN. plasma never imports the plugin: its command line is the one door."""
     exe = os.path.join(folder(plugin), cmd[0])
     if not os.path.isfile(exe):
-        return None, 0, 0, "NOT RUN: %s is not there" % lib.short(exe)
+        return None, ["NOT RUN: %s is not there" % lib.short(exe)]
     try:
-        r = subprocess.run([sys.executable, exe] + cmd[1:], cwd=project_path, capture_output=True, text=True, encoding="utf-8", timeout=30,
-                           env=dict(lib.git_env(), NoDefaultCurrentDirectoryInExePath="1"))  # Windows: no git.exe from the project's root
+        r = subprocess.run([sys.executable, exe] + cmd[1:], cwd=project_path, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=30, env=dict(lib.git_env(), NoDefaultCurrentDirectoryInExePath="1"))  # Windows: no git.exe from the project's root
     except (OSError, subprocess.TimeoutExpired) as e:
-        return None, 0, 0, "NOT RUN: %s did not run: %s" % (" ".join(cmd), e)
+        return None, ["NOT RUN: %s did not run: %s" % (" ".join(cmd), e)]
     if r.returncode:
-        lines = r.stderr.strip().splitlines() or r.stdout.strip().splitlines() or ["exit %d" % r.returncode]
+        return None, r.stderr.strip().splitlines() or r.stdout.strip().splitlines() or ["exit %d" % r.returncode]
+    return r.stdout, None
+
+
+def busy():
+    """(open, unanswered, not_asked): the `busy` command of every plugin that a project on this machine lists, a frozen one too, run in that
+    project's folder. `open` has (project, plugin, line) for each line printed, `unanswered` (project, plugin, why) for each command that gave
+    no answer, and `not_asked` (plugin, why) once for each plugin that has no `busy` or whose file cannot be read."""
+    running, unanswered, not_asked = [], [], {}
+    for name, prof in sorted(lib.projects().items()):
+        if not os.path.isdir(prof.get("project_path") or ""):
+            continue
+        for plugin in prof.get("plugins") or []:
+            spec, why = load(plugin)
+            if not spec or not spec["busy"]:
+                not_asked[plugin] = why or "its %s has no `busy`" % FILE
+                continue
+            text, lines = _ask(plugin, spec["busy"], prof["project_path"])
+            if lines:
+                unanswered.append((name, plugin, lines[-1]))
+            else:
+                running += [(name, plugin, line) for line in text.splitlines() if line.strip()]
+    return running, unanswered, sorted(not_asked.items())
+
+
+def _catalogue(plugin, project_path):
+    """(source, tags, globs, None) from the plugin's `catalogue` command run in the project, or (None, 0, 0, why). `why` is the message the
+    command printed, or says it could not be run."""
+    cmd = load(plugin)[0]["catalogue"]
+    text, lines = _ask(plugin, cmd, project_path)
+    if lines:
         return None, 0, 0, next((l for l in lines if re.match(r"^[a-z0-9._-]+ tags:", l)), lines[-1])  # the command's own line, not the usage under it
     try:
-        doc = json.loads(r.stdout)
+        doc = json.loads(text)
         tags = doc["catalogue"]["tags"]
         return doc["source"], len(tags), sum(len(t["paths"]) for t in tags.values()), None
     except (ValueError, KeyError, TypeError) as e:
@@ -1325,30 +1359,44 @@ def _projects_listing(name):
     return sorted(n for n, p in lib.projects().items() if name in (p.get("plugins") or []))
 
 
-def move_pin(name, apply):
-    """One plugin's lines of `plasma update NAME` and `plasma plugin update NAME`; the exit code. A pin moves to its repository's newest
-    commit: the pin is written, plasma downloads it with the key as at `plugin add`, the link follows the install; an install that
-    fails puts the old pin back, so nothing is half moved. A link to a folder of the person's own (`--edit`) is left alone, pinned or not."""
-    from plasma import toolchain
+def newest(name):
+    """What an update would do with plugin `name`, asked without printing or writing: (the commit it is pinned at, the newest commit of its
+    repository, None), the second None when the pin is already there; (that commit, None, why) when the newest one could not be read; and
+    (None, None, what it is) for a folder or an `--edit` link of the person's own, pinned or not, which an update leaves alone."""
     entry, link = pins().get(name), folder(name)
-    if entry is None:
-        if os.path.islink(link):
-            print("plugin %s: linked to %s (plasma plugin add --edit), left alone" % (name, lib.short(os.path.realpath(link))))
-        else:
-            print("plugin %s: plugins/%s is a folder of its own, left alone" % (name, name))
-        return 0
-    if os.path.isdir(link) and os.path.islink(link) and not _pin_link(link, name):  # a pin kept after `add --edit`: its link is the person's clone
-        print("plugin %s: linked to %s (plasma plugin add --edit), left alone" % (name, lib.short(os.path.realpath(link))))
-        return 0
+    if entry is None or (os.path.isdir(link) and not _pin_link(link, name)):  # a pin is kept after `add --edit`
+        return None, None, ("linked to %s (plasma plugin add --edit)" % lib.short(os.path.realpath(link)) if os.path.islink(link) else
+                            "plugins/%s is a folder of its own" % name)
     code, out, err = _run(["git", "ls-remote", "https://github.com/%s.git" % entry["repo"], "HEAD"], CALL_TIMEOUT, env=lib.git_env(GIT_TERMINAL_PROMPT="0"))
     sha = out.split()[0] if code == 0 and out.split() else ""
-    if not re.fullmatch(r"[0-9a-f]{40}", sha):
-        print("! plugin %s: could not read the newest commit of %s (%s)" % (name, entry["repo"], err or "no answer"))
-        return 1
-    old = entry["version"]
-    if sha == old:
-        print("plugin %s: up to date at %s" % (name, old[:7]))
+    if not SHA.match(sha):
+        return entry["version"], None, "could not read the newest commit of %s (%s)" % (entry["repo"], err or "no answer")
+    return entry["version"], sha if sha != entry["version"] else None, None
+
+
+def move_pin(name, apply):
+    """One plugin's lines of `plasma update NAME` and `plasma plugin update NAME`; the exit code. A pin moves to its repository's newest
+    commit (`newest`): the pin is written, plasma downloads it with the key as at `plugin add`, the link follows the install; an install that
+    fails puts the old pin back, so nothing is half moved. A pin that is already the newest is still installed and linked (`ensure`): one that
+    came with the stack, or an update that went back, leaves the link on an older install. What is the person's own is left alone."""
+    from plasma import toolchain
+    old, sha, why = newest(name)
+    if old is None:
+        print("plugin %s: %s, left alone" % (name, why))
         return 0
+    if why:
+        print("! plugin %s: %s" % (name, why))
+        return 1
+    entry = pins()[name]
+    if sha is None:
+        before = os.path.realpath(folder(name))
+        why = ensure(entry) if apply else None
+        if why:
+            print("! plugin %s: %s" % (name, why))
+            return 1
+        now = os.path.realpath(folder(name))
+        print("plugin %s: up to date at %s%s" % (name, old[:7], "; plugins/%s -> %s" % (name, lib.short(now)) if now != before else ""))
+        return _commands() if now != before else 0
     move = "plugin %s: %s -> %s (%s)" % (name, old[:7], sha[:7], entry["repo"])
     if not apply:
         print(move + ", would move; pass --apply")
@@ -1369,7 +1417,7 @@ def move_pin(name, apply):
         print("! plugin %s: %s" % (name, why))
         return 1
     print("%s; plugins/%s -> %s" % (move, name, lib.short(path)))
-    return _commands()  # a shim holds a copy of the plugin's .cmd text, so a moved pin rewrites it
+    return _commands()  # a shim holds a copy of the plugin's .cmd text, so a moved link rewrites it
 
 
 def cmd(a):

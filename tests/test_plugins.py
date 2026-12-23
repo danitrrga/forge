@@ -15,6 +15,7 @@ Seen failing on the code before the scripts reader (a plugin's `scripts` read by
   FAIL a three-script plugin gives exactly the six rules -- {}"""
 import json
 import os
+import shutil
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -269,6 +270,55 @@ if row is not None:
     row = plugins_row(a={}, b={"skills_keep": ["mine"]})
     check("plugins row: SKIP, NOT RUN, NOT ARMED, when no project lists a plugin", row.level == "SKIP" and row.detail.startswith("NOT RUN, NOT ARMED"), row)
 
+# 10a. `busy`: the command that says which runs are open, asked in every project here that lists the plugin.
+# Seen failing before the key: "FAIL a plugin's `busy` is read -- plugins/asked/plasma-plugin.json: unknown manifest key busy (the keys are ...)".
+for bad in (["../x.py"], ["/x.py"], ["a b"], "busy.py", [1]):
+    plugin_file("asked", {"busy": bad})
+    why = plugins.load("asked")[1]
+    check("busy %r is refused" % (bad,), why is not None and "busy is not a command whose first word is a relative path in the plugin" in why, why)
+write(os.path.join(lib.MACHINE, "plugins", "asked", "busy.py"), """import os, sys
+here = os.path.basename(os.getcwd())
+if here in ("proj-running", "proj-frozen"):
+    sys.stdout.buffer.write(b"run 1 " + sys.argv[1].encode() + b"\\n\\nrun caf\\xe9\\n")
+elif here == "proj-broken":
+    sys.exit("usage: busy.py\\nbusy.py: no answer today")
+elif here == "proj-mute":
+    sys.exit(3)
+""")
+plugin_file("asked", {"busy": ["busy.py", "--open"]})
+plugin_file("gone", {"busy": ["gone.py"]})
+plugin_file("evil", "{not json")
+spec, why = plugins.load("asked")
+check("a plugin's `busy` is read", spec is not None and spec["busy"] == ["busy.py", "--open"], why)
+projects_of(running={"plugins": ["toy", "asked"]}, frozen={"plugins": ["asked"], "frozen": True}, idle={"plugins": ["asked", "toy", "evil"]},
+            broken={"plugins": ["asked"]}, mute={"plugins": ["asked"]}, hung={"plugins": ["asked"]}, lacking={"plugins": ["gone"]},
+            away={"plugins": ["asked"], "project_path": os.path.join(TOY, "not-here")}, unlisted={})
+real_run = plugins.subprocess.run
+
+
+def hang(argv, **kw):
+    if os.path.basename(kw.get("cwd") or "") == "proj-hung":
+        raise plugins.subprocess.TimeoutExpired("busy.py", kw["timeout"])
+    return real_run(argv, **kw)
+
+
+plugins.subprocess.run = hang
+try:
+    running, unanswered, not_asked = plugins.busy()
+finally:
+    plugins.subprocess.run = real_run
+check("busy: each line is an open run, in a frozen project too", running == [(p, "asked", line) for p in ("frozen", "running") for line in ("run 1 --open", "run caf\ufffd")], running)
+said = {project: (plugin, why) for project, plugin, why in unanswered}
+check("busy: no answer is an error, a program that is not there or 30 s, and nothing else", sorted(said) == ["broken", "hung", "lacking", "mute"], unanswered)
+check("busy: the command's own last line", said.get("broken") == ("asked", "busy.py: no answer today"), said)
+check("busy: a failure without a word gives its exit code", said.get("mute") == ("asked", "exit 3"), said)
+check("busy: 30 seconds without an answer", "timed out after 30 seconds" in said.get("hung", ("", ""))[1], said)
+check("busy: a program that is not there", said.get("lacking", ("", ""))[0] == "gone" and "gone.py is not there" in said["lacking"][1], said)
+check("busy: a plugin without the key, or that cannot be read, is named once", [n for n, _ in not_asked] == ["evil", "toy"]
+      and "not valid JSON" in not_asked[0][1] and "busy" in not_asked[1][1], not_asked)
+for name in ("asked", "gone"):
+    shutil.rmtree(os.path.join(lib.MACHINE, "plugins", name))
+
 # 10b. the generator itself (plasma sync) applies a listed plugin: its rules, its directory, its skill kept in a trimmed project.
 # Seen failing before the fix: FAIL plasma sync writes the plugin's run.py rules -- None (plasma/sync.py's own reader skipped lib._with_plugins).
 import contextlib  # noqa: E402
@@ -299,7 +349,6 @@ check("plasma sync keeps the plugin's skill on in a trimmed project", written.ge
 # 11. relink_skills.py links each installed plugin's skills into ~/.claude/skills beside skills/'s own, skills/ winning a name both hold
 import re  # noqa: E402
 import subprocess  # noqa: E402
-import shutil  # noqa: E402
 RELINK = os.path.join("scripts", "sync", "relink_skills.py")
 RW = os.path.join(TOY, "rw")
 RW_ROOT, RW_HOME, RW_TMP = (os.path.join(RW, d) for d in ("plasma", "home", "tmp"))
@@ -882,6 +931,46 @@ try:
     check("toolchain --fix: a pin plasma has not unpacked is downloaded and plugins/<name> follows it",
           os.path.realpath(link3) == os.path.realpath(os.path.join(lib.MACHINE, "data", "plugins", "pinned3", SHA)), os.path.realpath(link3))
     run_cli("plugin", "remove", "pinned3")
+
+    # a pin that is current while its link names an older install (the pin came with the stack, or an update went back): --apply links it.
+    # Seen failing: "FAIL pin current, link old: plugins/toy2 -> ddddddd, want c0ffeec -- (0, 'plugin toy2: up to date at c0ffeec\n')".
+    run_cli("plugin", "add", "owner/toy2@" + old)
+    run_cli("plugin", "add", "owner/toy2@" + SHA)
+    link5, store5 = os.path.join(lib.MACHINE, "plugins", "toy2"), os.path.join(lib.MACHINE, "data", "plugins", "toy2")
+    lib.replace_symlink(os.path.join(store5, old), link5)
+    code, out = run_cli("update", "toy2")
+    check("pin current, link old: a dry-run leaves the link", code == 0 and os.path.basename(os.path.realpath(link5)) == old, (code, out))
+
+    def moved_to(label):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = plugins.move_pin("toy2", True)
+        at = os.path.basename(os.path.realpath(link5))
+        check("%s: plugins/toy2 -> %s, want %s" % (label, at[:7], SHA[:7]), code == 0 and at == SHA and os.path.isdir(link5), (code, out.getvalue()))
+    moved_to("pin current, link old")
+    shutil.rmtree(os.path.join(store5, SHA), ignore_errors=True)
+    moved_to("pin current, its install gone")
+    lib.replace_symlink(os.path.join(store5, old), link5)
+    shutil.rmtree(os.path.join(store5, SHA), ignore_errors=True)
+    broken = "https://github.com/owner/toy2/archive/%s.tar.gz" % SHA
+    ARCHIVES[broken] = b"not a gzip archive"
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = plugins.move_pin("toy2", True)
+    del ARCHIVES[broken]
+    check("pin current, its install cannot be made: exit 1 saying why", code == 1 and "! plugin toy2: the archive cannot be unpacked" in out.getvalue(), (code, out.getvalue()))
+    # a real folder of the person's own where a pin is written: left alone, its pin not moved.
+    # Seen failing: "FAIL a pin whose plugins/toy2 is a real folder is left alone -- (1, ... 'c0ffee...')".
+    lib.unlink(link5)
+    write(os.path.join(link5, "plasma-plugin.json"), "{}")
+    write(toolchain.MANIFEST, open(toolchain.MANIFEST, encoding="utf-8").read().replace(SHA, old))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = plugins.move_pin("toy2", True)
+    check("a pin whose plugins/toy2 is a real folder is left alone", code == 0 and "left alone" in out.getvalue() and plugins.pins()["toy2"]["version"] == old,
+          (code, out.getvalue(), plugins.pins()["toy2"]["version"]))
+    shutil.rmtree(link5)
+    run_cli("plugin", "remove", "toy2")
 
     # PR 458 review: a machine upgraded from mise-installed pins is not told a working plugin is missing; a commit-named folder of the
     # person's own (an --edit link) is never taken for a pin. Seen failing before: "FAIL toolchain: a pin mise installed, still linked at
