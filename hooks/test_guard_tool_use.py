@@ -507,6 +507,10 @@ BASH_ALLOW += ['claude mcp list', 'claude mcp get x > /tmp/f', 'claude mcp remov
 # Red before: "SHOULD BLOCK but rc=0: 'gh auth -at status'".
 BASH_BLOCK += [('gh auth -at status', KEYRING), ('gh auth --show-token=true status', KEYRING)]
 BASH_ALLOW += ['gh auth -a status']
+# `codex mcp` prints a server's environment in clear with --json only; the plain forms mask the values.
+# Red before: "SHOULD BLOCK but rc=0: 'codex mcp get x --json'".
+BASH_BLOCK += [('codex mcp get x --json', KEYRING), ('codex mcp get --json x', KEYRING), ('codex mcp list --json', KEYRING)]
+BASH_ALLOW += ['codex mcp get x', 'codex mcp list', 'codex mcp list --json > /tmp/f', 'codex exec --json x']
 
 # A refusal whose cause is in a heredoc body points at the Write tool; the others do not.
 # The second, unparseable for its apostrophe (the raw fallback), refused by K4: red before the hint was added to K4,

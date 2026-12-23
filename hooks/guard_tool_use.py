@@ -876,14 +876,14 @@ def written(st, harness):
 
 
 # ------------------------------------------------------------------ K5: a stored credential printed to stdout
-# Per program, the commands whose documented purpose is to print a stored credential ("": any of its commands), and `claude mcp
-# get`, which prints a server's environment, where plasma writes resolved secrets.
+# Per program, the commands whose documented purpose is to print a stored credential ("": any of its commands), and the `mcp`
+# commands that print a server's environment in clear, where plasma writes resolved secrets.
 KEYRING = {"secret-tool": ("search", "lookup"), "pass": ("show",), "security": ("find-generic-password",),
            "keyctl": ("print",), "kwallet-query": ("",),
            "gh": ("auth token", "auth status --show-token", "auth git-credential get", "config get oauth_token"),
            "glab": ("auth status --show-token",), "git": ("credential fill",),
            "gcloud": ("auth print-access-token", "auth print-identity-token", "auth application-default print-access-token"),
-           "claude": ("mcp get",)}
+           "claude": ("mcp get",), "codex": ("mcp get --json", "mcp list --json")}
 # `-t`, alone or in a cluster, is `--show-token`; what follows an `h` or an `f` is that option's value.
 SHOW_TOKEN = re.compile(r"^-[^-hf]*t", re.I)
 KEYRING_TEXT = ("this would print a stored credential (a keyring entry, a login token or an MCP server's environment) into the "
