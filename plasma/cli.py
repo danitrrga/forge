@@ -2672,6 +2672,16 @@ def cmd_init(a):
     # is not there, an integration that is off) never gets this far: init_choices leaves Codex off without codex,
     # and the generators and the doctor print NOT RUN, NOT ARMED / SKIP and exit 0.
     failed = []
+    if os.path.exists(toolchain.MANIFEST):
+        # First, because the doctor that ends init fails on a pin that is not installed, and a plugin pin brings skills for the next step.
+        doc, _ = toolchain.entries()  # a list that cannot be read names nothing here: the step says why
+        pins = ["%s %s" % (e["name"], e["version"]) for e in doc.get("tools", []) if toolchain.wanted(e)[0]]
+        pins += ["pip:%s %s" % (e["name"], e["version"]) for e in doc.get("pip", [])]
+        if pins:
+            print("plasma init installs what this stack pins: %s -- it downloads what is missing, which can take several minutes" % ", ".join(pins))
+        code = init_step("toolchain", ["bin/plasma", "toolchain", "--fix"])
+        if code:
+            failed.append(("toolchain", code))
     code = init_step("skills", ["bin/plasma", "skills", "--apply"])  # the skill mirror used to come from sync
     if code:
         failed.append(("skills", code))
@@ -2683,6 +2693,8 @@ def cmd_init(a):
         failed.append(("doctor", code))
     if failed:
         print("! plasma init: failed -- %s" % ", ".join("%s (exit %d)" % f for f in failed))
+        if failed[0][0] == "toolchain":  # a second init refuses, so it cannot finish this one
+            print("to finish, once what the toolchain step says is fixed: plasma toolchain --fix, then plasma skills --apply")
     print("put your own skills in %s/<name>/SKILL.md (your stack's own git versions them), then run plasma skills --apply" % lib.stack_dir("skills"))
     print("next: plasma project add <path>")
     return 1 if failed else 0

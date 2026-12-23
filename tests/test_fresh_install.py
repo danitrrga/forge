@@ -435,7 +435,7 @@ def main_world():
     named = tuple(os.path.normpath(s) for s in ("stack/config/plasma.json", "stack/config/projects/plasma.claude.json", "stack/config/mcp-registry.json",
                                                ".plasma/credentials/secrets.json", "stack/config/AGENT-SYSTEM.md"))  # printed with the system's separator, from HOME
     check("the init output names what it wrote", all(s in out for s in named), "missing %s in: %s" % ([s for s in named if s not in out], tail(out, 30)))
-    check("init has no gsd step", "== plasma init: gsd ==" not in out, tail(out, 12))
+    want("init of a stack that pins nothing: (its steps, the downloads it announces)", (init_steps(out), announced(out)), (["skills", "sync", "doctor"], []))
 
     fj = read_json(w.stack("config", "plasma.json")) or {}
     want("plasma.json: every integration off", fj.get("integrations"), {k: False for k in INTEGRATIONS})
@@ -712,13 +712,15 @@ def track_world():
           code == 2 and "git" in out and "~/" + os.path.basename(w.stack()) in out and changed_since(before, w.snapshot()) == [], "exit %d: %s" % (code, tail(out)))
 
 
-def make_stack_repo(top, name="stack-src", ignore=None, ignore_is_folder=False):
+def make_stack_repo(top, name="stack-src", ignore=None, ignore_is_folder=False, pins=None):
     """A bare repository holding a stack (config/plasma.json with a marker, skills/) as its owner's one commit; `ignore_is_folder`: its
-    `.gitignore` is a folder (one that open() cannot read as a file)."""
+    `.gitignore` is a folder (one that open() cannot read as a file); `pins`: its config/toolchain.json."""
     work = os.path.join(top, name)
     os.makedirs(os.path.join(work, "config"))
     os.makedirs(os.path.join(work, "skills", "mine"))
     write_json(os.path.join(work, "config", "plasma.json"), {"integrations": {k: False for k in INTEGRATIONS}, "from_marker": "mine"})
+    if pins is not None:
+        write_json(os.path.join(work, "config", "toolchain.json"), pins)
     with open(os.path.join(work, "skills", "mine", "SKILL.md"), "w") as fh:
         fh.write("---\nname: mine\ndescription: a skill of the cloned stack\n---\nbody\n")
     if ignore is not None:
@@ -778,6 +780,83 @@ def from_world():
           code == 1 and "another repository" in out and changed_since(before, other.snapshot()) == [], "exit %d: %s" % (code, tail(out)))
     check("and the stack's own repository is untouched", os.listdir(other.stack()) == [".git", "README.md"] or sorted(os.listdir(other.stack())) == [".git", "README.md"],
           "now %s" % sorted(os.listdir(other.stack())))
+
+
+# mise's two commands that plasma asks for, over a JSON file of what is installed; any other argv is an error, as an unknown one is to mise.
+MISE_FAKE = """import json, os, sys
+log, state, fails = %r, %r, %r
+a = sys.argv[1:]
+with open(log, "a") as fh:
+    fh.write(" ".join(a) + "\\n")
+have = {}
+if os.path.exists(state):
+    with open(state) as fh:
+        have = json.load(fh)
+if a == ["ls", "--json"]:
+    print(json.dumps(have))
+elif a[:1] == ["install"] and a[1:] and all("@" in t for t in a[1:]) and not fails:
+    for name, version in (t.rsplit("@", 1) for t in a[1:]):
+        have[name] = [{"version": version, "installed": True, "active": True}]
+    with open(state, "w") as fh:
+        json.dump(have, fh)
+else:
+    sys.exit("mise ERROR refused: " + " ".join(a))
+"""
+
+
+def pinned_init(tag, pins, fails):
+    """(world, exit code, output, the `mise install` calls) of `init --from` a stack that pins `pins`, with a fake mise."""
+    w = World(tag)
+    bin_dir, log = os.path.join(w.top, "stubs"), os.path.join(w.logs, "mise.log")
+    fakebin.script(bin_dir, "mise", MISE_FAKE % (log, os.path.join(w.top, "mise-state.json"), fails))
+    if sysutil.WINDOWS:  # a bare `mise` skips the fake's .cmd and would start a real mise.exe further along the machine's PATH
+        w.env["PATH"] = fakebin.path_with(bin_dir)
+    w.env["PIP_NO_INDEX"] = "1"  # pip refuses at once and asks no network
+    code, out = w.plasma(*INIT, "--from", make_stack_repo(w.top, pins=pins))
+    calls = open(log).read().splitlines() if os.path.exists(log) else []
+    return w, code, out, [c for c in calls if c.startswith("install")]
+
+
+def init_steps(out):
+    """The steps init ran, in order."""
+    return [l[len("== plasma init: "):-len(" ==")] for l in out.splitlines() if l.startswith("== plasma init: ")]
+
+
+def announced(out):
+    """The lines init prints before its first step that say a download is coming."""
+    return [l for l in out.split("== plasma init: ")[0].splitlines() if "download" in l and "several minutes" in l]
+
+
+def pinned_world():
+    """`init --from` a stack that pins tools installs them before its other steps, after a line that names them.
+    Red on 74558560: "FAIL init --from a stack that pins a tool: (exit, its steps, the mise installs) -- (1, ['skills', 'sync', 'doctor'], []),
+    want (0, ['toolchain', 'skills', 'sync', 'doctor'], ['install toy-tool@1.2.3'])", with "! plasma init: failed -- doctor (exit 1)" in the
+    output, and on every system "FAIL init whose toolchain step fails: (exit, its steps) -- (1, ['skills', 'sync', 'doctor']), want (1, ['toolchain', ...])"."""
+    elsewhere = {"name": "elsewhere-tool", "version": "9.9.9", "why": "another system's",
+                 "os": [o for o in toolchain.OSES if o != toolchain.platform()]}
+    toy = {"name": "toy-tool", "version": "1.2.3", "why": "a tool"}
+    if not sysutil.WINDOWS:  # there the fake mise is a .cmd, which plasma cannot start by its bare name
+        w, code, out, installs = pinned_init("pinned", {"tools": [toy, elsewhere], "pip": []}, fails=False)
+        want("init --from a stack that pins a tool: (exit, its steps, the mise installs)", (code, init_steps(out), installs),
+             (0, ["toolchain", "skills", "sync", "doctor"], ["install toy-tool@1.2.3"]))
+        lines = announced(out)
+        check("init names the tool this system gets, and no other, before it installs",
+              len(lines) == 1 and "toy-tool 1.2.3" in lines[0] and "elsewhere-tool" not in lines[0], "%s; %s" % (lines, tail(out)))
+        check("an install that succeeds needs no finishing (control)", "to finish" not in out, tail(out))
+
+    pins = {"tools": [toy, elsewhere], "pip": [{"name": "toy-library", "version": "4.5.6", "why": "a library"}]}
+    w, code, out, installs = pinned_init("pinned-fails", pins, fails=True)
+    want("init whose toolchain step fails: (exit, its steps)", (code, init_steps(out)), (1, ["toolchain", "skills", "sync", "doctor"]))
+    lines = announced(out)
+    check("init names the tool and the library this system gets, and no other, before it installs",
+          len(lines) == 1 and "toy-tool 1.2.3" in lines[0] and "toy-library 4.5.6" in lines[0] and "elsewhere-tool" not in lines[0],
+          "%s; %s" % (lines, tail(out)))
+    check("the failed step is named", "! plasma init: failed -- toolchain (exit 1)" in out, tail(out))
+    finish = [l for l in out.splitlines() if "plasma toolchain --fix" in l and "plasma skills --apply" in l]
+    check("one line says how to finish: the toolchain, then the skills",
+          len(finish) == 1 and finish[0].index("plasma toolchain --fix") < finish[0].index("plasma skills --apply"), "%s; %s" % (finish, tail(out)))
+    check("the other steps did their work: the stack's skill is linked and the hooks are written",
+          os.path.isfile(os.path.join(w.home, ".claude", "skills", "mine", "SKILL.md")) and len(hook_commands(w.home)) > 0, tail(out, 12))
 
 
 def same_path(p):
@@ -879,7 +958,7 @@ def preflight_cases():
 
 
 def main():
-    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, from_world, gitdir_world, kept_world, other_checkout_world):
+    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, from_world, pinned_world, gitdir_world, kept_world, other_checkout_world):
         try:
             part()
         except Exception as e:  # a part that cannot run is a failure of its own, and the others still run
