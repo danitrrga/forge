@@ -235,9 +235,10 @@ def python_exe():
 
 
 def pip_state(py):
-    """({normalised name: version}, why not) of what the interpreter `py` has installed."""
+    """({normalised name: version}, why not) of what the interpreter `py` has installed, asked from HOME: `-m` puts the working folder
+    first on sys.path, so a project's own `pip.py` would run in pip's place."""
     cmd = [py, "-m", "pip", "list", "--format=json", "--disable-pip-version-check"]
-    code, out, err = tool_run(cmd, LIST_TIMEOUT)
+    code, out, err = tool_run(cmd, LIST_TIMEOUT, cwd=lib.HOME)
     if code != 0:
         return {}, "`%s` failed (exit %s): %s" % (" ".join(cmd), code, err)
     try:
@@ -358,11 +359,11 @@ def write_files(files):
 def install(todo):
     """{entry label: what ran, and how it ended}: ONE `mise install name@pin ...` for every missing tool and ONE
     `pip install name==pin ...` for every missing library, so the resolver sees them together. Never --upgrade:
-    nothing present is touched. The python is chosen after `mise install` has ended, which may be what brings it."""
+    nothing present is touched. Both run from HOME (see pip_state). The python is chosen after `mise install` has ended, which may be what brings it."""
     ran = {}
 
     def call(argv, labels):
-        code, _, err = tool_run(argv, INSTALL_TIMEOUT)
+        code, _, err = tool_run(argv, INSTALL_TIMEOUT, cwd=lib.HOME)
         cmd = "`%s`" % " ".join(argv)
         ran.update({label: ("still missing after " + cmd if code == 0 else "%s failed (exit %s): %s" % (cmd, code, err))
                     for label in labels})
