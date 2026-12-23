@@ -136,6 +136,7 @@ jobs:
   #   tests/test_sandbox_env.py: a toy world's home is the toy home for expanduser and Path.home().
   #   tests/test_launchers.py: the githooks and bin/plasma.cmd start plasma through `python` or `py` (the .cmd cases on Windows only).
   #   tests/test_install_scripts.py: install.ps1 on Windows (and install.sh's Linux path through Git Bash) in a toy HOME; its mise pin is the one below.
+  #   tests/test_update_move.py: a checkout moved to a new version and back with real git; a file held open is a Windows case.
   #   plasma itself (part 4): plasma.lib imports and `bin/plasma --help` runs; secret files private by ACL; deny rules in the form Claude
   #   honours; the account's own profile written on Windows as elsewhere; Linux-only doctor rows SKIP; the node row; Developer Mode; Orca's
   #   rows kept; sysutil.
@@ -196,7 +197,7 @@ jobs:
           for t in tests/test_lib_portable.py tests/test_private_files.py tests/test_deny_paths.py tests/test_secret_deny.py \
                    tests/test_write_refusal.py tests/test_doctor_platform.py tests/test_hooks_node.py tests/test_devmode.py \
                    tests/test_orca_coexist.py tests/test_sysutil.py tests/test_adapters.py tests/test_hook_identity.py \
-                   tests/test_adapter_claude.py tests/test_install_scripts.py; do
+                   tests/test_adapter_claude.py tests/test_install_scripts.py tests/test_update_move.py; do
             echo "== $t"
             python "$t" || rc=1
           done
