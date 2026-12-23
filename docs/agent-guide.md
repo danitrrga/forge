@@ -283,7 +283,7 @@ wherever the group puts it), a skill with no link in `~/.claude/skills` (run `pl
 means there is no skill yet (the stack's own data).
 
 ### doctor: skill names
-A project skill (`<project>/.claude/skills/NAME`) named like a global one is a WARN `project:skill`: the project's copy hides the global one. A FAIL means no project could be read at all. Fix: rename the project
+A project skill (`<project>/.claude/skills/NAME`) named like a global one is a WARN `project:skill`: Claude Code runs the global one, not the project's. A FAIL means no project could be read at all. Fix: rename the project
 skill, or delete it if it was meant to be the global one. Frozen projects are skipped.
 
 ### doctor: project roots
