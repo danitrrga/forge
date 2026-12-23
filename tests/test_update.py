@@ -111,11 +111,6 @@ if len(a) == 3 and a[0] == "ls-remote" and a[2] == "HEAD":
         sys.exit(0)
     sys.stderr.write("fatal: repository not found\\n")
     sys.exit(128)
-# Only what the code under test runs in a repository of this world goes to the real git (-C <folder of the world> rev-parse | pull | log):
-# a clone, a fetch or any other argv would leave the toy, so it is the fake's 99.
-if os.environ.get("FAKE_REAL_GIT") and len(a) > 2 and a[0] == "-C" and a[2] in ("rev-parse", "pull", "log") and \\
-        os.path.realpath(a[1]).startswith(os.path.realpath(os.environ["FAKE_WORLD"]) + os.sep):
-    os.execv(os.environ["FAKE_REAL_GIT"], [os.environ["FAKE_REAL_GIT"]] + a)
 sys.stderr.write("fake git: unexpected argv %%r\\n" %% (a,))
 sys.exit(99)
 """
@@ -666,7 +661,7 @@ KEY = "toy-key-not-a-secret"
 
 
 def git(cwd, *args):
-    """The real git, in a toy repository (setup and what a case reads back; the command under test reaches a fake whose other calls pass through)."""
+    """The real git, in a toy repository: setup and what a case reads back. The command under test reaches the fake."""
     r = subprocess.run([REAL_GIT, "-C", cwd] + list(args), capture_output=True, text=True, env=GITENV)
     if r.returncode:
         raise SystemExit("test setup: git %s in %s: %s" % (" ".join(args), cwd, r.stderr.strip()))
@@ -705,7 +700,6 @@ def plugin_world(tmp, name, pinned=True, linked=False, pips=False):
     if pinned:
         d["tools"].append(plugins.pin_entry("apex", "o/apex", PIN_OLD))
     w = World(tmp, name, d)
-    w.env["FAKE_REAL_GIT"], w.env["FAKE_WORLD"] = REAL_GIT, w.base
     # the old pin as mise installed it before plasma unpacked pins itself (<installs>/http-apex/<commit>); the new one is where plasma unpacks it
     old, new = os.path.join(w.base, "installs", "http-apex", PIN_OLD), os.path.join(w.home, ".plasma", "data", "plugins", "apex", PIN_NEW)
     os.makedirs(old)
@@ -729,27 +723,6 @@ def norm(w, out):
 
 def pin_version(w):
     return next(t["version"] for t in json.load(open(w.manifest)).get("tools", []) if t.get("plugin") == "apex")
-
-
-def fake_git_cases(tmp):
-    """The fake git hands the real one only `-C <folder of the world> rev-parse|pull|log`; anything else is its 99, so a regression that ran
-    `git clone https://...` or a fetch could not reach a network. Red on 23b4453b (every unexpected argv went to the real git):
-    "fake git: a clone of an https URL: exit = 128, want 99" (the real git tried to resolve the host)."""
-    w = plugin_world(tmp, "fakegit")
-    repo = os.path.join(w.base, "somerepo")
-    os.makedirs(repo)
-    git(repo, "init", "-q", "-b", "main")
-    fake = os.path.join(w.base, "bin", "git")
-    env = dict(w.env)
-    outside = os.path.join(os.path.dirname(w.base), "outside-repo")
-    os.makedirs(outside, exist_ok=True)
-    git(outside, "init", "-q", "-b", "main")
-    for label, argv, rc in (("a clone of an https URL", ["clone", "https://example.test/o/r.git", os.path.join(w.base, "c")], 99),
-                            ("a fetch in the world", ["-C", repo, "fetch", "origin"], 99),
-                            ("a pull outside the world", ["-C", outside, "pull", "--ff-only"], 99),
-                            ("a rev-parse in the world (control: it passes through)", ["-C", repo, "rev-parse", "--git-dir"], 0)):
-        r = subprocess.run([fake] + argv, env=env, capture_output=True, text=True)
-        want("fake git: %s: exit" % label, r.returncode, rc)
 
 
 def plugin_cases(tmp):
@@ -793,9 +766,9 @@ def plugin_cases(tmp):
     want("failed install: the key is not in what it printed", KEY in out, False)
 
     # a checkout lib.may_write refuses (a linked worktree, a copy) moves nothing: the pin, the install, the link, the engine and the stack
-    # are the person's real ones. Control (seen): with the may_write check of update.plugin_part removed, "plasma update apex --apply, may_write
-    # refuses: no mise install, ls-remote or pull, nothing fetched = (['git ls-remote https://github.com/o/apex.git HEAD', 'mise install http:apex@dddd...',
-    # 'git -C <world>/root pull --ff-only'], []), want ([], [])" (6 failures over the three spellings).
+    # are the person's real ones. Control (seen): with the may_write check of update.cmd removed, "plasma update apex --apply, may_write
+    # refuses: no mise install, ls-remote or git in a checkout, nothing fetched = (['git ls-remote https://github.com/o/apex.git HEAD'],
+    # [('https://github.com/o/apex/archive/dddd....tar.gz', ...)]), want ([], [])", and a failure for each of the three spellings.
     for spelling in (("update", "apex", "--apply"), ("plugin", "update", "apex", "--apply"), ("update", "plasma", "--apply")):
         w = plugin_world(tmp, "refused")
         eng = os.path.join(w.home, ".plasma", "engine")
@@ -812,8 +785,8 @@ def plugin_cases(tmp):
         after = (w.read(w.manifest), os.path.realpath(w.link), git(eng, "rev-parse", "HEAD"), git(w.root, "rev-parse", "HEAD"))
         label = "plasma %s, may_write refuses" % " ".join(spelling)
         want("%s: (exit, refusal printed, manifest, link and both HEADs unchanged)" % label, (code, refusal in out, after), (1, True, before))
-        want("%s: no mise install, ls-remote or pull, nothing fetched" % label,
-             ([l for l in w.calls() if "install" in l or "ls-remote" in l or " pull" in l], seen["fetched"] + seen["downloads"]), ([], []))
+        want("%s: no mise install, ls-remote or git in a checkout, nothing fetched" % label,
+             ([l for l in w.calls() if "install" in l or "ls-remote" in l or l.startswith("git -C")], seen["fetched"] + seen["downloads"]), ([], []))
 
     # a linked (--edit) plugin is left alone with one line
     w = plugin_world(tmp, "linked", pinned=False, linked=True)
@@ -823,108 +796,29 @@ def plugin_cases(tmp):
          (code, len(said), all(x in " ".join(said) for x in ("linked", "left alone", "--edit")), [l for l in w.calls() if "install" in l or "ls-remote" in l],
           os.path.realpath(w.link) == os.path.realpath(w.mine)), (0, 1, True, [], True))
 
-    # the engine is plugin zero: a clone under ~/.plasma moves by git; the checkout of a developer (not under ~/.plasma) is left alone
-    w = plugin_world(tmp, "engine")
-    eng = os.path.join(w.home, ".plasma", "engine")
-    os.makedirs(eng)
-    with open(os.path.join(eng, "README"), "w") as fh:
-        fh.write("one\n")
-    origin = tracked(w, eng)
-    push(origin, "NEWS", "two\n", "engine: second")
-    w.engine = eng
-    code, out, _ = w.run("update", "plasma", "--apply")
-    want("engine clone: (exit, the new file arrived, the line names the commit that came in)",
-         (code, os.path.exists(os.path.join(eng, "NEWS")), "engine: pulled 1 commit(s)" in out and "engine: second" in out), (0, True, True))
-    want("engine clone: a second run is up to date", ("engine: up to date" in w.run("update", "plasma", "--apply")[1]), True)
-    w = plugin_world(tmp, "engine-dev")
-    code, out, _ = w.run("update", "plasma", "--apply")
-    want("a checkout that is no clone under ~/.plasma: (exit, one line saying so, no pull)",
-         (code, len([l for l in out.splitlines() if l.startswith("engine")]), "not a git clone under ~/.plasma" in out, [l for l in w.calls() if " pull" in l]), (0, 1, True, []))
-
-    # win32: the engine's git move and the pin moves run, the pip libraries are a SKIP naming Linux wheels only
+    # win32: the pin moves, the pip libraries are a SKIP naming Linux wheels only
     w = plugin_world(tmp, "win", pips=True)
-    eng = os.path.join(w.home, ".plasma", "engine")
-    os.makedirs(eng)
-    with open(os.path.join(eng, "README"), "w") as fh:
-        fh.write("one\n")
-    origin = tracked(w, eng)
-    push(origin, "NEWS", "two\n", "engine: second")
-    w.engine = eng
     code, out, seen_win = w.run("update", "--all", "--apply", win32=True)
     pip_line = line(out, "pip:PyYAML")
-    want("win32 --all: (exit, pin moved, engine pulled, link follows)",
-         (code, pin_version(w), os.path.exists(os.path.join(eng, "NEWS")), os.path.realpath(w.link) == os.path.realpath(w.new)), (0, PIN_NEW, True, True))
+    want("win32 --all: (exit, pin moved, link follows)", (code, pin_version(w), os.path.realpath(w.link) == os.path.realpath(w.new)), (0, PIN_NEW, True))
+    want("--all: the stack goes before the entries it pins", 0 <= out.find("stack: ") < out.find("pip:PyYAML"), True)
     want("win32 --all: the pip libraries are a SKIP that names Linux wheels only, PyPI is not asked",
          ("NOT RUN, NOT ARMED" in pip_line and "Linux wheels only" in pip_line, [u for u in seen_win["fetched"] if "pypi" in u]), (True, []))
 
-    # the stack: `git pull --ff-only` in <stack>, what came in printed; no repository: one line; no fast-forward: nothing changes and what to run
+    # NAME moves that plugin and no longer the stack beside it (how the stack and the engine move: tests/test_update_move.py)
     w = plugin_world(tmp, "stack")
-    origin = tracked(w, w.root)
-    push(origin, "skills-note.txt", "new\n", "stack: a skill added elsewhere")
+    push(tracked(w, w.root), "skills-note.txt", "new\n", "stack: a skill added elsewhere")
     head = git(w.root, "rev-parse", "HEAD")
     code, out, _ = w.run("update", "apex", "--apply")
-    want("stack behind its origin: (exit, the commit arrived, the line says how many and which)",
-         (code, git(w.root, "rev-parse", "HEAD") != head, "stack: pulled 1 commit(s)" in out and "stack: a skill added elsewhere" in out), (0, True, True))
-    w = plugin_world(tmp, "stackdry")
-    origin = tracked(w, w.root)
-    push(origin, "skills-note.txt", "new\n", "stack: later")
-    head = git(w.root, "rev-parse", "HEAD")
-    code, out, _ = w.run("update", "apex")
-    want("dry-run leaves the stack behind", (code, git(w.root, "rev-parse", "HEAD") == head, [l for l in w.calls() if " pull" in l]), (0, True, []))
-    w = plugin_world(tmp, "norepo")
-    code, out, _ = w.run("update", "apex", "--apply")
-    said = [l for l in out.splitlines() if l.startswith("stack")]
-    want("the stack is no repository: (exit, one line saying the stack is not tracked)", (code, len(said), "not tracked" in " ".join(said)), (0, 1, True))
-    # a git hook's GIT_DIR (or a session started from one) must not aim the pulls at another repository.
-    # Red on 23b4453b: "stack pulled under a decoy's GIT_DIR: (exit, stack HEAD moved, decoy HEAD unchanged) = (1, False, True), want (0, True, True)"
-    # (the pull ran in the decoy, which has no upstream: "cannot be fast-forwarded").
-    for what in ("stack", "engine"):
-        w = plugin_world(tmp, what + "-gitdir")
-        if what == "engine":
-            repo = os.path.join(w.home, ".plasma", "engine")
-            os.makedirs(repo)
-            with open(os.path.join(repo, "README"), "w") as fh:
-                fh.write("one\n")
-            w.engine = repo
-        else:
-            repo = w.root
-        origin = tracked(w, repo)
-        push(origin, "NEWS", "two\n", "%s: second" % what)
-        decoy = os.path.join(w.base, "decoy")
-        os.makedirs(decoy)
-        git(decoy, "init", "-q", "-b", "main")
-        with open(os.path.join(decoy, "d.txt"), "w") as fh:
-            fh.write("decoy\n")
-        git(decoy, "add", "-A")
-        git(decoy, "commit", "-q", "-m", "decoy")
-        head, decoy_head = git(repo, "rev-parse", "HEAD"), git(decoy, "rev-parse", "HEAD")
-        code, out, _ = w.run("update", "plasma" if what == "engine" else "apex", "--apply", GIT_DIR=os.path.join(decoy, ".git"))
-        want("%s pulled under a decoy's GIT_DIR: (exit, %s HEAD moved, decoy HEAD unchanged)" % (what, what),
-             (code, git(repo, "rev-parse", "HEAD") != head, git(decoy, "rev-parse", "HEAD") == decoy_head), (0, True, True))
-
-    for how in ("local commit", "local edit"):
-        w = plugin_world(tmp, "stack-" + how.replace(" ", ""))
-        with open(os.path.join(w.root, "config", "note.txt"), "w") as fh:
-            fh.write("base\n")
-        origin = tracked(w, w.root)
-        push(origin, "config/note.txt", "upstream\n", "stack: upstream edit")
-        with open(os.path.join(w.root, "config", "note.txt"), "w") as fh:
-            fh.write("mine\n")
-        if how == "local commit":
-            git(w.root, "commit", "-q", "-am", "local")
-        head = git(w.root, "rev-parse", "HEAD")
-        code, out, _ = w.run("update", "apex", "--apply")
-        want("stack with a %s in the way: (exit, HEAD and file as they were, a `!` line saying so and what to run)" % how,
-             (code, git(w.root, "rev-parse", "HEAD") == head, w.read(os.path.join(w.root, "config", "note.txt")), errline(out, "stack"), "git -C" in out and "cannot be fast-forwarded" in out),
-             (1, True, "mine\n", True, True))
-
+    want("update apex --apply: stack HEAD moved", git(w.root, "rev-parse", "HEAD") != head, False)
+    want("update apex --apply, a stack behind its origin: (exit, pin, git in the stack, says what writes the setup)",
+         (code, pin_version(w), [l for l in w.calls() if l.startswith("git -C")], "`plasma update` writes the setup" in out), (0, PIN_NEW, [], True))
 
 
 def main():
     tmp = sandbox.mkdtemp("update-test-")
     wheel_cases()
     cases(tmp)
-    fake_git_cases(tmp)
     plugin_cases(tmp)
     for msg in failures:
         print("FAIL", msg)
