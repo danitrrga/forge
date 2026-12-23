@@ -4,27 +4,36 @@
 Each case runs the script in a toy HOME whose PATH holds only the tools the case gives it (tests/fakebin.py), the engine
 cloned from a toy remote (a copy of this checkout) and mise "downloaded" by a fake `curl` (Windows: a stand-in for the
 download function) that serves a toy archive. What each case wants:
-  - git or Python missing: one line, exit 1, nothing written; the line names the package manager's command on Linux (never
-    sudo), `winget install` when winget is there and the download page when it is not on Windows;
-  - mise: the archive is checked against the pinned SHA-256 before anything is unpacked (a wrong archive: exit 1, nothing
-    installed); an architecture other than x64 stops with the line;
-  - the engine is cloned into ~/.plasma/engine, `plasma` resolves from ~/.local/bin (Linux a link; Windows plasma.cmd and an
-    `sh` wrapper named plasma that tries python3, python and then `py -3`, each with -P), ~/.local/bin is put on PATH, `plasma
-    --help` runs in each shell an agent types in, `plasma init` makes ~/stack; a second run changes nothing and says so;
+  - git or Python missing, or a git that is there and does not run: one line, exit 1, nothing written; the line names the
+    package manager's command on Linux (never sudo), `xcode-select --install` for git and Homebrew or python.org for Python on
+    macOS, `winget install` when winget is there and the download page when it is not on Windows;
+  - mise: the archive and its checksum are the system's and the processor's (Linux x64, macOS arm64 and x64, Windows x64), and
+    the archive is checked before anything is unpacked (a wrong archive: exit 1, nothing installed); any other pair stops with
+    a line that is true for that system;
+  - the engine is cloned into ~/.plasma/engine, `plasma` resolves from ~/.local/bin (Linux and macOS a link; Windows plasma.cmd and an
+    `sh` wrapper named plasma that tries python3, python and then `py -3`, each with -P), ~/.local/bin is put on PATH (Linux
+    ~/.profile and ~/.bashrc, macOS ~/.zshrc alone, Windows the user PATH), `plasma --help` runs in each shell an agent types in, `plasma init` makes ~/stack; a second run changes nothing and says so;
     `plasma skills --apply` leaves plasma (and plasma.cmd) where they are; Windows without Developer Mode stops before cloning;
-  - the mise version and both SHA-256 values are those of .github/workflows/checks.yml (the one pin, three readers);
+  - the mise version and the four SHA-256 values are those of .github/workflows/checks.yml: install.sh holds three of them,
+    install.ps1 one, and a checksum that a script holds and checks.yml does not is a failure;
   - `git check-ignore -q install.sh install.ps1` exits 1;
   - Option B (D56): every next step the script prints for the agent passes hooks/guard_tool_use.py --project plasma of the
     toy engine (a run, never a shell write into ~/stack or ~/.plasma), and the closing line says other changes in the two
     homes are made with file tools from a session of the plasma project.
 
-install.sh runs where `sh` and the tools of POSIX do; install.ps1 where Windows PowerShell does. What cannot run here
+install.sh runs where `sh` and the tools of POSIX do; install.ps1 where Windows PowerShell does. A fake `uname` gives the
+choices of each system on every system; the whole run of install.sh is the macOS one on a Mac and the Linux one elsewhere. What cannot run here
 prints NOT RUN, NOT ARMED and the exit code is 77 only when nothing at all ran.
 
 Red before the scripts (today):
   FAIL install.sh exists -- not found
   FAIL git check-ignore -q install.sh install.ps1 exits 1 -- got 0 (.gitignore:7:/*)
+Red on the install.sh that was Linux-only and only looked git up:
+  FAIL install.sh on Darwin arm64 fetches the pinned release archive -- got [], want ['https://github.com/jdx/mise/releases/...macos-arm64.tar.gz']
+  FAIL install.sh on Linux x86_64 with a git that does not run: nothing written (it said `installed mise v2026.12.6 into ~/.local/bin`)
+  FAIL install.sh on macOS, first run: ~/.zshrc holds the PATH line once -- got 0, want 1
 Red against variants (each seen failing):
+  one macOS checksum changed in install.sh: FAIL install.sh pins checks.yml's mise version and SHA-256 values, FAIL install.sh holds no SHA-256 but those
   a script without the Developer Mode check: FAIL install.ps1 Developer Mode off: want exit 1 naming Developer Mode, got 0
   a script that does not check the archive: FAIL install.sh wrong archive: want exit 1 on a wrong SHA-256, got 0
   ~/.plasma/engine/bin on PATH instead of the wrapper: FAIL Git Bash `plasma --help` exits 127 or fails on python3
@@ -79,32 +88,37 @@ def lines_of(text):
 
 # ---------------------------------------------------------------- the pin: checks.yml, install.sh, install.ps1
 def pins():
+    """The mise versions of checks.yml and {archive: SHA-256}, the archive read from the comment line above each checksum."""
     yml = read(CHECKS)
     versions = set(re.findall(r"MISE_VERSION: (v\S+)", yml))
-    shas = dict((m[0], m[1]) for m in re.findall(r"(linux-x64\.tar\.gz|windows-x64\.zip)[^\n]*\n\s+MISE_SHA256: ([0-9a-f]{64})", yml))
+    shas = dict(re.findall(r"mise-<version>-([\w-]+)\.(?:tar\.gz|zip)\b[^\n]*\n\s+MISE_SHA256\w*: ([0-9a-f]{64})\b", yml))
     return versions, shas
 
 
 def script_pins():
-    """{reader: (version, sha)} of the two scripts; a script that is not there reads as None."""
+    """{script: (version, {archive: SHA-256})}; a script that is not there reads as None."""
     out = {}
-    for name, path, ver, sha in (("install.sh", SH_SCRIPT, r'^MISE_VERSION="(v[^"]+)"', r'^MISE_SHA256="([0-9a-f]{64})"'),
-                                 ("install.ps1", PS_SCRIPT, r"^\$MiseVersion = '(v[^']+)'", r"^\$MiseSha256 = '([0-9a-f]{64})'")):
+    for name, path, ver, sha in (("install.sh", SH_SCRIPT, r'^MISE_VERSION="(v[^"]+)"', r'^MISE_SHA256_(\w+)="([0-9a-f]{64})"'),
+                                 ("install.ps1", PS_SCRIPT, r"^\$MiseVersion = '(v[^']+)'", r"^\$Mise(Sha256) = '([0-9a-f]{64})'")):
         if not os.path.exists(path):
             out[name] = None
             continue
         text = read(path)
-        v, s = re.search(ver, text, re.M), re.search(sha, text, re.M)
-        out[name] = (v and v.group(1), s and s.group(1))
+        v = re.search(ver, text, re.M)
+        out[name] = (v and v.group(1), {"windows-x64" if k == "Sha256" else k.lower().replace("_", "-"): s for k, s in re.findall(sha, text, re.M)})
     return out
 
 
 def test_pins():
     versions, shas = pins()
-    check("checks.yml names one mise version and both archives' SHA-256", len(versions) == 1 and len(shas) == 2, "got %r %r" % (versions, shas))
+    check("checks.yml names one mise version and the SHA-256 of each archive", len(versions) == 1 and sorted(shas) == ["linux-x64", "macos-arm64", "macos-x64", "windows-x64"],
+          "got %r %r" % (versions, shas))
     got = script_pins()
-    for name, key in (("install.sh", "linux-x64.tar.gz"), ("install.ps1", "windows-x64.zip")):
-        want("%s pins checks.yml's mise version and %s SHA-256" % (name, key), got[name], (next(iter(versions), None), shas.get(key)))
+    for name, path, archives in (("install.sh", SH_SCRIPT, ("linux-x64", "macos-arm64", "macos-x64")), ("install.ps1", PS_SCRIPT, ("windows-x64",))):
+        want("%s pins checks.yml's mise version and SHA-256 values" % name, got[name], (next(iter(versions), None), {a: shas.get(a) for a in archives}))
+        # by value too: a checksum under a name script_pins does not know would be compared with nothing
+        held = re.findall(r"\b[0-9a-f]{64}\b", read(path)) if os.path.exists(path) else []
+        want("%s holds no SHA-256 but those" % name, sorted(held), sorted(str(shas.get(a)) for a in archives))
 
 
 def test_not_ignored():
@@ -151,12 +165,12 @@ def mise_archive(dst, windows):
         return hashlib.sha256(fh.read()).hexdigest()
 
 
-def with_pin(script, sha, new_sha, dst):
-    """A copy of `script` whose pinned SHA-256 is `new_sha`: the toy archive cannot have the real release's hash."""
-    text = read(script)
-    check("%s holds its SHA-256 pin exactly once" % os.path.basename(script), text.count(sha) == 1, "found %d" % text.count(sha))
+def with_pin(new_sha, dst):
+    """A copy of install.sh whose every pinned SHA-256 is `new_sha`: the toy archive cannot have the real release's hash."""
+    text, n = re.subn(r"\b[0-9a-f]{64}\b", new_sha, read(SH_SCRIPT))
+    check("install.sh holds a SHA-256 to replace", n > 0, "found none")
     with open(dst, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text.replace(sha, new_sha))
+        fh.write(text)
     return dst
 
 
@@ -164,7 +178,7 @@ def with_pin(script, sha, new_sha, dst):
 # gzip: GNU tar runs it as a child for `tar xzf`; on Linux the toy PATH holds only these links, so without it the unpack fails
 # (red in CI shard 1/4: "tar (child): gzip: Cannot exec: No such file or directory", "install.sh: could not unpack the mise archive").
 # On Windows the toy PATH is the tools' folders, which hold gzip anyway, so the failure cannot be reproduced there.
-SH_TOOLS = ("sh", "uname", "mkdir", "ln", "rm", "mv", "cp", "cat", "grep", "sed", "tr", "dirname", "basename", "sha256sum",
+SH_TOOLS = ("sh", "uname", "mkdir", "ln", "rm", "mv", "cp", "cat", "grep", "sed", "tr", "dirname", "basename", "sha256sum", "shasum",
             "tar", "gzip", "chmod", "touch", "head", "readlink", "env", "mktemp", "wc", "cut", "id", "python3", "git")
 FAKE_CURL = """import os, shutil, sys
 a = sys.argv[1:]
@@ -176,7 +190,7 @@ else:
     open(a[a.index("-o") + 1], "w").write("not an archive\\n")
 """
 FAKE_UNAME = """import os, sys
-print(os.environ.get("FAKE_UNAME_M", "x86_64") if "-m" in sys.argv else "Linux")
+print(os.environ["FAKE_UNAME"].split()["-m" in sys.argv])
 """
 
 
@@ -198,10 +212,10 @@ def sh_exec(bin_dir, name, tail=""):
 
 
 class ShWorld:
-    """A toy HOME and a PATH of only the given tools. Git Bash reports MINGW, so on Windows `uname` is a fake that says Linux
-    x86_64, and python3 a wrapper over this interpreter (a stock Windows has none): that runs install.sh's Linux path there."""
+    """A toy HOME and a PATH of only the given tools. `uname` is a fake when the case names a system and processor, else the
+    machine's own; Git Bash reports MINGW, so on Windows it is always a fake, that says Linux x86_64 by default, and python3 a wrapper over this interpreter (a stock Windows has none): that runs install.sh's Linux path there."""
 
-    def __init__(self, tag, tools=SH_TOOLS, arch="x86_64", extra=()):
+    def __init__(self, tag, tools=SH_TOOLS, uname="", extra=()):
         self.top = sandbox.mkdtemp("install-%s-" % tag)
         self.home = os.path.join(self.top, "home")
         self.bin = os.path.join(self.top, "bin")
@@ -209,7 +223,7 @@ class ShWorld:
         self.log = os.path.join(self.top, "curl.log")
         for d in (self.home, self.tmp):
             os.makedirs(d)
-        fake = ("uname",) if WINDOWS or arch != "x86_64" else ()
+        fake = ("uname",) if WINDOWS or uname else ()
         have = [t for t in tools if t not in fake and not (WINDOWS and t == "python3") and shutil.which(t)]
         path = fakebin.path_with(self.bin, tuple(have))
         sh_fake(self.bin, "curl", FAKE_CURL)
@@ -217,10 +231,10 @@ class ShWorld:
             sh_fake(self.bin, "uname", FAKE_UNAME)
         if WINDOWS and "python3" in tools:
             sh_exec(self.bin, "python3")
-        for name in extra:
-            sh_fake(self.bin, name, "")
+        for name, source in dict(extra).items():
+            sh_fake(self.bin, name, source)
         self.env = sandbox.bare_env(self.home, self.tmp, PATH=path, PLASMA_INSTALL_REPO=toy_remote(), FAKE_CURL_LOG=self.log,
-                                    GIT_TERMINAL_PROMPT="0", MSYS="winsymlinks:nativestrict", FAKE_UNAME_M=arch)
+                                    GIT_TERMINAL_PROMPT="0", MSYS="winsymlinks:nativestrict", FAKE_UNAME=uname or "Linux x86_64")
 
     def run(self, *args, script=SH_SCRIPT, archive=None):
         env = dict(self.env)
@@ -234,7 +248,7 @@ class ShWorld:
         return os.path.join(self.home, *parts)
 
     def untouched(self):
-        return not os.path.lexists(self.path(".local")) and not os.path.lexists(self.path(".plasma")) and not os.path.lexists(self.path("stack"))
+        return not os.listdir(self.home)
 
 
 def one_line_stop(label, world, out, rc, *needles, forbid=("sudo",)):
@@ -285,48 +299,78 @@ def check_option_b(label, world, out):
     check(label + ": guard folder is the toy engine", os.path.isfile(os.path.join(guard_dir, "hooks", "guard_tool_use.py")))
 
 
+def test_sh_systems():
+    """What install.sh chooses for each system and processor, and what it says when a tool is missing there, through a fake `uname`."""
+    versions, shas = pins()
+    for uname, archive in (("Linux x86_64", "linux-x64"), ("Darwin arm64", "macos-arm64"), ("Darwin x86_64", "macos-x64")):
+        # the fake curl serves a wrong archive: the checksum stops it before anything is unpacked, and the line names the pin compared
+        w = ShWorld("pick", uname=uname)
+        rc, out = w.run()
+        one_line_stop("install.sh on %s, a wrong archive" % uname, w, out, rc, "want %s " % shas.get(archive))
+        version = next(iter(versions), "?")
+        want("install.sh on %s fetches the pinned release archive" % uname, lines_of(read(w.log)) if os.path.exists(w.log) else [],
+             ["https://github.com/jdx/mise/releases/download/%s/mise-%s-%s.tar.gz" % (version, version, archive)])
+    for uname, needles in (("Linux aarch64", ("Linux", "x64 only", "aarch64")), ("Darwin ppc", ("macOS", "arm64 and x64", "ppc")),
+                           ("FreeBSD amd64", ("Linux and macOS", "FreeBSD"))):
+        w = ShWorld("other", uname=uname)
+        rc, out = w.run()
+        one_line_stop("install.sh on %s" % uname, w, out, rc, *needles)
+    nogit = [t for t in SH_TOOLS if t != "git"]
+    nopy = [t for t in SH_TOOLS if t != "python3"]
+    # what Apple's /usr/bin/git answers without the Command Line Tools (seen on a runner with them moved away): there, but exit 1
+    stub = "import sys\nsys.exit('xcode-select: note: No developer tools were found, requesting install.')\n"
+    for label, uname, tools, extra, needle in (
+            ("without git", "Linux x86_64", nogit, {"apt-get": ""}, "apt install git"),
+            ("with a git that does not run", "Linux x86_64", nogit, {"apt-get": "", "git": stub}, "apt install git"),
+            ("with a git that does not run", "Darwin arm64", nogit, {"git": stub}, "xcode-select --install"),
+            ("without python3", "Linux x86_64", nopy, {"dnf": ""}, "dnf install python3"),
+            ("without python3, Homebrew there", "Darwin arm64", nopy, {"brew": ""}, "brew install python3"),
+            ("without python3 or Homebrew", "Darwin arm64", nopy, {}, "https://www.python.org/downloads/")):
+        w = ShWorld("missing", tools=tools, uname=uname, extra=extra)
+        archive = os.path.join(w.top, "mise.tar.gz")  # the right one: only the missing tool can stop the run
+        script = with_pin(mise_archive(archive, windows=False), os.path.join(w.top, "install.sh"))
+        rc, out = w.run(script=script, archive=archive)
+        one_line_stop("install.sh on %s %s" % (uname, label), w, out, rc, needle)
+    # shasum where sha256sum is missing; on Windows the toy PATH holds Git Bash's whole folder, so sha256sum cannot be taken out
+    if WINDOWS or not shutil.which("shasum"):
+        notrun.append("install.sh without sha256sum: %s" % ("the toy PATH always holds it on Windows" if WINDOWS else "no shasum on this machine"))
+    else:
+        w = ShWorld("shasum", tools=[t for t in SH_TOOLS if t != "sha256sum"], uname="Darwin arm64")
+        rc, out = w.run()
+        one_line_stop("install.sh without sha256sum", w, out, rc, "SHA-256 is %s," % hashlib.sha256(b"not an archive\n").hexdigest())
+
+
+def test_sh_macos_shell_file():
+    """On macOS the PATH line goes into ~/.zshrc alone, made when missing; a second run keeps it."""
+    w = ShWorld("zshrc", uname="Darwin arm64")
+    with open(w.path(".bashrc"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("# the person's own\n")
+    archive = os.path.join(w.top, "mise.tar.gz")
+    script = with_pin(mise_archive(archive, windows=False), os.path.join(w.top, "install.sh"))
+    for run in ("first", "second"):
+        rc, out = w.run(script=script, archive=archive)
+        want("install.sh on macOS, %s run: exit code (%s)" % (run, out[-300:]), rc, 0)
+        zshrc = read(w.path(".zshrc")) if os.path.exists(w.path(".zshrc")) else ""
+        want("install.sh on macOS, %s run: ~/.zshrc holds the PATH line once" % run, zshrc.count('\nexport PATH="$HOME/.local/bin:$PATH"\n'), 1)
+        check("install.sh on macOS, %s run: ~/.bashrc and ~/.profile are left alone" % run,
+              read(w.path(".bashrc")) == "# the person's own\n" and not os.path.lexists(w.path(".profile")))
+    check("install.sh on macOS, second run says nothing changed", "nothing changed" in out, out[-300:])
+
+
 def test_sh():
-    if sys.platform == "darwin":
-        notrun.append("install.sh: Linux only (macOS has no sha256sum and is not supported yet, DTC-208)")
-        return
-    if not (SH and GIT and os.path.exists(SH_SCRIPT)):
-        if os.path.exists(SH_SCRIPT):
-            notrun.append("install.sh: no sh or git on this machine")
-        else:
-            check("install.sh exists", False, "not found")
-        return
-    # missing tools: one line naming the fix, nothing written
-    w = ShWorld("nogit", tools=[t for t in SH_TOOLS if t != "git"], extra=("apt-get",))
-    rc, out = w.run()
-    one_line_stop("install.sh without git", w, out, rc, "apt install git")
-    w = ShWorld("nopy", tools=[t for t in SH_TOOLS if t != "python3"], extra=("dnf",))
-    rc, out = w.run()
-    one_line_stop("install.sh without python3", w, out, rc, "dnf install python3")
-    w = ShWorld("arm", arch="aarch64")
-    rc, out = w.run()
-    one_line_stop("install.sh on aarch64", w, out, rc, "x64")
-    # a wrong archive: the checksum stops it before anything is unpacked
-    w = ShWorld("badsum")
-    rc, out = w.run()
-    check("install.sh wrong archive: want exit 1 on a wrong SHA-256", rc == 1 and "SHA-256" in out, "got %s %r" % (rc, out[-300:]))
-    check("install.sh wrong archive: nothing installed", not os.path.lexists(w.path(".local", "bin", "mise")) and not os.path.lexists(w.path(".plasma")))
-    urls = lines_of(read(w.log)) if os.path.exists(w.log) else []
-    versions, _ = pins()
-    check("install.sh fetches the pinned release archive over https, not a script", len(urls) == 1 and urls[0].startswith("https://github.com/jdx/mise/releases/download/%s/" % next(iter(versions), "?"))
-          and urls[0].endswith("linux-x64.tar.gz"), "got %r" % urls)
     # the whole run, from a copy of the script whose pin is the toy archive's
     w = ShWorld("full")
     archive = os.path.join(w.top, "mise.tar.gz")
-    sha = mise_archive(archive, windows=False)
-    script = with_pin(SH_SCRIPT, script_pins()["install.sh"][1], sha, os.path.join(w.top, "install.sh"))
-    with open(w.path(".bashrc"), "w", encoding="utf-8", newline="\n") as fh:
+    script = with_pin(mise_archive(archive, windows=False), os.path.join(w.top, "install.sh"))
+    person, made = (".zshrc", ()) if sys.platform == "darwin" else (".bashrc", (".profile",))
+    with open(w.path(person), "w", encoding="utf-8", newline="\n") as fh:
         fh.write("# the person's own\n")
     rc, out = w.run(script=script, archive=archive)
     want("install.sh: exit code (%s)" % out[-400:], rc, 0)
     # an interactive bash reads ~/.bashrc and no ~/.profile, and the agent that ran the script keeps its PATH until it restarts.
     # Seen failing before: "FAIL install.sh: ~/.local/bin is put on PATH in ~/.bashrc too" and "... says how this session reaches plasma".
-    bashrc = read(w.path(".bashrc"))
-    check("install.sh: ~/.local/bin is put on PATH in ~/.bashrc too, after the person's own lines", bashrc.startswith("# the person's own\n") and ".local/bin" in bashrc, bashrc)
+    rc_text = read(w.path(person))
+    check("install.sh: ~/.local/bin is put on PATH in ~/%s, after the person's own lines" % person, rc_text.startswith("# the person's own\n") and ".local/bin" in rc_text, rc_text)
     check("install.sh: says how this session reaches plasma before a restart", "run it by its path: ~/.local/bin/plasma" in out, out[-500:])
     engine = w.path(".plasma", "engine")
     check("install.sh: the engine is cloned at ~/.plasma/engine", os.path.isfile(os.path.join(engine, "bin", "plasma")) and os.path.isdir(os.path.join(engine, ".git")))
@@ -334,8 +378,9 @@ def test_sh():
     check("install.sh: ~/.local/bin/plasma is a link to the engine's bin/plasma", os.path.islink(link) and os.path.realpath(link) == os.path.realpath(os.path.join(engine, "bin", "plasma")))
     check("install.sh: mise is in ~/.local/bin", os.path.isfile(w.path(".local", "bin", "mise")))
     check("install.sh: the stack is made at ~/stack", os.path.isfile(os.path.join(sandbox.stack_of(w.home), "config", "plasma.json")))
-    profile = read(w.path(".profile")) if os.path.exists(w.path(".profile")) else ""
-    check("install.sh: ~/.local/bin is put on PATH in ~/.profile", ".local/bin" in profile, "got %r" % profile)
+    want("install.sh: the shell files it made", tuple(n for n in (".profile", ".bashrc", ".zshrc") if n != person and os.path.exists(w.path(n))), made)
+    for name in made:
+        check("install.sh: ~/.local/bin is put on PATH in ~/%s" % name, ".local/bin" in read(w.path(name)))
     for script_path in (SH_SCRIPT, PS_SCRIPT):
         code = [l for l in read(script_path).splitlines() if not l.lstrip().startswith("#")] if os.path.exists(script_path) else []
         check("%s does not install Claude Code" % os.path.basename(script_path), not any("claude" in l.lower() for l in code))
@@ -372,8 +417,6 @@ def test_sh_kept_mise():
     Seen failing on master's install.sh: no note at all (it printed only `mise is already installed (...), kept`), and on the
     first draft of the note (`mise --version || bin/mise --version | head -n 1`: `|` binds tighter than `||`, and a substring
     match): the multi-line, broken-PATH-mise and pin-as-prefix cases."""
-    if sys.platform == "darwin" or not (SH and GIT and os.path.exists(SH_SCRIPT)):
-        return
     pin = next(iter(pins()[0]), "v0")
     bare = pin.lstrip("v")
     older = "2026.12.0"
@@ -605,12 +648,24 @@ def ps_cases():
     r = subprocess.run([PS, "-NoProfile", "-Command", "plasma --help"], cwd=w.top, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     check("PowerShell `plasma --help` prints the usage (exit %s, %r)" % (r.returncode, (r.stdout + r.stderr)[-200:]), r.returncode == 0 and "usage" in (r.stdout + r.stderr).lower())
     check_option_b("install.ps1", w, out)
-    before = sandbox.manifest(w.home, skip=(w.path(".plasma", "state"),), mask=True)
+    # the logs: plasma doctor's journal, as in install.sh's second run
+    skip = (w.path(".plasma", "state"), w.path(".plasma", "logs"), w.path(".plasma", "logs", "alerts.jsonl"))
+    before = sandbox.manifest(w.home, skip=skip, mask=True)
     rc2, out2 = w.run(body, source=True)
     want("install.ps1 second run: exit code (%s)" % out2[-300:], rc2, 0)
     check("install.ps1 second run says nothing changed", "nothing changed" in out2, "got %r" % out2[-300:])
-    after = sandbox.manifest(w.home, skip=(w.path(".plasma", "state"),), mask=True)
+    after = sandbox.manifest(w.home, skip=skip, mask=True)
     check("install.ps1 second run: no file of the home differs", before == after, "differs: %s" % sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))[:5])
+    # a stack whose setup is broken is not "already installed", as in install.sh's third run (#462). Red before:
+    # "FAIL install.ps1 third run, a FAIL in plasma doctor: exit 1 ... got 0" and "... no claim that all is well -- install.ps1: nothing changed: plasma is already installed".
+    secrets = w.path(".plasma", "credentials", "secrets.json")
+    check("install.ps1: the toy world has credentials/secrets.json (control for the third run)", os.path.isfile(secrets), "no file at %s" % secrets)
+    if os.path.isfile(secrets):
+        os.remove(secrets)
+        rc3, out3 = w.run(body, source=True)
+        check("install.ps1 third run, a FAIL in plasma doctor: exit 1 (%s)" % out3[-300:], rc3 == 1 and "plasma doctor fails" in out3, "got %s" % rc3)
+        check("install.ps1 third run, a FAIL in plasma doctor: no claim that all is well", "plasma is already installed" not in out3 and "next steps" not in out3,
+              " | ".join(l for l in out3.splitlines() if "plasma is already installed" in l or "next steps" in l))
     r = subprocess.run([os.path.join(bin_home, "plasma.cmd"), "skills", "--apply"], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     check("install.ps1: `plasma skills --apply` runs (rc %s)" % r.returncode, r.returncode == 0, (r.stdout + r.stderr)[-300:])
     check("install.ps1: `plasma skills --apply` leaves plasma and plasma.cmd in place", all(os.path.isfile(os.path.join(bin_home, n)) for n in ("plasma", "plasma.cmd")))
@@ -632,8 +687,13 @@ def ps_cases():
 try:
     test_pins()
     test_not_ignored()
-    test_sh()
-    test_sh_kept_mise()
+    if SH and GIT:
+        test_sh_systems()
+        test_sh_macos_shell_file()
+        test_sh()
+        test_sh_kept_mise()
+    else:
+        notrun.append("install.sh: no sh or git on this machine")
     test_ps()
 except Exception as e:  # a crash is a failure with the ones found before it printed
     failures.append("the suite crashed: %s: %s" % (type(e).__name__, e))

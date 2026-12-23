@@ -100,7 +100,10 @@ def main():
         failures.append("all names resolve: detail does not say it looked at 3 project(s) and 3 name(s): %r" % detail)
 
     # Negative controls: the real defects stay FAILs.
-    want("skills_keep []: level", run(world({"app": []}))[0], "FAIL")
+    # The row is the script's last line, so that line names the project. Seen failing: "... 1 problem(s) -- fix the project's skills_keep, ...".
+    level, detail, rc, out = run(world({"app": [], "web": ["alpha"]}))
+    want("skills_keep []: level", level, "FAIL")
+    want("skills_keep []: the row names the project", "app: skills_keep is []" in detail, True)
     want("a project file that cannot be read: level", run(world({}, raw={"broken.claude.json": "{not json"}))[0], "FAIL")
     want("dangling plus skills_keep []: level", run(world({"app": ["omarchy"], "bare": []}))[0], "FAIL")
     want("dangling plus skills_keep []: script exit", run(world({"app": ["omarchy"], "bare": []}))[2], 1)
