@@ -362,7 +362,7 @@ def create_profile(a):
 # A template is a folder of the checkout's examples/templates/: template.json and gitignore, each complete on its own (no code or text is
 # shared between templates). The files are copied as they are with {{KEY}} replaced; the README text has no folder, so it is here.
 TEMPLATES_DIR = os.path.join(lib.ROOT, "examples", "templates")
-TEMPLATE_KEYS = ("description", "servers", "plugins", "checks", "skill_sets")
+TEMPLATE_KEYS = ("description", "servers", "checks", "skill_sets")
 PLACEHOLDER = re.compile(r"\{\{([A-Za-z][A-Za-z0-9_]*)\}\}")
 README = "# {{NAME}}\n"
 # The repo kit's variant (a folder of repo-kit/files) of each template; a template that is no key has none, and the kit is listed under `missing`.
@@ -425,7 +425,7 @@ def load_template(template, name):
     if extra:
         raise ValueError("%s/template.json has %s, which is no key of a template (the keys: %s)" % (where, ", ".join(extra), ", ".join(TEMPLATE_KEYS)))
     if not isinstance(doc["description"], str) or not all(isinstance(doc[k], list) and all(isinstance(x, str) for x in doc[k]) for k in TEMPLATE_KEYS[1:]):
-        raise ValueError("%s/template.json: description is a text and servers, plugins, checks and skill_sets are lists of texts" % where)
+        raise ValueError("%s/template.json: description is a text and servers, checks and skill_sets are lists of texts" % where)
     files, errors, _ = substitute(where, {"gitignore": texts["gitignore"], "README.md": README}, {"NAME": name})
     if errors:
         raise ValueError("; ".join(errors))
