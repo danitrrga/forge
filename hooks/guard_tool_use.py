@@ -14,7 +14,8 @@ The rules, each one on the words of a command (one shlex tokenizer, no model of 
   K3  a git-hook bypass, and every `git config` call that is not a plain read (the config is shared by every worktree);
   K4  a shell write to the guard's wiring or the git hooks, or into the engine checkout, ~/stack or ~/.plasma, judged by write
       intent (a `>` redirect or a write verb);
-  K5  a stored credential printed to stdout: a keyring entry, or a login token (`gh auth token` and the like, KEYRING).
+  K5  a stored credential printed to stdout: a keyring entry, a login token (`gh auth token`) or an MCP server's
+      environment (`claude mcp get`); KEYRING lists the commands.
 
 This is an EXTRA layer that steers agents, not the boundary. The credential stores have real boundaries elsewhere:
 Claude Code's native deny rules for the file tools (plasma/hooks.py SECRET_DENY) and, on Linux, a sandbox that hides
@@ -875,18 +876,20 @@ def written(st, harness):
 
 
 # ------------------------------------------------------------------ K5: a stored credential printed to stdout
-# Per program, the commands whose documented purpose is to print a stored credential ("": any of its commands).
+# Per program, the commands whose documented purpose is to print a stored credential ("": any of its commands), and `claude mcp
+# get`, which prints a server's environment, where plasma writes resolved secrets.
 KEYRING = {"secret-tool": ("search", "lookup"), "pass": ("show",), "security": ("find-generic-password",),
            "keyctl": ("print",), "kwallet-query": ("",),
            "gh": ("auth token", "auth status --show-token", "auth git-credential get", "config get oauth_token"),
            "glab": ("auth status --show-token",), "git": ("credential fill",),
-           "gcloud": ("auth print-access-token", "auth print-identity-token", "auth application-default print-access-token")}
+           "gcloud": ("auth print-access-token", "auth print-identity-token", "auth application-default print-access-token"),
+           "claude": ("mcp get",)}
 # `-t`, alone or in a cluster, is the same option; what follows an `h` or an `f` is that option's value.
 SHOW_TOKEN = re.compile(r"^(?:--show-token|-[^-hf]*t)", re.I)
-KEYRING_TEXT = ("this would print a stored credential (a keyring entry or a login token) into the transcript, and no path check "
-                "can catch it. Instead, to see whether a login works, run `gh auth status`; gh, git and gcloud use their login by "
-                "themselves, so no command needs the token. A value that another program must read goes straight into a file "
-                "(secret-tool lookup ... > \"$T\"), and never to stdout.")
+KEYRING_TEXT = ("this would print a stored credential (a keyring entry, a login token or an MCP server's environment) into the "
+                "transcript, and no path check can catch it. Instead, to see whether a login works, run `gh auth status`; gh, git and "
+                "gcloud use their login by themselves, so no command needs the token. `claude mcp list` shows whether a server works. "
+                "A value that another program must read goes straight into a file (secret-tool lookup ... > \"$T\"), and never to stdout.")
 
 
 def runs(args, command):

@@ -499,6 +499,10 @@ BASH_ALLOW += ['gh auth token > "$T"', 'gh auth status', 'gh auth status -a -h g
                'gh issue create --title "gh auth token is refused" --body x', 'gh config get git_protocol', 'gh help auth token',
                "git -c credential.helper='!gh auth git-credential' push", 'git credential approve < /tmp/f',
                'git log --grep "credential fill"', 'glab auth status', 'gcloud auth list', 'gcloud auth application-default login']
+# `claude mcp get` prints a server's environment in clear, and plasma writes resolved secrets there (seen with a made-up value in a toy
+# home). Red before: "SHOULD BLOCK but rc=0: 'claude mcp get x'".
+BASH_BLOCK += [('claude mcp get x', KEYRING), ('claude --debug mcp get x', KEYRING), ('claude mcp get x | grep KEY', KEYRING)]
+BASH_ALLOW += ['claude mcp list', 'claude mcp get x > /tmp/f', 'claude mcp remove get']
 
 # A refusal whose cause is in a heredoc body points at the Write tool; the others do not.
 # The second, unparseable for its apostrophe (the raw fallback), refused by K4: red before the hint was added to K4,
@@ -517,6 +521,7 @@ SAYS = [("python3 -c \"print(open('.git/hooks/pre-commit').read())\"", "git show
         ("cat > /tmp/m.txt <<'EOF'\ngit commit --no-verify\nEOF", "heredoc body"),
         ("git commit -m \"$(cat <<'EOF'\nsee .env.local\nEOF\n)\" docs/x.md", "pass the file"),
         ("gh auth status -t", "Instead, to see whether a login works, run `gh auth status`"),
+        ("claude mcp get x", "`claude mcp list` shows whether a server works"),
         ("cat > /tmp/m.txt <<'EOF'\ngh auth token\nEOF", "heredoc body")]
 
 # A project that IS plasma, or a linked worktree of it: plasma's relative paths count there, and only there.
