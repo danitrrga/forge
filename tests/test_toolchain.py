@@ -77,7 +77,7 @@ def windows_case():
     lib.sysutil.WINDOWS, lib.sysutil.LINUX = True, False
     toolchain.MANIFEST = manifest
     toolchain.mise_state = lambda: ({"node": [("1.0.0", True)], "windows-tool": [("3.0.0", True)]}, None)
-    toolchain.pip_state = lambda: ({"pyyaml": "6.0.3"}, None)
+    toolchain.pip_state = lambda py: ({"pyyaml": "6.0.3"}, None)
     toolchain.mise_file = lambda: mise_path
     toolchain.pip_file = lambda: os.path.join(tmp, "default-python-packages")
     toolchain.install = lambda todo: {}
@@ -114,7 +114,7 @@ def windows_interpreter_case():
     lib.sysutil.WINDOWS = True
     toolchain.tool_run = lambda argv, timeout, cwd=None, env=None: (seen.append(argv[0]) or (0, "[]", ""))
     try:
-        toolchain.pip_state()
+        toolchain.pip_state(toolchain.python_exe())
         toolchain.install({"tools": [], "pip": [("PyYAML", "6.0.3")]})
     finally:
         toolchain.tool_run, lib.sysutil.WINDOWS = saved
