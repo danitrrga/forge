@@ -540,6 +540,40 @@ def t_rmtree(tmp):
     sysutil.rmtree(d, ignore_errors=True)
 
 
+def t_rmtree_link(tmp):
+    """A tree with a link to a folder outside it is gone, and the outside folder keeps its file, content and modes. On Windows the link
+    is a read-only junction: its removal is refused, so rmtree's lift runs on the junction. Python 3.11 to 3.14 change the mark
+    of the junction itself there. Red with lift on os.path.realpath(p): "FAIL rmtree of a tree with a link: the outside folder
+    changed: got (33060, 16895, 'kept'), want (33060, 16749, 'kept')"."""
+    outside, d = os.path.join(tmp, "outside"), os.path.join(tmp, "tree-link")
+    blob, link = os.path.join(outside, "blob"), os.path.join(d, "link")
+    os.mkdir(outside)
+    os.mkdir(d)
+    with open(blob, "w") as fh:
+        fh.write("kept")
+    os.chmod(blob, 0o444)
+    if sysutil.WINDOWS:
+        import _winapi
+        os.chmod(outside, 0o555)
+        _winapi.CreateJunction(outside, link)
+        os.chmod(link, 0o444)
+    else:
+        os.symlink(outside, link)
+
+    def state():
+        with open(blob) as fh:
+            return os.stat(blob).st_mode, os.stat(outside).st_mode, fh.read()
+    before = state()
+    try:
+        sysutil.rmtree(d)
+    except OSError as e:
+        check(False, "rmtree of a tree with a link: raised %r" % e)
+    check(not os.path.lexists(d), "rmtree of a tree with a link: it is still there")
+    after = state()
+    check(after == before, "rmtree of a tree with a link: the outside folder changed: got %r, want %r" % (after, before))
+    sysutil.rmtree(outside)
+
+
 def t_interpreter(tmp):
     exe = sysutil.interpreter()
     check(os.path.isabs(exe) and os.path.isfile(exe), "interpreter is an absolute path to a file: got %r" % exe)
@@ -584,7 +618,7 @@ def t_rule_path(tmp):
 
 
 def main():
-    for t in (t_lock, t_pid_alive, t_pid_gone, t_group, t_real_home, t_inside, t_streams, t_spellings, t_private_sddl, t_private, t_symlink, t_rmtree, t_interpreter, t_rule_path):
+    for t in (t_lock, t_pid_alive, t_pid_gone, t_group, t_real_home, t_inside, t_streams, t_spellings, t_private_sddl, t_private, t_symlink, t_rmtree, t_rmtree_link, t_interpreter, t_rule_path):
         tmp = sandbox.mkdtemp("sysutil-")
         try:
             t(tmp)
