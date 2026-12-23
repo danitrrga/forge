@@ -692,10 +692,11 @@ def add(a, gh=None):  # noqa: C901
                     if os.path.lexists(project_file) or (make and target_error(target)):
                         return no(2, "another plasma project add got there first")
                     if make:
-                        os.mkdir(target)
-                        undo.append(("dir", target))
-                        lib.record("mkdir", target)
-                        print("made   %s/" % target)
+                        if not os.path.isdir(target):  # an empty folder that is already there is used, and a rollback leaves it
+                            os.mkdir(target)
+                            undo.append(("dir", target))
+                            lib.record("mkdir", target)
+                            print("made   %s/" % target)
                         write_file(undo, target, ".gitignore", files["gitignore"])
                         if not a.no_git:
                             undo.append(("tree", os.path.join(target, ".git")))

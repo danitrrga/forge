@@ -510,6 +510,21 @@ def a_rollback(w):
           "folder %s, project file %s" % (os.path.lexists(w.project()), w.project_file()))
 
 
+def a_empty_folder(w):
+    """An empty folder already in the new project's place is used, and a failed run leaves it there, empty.
+    Red (seen, the folder was always made): "empty folder: used" -- exit 1: ! plasma project add: [WinError 183] Cannot create a file when
+    that file already exists."""
+    os.makedirs(w.project())
+    env = dict(w.env, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="a..b")
+    code, out = w.plasma("project", "add", "myapp", "--template", "python", "--apply", env=env)
+    check("empty folder: a failed run fails with git's words", code == 1 and "git init failed" in out, "exit %d: %s" % (code, tail(out)))
+    check("empty folder: a failed run leaves it there and empty", os.path.isdir(w.project()) and os.listdir(w.project()) == [] and w.project_file() is None,
+          "folder %s, project file %s" % (os.path.isdir(w.project()) and os.listdir(w.project()), w.project_file()))
+    code, out = w.plasma("project", "add", "myapp", "--template", "python", "--apply")
+    check("empty folder: used", code == 0 and w.project_file() is not None and os.path.isfile(os.path.join(w.project(), "README.md")),
+          "exit %d: %s" % (code, tail(out)))
+
+
 def a_lock(w):
     """Two runs take turns: with one holding STATE/new.lock the second stops (exit 2) and writes nothing; once the first is done it goes."""
     os.makedirs(os.path.join(w.machine, "state"), exist_ok=True)
@@ -579,7 +594,7 @@ def main():
                       ("command guard, team", a_command_guard_team), ("command guard, shared", a_command_guard_shared),
                       ("no command guard", a_no_command_guard), ("no guard keeps the guard", a_no_guard_keeps_command_guard), ("a refused guard", a_refused),
                       ("a policy that blocks the gate", a_blocked_policy),
-                      ("a folder that is not empty", a_not_empty), ("a link", a_link), ("GIT_DIR", a_git_dir), ("a failed step", a_rollback),
+                      ("a folder that is not empty", a_not_empty), ("an empty folder", a_empty_folder), ("a link", a_link), ("GIT_DIR", a_git_dir), ("a failed step", a_rollback),
                       ("the lock", a_lock), ("names and paths", a_names)):
         w = World("w")
         try:
