@@ -19,8 +19,9 @@
   plasma run @NAME "PROMPT"  one headless session with profile NAME; its final answer on stdout (plasma/run.py)
   plasma shim [--shell S] print a shell function `claude`, so that `claude @NAME` runs `plasma start @NAME` (--check @NAME: the probe; plasma/shim.py)
   plasma lock [--apply]   config/plasma.lock.json: the plugin, outside-skill and MCP package versions this machine runs
-  plasma update [NAME... | --all] [--apply]  move the entries of config/toolchain.json that follow upstream, then install, relink and relock;
-                                       a plugin's NAME (or `plasma`, the engine) moves it by its pin or by git, and the stack ~/stack is pulled
+  plasma update [--dry-run]  the engine, the plugins, the stack ~/stack and the tools to their newest version, the setup written and checked;
+                         a new version that is broken goes back. --dry-run shows what would move
+  plasma update NAME... [--apply]  one entry of config/toolchain.json, one plugin or `plasma`, the engine (a dry-run without --apply)
   plasma update --check [--md]  the lock and the mise pins of config/toolchain.json as they are now, for release notes (asks no one)
   plasma metrics NAME     a project's harness metrics from its Claude Code transcripts (--baseline: one session)
   plasma session-start    the SessionStart hook: this session's project only, then a note if the toolchain is off;
@@ -2890,13 +2891,14 @@ def build_parser():
     t = sub.add_parser("lock", help="record the plugin, outside-skill and MCP package versions (a dry-run unless --apply)")
     t.add_argument("--apply", action="store_true", help="write config/plasma.lock.json")
     t.set_defaults(fn=lockfile.cmd_lock)
-    t = sub.add_parser("update", help="move the toolchain entries that follow upstream (a dry-run unless --apply)")
-    t.add_argument("names", nargs="*", metavar="NAME", help="entries of config/toolchain.json (a tool, or pip:NAME); none lists every one")
-    t.add_argument("--all", action="store_true", help="every entry (--apply needs NAME... or --all)")
-    t.add_argument("--apply", action="store_true", help="write config/toolchain.json, then run plasma toolchain --fix, plasma skills --apply "
-                   "(when an archive changed) and plasma lock --apply")
+    t = sub.add_parser("update", help="everything to its newest version, the setup written and checked; a broken version goes back")
+    t.add_argument("names", nargs="*", metavar="NAME", help="only this: a tool or pip:NAME of config/toolchain.json, a plugin, or plasma, the engine "
+                   "(a dry-run unless --apply)")
+    t.add_argument("--dry-run", action="store_true", help="show what would move and write nothing")
+    t.add_argument("--apply", action="store_true", help="with NAME: move it. Without one it changes nothing: plain `plasma update` does the work")
+    t.add_argument("--all", action="store_true", help="alone, the same as --dry-run; with --apply, the same as plain `plasma update`")
     t.add_argument("--check", action="store_true", help="print the toolchain pins and the lock as they are, for release notes: asks upstream "
-                   "nothing and writes nothing (the dry-run above asks upstream what would move)")
+                   "nothing and writes nothing (--dry-run asks upstream what would move)")
     t.add_argument("--md", action="store_true", help="with --check: markdown tables")
     t.set_defaults(fn=update.cmd)
     sub.add_parser("session-start", help="the SessionStart hook").set_defaults(fn=cmd_session_start)

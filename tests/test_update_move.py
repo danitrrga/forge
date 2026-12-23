@@ -586,6 +586,10 @@ def said_by(call, *args, **at):
     return code, out.getvalue()
 
 
+def stack_step(apply):
+    return update.stack_step(apply, update.stack_found(apply))
+
+
 def stack_group():
     worlds = stack_worlds()
     for label, mine in GIVES_WAY.items():
@@ -594,7 +598,7 @@ def stack_group():
             put(stack, rel, text)
         os.environ["GIT_DIR"] = os.path.join(TMP, label + "-seed", ".git")  # as a git hook leaves it: the move must not go there
         try:
-            code, out = said_by(update.stack_step, True, STACK=stack)
+            code, out = said_by(stack_step, True, STACK=stack)
         finally:
             del os.environ["GIT_DIR"]
         want(label + ": stack HEAD", head(stack), new)
@@ -607,7 +611,7 @@ def stack_group():
     stack, old, new = worlds["a lock never committed"]
     put(stack, LOCK, locked("2"))
     put(stack, PINS, ENTRY[PINS])
-    code, out = said_by(update.stack_step, True, STACK=stack)
+    code, out = said_by(stack_step, True, STACK=stack)
     now = files(stack)
     want("a lock never committed: (exit code, stack HEAD, the lock is theirs, the manifest is mine)",
          (code, head(stack), now[LOCK] == locked("3").encode(), now[PINS] == ENTRY[PINS].encode()), (0, new, True, True))
@@ -618,7 +622,7 @@ def stack_group():
         for rel, text in mine.items():
             put(stack, rel, text.replace("\n", "\r\n"))
         before, status = files(stack), sandbox.git(stack, "status", "--porcelain")
-        code, out = said_by(update.stack_step, True, STACK=stack)
+        code, out = said_by(stack_step, True, STACK=stack)
         refused(label, stack, old, before, out, "! stack: ", name, 'git -C "%s" commit -a' % stack)
         want(label + ": exit code", code, 0)
         want(label + ": git status", sandbox.git(stack, "status", "--porcelain"), status)
@@ -627,13 +631,13 @@ def stack_group():
     stack, old, new = worlds["a dry-run"]
     gitdir = os.path.join(stack, ".git")
     before = sandbox.manifest(gitdir)
-    code, out = said_by(update.stack_step, False, STACK=stack)
+    code, out = said_by(stack_step, False, STACK=stack)
     want("a dry-run: (exit code, commits not said, files of .git that changed)",
          (code, [c for c in (old, new) if c[:7] not in out], changed(before, sandbox.manifest(gitdir))), (0, [], []))
     sandbox.git(stack, "checkout", "-q", "-b", "lonely")
-    code, out = said_by(update.stack_step, True, STACK=stack)
+    code, out = said_by(stack_step, True, STACK=stack)
     want("no upstream: (exit code, stack HEAD, the command)", (code, head(stack), 'git -C "%s" push -u origin HEAD' % stack in out), (0, old, True))
-    code, out = said_by(update.stack_step, True, STACK=os.path.join(TMP, "no repository"))
+    code, out = said_by(stack_step, True, STACK=os.path.join(TMP, "no repository"))
     want("a stack that is no repository: (exit code, lines, said)", (code, len(out.splitlines()), "not a git repository" in out), (0, 1, True))
     engine_cases(worlds)
 
@@ -645,7 +649,7 @@ def rebased(worlds):
     add(stack, MINE, "pins of this machine")
     mine = add(stack, {PINS: pinned("2.1.0", "d"), LOCK: locked("2.1"), "other.txt": "mine\n"}, "more pins of this machine")
     put(stack, LOCK, locked("2.2"))
-    code, out = said_by(update.stack_step, True, STACK=stack)
+    code, out = said_by(stack_step, True, STACK=stack)
     want(label + ": (exit code, stack HEAD)", (code, head(stack)), (0, mine))
 
     def typed(command):
@@ -668,7 +672,7 @@ def rebased(worlds):
     # With a change of the person's in the manifest, no command it prints takes the incoming manifest over it.
     stack, old, new = worlds["own entry committed"]
     add(stack, ENTRY, "an entry of the person's")
-    code, out = said_by(update.stack_step, True, STACK=stack)
+    code, out = said_by(stack_step, True, STACK=stack)
     ours = [l for l in out.splitlines() if "--ours" in l]
     want("own entry committed: files that would take the incoming version", [(LOCK in l, PINS in l) for l in ours], [(True, False)])
 
@@ -708,14 +712,15 @@ with open(os.path.join(os.path.dirname(home), "calls.log"), "a") as fh:
 if does.get("import"):
     __import__(does["import"])
 if step == "sync":
-    with open(os.path.join(home, "stack", "note.txt")) as note, open(setup, "w") as fh:
+    with open(os.path.join(home, "stack", "note.txt")) as note, open(setup, "w", newline="") as fh:
         fh.write(does["version"] + " " + note.read())
     if does.get("breaks settings"):
         open(settings, "w").close()
 if step == "doctor":
     rows = [["PASS", "guard app", "fine"]] + does.get("rows", [])
     broken = os.path.exists(os.path.join(home, ".plasma", "plugins", "toy", "broken"))
-    for row in rows + [["FAIL" if broken else "PASS", "plugins", "toy"]]:
+    unread = not os.path.getsize(settings)
+    for row in rows + [["FAIL" if broken else "PASS", "plugins", "toy"], ["FAIL" if unread else "PASS", "settings", "read"]]:
         print("%-4s  %-22s %s" % tuple(row))
     if not does.get("no summary"):
         print("SUMMARY: some")
@@ -766,14 +771,18 @@ class Machine:
         os.makedirs(self.app)
         sandbox.rmtree(HOME)
         os.makedirs(HOME)
-        tools = json.loads(pinned())
+        tools = json.loads(pinned().replace("http:toy", "http:skills"))
         tools["tools"].append(plugins.pin_entry("toy", "o/toy", PLUGIN_OLD))
         self.pins = json.dumps(tools, indent=2) + "\n"
-        self.at = {}
+        self.at, self.versions = {}, {}
         for name, repo, files in (("engine", self.engine, engine_files("old")), ("stack", lib.STACK, {
                 PINS: self.pins, LOCK: locked("1"), "note.txt": "old\n", "config/plasma.json": '{"integrations": {}}\n',
                 "config/projects/app.claude.json": json.dumps({"project_path": self.app, "plugins": ["toy"]})})):
-            _, self.at[name], _ = behind("update " + name, files, {"unused.txt": "\n"}, repo)
+            seed = self.seed(name)
+            os.makedirs(seed)
+            sandbox.git(seed, "init", "-q")
+            self.at[name] = add(seed, files, "the first")
+            sandbox.git(TMP, "clone", "-q", seed, repo)
         for sha in (PLUGIN_OLD, PLUGIN_NEW):
             self.archives[sha] = dict(TOY, **{"which.txt": sha})
         for rel, text in self.archives[PLUGIN_OLD].items():
@@ -783,6 +792,10 @@ class Machine:
         put(HOME, ".claude/setup.txt", "old old\n")
         shutil.copytree(HOME, self.kept, symlinks=True)
 
+    @staticmethod
+    def seed(name):
+        return os.path.join(TMP, "update %s-seed" % name)
+
     def case(self, engine=None, stack=None, plugin=None):
         """The home as it was, and remotes whose newest commit has these files (None: nothing newer)."""
         sandbox.rmtree(HOME)
@@ -791,10 +804,12 @@ class Machine:
         self.forget("calls.log", "runs.txt")
         self.new = {}
         for name, files in (("engine", engine), ("stack", stack)):
-            seed = os.path.join(TMP, "update %s-seed" % name)
-            sandbox.git(seed, "reset", "-q", "--hard", self.at[name])
-            self.new[name] = add(seed, files, "from another machine") if files else self.at[name]
-            sandbox.git(seed, "push", "-q", "-f", os.path.join(TMP, "update %s-remote.git" % name), "HEAD")
+            key = (name, json.dumps(files))
+            if key not in self.versions:
+                sandbox.git(self.seed(name), "reset", "-q", "--hard", self.at[name])
+                self.versions[key] = add(self.seed(name), files, "from another machine") if files else self.at[name]
+            self.new[name] = self.versions[key]
+            put(self.seed(name), ".git/refs/heads/master", self.new[name] + "\n")
         self.newest = PLUGIN_OLD
         if plugin is not None:
             self.newest, self.archives[PLUGIN_NEW] = PLUGIN_NEW, dict(TOY, **{"which.txt": PLUGIN_NEW}, **plugin)
@@ -860,32 +875,39 @@ def whole(folder, git_too=False):
 
 
 SETUP = ["skills --apply", "sync --apply --all", "doctor"]
-TOOLS = "update node http:toy --apply"
+TOOLS = "update node http:skills --apply"
+
+
+def apart(names):
+    """These groups or parts of `update`, each in a process and a toy home of its own, four at a time."""
+    def run(name):
+        return subprocess.run([sys.executable, os.path.abspath(__file__), name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for name, r in zip(names, pool.map(run, names)):
+            lines = r.stdout.splitlines()
+            failures.extend(l[len("FAIL "):] for l in lines if l.startswith("FAIL "))
+            notrun.extend(l[len("NOT RUN "):] for l in lines if l.startswith("NOT RUN "))
+            counted = [int(l.split()[1]) for l in lines if l.startswith(name + ": ")]
+            looked[0] += sum(counted)
+            want("%s: it ended%s" % (name, "" if counted else "\n" + r.stdout), (len(counted), r.returncode in (0, 1)), (1, True))
+            print("%s: %d check(s)" % (name, sum(counted)))
 
 
 def update_group():
     if not sysutil.can_symlink():
         notrun.append("update: this account may not make a link, and a plugin is reached by one")
         return
-    bins, path = os.path.join(TMP, "update-bin"), os.environ["PATH"]
+    apart(PARTS)
+
+
+def part_of_update(cases):
+    bins = os.path.join(TMP, "update-bin")
     fakebin.script(bins, "mise", MISE)
     put(bins, "installed.json", '["1.0.0"]')
     os.environ["PATH"] = fakebin.path_with(bins, PROGRAMS)
-    try:
-        update_cases(Machine())
-    finally:
-        os.environ["PATH"] = path
-
-
-def update_cases(m):
-    old = {"engine": m.at["engine"], "stack": m.at["stack"], "plugin": PLUGIN_OLD}
-    news = {"stack": {"note.txt": "new\n"}, "plugin": {}}
-    everything_moves(m, old, news)
-    broken_versions(m, old, news)
-    stays_away(m, old, news)
-    only_reported(m, old, news)
-    interrupted(m, old, news)
-    held_engine(m, old, news)
+    m = Machine()
+    cases(m, {"engine": m.at["engine"], "stack": m.at["stack"], "plugin": PLUGIN_OLD}, {"stack": {"note.txt": "new\n"}, "plugin": {}})
 
 
 def everything_moves(m, old, news):
@@ -903,7 +925,7 @@ def everything_moves(m, old, news):
     said = ["engine %s -> %s" % (old["engine"][:7], m.new["engine"][:7]), "plugin toy ccccccc -> ddddddd", "stack %s -> " % old["stack"][:7], "restart",
             'git -C "%s" push' % lib.STACK]
     want("everything moves: not said", [s for s in said if s not in out], [])
-    want("everything moves: named to commit", [l.strip() for l in out.splitlines() if " commit " in l],
+    want("everything moves: named to commit", [l.strip() for l in out.splitlines() if l.startswith("    git ") and " commit " in l],
          ['git -C "%s" commit -m "plasma update" -- %s' % (lib.STACK, PINS)])
 
     # Again: nothing to move, and the setup is written and checked all the same.
@@ -931,32 +953,34 @@ def went_back(m, label, old, before, code, out, *names):
     want(label + ": not said", [n for n in names + ("the old version is back, and works as before",) if n not in out], [])
 
 
-def broken_versions(m, old, news):
+def broken_versions(m, old, news, half=0):
     guard = {"hooks/guard_tool_use.py": "import no_such_module_here\n" + GUARD % REFUSES}
     kinds = {
         "skills fails in the new version": (engine_files("new", fails={"skills": "no skills"}), {}, "no skills"),
-        "sync fails in the new version": (engine_files("new", fails={"sync": "no sync"}), {}, "no sync"),
+        "sync fails in the new version": (engine_files("new", fails={"sync": "no sync"}), {}, "no sync"),  # all three move
         "a new version that cannot start": (engine_files("new", **{"import": "no_such_module_here"}), {}, "no_such_module_here"),
         "doctor ends without its summary": (engine_files("new", **{"no summary": True}), {}, "SUMMARY"),
         "a row with more FAILs": (engine_files("new", rows=OLD_ROWS + [["FAIL", "twice", "three"]]), {}, "FAIL  twice                  three"),
         "a broken plugin": (None, {"broken": "\n"}, "FAIL  plugins                toy"),
         "an engine whose guard does not work": (dict(engine_files("new"), **guard), {}, "no_such_module_here"),
     }
-    for label, (engine, plugin, reason) in kinds.items():
-        m.case(engine, **dict(news, plugin=plugin))
+    for label, (engine, plugin, reason) in list(kinds.items())[half::2]:
+        m.case(engine, **(dict(news, plugin=plugin) if plugin or label.startswith("sync") else {}))
         put(m.engine, "same.txt", "an edit of the person's\n")
         put(lib.STACK, LOCK, locked("not committed"))
         before = whole(HOME)
         code, out = m.run("update")
         went_back(m, label, old, before, code, out, reason)
-        want(label + ": an old problem is given as the reason", "since long" in out, False)
+        want(label + ": an old problem is given as the reason", "since long" in out.partition("because of:")[2], False)
 
+    if half:
+        return
     # The new version leaves settings.json unreadable, on a home that counts as the account's own: no writer of plasma's works until it is back.
-    m.case(engine_files("new", **{"breaks settings": True}), **news)
+    m.case(engine_files("new", **{"breaks settings": True}), plugin={})
     before = whole(HOME)
     with patched(sysutil, "real_home", lambda: HOME):
         code, out = m.run("update")
-    went_back(m, "a settings.json left unreadable", old, before, code, out, "sync")
+    went_back(m, "a settings.json left unreadable", old, before, code, out, "FAIL  settings")
 
 
 def stays_away(m, old, news):
@@ -971,16 +995,16 @@ def stays_away(m, old, news):
         want(label + ": said", [n for n in not_there if n in out], [])
 
     m.case(engine_files("new"), **news)
+    untouched("a dry-run", ("update", "--dry-run"), ["engine: %s -> %s" % (old["engine"][:7], m.new["engine"][:7]), "stack: %s -> " % old["stack"][:7],
+                                                     "plugin toy: ccccccc -> ddddddd", "1.0.0 -> 2.0.0"], exit_code=0)
+    want("a dry-run: the lock was made", os.path.exists(os.path.join(HOME, ".plasma", "state")), False)
     put(TMP, "runs.txt", "RUN-7 since noon, `toy resume RUN-7`\n")
     for argv in (("update",), ("update", "toy", "--apply"), ("plugin", "update", "toy", "--apply"), ("update", "plasma", "--apply")):
         untouched("an open run, %s" % " ".join(argv), argv, ["app", "toy", "RUN-7 since noon, `toy resume RUN-7`"], ["did not answer"])
     put(TMP, "runs.txt", "error cannot read the runs")
-    untouched("no answer", ("update",), ["app", "toy did not answer", "cannot read the runs", "`plasma plugin add o/toy`"], ["is open"])
+    untouched("no answer", ("update",), ["app", "toy did not answer", "cannot read the runs", "`plasma plugin add o/toy`"], ["a run of plugin"])
     m.forget("runs.txt")
 
-    untouched("a dry-run", ("update", "--dry-run"), ["engine: %s -> %s" % (old["engine"][:7], m.new["engine"][:7]), "stack: %s -> " % old["stack"][:7],
-                                                     "plugin toy: ccccccc -> ddddddd", "1.0.0 -> 2.0.0"], exit_code=0)
-    want("a dry-run: the lock was made", os.path.exists(os.path.join(HOME, ".plasma", "state")), False)
     untouched("a dry-run that applies", ("update", "--dry-run", "--apply"), ["--dry-run"])
     with sysutil.lock(os.path.join(lib.STATE, "update.lock"), 0):
         untouched("a second update at the same time", ("update",), ["another"])
@@ -1132,16 +1156,20 @@ def real_group():
 
 
 GROUPS = {"swap": swap_group, "trial": trial_group, "stack": stack_group, "update": update_group, "real": real_group}
+PARTS = {"update:moves": everything_moves, "update:broken": broken_versions, "update:broken-too": lambda *a: broken_versions(*a, half=1),
+         "update:stays-away": stays_away, "update:reported": only_reported, "update:interrupted": interrupted, "update:held": held_engine}
 
 
 def main(argv):
-    unknown = [a for a in argv if a not in GROUPS]
+    unknown = [a for a in argv if a not in GROUPS and a not in PARTS]
     if unknown:
         print("unknown group %s (the groups: %s)" % (", ".join(unknown), ", ".join(GROUPS)))
         return 2
-    for name in argv or GROUPS:
+    if not argv:
+        apart([g for g in GROUPS if g != "update"] + list(PARTS))
+    for name in argv:
         at = looked[0]
-        GROUPS[name]()
+        GROUPS[name]() if name in GROUPS else part_of_update(PARTS[name])
         print("%s: %d check(s)" % (name, looked[0] - at))
         want("checks of the group " + name, looked[0] > at or not sysutil.can_symlink(), True)
     for n in notrun:
