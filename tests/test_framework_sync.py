@@ -137,6 +137,11 @@ if sys.argv[1:4] == ["plugin", "marketplace", "add"]:
     doc = json.load(open(reg)) if os.path.exists(reg) else {}
     doc[os.path.basename(sys.argv[4])] = {"source": {"source": "directory", "path": sys.argv[4]}, "installLocation": sys.argv[4]}
     json.dump(doc, open(reg, "w"))
+    own = os.environ.get("TOY_CLAUDE_JSON")  # the real one writes its own file on every start
+    if own:
+        doc = json.load(open(own))
+        doc["numStartups"] = doc.get("numStartups", 0) + 1
+        json.dump(doc, open(own, "w"))
 '''
 
 
@@ -396,6 +401,50 @@ for label, extra in (("set", {"wave_ci": True}), ("unset", {})):
     else:
         check("wave_ci: without it, project.wave_ci is not written -- %s" % proj.get("wave_ci", "no key"), code == 0 and bool(proj) and "wave_ci" not in proj,
               (code, out[-400:]))
+
+# ---------------------------------------------------------------------------------------------------------- 7. one run is enough
+# Registering the plugin starts `claude`, which writes ~/.claude.json while the sync holds a copy: the run reads the file again, and what it
+# did for the projects before stays done. Red before: "one run: ~/.claude.json holds plasma's changes and claude's own -- (0, 1, [], ['mine'],
+# False)", with "changed by another process while generating; not written, next run retries". A write of another session is still not
+# written over (the second round, where one saves the file after the plugin's registration).
+claude_json = os.path.join(HOME, ".claude.json")
+reg = os.path.join(HOME, ".claude", "plugins", "known_marketplaces.json")
+os.environ["TOY_CLAUDE_JSON"] = claude_json
+real_settings = sync.skills.write_settings_local
+for other_session in (False, True):
+    if os.path.exists(reg):
+        os.remove(reg)
+    with open(claude_json, "w") as fh:
+        json.dump({"mcpServers": {"mine": {"command": "x"}}, "projects": {}}, fh)
+    dirs = {n: make_project(os.path.join(TOY, "toyproj-once-" + n)) for n in ("aaa", "toyapp", "zzz")}
+    cfg = make_world(os.path.join(TOY, "world-once"), fjson, {n: {"project": n, "project_path": d, "servers": ["srv"]} for n, d in dirs.items()})
+    with open(os.path.join(cfg, "projects", "toyapp.claude.json"), "w") as fh:
+        json.dump(dict(RICH, project_path=dirs["toyapp"], plugins=["apex"], servers=["srv"]), fh)
+    with open(os.path.join(cfg, "mcp-registry.json"), "w") as fh:
+        json.dump({"servers": {"srv": {"command": sys.executable}}}, fh)
+
+    def saved_by_another(ctx, prof, *rest):
+        if other_session and prof["project"] == "zzz":
+            doc = json.load(open(claude_json))
+            with open(claude_json, "w") as fh:
+                json.dump(dict(doc, theirs=1), fh)
+        return real_settings(ctx, prof, *rest)
+
+    sync.skills.write_settings_local = saved_by_another
+    try:
+        code, out = run_head(cfg, sorted(dirs), fjson)
+    finally:
+        sync.skills.write_settings_local = real_settings
+    doc = json.load(open(claude_json))
+    served = sorted(n for n, d in dirs.items() if "srv" in (doc["projects"].get(sync.mcp.project_key(d)) or {}).get("mcpServers", {}))
+    got = (code, doc.get("numStartups"), served, sorted(doc.get("mcpServers") or {}), "~/.claude.json -> wrote" in out)
+    if other_session:
+        check("another session's save is left alone", got == (0, 1, [], ["mine"], False) and doc.get("theirs") == 1
+              and "changed by another process" in out, (got, doc.get("theirs"), out[-600:]))
+    else:
+        check("one run: ~/.claude.json holds plasma's changes and claude's own", got == (0, 1, ["aaa", "toyapp", "zzz"], [], True), (got, out[-600:]))
+        check("one run: each project is printed once", all(out.count("claude key: " + sync.mcp.project_key(d)) == 1 for d in dirs.values()), out[-900:])
+del os.environ["TOY_CLAUDE_JSON"]
 
 sandbox.cleanup(bool(failures))
 for f in failures:

@@ -79,7 +79,10 @@ def sync_project(p):
     if settings_ok:
         if not lib.BANG.match(ov or ""):  # a refused file got no rule
             out += deny_lines
+        untouched = _run["cj"].untouched()
         out += list(plugins.write(ctx, p.name, prof, p.secrets))
+        if untouched and not _run["cj"].untouched():  # registering a plugin starts `claude`, which writes the file too
+            _run["cj"] = _run["cj"].reopened(ctx)
     return out
 
 

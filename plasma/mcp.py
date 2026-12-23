@@ -5,8 +5,10 @@ A `${VAR}` in the registry (tracked in git) names a key of credentials/secrets.j
 the only place a real token lives; this module is where one becomes the other. ~/.claude.json is
 one document every project writes into and every open Claude Code session writes too, so it is
 opened once, changed in memory project by project, and committed once at the end."""
+import contextlib
 import copy
 import datetime
+import io
 import math
 import os
 import re
@@ -958,6 +960,7 @@ class ClaudeJson:
         self.before = lib.dumps(doc)
         self.claims = {}  # project key -> the claims of the servers this run wrote there
         self.apply = False  # set by open(): whether this run writes
+        self.done = []  # the arguments of each project() call, for reopened()
 
     @classmethod
     def open(cls, ctx):
@@ -989,6 +992,19 @@ class ClaudeJson:
         run.apply = ctx.apply
         return run
 
+    def untouched(self):
+        """Whether the file is the one open() read."""
+        return (os.stat(self.path).st_mtime_ns if os.path.exists(self.path) else None) == self.mtime
+
+    def reopened(self, ctx):
+        """The file as it is now, with every project() of this run done again on it, silently: for a write this run caused itself (a
+        `claude` it started), which commit() would take for another session's."""
+        with contextlib.redirect_stdout(io.StringIO()):
+            fresh = ClaudeJson.open(ctx)
+            for args in self.done:
+                fresh.project(*args)
+        return fresh
+
     def keep_user_scope(self, top):
         """(where the user-scope servers `top` that this run clears are kept, whether they are): user_scope_copy(), 0600 (they hold
         secrets), outside ~/.plasma/state, which an uninstall removes. A name already kept is not overwritten, so a second run never
@@ -1009,6 +1025,7 @@ class ClaudeJson:
     def project(self, prof, sel, registry, secrets, errors):
         """Give one project its servers `sel`, resolved. A secret that does not resolve
         is appended to `errors` and leaves the project's servers as they were."""
+        self.done.append((prof, sel, registry, secrets, list(errors)))
         fk = project_key(prof["project_path"])
         # SANDBOX: top-level `mcpServers` is USER scope -> every server there leaks into
         # EVERY project Claude opens. The design assigns every server per-project
@@ -1083,7 +1100,7 @@ class ClaudeJson:
         if lib.dumps(self.doc) == self.before:
             self._record(ctx)
             return "   ~/.claude.json -> already current"
-        if ctx.apply and os.path.exists(self.path) and os.stat(self.path).st_mtime_ns != self.mtime:
+        if ctx.apply and os.path.exists(self.path) and not self.untouched():
             # Every open Claude Code session writes this file too. Writing our copy now would drop
             # whatever that session just saved; the next run starts from the new file instead.
             return "   ~/.claude.json -> changed by another process while generating; not written, next run retries"
