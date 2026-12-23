@@ -51,7 +51,7 @@ import sandbox  # noqa: E402
 sandbox.need_symlinks()  # plasma init stops with a FAIL where links are refused (Windows without Developer Mode, by decision)
 
 sys.path.insert(0, sandbox.PLASMA)
-from plasma import cli, lib, sysutil, toolchain  # noqa: E402  (pure functions and two path constants only: nothing here writes through them)
+from plasma import cli, completion, lib, sysutil, toolchain  # noqa: E402  (pure functions and two path constants only: nothing here writes through them)
 
 failures, notrun, n_checks = [], [], [0]
 # XDG_CONFIG_HOME an empty directory: git reads $XDG_CONFIG_HOME/git/ignore whatever GIT_CONFIG_GLOBAL says, and a developer's own global
@@ -827,6 +827,16 @@ def announced(out):
     return [l for l in out.split("== plasma init: ")[0].splitlines() if "download" in l and "several minutes" in l]
 
 
+def init_help_cases():
+    """Both texts that list init's steps name the toolchain step, before the sync. Red on 6901d158: "FAIL the help of plasma init names
+    config/toolchain.json before the sync -- first run: the two homes (...), sync --apply --all, doctor", and the same for the docstring."""
+    helps, _, _ = completion.collect(cli.build_parser())
+    entry = cli.__doc__.split("  plasma init ")[1].split("\n  plasma ")[0]
+    for label, text in (("the help of plasma init", helps["init"]), ("the plasma init entry of cli.py's docstring", entry)):
+        pins, sync = text.find("config/toolchain.json"), text.find("sync --apply --all")
+        check("%s names config/toolchain.json before the sync" % label, 0 <= pins < sync, text)
+
+
 def pinned_world():
     """`init --from` a stack that pins tools installs them before its other steps, after a line that names them.
     Red on 74558560: "FAIL init --from a stack that pins a tool: (exit, its steps, the mise installs) -- (1, ['skills', 'sync', 'doctor'], []),
@@ -958,7 +968,7 @@ def preflight_cases():
 
 
 def main():
-    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, from_world, pinned_world, gitdir_world, kept_world, other_checkout_world):
+    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, from_world, init_help_cases, pinned_world, gitdir_world, kept_world, other_checkout_world):
         try:
             part()
         except Exception as e:  # a part that cannot run is a failure of its own, and the others still run

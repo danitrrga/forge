@@ -1,7 +1,8 @@
 """plasma -- one command for the agent-config platform.
 
   plasma init             first run for a new checkout: config/plasma.json, a project file for the checkout itself,
-                         an empty registry and secrets file, then sync --apply --all and doctor
+                         an empty registry and secrets file; then it first installs what the stack's config/toolchain.json pins,
+                         when it has one, and runs sync --apply --all and doctor
   plasma project add DIR|NAME  set up a project: config/projects/NAME.claude.json, sync, repo kit, review gate, plugin setup
   plasma sync [NAME | --all] [--apply]  regenerate every project's config (or NAME's), in a fixed order, one run at a time
   plasma skills [--apply] the online skills, the skill links (~/.claude/skills) and the plugin CLIs (~/.local/bin), which belong to the machine, not to a project
@@ -2936,7 +2937,8 @@ def build_parser():
     c.add_argument("--docs", action="store_true", help="the docs branch's mode (the git hooks pick it for apex-docs): a bare date is not flagged, every other pattern is")
     c.add_argument("--root", help="scan this other git repository instead of the checkout (its tracked files, plasma's lists)")
     c.set_defaults(fn=lambda a: _publish().cmd_lint(a))
-    i = sub.add_parser("init", help="first run: the two homes (~/stack, your setup; ~/.plasma, plasma's machine folder), sync --apply --all, doctor")
+    i = sub.add_parser("init", help="first run: the two homes (~/stack, your setup; ~/.plasma, plasma's machine folder), then it first installs what "
+                                    "the stack's config/toolchain.json pins, when it has one, and runs sync --apply --all, doctor")
     i.add_argument("--yes", action="store_true", help="take what init found (Codex) without asking")
     i.add_argument("--with", dest="with_names", type=names_list, default=[], metavar="a,b", help="switch these integrations on")
     i.add_argument("--without", dest="without_names", type=names_list, default=[], metavar="a,b", help="leave these integrations off")
