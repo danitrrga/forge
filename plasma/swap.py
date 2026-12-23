@@ -25,10 +25,10 @@ class Refused(Exception):
     """Why it cannot be done, in words for the person."""
 
 
-def _git(repo, *args, data=b"", **env):
+def _git(repo, *args, **env):
     """What git prints in `repo`; Refused with git's own error."""
     try:
-        r = subprocess.run(["git", "-C", repo] + list(args), input=data, capture_output=True, timeout=GIT_TIMEOUT,
+        r = subprocess.run(["git", "-C", repo] + list(args), input=b"", capture_output=True, timeout=GIT_TIMEOUT,
                            env=lib.git_env(GIT_TERMINAL_PROMPT="0", **env))
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Refused("git %s in %s: %s" % (args[0], lib.short(repo), e))
@@ -201,10 +201,10 @@ def guard_trial(folder):
     hooks = os.path.join(folder, "hooks")
     why = guard_answers(lib.hook_command("python3", os.path.join(hooks, skills.GUARD_SCRIPT), isolate=True), own_words=True)
     if why:
-        return "its command guard, hooks/%s, does not work: %s" % (skills.GUARD_SCRIPT, why)
+        return "the new version's command guard, hooks/%s, does not work: %s" % (skills.GUARD_SCRIPT, why)
     for name in sorted(os.listdir(hooks)):
         if name.endswith(".py") and name != skills.GUARD_SCRIPT and not name.startswith("test_"):
             code, said = _hook(lib.hook_command("python3", "-c", LOAD, os.path.join(hooks, name), isolate=True))
             if code != 0:
-                return "its hooks/%s does not load: %s" % (name, said)
+                return "the new version's hooks/%s does not load: %s" % (name, said)
     return None
