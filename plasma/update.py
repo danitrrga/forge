@@ -488,22 +488,13 @@ def stack_help():
     """What the person types when the branch of the stack cannot follow: it has no upstream, or commits that are not there."""
     git = '    git -C "%s" ' % lib.STACK
     try:
-        base = swap._git(lib.STACK, "merge-base", "@{u}", "HEAD").strip()
+        ahead = swap._git(lib.STACK, "rev-list", "@{u}..HEAD")
     except swap.Refused:
         print("  a branch gets its upstream with:\n%spush -u origin HEAD" % git)
         return
-    if not swap._git(lib.STACK, "rev-list", base + "..HEAD"):
-        return
-    ahead = swap._git(lib.STACK, "diff", "--name-only", "--diff-filter=d", base, "HEAD", "--", PINS, LOCK).splitlines()
-    ours = [rel for rel in ahead if only_ours(rel, base, swap._git(lib.STACK, "show", "HEAD:" + rel))]
-    print("  your commits go on top of the incoming ones with:")
-    if swap._git(lib.STACK, "status", "--porcelain", "-uno"):  # a rebase does not start over open edits
-        print('%scommit -am "my changes"' % git)
-    print("%spull --rebase" % git)
-    if ours:
-        print("  each time that stops at %s, take the incoming versions (the next update works them out again):" % " or ".join(ours))
-        print("%scheckout --ours -- %s\n%sadd %s\n%srebase --continue" % (git, " ".join(ours), git, " ".join(ours), git))
-    print("  a stop at another file is yours to settle, or to leave with `rebase --abort`; when all is on top:\n%spush" % git)
+    if ahead:
+        print("  your commits go on top of the incoming ones with:\n%spull --rebase\n%spush" % (git, git))
+        print("  when that stops at %s or %s and your commits changed only pins there, take the incoming version: the next update works them out again" % (PINS, LOCK))
 
 
 def stack_found(fetch):
