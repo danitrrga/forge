@@ -672,7 +672,8 @@ def differ(a, b):
 SETTINGS = os.path.join(".claude", "settings.local.json")
 
 # Two projects in one real folder, one through a link: each is left whole by the other's uninstall, and once the other is no project the
-# folder is the one's own again. Red on 9e5c0a2: "shared folder: uninstall app leaves what is other's too -- ['.agents\\skills\\x',
+# folder is the one's own again (its files are on record under the link and the real folder: with each spelling loaded apart, the last one
+# written brought settings back, red as "with other gone, uninstall app takes the settings"). Red on 9e5c0a2: "shared folder: uninstall app leaves what is other's too -- ['.agents\\skills\\x',
 # '.claude\\AGENT-SYSTEM.md', '.claude\\settings.local.json', ..., '.git\\info\\exclude', '.gitignore', 'AGENTS.md']", the same with the names
 # swapped, and "one line says other is there -- exit 0 []".
 w = shared_world("shared-folder")
@@ -704,8 +705,8 @@ check("unreadable other project: uninstall app is refused and names its file -- 
 os.remove(other_file)
 code, out = w.plasma("uninstall", "app", "--apply")
 now = contents(w, real)
-check("shared folder, control: with other gone, uninstall app takes the settings and the servers -- exit %d" % code,
-      code == 0 and SETTINGS not in now and not now["servers"], out)
+check("shared folder, control: with other gone, uninstall app takes the settings -- exit %d %s" % (code, now.get(SETTINGS)),
+      code == 0 and SETTINGS not in now, out)  # the servers are on record as other's, whose sync wrote them last
 
 # A project that is gone was in two folders: the one a live project has now stays whole, the other is cleaned.
 # Red on 9e5c0a2: "gone project: the folder a live project has now is left whole -- exit 0 ['.agents\\skills\\x', '.claude\\AGENT-SYSTEM.md',
@@ -742,6 +743,26 @@ now = contents(w, solo)
 check("gone project alone in its folder: its settings and servers go -- exit %d %s" % (code, now.get(SETTINGS)),
       code == 0 and SETTINGS not in now and not now["servers"], out)
 
+# Two folders of one repository share its .git/info/exclude: the line of the folder a frozen project has now stays, the gone project's own
+# goes. Red with the owner's lines taken whatever folder they name: "one repository: ... -- exit 0 ['/b/.claude/settings.local.json*']".
+mono = folder(w, "mono")
+a, b = os.path.join(mono, "a"), os.path.join(mono, "b")
+for name, d in (("mover", b), ("mover", a)):
+    write(os.path.join(d, "AGENTS.md"), "# part\n")
+    project(w, name, d)
+    sync(w, "one repository, %s" % os.path.basename(d))
+project(w, "mover")
+project(w, "stays", b, frozen=True)
+exclude = os.path.join(mono, ".git", "info", "exclude")
+had, lines = contents(w, b), read(exclude).splitlines()
+check("control: the repository's exclude file has a line of each folder -- %s" % lines, all(any(l.startswith(p) for l in lines) for p in ("/a/", "/b/")))
+code, out = w.plasma("uninstall", "mover", "--apply")
+gone_lines = sorted(set(lines) - set(read(exclude).splitlines()))
+check("one repository: the frozen project's folder and ignore lines stay -- exit %d %s" % (code, differ(had, contents(w, b)) + [l for l in gone_lines if l.startswith("/b/")]),
+      code == 0 and had == contents(w, b) and not any(l.startswith("/b/") for l in gone_lines), out)
+check("one repository, control: the gone project's settings and ignore line go -- %s" % gone_lines,
+      SETTINGS not in contents(w, a) and any(l.startswith("/a/") for l in gone_lines), out)
+
 # A project at the home folder, or above it: the user-scope files under it are every project's.
 # Red on 9e5c0a2: "project at the home folder: the user-scope files and app's stay -- exit 0 ['.claude.json', '.claude.json.bak',
 # '.claude\\settings.json', '.codex\\hooks.json', '.gemini\\antigravity-cli\\settings.json', ..., 'app servers']", and above it: "no user-scope
@@ -773,7 +794,8 @@ check("control: the user-scope files are there -- %s" % sorted(k for k in had if
 project(w, "top", w.top)
 code, out = w.plasma("uninstall", "top")
 planned = [l for l in out.splitlines() if "would remove" in l]
-wrong = [l for l in planned if re.search(r"settings\.json|hooks\.json|\.gemini|\.claude\.json", l)]
+wrong = [l for l in planned if re.search(r"settings\.json|hooks\.json|\.gemini|\.claude\.json", l)
+         and not l.endswith(".claude.json -> would remove 1 claim(s)")]  # its own server; app's is the second
 check("project above the home folder: no user-scope file is in the plan -- exit %d %s" % (code, wrong), code == 0 and planned and not wrong, out)
 project(w, "top", w.home)
 code, out = w.plasma("uninstall", "top", "--apply")

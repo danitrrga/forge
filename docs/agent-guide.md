@@ -233,7 +233,8 @@ Profiles, projects, hooks, `plasma.json` and credentials are never taken, and th
 ### plasma uninstall
 `plasma uninstall [NAME | --integration N] [--apply]` lists, then takes out, what plasma wrote: each value of the ownership record that is still unchanged, then what is plasma's by construction (skill links,
 a project's `.agents/skills` links, the guard hook entries, the copies of `AGENT-SYSTEM.md`), then plasma's SessionStart row and last the record. A value that was edited stays and is named on a `!` line.
-`--integration N` takes out one integration's share once it is off; `NAME` one frozen project's, its servers under a folder it was in before included. The checkout stays: the command prints how to delete it and never runs it.
+`--integration N` takes out one integration's share once it is off; `NAME` one frozen project's, its servers under a folder it was in before included. A folder another project file resolves to, frozen or not, is left whole and named on a line, and the user-scope files
+stay when the project's folder is the home or above it; while a project file cannot be read, `NAME` is refused: repair that file first. The checkout stays: the command prints how to delete it and never runs it.
 
 ## 8. Setup recipes
 
