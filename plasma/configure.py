@@ -239,6 +239,21 @@ def _load(path):
     return text, doc
 
 
+def whole_note(path, text):
+    """The line that says a write of `path`, which holds the JSON `text`, writes the whole file because it is in another form than plasma's; ""
+    when it is in that form. Failure for a key twice in one object: readers take the last one, so a write would delete the first."""
+    def once(pairs):
+        keys = [k for k, _ in pairs]
+        twice = sorted({k for k in keys if keys.count(k) > 1})
+        if twice:
+            raise Failure("%s has %s twice in one object, and a write would delete the first; take one of them out, then run the command again" % (
+                lib.short(path), ", ".join("`%s`" % k for k in twice)))
+        return dict(pairs)
+    if lib.dumps(json.loads(text, object_pairs_hook=once)) + "\n" == text:
+        return ""
+    return "%s is written whole in plasma's form (two spaces, one item per line)" % lib.short(path)
+
+
 class Plan:
     """The flags applied to copies of config/plasma.json and the project file: `items` is one record per flag (op, type, name,
     layer, changed), `plasma` and `proj` the documents as they would be, `texts` what was read."""
@@ -382,7 +397,8 @@ class Plan:
     def skill_off(self, name):
         kept = self.kept()
         if kept is None:
-            raise Refusal("project '%s' keeps every global skill (it has no skills_keep list), so one cannot be switched off alone" % self.name)
+            raise Refusal("project '%s' keeps every global skill (%s), so one cannot be switched off alone" % (
+                self.name, 'its skills_keep is ["*"]' if self.proj.get("skills_keep") else "it has no skills_keep list"))
         if name not in kept:
             self.need_skill(name)
             self.record("off", "skill", name, changed=False, note=self.still_on(name) or "already off")
@@ -438,13 +454,13 @@ class Plan:
             self.record("off", "server", name, changed=False, note="not in this project's servers")
 
     def need_secrets(self, name):
-        """Refusal when the registry entry of `name` names a secret that credentials/secrets.json lacks: the generator would stop on
-        it at every sync of the project. The check is the generator's own (mcp.resolved_server); only names are read, never printed."""
+        """Refusal when the registry entry of `name` names a secret that credentials/secrets.json lacks: a sync would leave
+        the server out. The check is the generator's own (mcp.resolved_server); only names are read, never printed."""
         secrets = mcp.load_secrets(quiet=True)
         errors = []
         mcp.resolved_server(name, self.registry()[name], secrets, errors)
         if errors:
-            raise Refusal("server '%s' cannot be switched on: %s. Every sync of project '%s' would stop on it. Put that secret in "
+            raise Refusal("server '%s' cannot be switched on: %s. A sync of project '%s' leaves the server out until the secret is there. Put that secret in "
                           "credentials/secrets.json (name it there, never in the registry), or give "
                           "the registry entry another one" % (name, "; ".join(errors), self.name))
 
@@ -678,21 +694,18 @@ def plan(name, profile, changes):
 # ---- writing ---------------------------------------------------------------------------------------------------------------
 
 def _run_tail(r):
-    text = (r.stdout or "") + (r.stderr or "")
-    return " | ".join(l.strip() for l in text.strip().splitlines()[-3:]) or "no output"
+    """The `!` lines of a sync that failed, which say why; its last three lines when it printed none."""
+    lines = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()
+    return " | ".join(l.strip() for l in [l for l in lines if lib.BANG.match(l)] or lines[-3:]) or "no output"
 
 
 def commit(p, undo):
-    """Write what `p` changed and run `plasma sync` on the project. Returns {"written": [paths], "sync": {step: exit code}}.
-    Failure (exit 1) when a file is not what the plan read or is not in the form plasma writes (nothing
-    written), when the second file cannot be written (the first is put back), or when the sync fails after the write
+    """Write what `p` changed and run `plasma sync` on the project. Returns {"written": [paths], "sync": {step: exit code},
+    "left_out": [the sync's line for each server switched on here that it left out on this machine]}.
+    Failure (exit 1) when a file is not what the plan read (nothing written), when the second file cannot be written (the first is put back), or when the sync fails after the write
     (the change stands; `undo` is the command that reverses it). change() has asked may_write() before it comes here."""
     keys = p.changed_files()
-    for k in keys:  # the form plasma writes: a file in another form would be rewritten whole, not just where it changed
-        if lib.dumps(p.start[k]) + "\n" != p.texts[k]:
-            raise Failure("%s is not in the form plasma writes it (two-space JSON, one final newline), so a change would reformat all of "
-                          "it: put it in that form first (`python3 -m json.tool --indent 2 --no-ensure-ascii %s` prints that form: write it with the file tools)" % (lib.short(p.paths[k]), p.paths[k]))
-    result = {"written": [], "sync": {}}
+    result = {"written": [], "sync": {}, "left_out": []}
     try:
         with lib.lock():
             _write(p, keys, result)
@@ -703,6 +716,8 @@ def commit(p, undo):
         result["sync"]["agent config"] = r.returncode
         if r.returncode:
             raise Failure("written, but plasma sync %s --apply exits %d (%s); undo with: %s" % (p.name, r.returncode, _run_tail(r), undo))
+        turned_on = tuple("server %s left out" % n for o, t, n in p.forward() if (o, t) == ("on", "server"))
+        result["left_out"] = [l.strip() for l in r.stdout.splitlines() if l.strip().startswith(turned_on)]
     return result
 
 
@@ -801,6 +816,8 @@ def change(name, profile, changes, yes=False, as_json=False):
             for i in p.items:
                 said = "; ".join(filter(None, (i["layer"], i.get("note")))) if i["changed"] else "no change (%s)" % i["note"]
                 out("  %-3s %-28s %s" % (i["op"], "%s:%s" % (i["type"], i["name"]), said))
+            for note in filter(None, [whole_note(p.paths[k], p.texts[k]) for k in p.changed_files()]):
+                out("  %s" % note)
             out("command: %s" % doc["command"])
             for k, cmd in enumerate(undo):
                 out("%s    %s" % ("undo:" if k == 0 else "then:", cmd))
@@ -824,6 +841,8 @@ def change(name, profile, changes, yes=False, as_json=False):
                 out("written: %s" % ", ".join(res["written"]))
                 if res["sync"]:
                     out("synced: %s" % ", ".join(res["sync"]))
+                for line in res["left_out"]:
+                    out("  %s" % line)
             elif has_terminal():
                 out("nothing written")
         if as_json:

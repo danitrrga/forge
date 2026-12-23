@@ -9,12 +9,12 @@ mise (.apex/durable/toolchain-design.md, with the measurements):
 
   ~/.config/mise/conf.d/plasma.toml   the manifest's `tools`, one line each: mise reads conf.d, so plasma owns
                                      one whole file and never merges into the user's config.toml
-  ~/.default-python-packages         the manifest's `pip` list: libraries that scripts import under plain
-                                     python3, installed by mise into each new python as it installs it
+  ~/.default-python-packages         the manifest's `pip` list: libraries that scripts import, installed by
+                                     mise into each new python as it installs it
 
 Both start with HEADER; a file that exists without it is somebody's own and is never overwritten. A tool is
-looked up with `mise ls --json` (installed at the pin), a pip library with the current `python3`. `--fix`
-installs only what is missing, at its pin, and never upgrades or downgrades one that is present.
+looked up with `mise ls --json` (installed at the pin), a pip library with the python3 mise names
+(`python_exe`). `--fix` installs only what is missing, at its pin, and never upgrades or downgrades one that is present.
 """
 import json
 import os
@@ -224,15 +224,21 @@ def mise_state():
 
 
 def python_exe():
-    """The interpreter pip is asked of: `python3`, which mise puts first on PATH; on Windows the one plasma runs in, since `python3` there
-    is the Microsoft Store stub (exit 9009)."""
-    return sys.executable if sysutil.WINDOWS else "python3"
+    """The interpreter pip is asked of: the python3 mise names, asked from HOME so that a project's mise.toml does not answer. The system's
+    own refuses an install (PEP 668: Homebrew, Debian, Ubuntu), so plain `python3` is only for when mise names none. On Windows it is the
+    one plasma runs in, since `python3` there is the Microsoft Store stub (exit 9009)."""
+    if sysutil.WINDOWS:
+        return sys.executable
+    code, out, _ = tool_run(["mise", "which", "python3"], LIST_TIMEOUT, cwd=lib.HOME)
+    path = out.strip()
+    return path if code == 0 and os.path.isabs(path) else "python3"
 
 
-def pip_state():
-    """({normalised name: version}, why not) of what the current `python3` has installed."""
-    cmd = [python_exe(), "-m", "pip", "list", "--format=json", "--disable-pip-version-check"]
-    code, out, err = tool_run(cmd, LIST_TIMEOUT)
+def pip_state(py):
+    """({normalised name: version}, why not) of what the interpreter `py` has installed, asked from HOME: `-m` puts the working folder
+    first on sys.path, so a project's own `pip.py` would run in pip's place."""
+    cmd = [py, "-m", "pip", "list", "--format=json", "--disable-pip-version-check"]
+    code, out, err = tool_run(cmd, LIST_TIMEOUT, cwd=lib.HOME)
     if code != 0:
         return {}, "`%s` failed (exit %s): %s" % (" ".join(cmd), code, err)
     try:
@@ -246,7 +252,7 @@ def check():
     file (PASS present at the pin, or current; WARN a pip library at another version, which nothing here
     changes; FAIL missing, installed only at another version, a stale, missing or foreign file, or its tool
     could not be asked), `todo` (what --fix can add: {"tools": [(name, pin)], "pip": [(name, pin)], "files":
-    [(label, path, text)]}) and the mise and python3 that were asked. A list that cannot be read or is empty
+    [(label, path, text)]}) and the mise and python that were asked. A list that cannot be read or is empty
     is one FAIL named `toolchain`."""
     todo = {"tools": [], "pip": [], "files": [], "plugins": []}
     if not os.path.exists(MANIFEST):
@@ -257,7 +263,8 @@ def check():
         return [lib.Result("FAIL", "toolchain", why)], todo, ""
     tools = mise_tools(doc["tools"])
     have, mise_why = mise_state() if tools else ({}, None)  # mise is asked only when it has something to install
-    pip_have, pip_why = pip_state() if doc["pip"] else ({}, None)
+    py = python_exe() if doc["pip"] else None  # likewise: python_exe asks mise
+    pip_have, pip_why = pip_state(py) if py else ({}, None)
     results = []
     plasma_file_current = file_state(mise_file(), render_mise(tools)) == "current"
     for e in doc["tools"]:
@@ -324,8 +331,8 @@ def check():
         else:
             results.append(lib.Result("FAIL", label, "%s %s" % (path, "missing" if state == "missing" else "differs from config/toolchain.json")))
             todo["files"].append((label, path, text))
-    py = python_exe()
-    return results, todo, "mise: %s; python: %s" % (shutil.which("mise") or "(none)", (py if os.path.isabs(py) else shutil.which(py)) or "(none)")
+    python = "(not asked)" if py is None else py if os.path.isabs(py) else shutil.which(py) or "(none)"
+    return results, todo, "mise: %s; python: %s" % (shutil.which("mise") or "(none)", python)
 
 
 def write_files(files):
@@ -352,24 +359,25 @@ def write_files(files):
 def install(todo):
     """{entry label: what ran, and how it ended}: ONE `mise install name@pin ...` for every missing tool and ONE
     `pip install name==pin ...` for every missing library, so the resolver sees them together. Never --upgrade:
-    nothing present is touched."""
-    calls = []
-    if todo["tools"]:
-        calls.append((["mise", "install"] + ["%s@%s" % t for t in todo["tools"]], [n for n, _ in todo["tools"]]))
-    if todo["pip"]:
-        calls.append(([python_exe(), "-m", "pip", "install", "--disable-pip-version-check"] + ["%s==%s" % p for p in todo["pip"]],
-                      ["pip:" + n for n, _ in todo["pip"]]))
+    nothing present is touched. Both run from HOME (see pip_state). The python is chosen after `mise install` has ended, which may be what brings it."""
     ran = {}
+
+    def call(argv, labels):
+        code, _, err = tool_run(argv, INSTALL_TIMEOUT, cwd=lib.HOME)
+        cmd = "`%s`" % " ".join(argv)
+        ran.update({label: ("still missing after " + cmd if code == 0 else "%s failed (exit %s): %s" % (cmd, code, err))
+                    for label in labels})
+
     if todo.get("plugins"):  # a plugin pin: plasma's own download into the machine folder, never mise
         from plasma import plugins
         ok, refusal = lib.may_write()
         for e in todo["plugins"]:
             ran[e["name"]] = (plugins.ensure(e) or "still missing after plasma downloaded it") if ok else refusal
-    for argv, labels in calls:
-        code, _, err = tool_run(argv, INSTALL_TIMEOUT)
-        cmd = "`%s`" % " ".join(argv)
-        ran.update({label: ("still missing after " + cmd if code == 0 else "%s failed (exit %s): %s" % (cmd, code, err))
-                    for label in labels})
+    if todo["tools"]:
+        call(["mise", "install"] + ["%s@%s" % t for t in todo["tools"]], [n for n, _ in todo["tools"]])
+    if todo["pip"]:
+        call([python_exe(), "-m", "pip", "install", "--disable-pip-version-check"] + ["%s==%s" % p for p in todo["pip"]],
+             ["pip:" + n for n, _ in todo["pip"]])
     return ran
 
 

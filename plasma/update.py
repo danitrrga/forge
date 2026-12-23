@@ -325,9 +325,10 @@ def step_toolchain():
 
 @contextlib.contextmanager
 def with_python(version):
-    """While it runs, the bin directory of mise's python@<version> is first on PATH, so that pip and the check ask the
-    python that `plasma toolchain --fix` just installed and not the one this process started with. Yields why not (the
-    directory could not be found) or None; no version: nothing changes."""
+    """While it runs, the bin directory of mise's python@<version> is first on PATH. It decides only when mise names no
+    python3 (toolchain.python_exe asks mise first): plain `python3`, which pip and the check then ask, is the python that
+    `plasma toolchain --fix` just installed and not the one this process started with. Yields why not (the directory
+    could not be found) or None; no version: nothing changes."""
     if not version:
         yield None
         return
@@ -350,8 +351,9 @@ def with_python(version):
 def step_pips(pips, python_ver=None):
     """Install each changed library at its new pin (`plasma toolchain --fix` leaves a library that is present at
     another version alone), then check the manifest again: the verdict is the check, and a library that is
-    still at its old version is a failure the check only calls a WARN. With `python_ver` (python itself moved) both run
-    in that python, and the check runs even when no library changed: the new python must hold every pin."""
+    still at its old version is a failure the check only calls a WARN. Both run in the python3 that mise names
+    from HOME, on Windows in the one plasma runs in (toolchain.python_exe). With `python_ver` (python itself moved) the moved python
+    decides only when mise names none, and the check runs even when no library changed: the python that is asked must hold every pin."""
     with with_python(python_ver) as why:
         if why:
             print("! " + why)

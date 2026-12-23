@@ -1,7 +1,8 @@
 """plasma -- one command for the agent-config platform.
 
   plasma init             first run for a new checkout: config/plasma.json, a project file for the checkout itself,
-                         an empty registry and secrets file, then sync --apply --all and doctor
+                         an empty registry and secrets file; then it first installs what the stack's config/toolchain.json pins,
+                         when it has one, and runs sync --apply --all and doctor
   plasma project add DIR|NAME  set up a project: config/projects/NAME.claude.json, sync, repo kit, review gate, plugin setup
   plasma sync [NAME | --all] [--apply]  regenerate every project's config (or NAME's), in a fixed order, one run at a time
   plasma skills [--apply] the online skills, the skill links (~/.claude/skills) and the plugin CLIs (~/.local/bin), which belong to the machine, not to a project
@@ -69,16 +70,29 @@ SKILLS = [
 
 def skills_row():
     """The `skills` row: the skills of skills/ with their group folders (skills.leaves). A leaf name that two folders hold is a FAIL naming both
-    paths, since only one of them can be linked by that name. None at all is a SKIP, NOT RUN, NOT ARMED: skills/ is the user's own data, so a
+    paths, since only one of them can be linked by that name, and so is a skill with no link in ~/.claude/skills, or a real folder in the link's
+    place (relink_skills.py unlinked). None at all is a SKIP, NOT RUN, NOT ARMED: skills/ is the user's own data, so a
     new checkout has none and `plasma init` must not stop on it."""
     base = os.path.join(lib.STACK, "skills")
     found, clashes = skills.leaves(base)
     if not found:
         return lib.Result("SKIP", "skills", lib.NOT_ARMED + "no skill in %s, so no name was looked at" % lib.short(base))
+    missing, blocked = lib.load_module("relink_skills", os.path.join(lib.ROOT, "scripts", "sync", "relink_skills.py")).unlinked()
+    bad = []
     if clashes:
-        return lib.Result("FAIL", "skills", "%d leaf name(s) held twice, only the first is linked: %s" % (
-            len(clashes), "; ".join("%s in %s and in %s" % (n, lib.short(a), lib.short(b)) for n, a, b in clashes)))
-    return lib.Result("PASS", "skills", "looked at %d skill(s) in %d group(s), every name once" % (len(found), len(skills.groups(base))))
+        bad.append("%d leaf name(s) held twice, only the first is linked: %s -- rename or delete one of the two folders: a skill's name is its "
+                   "folder's, wherever the group puts it" % (
+                       len(clashes), "; ".join("%s in %s and in %s" % (n, lib.short(a), lib.short(b)) for n, a, b in clashes)))
+    if missing:
+        bad.append("%d skill(s) not linked, so no session has them: %s -- run plasma skills --apply" % (len(missing), ", ".join(missing)))
+    if blocked:
+        bad.append("not linked, something else has the name: %s -- move it away, then run plasma skills --apply" % ", ".join(lib.short(p) for p in blocked))
+    if bad:
+        return lib.Result("FAIL", "skills", "; ".join(bad))
+    mirror = adapters.skill_dirs()["claude"]
+    return lib.Result("PASS", "skills", "looked at %d skill(s) in %d group(s), every name once%s" % (
+        len(found), len(skills.groups(base)),
+        "; %s is itself a link, which plasma leaves alone, so the links in it were not looked at" % lib.short(mirror) if os.path.islink(mirror) else ""))
 
 
 def skill_name_clashes(only=None):
@@ -1891,7 +1905,7 @@ def orca_leftovers_row():
 
 CHECKS = [
     ("skill refs", skill_refs_row, "fix the project's skills_keep, or install the skill on this machine if it is meant to be here"),
-    ("skills", skills_row, "rename or delete one of the two folders: a skill's name is its folder's, wherever the group puts it"),
+    ("skills", skills_row, None),  # each problem carries its own fix
     ("skill names", skill_name_clashes, "rename the project skill, or delete it if it was meant to be the global one"),
     ("project roots", nested_project_roots, "git init in the nested project's directory and ignore it from the outer repository: an outer project's skill overrides switch the inner project's skills off, and an inner 'on' does not win (skills/new-project makes every project its own repository)"),
     ("frozen drift", frozen_drift, "plasma writes nothing there, and Claude Code rewrites the file itself (approvals, permissions); lift `frozen` in the project file to bring it back to the generator's output"),
@@ -2678,6 +2692,16 @@ def cmd_init(a):
     # is not there, an integration that is off) never gets this far: init_choices leaves Codex off without codex,
     # and the generators and the doctor print NOT RUN, NOT ARMED / SKIP and exit 0.
     failed = []
+    if os.path.exists(toolchain.MANIFEST):
+        # First, because the doctor that ends init fails on a pin that is not installed, and a plugin pin brings skills for the next step.
+        doc, _ = toolchain.entries()  # a list that cannot be read names nothing here: the step says why
+        pins = ["%s %s" % (e["name"], e["version"]) for e in doc.get("tools", []) if toolchain.wanted(e)[0]]
+        pins += ["pip:%s %s" % (e["name"], e["version"]) for e in doc.get("pip", [])]
+        if pins:
+            print("plasma init installs what this stack pins: %s -- it downloads what is missing, which can take several minutes" % ", ".join(pins))
+        code = init_step("toolchain", ["bin/plasma", "toolchain", "--fix"])
+        if code:
+            failed.append(("toolchain", code))
     code = init_step("skills", ["bin/plasma", "skills", "--apply"])  # the skill mirror used to come from sync
     if code:
         failed.append(("skills", code))
@@ -2689,6 +2713,8 @@ def cmd_init(a):
         failed.append(("doctor", code))
     if failed:
         print("! plasma init: failed -- %s" % ", ".join("%s (exit %d)" % f for f in failed))
+        if failed[0][0] == "toolchain":  # a second init refuses, so it cannot finish this one
+            print("to finish, once what the toolchain step says is fixed: plasma toolchain --fix, then plasma skills --apply")
     print("put your own skills in %s/<name>/SKILL.md (your stack's own git versions them), then run plasma skills --apply" % lib.stack_dir("skills"))
     print("next: plasma project add <path>")
     return 1 if failed else 0
@@ -2864,7 +2890,7 @@ def build_parser():
                    "when it has none) as `current`; inside a session started by plasma start, PLASMA_SESSION is the default")
     t.set_defaults(fn=configure.cmd_list)
     t = sub.add_parser("config", help="change a project's skills, groups, servers and options, each in the layer that owns it: by --on/--off flags, or, with none and a terminal, on a selector screen",
-                       formatter_class=RAW, epilog=examples("plasma config myapp --off skill:grilling --on server:neon", "plasma config --off option:ui",
+                       formatter_class=RAW, epilog=examples("plasma config myapp --on option:ui", "plasma config --off option:ui",
                                                             "plasma config myapp @marketing --off skill:grilling --apply", "plasma config --names"))
     t.add_argument("targets", nargs="*", metavar="[NAME] [@PROFILE]", help="the project (default: this directory's) and, after it, one of its profiles, "
                    "whose row is then the one changed; both come before the flags")
@@ -2930,7 +2956,8 @@ def build_parser():
     c.add_argument("--docs", action="store_true", help="the docs branch's mode (the git hooks pick it for apex-docs): a bare date is not flagged, every other pattern is")
     c.add_argument("--root", help="scan this other git repository instead of the checkout (its tracked files, plasma's lists)")
     c.set_defaults(fn=lambda a: _publish().cmd_lint(a))
-    i = sub.add_parser("init", help="first run: the two homes (~/stack, your setup; ~/.plasma, plasma's machine folder), sync --apply --all, doctor")
+    i = sub.add_parser("init", help="first run: the two homes (~/stack, your setup; ~/.plasma, plasma's machine folder), then it first installs what "
+                                    "the stack's config/toolchain.json pins, when it has one, and runs sync --apply --all, doctor")
     i.add_argument("--yes", action="store_true", help="take what init found (Codex) without asking")
     i.add_argument("--with", dest="with_names", type=names_list, default=[], metavar="a,b", help="switch these integrations on")
     i.add_argument("--without", dest="without_names", type=names_list, default=[], metavar="a,b", help="leave these integrations off")
