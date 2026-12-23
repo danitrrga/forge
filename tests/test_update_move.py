@@ -15,8 +15,10 @@ for a refusal:
   FAIL a guard that crashes on each call: accepted = True, want False
   FAIL a guard that is not there: accepted = True, want False
 """
+import concurrent.futures
 import contextlib
 import errno
+import itertools
 import os
 import shutil
 import subprocess
@@ -127,11 +129,10 @@ class Toys:
         self.new = commit(self.remote, V2, RUNS2)
         shutil.copytree(self.behind, self.fetched, symlinks=True)
         sandbox.git(self.fetched, "fetch", "-q")
-        self.n = 0
+        self.numbers = itertools.count(1)
 
     def repo(self, template=None):
-        self.n += 1
-        dst = os.path.join(TMP, "repo %d" % self.n)
+        dst = os.path.join(TMP, "repo %d" % next(self.numbers))
         shutil.copytree(template or self.fetched, dst, symlinks=True)
         return dst
 
@@ -159,7 +160,7 @@ def refused(label, repo, sha, before, why, *names):
     want(label + ": refused", bool(why), True)
 
 
-def half(repo):
+def half(repo, old, new):
     """What a move that was cut off leaves: some files deleted, replaced and added, others not yet, HEAD still at the old version."""
     os.unlink(os.path.join(repo, "gone/deep/old.txt"))
     for rel in ("change.txt", "run.cmd", "new/deep/added.txt"):
@@ -188,18 +189,35 @@ def killed(repo, old, new):
     want("a killed move: half of the files changed", 0 < len(changed(on_disk(V1), files(repo))) < len(changed(on_disk(V1), on_disk(V2))), True)
 
 
+def at_once(calls):
+    """The calls four at a time: each has a repository or a folder of its own and patches nothing."""
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for done in [pool.submit(*c) for c in calls]:
+            done.result()
+
+
 def swap_group():
     toys = Toys()
-    old, new = toys.old, toys.new
+    ways = [(half, "a cut-off move"), (killed, "a killed move")]
+    at_once([(there_and_back, toys), (own_work_beside, toys), (in_the_way, toys), (behind_a_link, toys), (held_file, toys), (trial_cases, toys),
+             (last_step, toys), (links_and_submodules,), (newest_cases, toys), (cannot_follow, toys)]
+            + [(cut_off, toys, cut, label, back) for cut, label in ways for back in (True, False)])
+    refused_in_the_middle(toys)
+    two_disks(toys)
+    linked_worktree(toys)
 
-    repo = toys.repo()
+
+def there_and_back(toys):
+    repo, old, new = toys.repo(), toys.old, toys.new
     want("forward: why not", swap.move(repo, old, new), None)
     is_at("forward", repo, new, V2, RUNS2)
     want("back: why not", swap.move(repo, new, old), None)
     is_at("back", repo, old, V1, RUNS1)
 
-    # The person's own work that is not in the way stays, an edit of a tracked file included.
-    repo = toys.repo()
+
+def own_work_beside(toys):
+    """The person's own work that is not in the way stays, an edit of a tracked file included."""
+    repo, old, new = toys.repo(), toys.old, toys.new
     mine = {"same.txt": b"mine\n", "notes/mine.txt": b"mine\n", "x.local": b"mine\n"}
     for rel, text in mine.items():
         put(repo, rel, text.decode())
@@ -208,7 +226,10 @@ def swap_group():
     want("own work beside it, back: why not", swap.move(repo, new, old), None)
     is_at("own work beside it, back", repo, old, V1, RUNS1, mine)
 
-    # In the way: an edit of a file that changes, of one that goes, a deletion, and files of the person's where new ones go.
+
+def in_the_way(toys):
+    """An edit of a file that changes, of one that goes, a deletion, and files of the person's where new ones go."""
+    old, new = toys.old, toys.new
     for label, rel in (("a local edit", "change.txt"), ("an edit of a file that goes", "gone/deep/old.txt"),
                        ("an untracked file", "new/deep/added.txt"), ("an ignored file", "kept.local")):
         repo = toys.repo()
@@ -220,8 +241,10 @@ def swap_group():
     before = files(repo)
     refused("a file the person deleted", repo, old, before, swap.move(repo, old, new), "change.txt")
 
-    # A folder of the repository that the person replaced by a link: nothing is written or deleted through it.
-    repo, outside = toys.repo(), os.path.join(TMP, "outside")
+
+def behind_a_link(toys):
+    """A folder of the repository that the person replaced by a link: nothing is written or deleted through it."""
+    repo, old, new, outside = toys.repo(), toys.old, toys.new, os.path.join(TMP, "outside")
     shutil.move(os.path.join(repo, "gone"), outside)
     try:
         sandbox.link_dir(outside, os.path.join(repo, "gone"))
@@ -232,21 +255,24 @@ def swap_group():
         refused("a folder that is a link", repo, old, before, swap.move(repo, old, new), "gone/deep/old.txt")
         want("a folder that is a link: the file behind it is there", os.path.exists(os.path.join(outside, "deep", "old.txt")), True)
 
-    # A move that was cut off half way: back to the old version, or on to the new one.
-    for label, cut in (("a cut-off move", half), ("a killed move", lambda repo: killed(repo, old, new))):
-        repo = toys.repo()
-        cut(repo)
+
+def cut_off(toys, cut, label, back):
+    """A move that was cut off half way: back to the old version, or on to the new one."""
+    repo, old, new = toys.repo(), toys.old, toys.new
+    cut(repo, old, new)
+    if back:
         want(label + ", back: why not", swap.move(repo, new, old), None)
         want(label + ", back: added file still there", os.path.exists(os.path.join(repo, "new/deep/added.txt")), False)
         is_at(label + ", back", repo, old, V1, RUNS1)
-        repo = toys.repo()
-        cut(repo)
+    else:
         want(label + ", finished: why not", swap.move(repo, old, new), None)
         is_at(label + ", finished", repo, new, V2, RUNS2)
 
-    # One file held open by another program: nothing moves, and the same call works when the file is free.
+
+def held_file(toys):
+    """One file held open by another program: nothing moves, and the same call works when the file is free."""
+    repo, old, new = toys.repo(), toys.old, toys.new
     if WINDOWS:
-        repo = toys.repo()
         before = files(repo)
         with open(os.path.join(repo, "tool.sh"), "rb"):
             why = swap.move(repo, old, new)
@@ -256,8 +282,10 @@ def swap_group():
     else:
         notrun.append("held file: an open file stops no rename on this system")
 
-    # A file that refuses in the middle, after others were replaced: those go back.
-    repo = toys.repo()
+
+def refused_in_the_middle(toys):
+    """A file that refuses after others were replaced: those go back."""
+    repo, old, new = toys.repo(), toys.old, toys.new
     before, real, done = files(repo), os.replace, []
 
     def replace(src, dst):
@@ -289,15 +317,19 @@ def swap_group():
     want("one does not go back, later: why not", swap.move(repo, old, new), None)
     is_at("one does not go back, later", repo, new, V2, RUNS2)
 
-    # A git folder on another disk: the files could be deleted and not replaced, so nothing starts.
-    repo, real_stat = toys.repo(), os.stat
+
+def two_disks(toys):
+    """A git folder on another disk: the files could be deleted and not replaced, so nothing starts."""
+    repo, old, new, real_stat = toys.repo(), toys.old, toys.new, os.stat
     before = files(repo)
     with patched(os, "stat", lambda p, *a, **k: types.SimpleNamespace(st_dev=-1) if str(p).endswith("plasma-swap") else real_stat(p, *a, **k)):
         why = swap.move(repo, old, new)
     refused("a git folder on another disk", repo, old, before, why, "two disks")
 
-    # The trial sees the whole new version before anything moves, and its no is the answer.
-    repo, seen = toys.repo(), []
+
+def trial_cases(toys):
+    """The trial sees the whole new version before anything moves, and its no is the answer."""
+    repo, old, new, seen = toys.repo(), toys.old, toys.new, []
     before = files(repo)
 
     def trial(folder):
@@ -311,8 +343,10 @@ def swap_group():
     want("a trial that accepts: why not", swap.move(repo, old, new, lambda folder: None), None)
     is_at("a trial that accepts", repo, new, V2, RUNS2)
 
-    # A linked worktree, whose git folder is elsewhere, with a git hook's GIT_DIR aimed at another repository.
-    repo, other = toys.repo(), toys.repo()
+
+def linked_worktree(toys):
+    """A linked worktree, whose git folder is elsewhere, with a git hook's GIT_DIR aimed at another repository."""
+    repo, other, old, new = toys.repo(), toys.repo(), toys.old, toys.new
     linked = os.path.join(TMP, "linked worktree")
     sandbox.git(repo, "worktree", "add", "-q", "-b", "linked", linked, old)
     os.environ["GIT_DIR"] = os.path.join(other, ".git")
@@ -324,8 +358,10 @@ def swap_group():
     is_at("a linked worktree", linked, new, V2, RUNS2)
     is_at("the repository GIT_DIR named", other, old, V1, RUNS1)
 
-    # The last step refuses, after every file was replaced.
-    repo = toys.repo()
+
+def last_step(toys):
+    """The last step refuses, after every file was replaced; and a version that is not there."""
+    repo, old, new = toys.repo(), toys.old, toys.new
     before, lock = files(repo), os.path.join(repo, ".git", "index.lock")
     open(lock, "w").close()
     why = swap.move(repo, old, new)
@@ -333,11 +369,9 @@ def swap_group():
     refused("a locked index", repo, old, before, why, "index.lock")
     is_at("a locked index", repo, old, V1, RUNS1)
 
-    links_and_submodules()
     repo = toys.repo()
     want("an unknown version: refused", "0" * 39 + "1" in (swap.move(repo, old, "0" * 39 + "1") or ""), True)
     is_at("an unknown version", repo, old, V1, RUNS1)
-    newest_cases(toys)
 
 
 def links_and_submodules():
@@ -390,6 +424,8 @@ def newest_cases(toys):
     for fetch in (False, True):
         want("newest, nothing new, fetch %s" % fetch, swap.newest(repo, fetch), (new, None, None))
 
+
+def cannot_follow(toys):
     def nothing(label, repo, *names):
         for fetch in (False, True):
             at, to, why = swap.newest(repo, fetch)
@@ -422,11 +458,13 @@ CRASHED = 'refuse("the guard crashed on this call (NameError: x), so it is refus
 
 
 def trial_group():
-    n = [0]
+    calls = []
 
     def accepted(label, expected, guard, *names, **beside):
-        n[0] += 1
-        folder = os.path.join(TMP, "trial %d" % n[0])
+        calls.append((judge, label, expected, guard, names, beside))
+
+    def judge(label, expected, guard, names, beside):
+        folder = os.path.join(TMP, "trial of " + label)
         os.makedirs(os.path.join(folder, "hooks"))
         for name, text in dict(beside, **({"guard_tool_use": guard} if guard is not None else {})).items():
             put(folder, "hooks/%s.py" % name, text)
@@ -445,6 +483,8 @@ def trial_group():
              worktree_guard="import no_such_module_here\n")
     accepted("a test beside the hooks is not loaded", True, GUARD % REFUSES, test_hook="raise SystemExit(1)\n")
     accepted("a hook is loaded and not run", True, GUARD % REFUSES, other='if __name__ == "__main__":\n    raise SystemExit(1)\n')
+
+    at_once(calls)
 
     # The real hooks, on a machine where one project's own guard file is broken: the trial reads no project's.
     folder = os.path.join(TMP, "the real hooks")

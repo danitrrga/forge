@@ -81,26 +81,32 @@ def _move(repo, old, new, trial, room):
     if os.stat(room).st_dev != os.stat(repo).st_dev:
         raise Refused("%s and its git folder are on two disks, so its files cannot be replaced whole" % lib.short(repo))
     fresh, index = os.path.join(room, "new"), os.path.join(room, "index")
-    changes = _changes(repo, old, new)
-    _git(repo, "read-tree", new, GIT_INDEX_FILE=index)
-    _git(repo, "checkout-index", "-a", "--prefix=%s/" % fresh.replace(os.sep, "/"), GIT_INDEX_FILE=index, GIT_ATTR_SOURCE=new)
-
-    now = _blobs(repo, changes)
-    mine = [p for p in changes if now[p] not in changes[p]]
-    if mine:
-        raise Refused('%s has files of your own or local edits in the way: %s. Nothing changed. `git -C "%s" status` shows them; move them away, '
-                      'or drop an edit with `git -C "%s" checkout -- FILE`, and run this again' % (lib.short(repo), ", ".join(mine), repo, repo))
-    why = trial(fresh) if trial else None
-    if why:
-        raise Refused(why)
+    # {path: git's letter}, A for one that only `new` has and D for one that only `old` has; a submodule's folder is git's own to move.
+    listed = _git(repo, "diff-tree", "-r", "-z", "--name-status", "--no-renames", "--ignore-submodules", old, new).split("\0")
+    changes = dict(zip(listed[1::2], listed[::2]))
 
     def at(p):
         return os.path.join(repo, p)
 
-    there = [p for p in changes if now[p] is not None]
+    # A file is the person's own when it is neither what `old` has there nor what `new` has: a move that was cut off left some of `new`.
+    mine = set(changes)
+    for version, lacks in ((old, "A"), (new, "D")):
+        _git(repo, "read-tree", version, GIT_INDEX_FILE=index)
+        edited = _git(repo, "diff", "-z", "--name-only", GIT_INDEX_FILE=index).split("\0")
+        mine = {p for p in mine if (_is_file(at(p)) if changes[p] == lacks else p in edited)}
+    mine = sorted(mine | {p for p in changes if sysutil.leads_out(os.path.dirname(at(p)), repo)})
+    if mine:
+        raise Refused('%s has files of your own or local edits in the way: %s. Nothing changed. `git -C "%s" status` shows them; move them away, '
+                      'or drop an edit with `git -C "%s" checkout -- FILE`, and run this again' % (lib.short(repo), ", ".join(mine), repo, repo))
+    _git(repo, "checkout-index", "-a", "--prefix=%s/" % fresh.replace(os.sep, "/"), GIT_INDEX_FILE=index, GIT_ATTR_SOURCE=new)
+    why = trial(fresh) if trial else None
+    if why:
+        raise Refused(why)
+
+    there = [p for p in changes if _is_file(at(p))]
     for p in there:
         try:
-            if changes[p][0]:  # by its old name alone: where the disk is blind to case, a rename to the new one would change it
+            if changes[p] != "A":  # by its old name alone: where the disk is blind to case, a rename to the new one would change it
                 _patient(os.rename, at(p), at(p))
         except OSError as e:
             raise Refused("%s is held open by another program (%s). Nothing changed. Close that program and run this again" % (at(p), e.strerror))
@@ -110,9 +116,9 @@ def _move(repo, old, new, trial, room):
     begun = []
     try:
         # The deletions first: a file can become a folder, and a folder a file.
-        for p in sorted(changes, key=lambda p: changes[p][1] is not None):
+        for p in sorted(changes, key=lambda p: changes[p] != "D"):
             begun.append(p)
-            if changes[p][1] is None:
+            if changes[p] == "D":
                 _remove(at(p))
             else:
                 _put(os.path.join(fresh, p), at(p))
@@ -132,36 +138,8 @@ def _move(repo, old, new, trial, room):
         raise
 
 
-def _changes(repo, old, new):
-    """{path: (its blob in `old`, its blob in `new`)} of what differs, None where a version lacks it. A submodule is a folder that git
-    leaves to its own command, so it counts as lacking."""
-    fields = _git(repo, "diff-tree", "-r", "-z", "--raw", "--no-renames", old, new).split("\0")
-    out = {}
-    for meta, path in zip(fields[::2], fields[1::2]):
-        mode_a, mode_b, a, b = meta.lstrip(":").split()[:4]
-        sides = tuple(None if mode in ("000000", "160000") else blob for mode, blob in ((mode_a, a), (mode_b, b)))
-        if any(sides):
-            out[path] = sides
-    return out
-
-
-def _blobs(repo, paths):
-    """{path: the blob git would store for what is there now}, None where no file is. A file behind a link that leaves the repository is
-    no blob of it."""
-    out, plain = {}, []
-    for p in paths:
-        full = os.path.join(repo, p)
-        if sysutil.leads_out(os.path.dirname(full), repo):
-            out[p] = "outside"
-        elif os.path.islink(full):
-            out[p] = _git(repo, "hash-object", "--stdin", data=os.fsencode(os.readlink(full).replace(os.sep, "/"))).strip()
-        elif os.path.isfile(full):
-            plain.append(p)
-        else:
-            out[p] = None
-    if plain:
-        out.update(zip(plain, _git(repo, "hash-object", "--stdin-paths", data=os.fsencode("\n".join(plain) + "\n")).split()))
-    return out
+def _is_file(path):
+    return os.path.isfile(path) or os.path.islink(path)
 
 
 def _patient(do, *args):
@@ -183,7 +161,7 @@ def _put(src, dst):
 
 def _remove(path):
     """The file, when it is still there, and the folders that are empty without it."""
-    if os.path.isfile(path) or os.path.islink(path):
+    if _is_file(path):
         _patient(os.unlink, path)
     with contextlib.suppress(OSError):
         os.removedirs(os.path.dirname(path))
