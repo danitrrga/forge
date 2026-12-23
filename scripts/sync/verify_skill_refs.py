@@ -36,7 +36,8 @@ def main():
     # The generator's own definition of an installed skill: a dot directory (~/.claude/skills/.trash)
     # is not one, so `skills_keep: [".trash"]` passed here while the generator never kept it.
     installed = skills.global_skills()
-    bad = dangling = 0
+    dangling = 0
+    bad = []  # one line per problem, each with its project: the last line of the output is the doctor's row
     read = names = 0  # projects read, and skill names looked at (a wildcard is not a name)
     # A project lib cannot read is skipped by lib.projects(); it is counted here, so a broken
     # project still exits 1 as the json.load traceback did, now on its own line.
@@ -48,7 +49,7 @@ def main():
             print("  - %-28s no skills_keep (untrimmed pass-through)" % name)
             continue
         if keep == []:
-            bad += 1
+            bad.append("%s: skills_keep is []" % name)
             print("  ! %-28s skills_keep: [] -- trimming ON, every global skill off" % name)
             continue
         if "*" in keep:
@@ -64,13 +65,13 @@ def main():
         else:
             print("  = %-28s %3d names, all resolve" % (name, len(keep)))
     for fname, why in skipped:
-        bad += 1
+        bad.append("%s could not be read" % fname)
         print("  ! %-28s could not be read: %s" % (fname, why))
     if not read and not skipped:
-        bad += 1
+        bad.append("no project read")
         print("  ! no project read: looked at zero skills_keep lists")
     seen = "looked at %d project(s), %d name(s)" % (read, names)
-    verdict = ("%d problem(s)" % bad if bad else "%d name(s) not installed on this machine" % dangling if dangling
+    verdict = ("%d problem(s): %s" % (len(bad), "; ".join(bad)) if bad else "%d name(s) not installed on this machine" % dangling if dangling
                else "every skills_keep name resolves, none empty")
     print("\n%d installed skills | %s | %s" % (len(installed), seen, verdict))
     return 1 if bad else DANGLING if dangling else 0

@@ -74,8 +74,8 @@ def is_profile(arg, cwd):
 
 
 def shell_from_env(env):
-    """The shell `$SHELL` names (its file name), or None when it is not one of SHELLS."""
-    name = os.path.basename(env.get("SHELL", ""))
+    """The shell `$SHELL` names (its file name, without the `.exe` it has in Git Bash on Windows), or None when it is not one of SHELLS."""
+    name = os.path.basename(env.get("SHELL", "")).removesuffix(".exe")
     return name if name in SHELLS else None
 
 

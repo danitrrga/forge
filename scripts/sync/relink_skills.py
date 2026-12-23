@@ -90,6 +90,23 @@ def _points_into_src(p):
         return False
 
 
+def link_state(link, target):
+    """What a run finds at `link`: "linked" to `target`, "missing" (no link, or one that goes elsewhere), or "blocked" by a real folder or file."""
+    if os.path.islink(link):
+        return "linked" if os.path.exists(link) and sysutil.same(link, target) else "missing"
+    return "blocked" if os.path.exists(link) else "missing"
+
+
+def unlinked():
+    """([skill of skills/ with no link in Claude Code's folder], [path a real folder or file blocks]): what the doctor's `skills` row fails on.
+    Both empty when that folder is itself a link, which main() leaves alone."""
+    mirror = adapters.skill_dirs()["claude"]
+    if os.path.islink(mirror):
+        return [], []
+    states = {n: link_state(os.path.join(mirror, n), path) for n, path in skill_sources()[0].items()}
+    return [n for n, s in states.items() if s == "missing"], [os.path.join(mirror, n) for n, s in states.items() if s == "blocked"]
+
+
 def main(argv=None, world=None):
     # A dry-run until --apply, like every generator.
     ctx = lib.context(sys.argv[1:] if argv is None else argv)
@@ -171,13 +188,15 @@ def main(argv=None, world=None):
             link = os.path.join(t, n)
             target = sources[n]
             try:
+                state = link_state(link, target)
+                if state == "linked":
+                    continue
                 if os.path.islink(link):
-                    if not (os.path.exists(link) and sysutil.same(link, target)):
-                        if not dry:
-                            lib.replace_symlink(target, link)
-                        created += 1
-                        repointed.add(n)
-                elif os.path.exists(link):
+                    if not dry:
+                        lib.replace_symlink(target, link)
+                    created += 1
+                    repointed.add(n)
+                elif state == "blocked":
                     # A REAL dir/file with this name exists in the mirror — a skill
                     # authored in the wrong place. Don't auto-destroy; surface it.
                     blocked.append(link)
