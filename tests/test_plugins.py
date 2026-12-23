@@ -814,6 +814,28 @@ try:
     check("plugin add --edit: the folder is a link to PATH", code == 0 and os.path.realpath(elink) == os.path.realpath(mine), (code, out))
     code, out = run_cli("plugin", "list")
     check("plugin list: shows the link's target", "editable" in out and "mine" in out, out)
+    # a pinned plugin linked to an own folder: the list shows the folder in use. Seen failing: "FAIL plugin list: a pinned plugin linked with
+    # --edit shows the folder -- pinned               pin owner/pinned at ddddddd".
+    run_cli("plugin", "add", "pinned", "--edit", mine)
+    line = next((l for l in run_cli("plugin", "list")[1].splitlines() if l.startswith("pinned ")), "")
+    check("plugin list: a pinned plugin linked with --edit shows the folder", "link -> " in line and "mine" in line, line)
+    # Seen failing: "FAIL plugin remove of a name that is not there: exit 1 with the names there are -- (0, 'removed plugin nope\n')".
+    code, out = run_cli("plugin", "remove", "nope")
+    check("plugin remove of a name that is not there: exit 1 with the names there are",
+          code == 1 and out.startswith("! ") and "nope" in out and "editable" in out and "pinned" in out and "removed" not in out, (code, out))
+    # The skill links that a removal breaks. Seen failing: "FAIL plugin remove: its last line names the command that takes the broken skill links out
+    # -- removed plugin linky".
+    for name in ("linky", "unlinked"):
+        home = os.path.join(TOY, name)
+        write(os.path.join(home, "plasma-plugin.json"), "{}")
+        write(os.path.join(home, "skills", name + "-skill", "SKILL.md"), "x")
+        run_cli("plugin", "add", name, "--edit", home)
+    lib.symlink(os.path.join(lib.MACHINE, "plugins", "linky", "skills", "linky-skill"), os.path.join(HOME, ".claude", "skills", "linky-skill"))
+    code, out = run_cli("plugin", "remove", "linky")
+    check("plugin remove: its last line names the command that takes the broken skill links out", code == 0 and "plasma skills --apply" in out.splitlines()[-1], out)
+    lib.unlink(os.path.join(HOME, ".claude", "skills", "linky-skill"))
+    code, out = run_cli("plugin", "remove", "unlinked")
+    check("plugin remove: no such line when no link breaks", code == 0 and "plasma skills" not in out, out)
     projects_of(user={"plugins": ["editable"]})
     code, out = run_cli("plugin", "remove", "editable")
     check("plugin remove refuses while a project lists the plugin", code == 1 and "user" in out and os.path.islink(elink), (code, out))
@@ -976,6 +998,12 @@ try:
           "GITHUB_TOKEN" in out and "secrets.json" in out and "--edit" in out, out)
     # PR 504 review: on a machine with no toolchain.json a failed add leaves no file, so the doctor row is SKIP, not "lists 0 entries".
     # Seen failing at the PR head: the file existed as {"tools": [], "pip": []} and toolchain.row() was FAIL.
+    # The last removal above took the file: it held nothing else. Seen failing: "FAIL plugin remove: the last pin takes toolchain.json with it --
+    # {'tools': [], 'pip': []}", which plasma doctor FAILs as "lists 0 entries".
+    check("plugin remove: the last pin takes toolchain.json with it", not os.path.exists(toolchain.MANIFEST), lib.read_json(toolchain.MANIFEST, quiet=True))
+    write(toolchain.MANIFEST, json.dumps({"_doc": "mine", "tools": [plugins.pin_entry("solo", "owner/solo", SHA)], "pip": []}))
+    code, out = run_cli("plugin", "remove", "solo")
+    check("plugin remove: a toolchain.json that holds a note of the person's stays", code == 0 and lib.read_json(toolchain.MANIFEST).get("_doc") == "mine", (code, out))
     os.remove(toolchain.MANIFEST)
     code, out = run_cli("plugin", "add", "owner/secretplug")
     check("#494 no toolchain.json before a failed add: none after, the toolchain row is SKIP", code == 1 and not os.path.exists(toolchain.MANIFEST)

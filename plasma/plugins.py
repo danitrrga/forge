@@ -1452,12 +1452,27 @@ def _commands():
     return 1 if failed else 0
 
 
+def _names():
+    """The names of the plugins this machine has a pin or a folder of, sorted."""
+    try:
+        names = os.listdir(os.path.join(lib.MACHINE, "plugins"))
+    except FileNotFoundError:
+        names = []
+    return sorted(set(pins()) | {n for n in names if NAME.match(n)})
+
+
 def _remove(name):
+    if name not in _names():
+        print("! plasma plugin remove %s: no plugin of that name (%s)" % (name, "there are: " + ", ".join(_names()) if _names() else "there is none"))
+        return 1
     listing = _projects_listing(name)
     if listing:
         print("! plasma plugin remove %s: listed by %s; take it out of their `plugins` first" % (name, ", ".join(listing)))
         return 1
-    link, entry = folder(name), pins().get(name)
+    from plasma import adapters, skills
+    link, entry, mirror = folder(name), pins().get(name), adapters.skill_dirs()["claude"]
+    own = os.path.join(link, "skills")
+    linked = [s for s in skills.skill_dirs(own) if os.path.islink(os.path.join(mirror, s)) and sysutil.same(os.path.join(mirror, s), os.path.join(own, s))]
     if os.path.lexists(link):
         if not os.path.islink(link):
             print("! plugins/%s is a folder of its own, not a link: delete it yourself" % name)
@@ -1471,22 +1486,23 @@ def _remove(name):
         if why:
             print("! " + why)
             return 1
+        if not any(doc.values()):  # an empty list is a FAIL of the doctor's toolchain row, a missing file is not
+            lib.unlink(toolchain.MANIFEST)
     print("removed plugin %s%s" % (name, " and its pin" if entry else ""))
-    return _commands()
+    code = _commands()
+    if linked:
+        print("run `plasma skills --apply` too: %d skill link(s) in %s now point nowhere" % (len(linked), lib.short(mirror)))
+    return code
 
 
 def _list():
     pinned, rows = pins(), {}
-    try:
-        names = os.listdir(os.path.join(lib.MACHINE, "plugins"))
-    except FileNotFoundError:
-        names = []
-    for n in sorted(set(pinned) | {x for x in names if NAME.match(x)}):
+    for n in _names():
         link = folder(n)
-        if os.path.islink(link) and n in pinned:
+        if n in pinned and _pin_link(link, n):
             rows[n] = "pin %s at %s" % (pinned[n]["repo"], pinned[n]["version"][:7])
         elif os.path.islink(link):
-            rows[n] = "link -> %s" % lib.short(os.path.realpath(link))
+            rows[n] = "link -> %s%s" % (lib.short(os.path.realpath(link)), " (its pin is not in use)" if n in pinned else "")
         elif os.path.isdir(link):
             rows[n] = "folder"
         else:
