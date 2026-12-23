@@ -971,6 +971,7 @@ def case_u_both():
     write_json(os.path.join(w.pp("profiled"), "team.json"), {"plugins": ["both"]})
     for name, more in (("multi", {"plugins": ["both"]}), ("plain", {"plugins": ["both"]}), ("profiled", {"shared": "team.json"})):
         write_json(os.path.join(w.stack, "config", "projects", name + ".claude.json"), dict(w.proj(name), **more))
+    case_u_origins(w)
     for target, skill, layer in ((["multi"], "toy-c", "extras"), (["multi"], "toy-common", "common_opt_out"), (["plain"], "toy-d", "skills_keep"),
                                  (["profiled", "@x"], "toy-c", "profiles.offered.x.skills")):
         label = "%s --off skill:%s" % (" ".join(target), skill)
@@ -991,6 +992,44 @@ def case_u_both():
           code == 2 and "team.json (skills_keep)" in err and "skill 'toy-c' is still on: plugin 'both'" in err, (code, out, err))
     code, out, err = w.plasma_cmd(["config", "bare", "--off", "skill:toy-b"])
     check("u: (control) and of a skill that no plugin brings names none", code == 2 and "plugin" not in err, (code, out, err))
+
+
+def case_u_origins(w):
+    """In case_u_both's world: `plasma list NAME` says `plugin:NAME` for a skill that a plugin brings, beside the project's own layers, and `--on`
+    of a skill that a plugin keeps answers so and writes nothing. Seen failing:
+    "FAIL u: list multi says which skills a plugin brings, beside the project's own layers -- {..., 'toy-d': ['unsynced']}" and "FAIL u: multi
+    --on skill:toy-d says that the plugin keeps it on and writes nothing -- (0, 'plasma config multi: 1 change(s)\\n  on  skill:toy-d ..."."""
+    def listed(name):
+        code, out, err = w.plasma_cmd(["list", name, "--json"])
+        return json.loads(out)["origins"] if code == 0 else (code, out, err)
+    both = "plugin:both"
+    want = {"multi": {"toy-a": [both, "set:TOYSET"], "toy-b": ["set:TOYSET"], "toy-c": ["extras", both], "toy-common": ["common", both], "toy-d": [both]},
+            "plain": {"toy-a": [both], "toy-c": [both], "toy-common": ["common", both, "project"], "toy-d": [both, "project"]}}
+    for name in sorted(want):
+        got = listed(name)
+        check("u: list %s says which skills a plugin brings, beside the project's own layers" % name, got == want[name], got)
+    code, out, err = w.plasma_cmd(["list", "multi"])
+    check("u: and so does the readable card", "toy-d (plugin:both)" in out, (code, out, err))
+    before = w.tree()
+    for target in (["multi"], ["plain"], ["profiled", "@x"]):
+        skill = "toy-a" if target == ["plain"] else "toy-d"  # kept by the plugin alone
+        code, out, err = w.plasma_cmd(["config"] + target + ["--on", "skill:" + skill, "--apply"])
+        check("u: %s --on skill:%s says that the plugin keeps it on and writes nothing" % (" ".join(target), skill),
+              code == 0 and "nothing to change" in out and "already on: plugin 'both' keeps it" in out and w.tree() == before,
+              (code, out, err, changed(before, w.tree())))
+    code, out, err = w.plasma_cmd(["config", "multi", "--off", "set:TOYSET", "--on", "skill:toy-a", "--json"])
+    items = json.loads(out)["changes"] if code == 0 else []
+    check("u: beside a flag that changes something, that --on is no change", [i["changed"] for i in items] == [True, False], (code, out, err))
+    for skill, by_hand in (("toy-c", True), ("toy-common", False)):  # no --on puts the row's entry back; one takes the opt-out out
+        code, out, err = w.plasma_cmd(["config", "multi", "--off", "skill:" + skill, "--json"])
+        doc = json.loads(out) if code == 0 else {}
+        check("u: the undo of --off skill:%s is one that works" % skill, (bool(doc.get("undo")), bool(doc.get("undo_by_hand"))) == (not by_hand, by_hand), (code, out, err))
+    team = os.path.join(w.pp("profiled"), "team.json")
+    write_json(team, {"plugins": ["both"], "skills_keep": ["toy-e"]})
+    write_json(os.path.join(w.stack, "config", "projects", "profiled.claude.json"), {k: v for k, v in w.proj("profiled").items() if k != "skills_keep"})
+    got = listed("profiled")
+    check("u: (control) `unsynced` stays for a skill that no layer explains", got["toy-e"] == ["unsynced"] and got["toy-a"] == [both], got)
+    write_json(team, {"plugins": ["both"]})
 
 
 def main():

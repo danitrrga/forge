@@ -103,10 +103,10 @@ def installed_skills():
     return set(skills.skill_dirs(os.path.join(lib.HOME, ".claude", "skills")))
 
 
-def origins(name, prof, sk):
-    """{skill: sorted layers it comes from} for each skill the project file keeps: `common`, `extras` (named in the row),
-    `set:NAME` (through a set of the row), `project` (the file's own list, for a project with no row); `unsynced` when
-    no layer explains it."""
+def origins(name, prof, sk, brought=None):
+    """{skill: sorted layers it comes from} for each skill the project file keeps, and each of `brought` (Plan.from_plugins): `common`,
+    `extras` (named in the row), `set:NAME` (through a set of the row), `project` (the file's own list, for a project with no row),
+    `plugin:NAME` (a plugin it lists brings it); `unsynced` when no layer explains it."""
     fn, extras, sets = name + ".claude.json", sk.get("extras") or {}, _groups()
     labels = {}
     if fn in extras:
@@ -121,7 +121,10 @@ def origins(name, prof, sk):
         for n in sk.get("common_skills") or []:
             if n not in opt:
                 labels.setdefault(n, set()).add("common")
-    return {n: sorted(labels.get(n) or ["unsynced"]) for n in prof.get("skills_keep") or [] if n != "*"}
+    brought = brought or {}
+    for n, (plugin, _) in brought.items():
+        labels.setdefault(n, set()).add("plugin:" + plugin)
+    return {n: sorted(labels.get(n) or ["unsynced"]) for n in [*(prof.get("skills_keep") or []), *brought] if n != "*"}
 
 
 def card(name, prof, full=False):
@@ -140,7 +143,8 @@ def card(name, prof, full=False):
         sk, fn = _skill_keep(), name + ".claude.json"
         out["skills"] = ["*"] if every else list(keep)
         if not every:
-            out["origins"] = origins(name, prof, sk)
+            p = Plan(name, None)  # `prof` has the plugins' skills in its list already: the file tells the two apart
+            out["origins"] = origins(name, skills.expand_keep(skills.merged(p.proj, fn)[0]), sk, p.from_plugins())
         plugins = prof.get("plugins_keep")
         out["plugins"] = ["*"] if plugins is None else list(plugins)
         out["sets"] = [i[1:] for i in (sk.get("extras") or {}).get(fn, []) if i.startswith("@")]
@@ -303,10 +307,10 @@ class Plan:
                 out.setdefault(skill, (plugin, listed))
         return out
 
-    def still_on(self, name):
+    def still_on(self, name, lead="still on"):
         """Why skill `name` is on whatever the flags say, or None when no plugin keeps it."""
         plugin, listed = self.from_plugins().get(name, (None, None))
-        return "still on: plugin '%s' keeps it; `plugins` in %s lists the plugin" % (plugin, listed) if plugin else None
+        return "%s: plugin '%s' keeps it; `plugins` in %s lists the plugin" % (lead, plugin, listed) if plugin else None
 
     def record(self, op, typ, name, layer="", changed=True, note=""):
         self.items.append({"op": op, "type": typ, "name": name, "layer": layer, "changed": changed, **({"note": note} if note else {})})
@@ -402,6 +406,10 @@ class Plan:
         kept = self.kept()
         if kept is None or name in kept:
             self.record("on", "skill", name, changed=False, note="already kept")
+            return
+        why = None if name in self.opted_out() else self.still_on(name, "already on")  # taking an opt-out out does change a layer
+        if why:
+            self.record("on", "skill", name, changed=False, note=why)
             return
         layer = ""
         if name in self.opted_out():
@@ -525,8 +533,9 @@ class Plan:
 
     def profile_skill_on(self, name):
         self.need_skill(name)
-        if name in self.resolved():
-            self.record("on", "skill", name, changed=False, note="already in this profile")
+        why = self.still_on(name, "already on")
+        if why or name in self.resolved():
+            self.record("on", "skill", name, changed=False, note=why or "already in this profile")
             return
         row = self.profile_row()
         row["skills"] = list(row.get("skills", [])) + [name]
@@ -569,7 +578,10 @@ class Plan:
         self.verify(changes)
 
     def verify(self, changes):
-        """What was asked holds in what the tables now give, and the project file is still a valid one."""
+        """What was asked holds in what the tables now give, and the project file is still a valid one. An `on` that was no change held when
+        it was read, after every `off`; a plugin may be what holds it, which kept() leaves out."""
+        held = [("on", i["type"], i["name"]) for i in self.items if i["op"] == "on" and not i["changed"]]
+        changes = [c for c in changes if c not in held]
         if self.profile:
             if self.items_changed():
                 resolved = self.resolved()
