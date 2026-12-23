@@ -54,7 +54,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from plasma import cli, lib, plugins, sysutil, toolchain, update  # noqa: E402
 import sandbox  # noqa: E402
 if sys.platform == "win32":  # it passes on macOS, so it runs there
-    sandbox.not_run("toolchain and update stay Linux-only (doctor SKIPs them off Linux): the suite drives a fake mise as shell scripts")
+    sandbox.not_run("the suite drives a fake mise, git and python3 as scripts on PATH, which Windows does not start")
 
 failures = []
 OLD, NEW = "a" * 40, "b" * 40
@@ -545,7 +545,9 @@ def cases(tmp):
     pins = {e["name"]: e["version"] for k in ("tools", "pip") for e in json.loads(w.read(w.manifest))[k]}
     want("--apply leaves the held pins as they were and moves the others",
          (code, pins["npm:ahead-tool"], pins["npm:rc-tool"], pins["ahead"], pins["node"]), (0, "2.0.0", "3.0.0", "5.0.0", "26.1.0"))
-    installs = [c for c in w.calls() if c.startswith(("mise install", "python3 -m pip install"))]
+    # argv only: the logged cwd is this world's home, whose path holds "ahead". Red before: "--apply never installs a held entry =
+    # ['mise install node@26.1.0 python@3.15.3 http:toy-skills@bbbb... | age=None | cwd=/tmp/update-test-.../ahead-12/home'], want []"
+    installs = [c.split(" | ")[0] for c in w.calls() if c.startswith(("mise install", "python3 -m pip install"))]
     want("--apply installed the moved entries (so the held-entry check below looked at something)",
          ("node@26.1.0" in " ".join(installs), "PyYAML==6.0.1" in " ".join(installs)), (True, True))
     want("--apply never installs a held entry", [c for c in installs if "ahead" in c or "rc-tool" in c], [])
