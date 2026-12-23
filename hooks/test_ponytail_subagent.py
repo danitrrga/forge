@@ -41,6 +41,15 @@ STUB = "exports.getPonytailInstructions = m => 'PONYTAIL MODE ACTIVE — level: 
 fails = []
 
 
+def real_levels():
+    """{name: mtime} of the session levels in the home this suite runs in; a missing folder is an empty listing."""
+    d = os.path.join(os.path.expanduser("~"), ".local", "state", "plasma", "ponytail")
+    return {n: os.stat(os.path.join(d, n)).st_mtime_ns for n in os.listdir(d)} if os.path.isdir(d) else {}
+
+
+levels_before = real_levels()
+
+
 def toy(with_plugin=True):
     cfg = sandbox.mkdtemp("ponytail-toy-")
     plug = os.path.join(cfg, "plugins", "cache", "ponytail", "1.0.0")
@@ -55,7 +64,8 @@ def toy(with_plugin=True):
 
 def run(cfg, payload):
     # HOME is the toy too: the session levels live under it (~/.local/state/plasma/ponytail).
-    env = dict({k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, CLAUDE_CONFIG_DIR=cfg, HOME=cfg, PYTHONUTF8="1")  # no GIT_DIR of a caller's hook
+    env = dict({k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, CLAUDE_CONFIG_DIR=cfg, HOME=cfg,
+               PYTHONUTF8="1")  # no GIT_DIR of a caller's hook
     # The hook gives node 10 s; a loaded Windows runner once took longer to start node (run 47595896089: "... timed out after 10
     # seconds"). This run of the hook alone gets 60 s per call; the product's limit is unchanged.
     patient = ("import runpy, subprocess, sys\nrun = subprocess.run\n"
@@ -286,6 +296,14 @@ if r.stdout.strip() or r.returncode != 1 or "ponytail@ponytail" not in r.stderr:
 checked += 1
 if json.loads(run(cfg, start("apex:reviewer")).stdout)["hookSpecificOutput"]["hookEventName"] != "SubagentStart":
     fails.append("apex:reviewer at SubagentStart is answered under SubagentStart")
+
+# The levels the cases above set are the toy home's. Red on Windows with HOME alone in the child's environment (Python reads
+# USERPROFILE there): "the session levels in the real home changed: ['sess-0', 'sess-1', ..., 'w2', 'w3']".
+checked += 1
+levels_after = real_levels()
+if levels_after != levels_before:
+    fails.append("the session levels in the real home changed: %s"
+                 % sorted(n for n in {*levels_before, *levels_after} if levels_before.get(n) != levels_after.get(n)))
 
 sandbox.cleanup(fails)
 for f in fails:
