@@ -729,11 +729,6 @@ def everything():
     if entries:
         print("\n== the tools ==")
         tidy = not child("update", *entries, "--apply").returncode and tidy
-    for repo, old, new, _, _ in kept.repos if kept else []:
-        print("moved: %s %s -> %s" % ("engine" if repo == lib.ROOT else "stack", old[:7], new[:7]))
-    for n, entry in plugins.pins().items():
-        if n in follows and entry["version"] != found[n][0]:
-            print("moved: plugin %s %s -> %s" % (n, found[n][0][:7], entry["version"][:7]))
     if problems:
         print("problems that undo nothing:\n" + "\n".join(problems))
     mine = [l[3:] for l in swap._git(lib.STACK, "status", "--porcelain", "-uall", "--", PINS, LOCK).splitlines()] if stack else []

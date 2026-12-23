@@ -37,6 +37,7 @@ and on the finished plasma/update.py with one thing taken out:
                                   'rebase --continue', 'push'], want [... 'pull --rebase', ... 'push']
   three commands to finish by hand  FAIL a held engine: the commands = ([... 'reset -q ...', 'restore ...', 'reset -q ...'], False, False),
                                   want ([... 'reset --hard ...'], True, True)
+  moved: lines at the end too       FAIL everything moves: times each move is said = [2, 2, 2], want [1, 1, 1]
 Red of the group `update` before the command, and on the finished one with one thing changed:
   before                          FAIL everything moves: engine HEAD = <old>, want <new>
   the way back                    FAIL skills fails in the new version: engine HEAD = <new>, want <old>
@@ -935,9 +936,9 @@ def everything_moves(m, old, news):
     want("everything moves: exit code", code, 0)
     want("everything moves: the setup", whole(HOME).get(".claude/setup.txt"), b"new new\n")
     want("everything moves: programs", m.calls(), [("old", s) for s in SETUP] + [("new", s) for s in ["toolchain --fix"] + SETUP + [TOOLS]])
-    said = ["engine %s -> %s" % (old["engine"][:7], m.new["engine"][:7]), "plugin toy ccccccc -> ddddddd", "stack %s -> " % old["stack"][:7], "restart",
-            'git -C "%s" push' % lib.STACK]
-    want("everything moves: not said", [s for s in said if s not in out], [])
+    moves = ["%s -> %s" % (old["engine"][:7], m.new["engine"][:7]), "ccccccc -> ddddddd", "%s -> %s" % (old["stack"][:7], m.new["stack"][:7])]
+    want("everything moves: times each move is said", [out.count(s) for s in moves], [1, 1, 1])
+    want("everything moves: not said", [s for s in ("restart", 'git -C "%s" push' % lib.STACK) if s not in out], [])
     want("everything moves: named to commit", [l.strip() for l in out.splitlines() if l.startswith("    git ") and " commit " in l],
          ['git -C "%s" commit -m "plasma update" -- %s' % (lib.STACK, PINS)])
 
