@@ -1415,7 +1415,7 @@ def test_branch_name():
     anything is written. Seen failing first (round 10, kit-scaffold): `x]y` rendered `branches: [x]y]`
     in ci.yml, exit 0, "ParserError: expected <block end>, but found '<scalar>'" from yaml.safe_load;
     `rel,v2` rendered `branches: [rel,v2]`, which loads as the two branches rel and v2, so a push to
-    rel,v2 ran no CI; the same name is also pasted into a shell `echo "..."` in lefthook.yml, so
+    rel,v2 ran no CI; the same name is also written unquoted into lefthook.yml, so
     `a"b$c` is refused too. Control: a name with / . - _ is kept and check_render finds it in both
     files."""
     for branch in ("x]y", "rel,v2", 'a"b$c'):
