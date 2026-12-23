@@ -108,6 +108,18 @@ if not hasattr(cli, "skills_row"):
 else:
     res = cli.skills_row()
     want("skills row on a clean tree", (res.level, "5 skill(s) in 3 group(s)" in res.detail), ("PASS", True))
+    # A skill with no link, and a real folder in the link's place: FAILs naming the skill and the command, or the folder. Seen failing:
+    # "skills row, a skill with no link = ('PASS', False), want ('FAIL', True)" and "skills row, a folder in the way = ('PASS', False), want ('FAIL', True)".
+    link = os.path.join(mirror, "copy")
+    os.unlink(link)
+    res = cli.skills_row()
+    want("skills row, a skill with no link", (res.level, "copy" in res.detail and "plasma skills --apply" in res.detail), ("FAIL", True))
+    os.makedirs(link)
+    res = cli.skills_row()
+    want("skills row, a folder in the way", (res.level, lib.short(link) in res.detail and "move" in res.detail), ("FAIL", True))
+    os.rmdir(link)
+    sandbox.link(os.path.join(SK, "marketing", "copy"), link)
+    want("skills row with the link back", cli.skills_row().level, "PASS")
     skill("other", "defuddle")
     res = cli.skills_row()
     want("skills row with a second defuddle", (res.level, os.path.join("web", "defuddle") in res.detail, os.path.join("other", "defuddle") in res.detail),

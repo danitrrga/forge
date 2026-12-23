@@ -69,15 +69,25 @@ SKILLS = [
 
 def skills_row():
     """The `skills` row: the skills of skills/ with their group folders (skills.leaves). A leaf name that two folders hold is a FAIL naming both
-    paths, since only one of them can be linked by that name. None at all is a SKIP, NOT RUN, NOT ARMED: skills/ is the user's own data, so a
+    paths, since only one of them can be linked by that name, and so is a skill with no link in ~/.claude/skills, or a real folder in the link's
+    place (relink_skills.py unlinked). None at all is a SKIP, NOT RUN, NOT ARMED: skills/ is the user's own data, so a
     new checkout has none and `plasma init` must not stop on it."""
     base = os.path.join(lib.STACK, "skills")
     found, clashes = skills.leaves(base)
     if not found:
         return lib.Result("SKIP", "skills", lib.NOT_ARMED + "no skill in %s, so no name was looked at" % lib.short(base))
+    missing, blocked = lib.load_module("relink_skills", os.path.join(lib.ROOT, "scripts", "sync", "relink_skills.py")).unlinked()
+    bad = []
     if clashes:
-        return lib.Result("FAIL", "skills", "%d leaf name(s) held twice, only the first is linked: %s" % (
-            len(clashes), "; ".join("%s in %s and in %s" % (n, lib.short(a), lib.short(b)) for n, a, b in clashes)))
+        bad.append("%d leaf name(s) held twice, only the first is linked: %s -- rename or delete one of the two folders: a skill's name is its "
+                   "folder's, wherever the group puts it" % (
+                       len(clashes), "; ".join("%s in %s and in %s" % (n, lib.short(a), lib.short(b)) for n, a, b in clashes)))
+    if missing:
+        bad.append("%d skill(s) not linked, so no session has them: %s -- run plasma skills --apply" % (len(missing), ", ".join(missing)))
+    if blocked:
+        bad.append("not linked, something else has the name: %s -- move it away, then run plasma skills --apply" % ", ".join(lib.short(p) for p in blocked))
+    if bad:
+        return lib.Result("FAIL", "skills", "; ".join(bad))
     return lib.Result("PASS", "skills", "looked at %d skill(s) in %d group(s), every name once" % (len(found), len(skills.groups(base))))
 
 
@@ -1889,7 +1899,7 @@ def orca_leftovers_row():
 
 CHECKS = [
     ("skill refs", skill_refs_row, "fix the project's skills_keep, or install the skill on this machine if it is meant to be here"),
-    ("skills", skills_row, "rename or delete one of the two folders: a skill's name is its folder's, wherever the group puts it"),
+    ("skills", skills_row, None),  # each problem carries its own fix
     ("skill names", skill_name_clashes, "rename the project skill, or delete it if it was meant to be the global one"),
     ("project roots", nested_project_roots, "git init in the nested project's directory and ignore it from the outer repository: an outer project's skill overrides switch the inner project's skills off, and an inner 'on' does not win (skills/new-project makes every project its own repository)"),
     ("frozen drift", frozen_drift, "plasma writes nothing there, and Claude Code rewrites the file itself (approvals, permissions); lift `frozen` in the project file to bring it back to the generator's output"),

@@ -278,8 +278,9 @@ A FAIL is an empty `skills_keep`, a project file that cannot be read, or a `skil
 `skills_keep` or that row, or install the skill (`plasma skills --apply`).
 
 ### doctor: skills
-The skills of `skills/` with their group folders. A FAIL names two folders that hold a skill of one name, since only one can be linked. A SKIP means there is no skill yet (the stack's own data). Fix:
-rename or delete one of the two folders: a skill's name is its folder's, wherever the group puts it.
+The skills of `skills/` with their group folders. A FAIL names two folders that hold a skill of one name, since only one can be linked (rename or delete one: a skill's name is its folder's,
+wherever the group puts it), a skill with no link in `~/.claude/skills` (run `plasma skills --apply`), or a real folder in the link's place (move it away, then run `plasma skills --apply`). A SKIP
+means there is no skill yet (the stack's own data).
 
 ### doctor: skill names
 A project skill (`<project>/.claude/skills/NAME`) named like a global one is a WARN `project:skill`: the project's copy hides the global one. A FAIL means no project could be read at all. Fix: rename the project
