@@ -490,6 +490,7 @@ def rich_files(**extra):
         lib.context = real_context
     # Not its exit code, always 1 here: `rich` has no marketplace.json on purpose, so the sync warns and never calls `claude`, installed or not.
     check("plasma sync of %s writes each settings file" % ", ".join(extra), all(map(os.path.exists, files.values())), buf.getvalue()[-400:])
+    rich_files.said = buf.getvalue()
     return {n: open(f, "rb").read() if os.path.exists(f) else b"{}" for n, f in files.items()}
 
 
@@ -507,6 +508,13 @@ check("a project's plugin_settings changes the one value it names, at every dept
     "planner": {"small": "haiku", "big": "opus"}, "runner": {"small": "sonnet"}} and doc.get("rounds") == 7
       and doc.get("limits") == {"on": False, "default_cap": {"supervised": 2, "unattended": 4}}, doc)
 check("a project without plugin_settings gets the same bytes beside one that has it", len(alone) > 2 and both["plain"] == alone, both["plain"])
+# `agents` (which agent a role's worker runs) reaches the plugin's file when it is set; a key that plasma passes on to no plugin is one line.
+# Seen failing: "FAIL agents set for a project reaches its settings file -- None" and "FAIL a key passed on by nothing is one line of the sync -- []".
+check("without agents the settings file has no such key", "agents" not in doc, sorted(doc))
+doc = json.loads(rich_files(own={"plugin_settings": {"rich": {"agents": {"council": "codex"}, "colour": "red", "_doc": "why"}}})["own"])
+check("agents set for a project reaches its settings file", doc.get("agents") == {"council": "codex"}, doc.get("agents"))
+said = [l for l in rich_files.said.splitlines() if "colour" in l]
+check("a key passed on by nothing is one line of the sync", len(said) == 1 and "plugin rich" in said[0] and "_doc" not in said[0] and "!" not in said[0], said)
 doc = json.loads(rich_files(own={"plugin_settings": {"rich": {"rounds": 1, "models": {"new": {"small": "opus"}}}}})["own"])
 check("a plain value replaces the plain one below it, and a new key is added", doc.get("rounds") == 1 and doc.get("models") == {
     "planner": {"small": "opus", "big": "opus"}, "runner": {"small": "sonnet"}, "new": {"small": "opus"}}, (doc.get("rounds"), doc.get("models")))

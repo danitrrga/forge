@@ -335,13 +335,28 @@ def _over(base, own):
                        for k, v in own.items() if not k.startswith("_")}}
 
 
+# The keys of a plugin's table that document() passes on; `_unread` names any other.
+PASSED_ON = ("models", "limits", "rounds", "critique_rounds_unattended", "agents", "paths")
+
+
+def _section(prof, plugin):
+    """The plugin's table with the project's `plugin_settings.<plugin>` over it."""
+    return _over(_table(plugin), prof.get("plugin_settings", {}).get(plugin, {}))
+
+
+def _unread(prof, plugin):
+    """One line for the keys of the plugin's table that plasma passes on to no plugin, which would otherwise change nothing without a word."""
+    odd = sorted(k for k in _section(prof, plugin) if k not in PASSED_ON and not k.startswith("_"))
+    return ["   plugin %s -> its settings hold %s, which plasma does not pass on (it passes on %s)" % (plugin, ", ".join(odd), ", ".join(PASSED_ON))] if odd else []
+
+
 def document(prof, plugin, name):
     """The text of .claude/<plugin>.json as a dict, the same fixed context for every plugin that asks for a settings file (schema 1:
-    project, factory, models, limits, rounds, integrations, paths): the project's fields (a field it lacks is the default),
+    project, factory, models, limits, rounds, agents, integrations, paths): the project's fields (a field it lacks is the default),
     the plugin's table with the project's `plugin_settings.<plugin>` over it (a key both lack is left out, so the plugin's own defaults
     apply) and the integrations' switches. `name` is the project's file name, the project's name when the project has none."""
     ppath = prof["project_path"]
-    section = _over(_table(plugin), prof.get("plugin_settings", {}).get(plugin, {}))
+    section = _section(prof, plugin)
 
     def table(key):
         v = section.get(key)
@@ -386,7 +401,7 @@ def document(prof, plugin, name):
     if prof.get("repos"):  # likewise: a workspace without nested repos leaves the file as it was
         doc["project"]["repos"] = {n: dict(r, default_branch=_default_branch(os.path.join(ppath, r["path"])))
                                    for n, r in prof["repos"].items()}
-    for key in ("rounds", "critique_rounds_unattended"):
+    for key in ("rounds", "critique_rounds_unattended", "agents"):
         if key in section:
             doc[key] = section[key]
     doc["integrations"] = {n: (lib.on(n) if n in lib.INTEGRATIONS else False) for n in INTEGRATIONS}
@@ -572,7 +587,7 @@ def _write_file(ctx, prof, n, name, file):
             os.makedirs(os.path.dirname(file), exist_ok=True)
             lib.write_text(file, text)
     owned.record(file, [owned.claim("file", [], doc, owner)], ctx.apply, part=PART)
-    return ["   plugin %s -> %s (%s)" % (n, short, state)] + block
+    return ["   plugin %s -> %s (%s)" % (n, short, state)] + _unread(prof, n) + block
 
 
 def _drop_stale(ctx, ppath, keep):
