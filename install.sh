@@ -62,8 +62,9 @@ install_line() { # $1 the tool, $2 its package on apt, dnf, zypper and apk, $3 i
 
 # git is run, not looked up: a Mac without Apple's Command Line Tools has a /usr/bin/git that only opens an install dialog.
 git --version >/dev/null 2>&1 || stop "git is missing or does not run: $(install_line git git git), then run install.sh again"
-if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys, tarfile; tarfile.data_filter; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
-    # tarfile.data_filter (3.11.4 and newer): plasma unpacks a plugin's archive with it
+if ! command -v python3 >/dev/null 2>&1 || ! python3 -P -c 'import sys, tarfile; tarfile.data_filter; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
+    # tarfile.data_filter (3.11.4 and newer): plasma unpacks a plugin's archive with it.
+    # -P: no module is imported from the folder this is run from; a Python before 3.11 exits with an error on it, so it reads as too old
     stop "Python 3.11.4 or newer is missing: $(install_line python3 python3 python), then run install.sh again"
 fi
 command -v curl >/dev/null 2>&1 || stop "curl is missing: $(install_line curl curl curl), then run install.sh again"

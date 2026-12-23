@@ -62,8 +62,9 @@ function Test-Python311 {
     foreach ($c in @(@('python'), @('py', '-3'))) {
         if (-not (Get-Command $c[0] -ErrorAction SilentlyContinue)) { continue }
         $rest = @($c | Select-Object -Skip 1)
-        # tarfile.data_filter (3.11.4 and newer): plasma unpacks a plugin's archive with it; a Python without it raises AttributeError here
-        & $c[0] @rest -c 'import sys, tarfile; tarfile.data_filter; sys.exit(sys.version_info < (3, 11))' *> $null
+        # tarfile.data_filter (3.11.4 and newer): plasma unpacks a plugin's archive with it; a Python without it raises AttributeError here.
+        # -P: no module is imported from the folder this is run from; a Python before 3.11 exits with an error on it, so it reads as too old
+        & $c[0] @rest -P -c 'import sys, tarfile; tarfile.data_filter; sys.exit(sys.version_info < (3, 11))' *> $null
         if ($LASTEXITCODE -eq 0) { return $true }
     }
     return $false
