@@ -579,9 +579,13 @@ def case_pr():
         hub4 = Hub()
         r4 = hub4.add(spelled)
         ep = project_repo(top, folder, "https://github.com/%s.git" % spelled)
-        run(top, hub4, {"f": prof(ep)}, apply=True)
+        code, out = run(top, hub4, {"f": prof(ep)}, apply=True)
         check(read_branch(r4, ".github/workflows/review-gate.yml") is None and not r4["prs"],
               "%s got a caller: %s" % (spelled, list(r4["files"].get(guard.BRANCH, {}))))
+        # no guard PR is opened there, so none is to be merged. Red (seen): "the provider's own repository is told to merge a guard PR: ...
+        # once the guard's pull request is merged and the gate has posted on a later one, run `plasma guard f --apply` again"
+        check("once the gate has posted on a pull request, run `plasma guard f --apply` again" in out and "is merged" not in out,
+              "the provider's own repository is told to merge a guard PR: %s" % out)
     hub7 = Hub()
     r7 = hub7.add("eng/plasma")
     fp = project_repo(top, "own-plasma", "https://github.com/eng/plasma.git")

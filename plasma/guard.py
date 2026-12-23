@@ -458,7 +458,7 @@ def _policy_steps(info, gh, base, steps, notes):
                       % (", ".join(POLICY_EVENTS), CALLER), lambda: gh("POST", base + "/actions/policies", body)))
 
 
-def _ruleset_steps(repo, gh, base, default, steps, notes):
+def _ruleset_steps(repo, gh, base, default, eng, steps, notes):
     rulesets = [gh("GET", "%s/rulesets/%s" % (base, x["id"])) for x in gh("GET", base + "/rulesets?includes_parents=false")]
     mine = [r for r in sorted(rulesets, key=lambda r: r["id"]) if r.get("enforcement") == "active" and r.get("target") == "branch"
             and "~DEFAULT_BRANCH" in r["conditions"]["ref_name"]["include"] and _rule(r, "pull_request")]
@@ -477,8 +477,8 @@ def _ruleset_steps(repo, gh, base, default, steps, notes):
                     added.append({"context": ALL_CHECKS, "integration_id": run["app"]["id"]})
                     break
     else:
-        notes.append("%s: once the guard's pull request is merged and the gate has posted on a later one, run `plasma guard %s --apply` again"
-                     % (WAITS, repo.name))
+        posted = "the gate has posted on a pull request" if eng.runs_gate(repo) else "the guard's pull request is merged and the gate has posted on a later one"
+        notes.append("%s: once %s, run `plasma guard %s --apply` again" % (WAITS, posted, repo.name))
     if unpinned and not pin:
         notes.append("%s: open a pull request on which the gate posts as %s, then plasma guard can bind it to GitHub Actions" % (UNBOUND, BOT))
     source = "; `%s` only from GitHub Actions" % GATE if pin else ""
@@ -606,7 +606,7 @@ def plan(repo, gh, eng, pr=True):
     steps, notes = [], []
     if not info.get("allow_auto_merge"):
         steps.append(Step("turn allow_auto_merge on", lambda: gh("PATCH", base, {"allow_auto_merge": True})))
-    _ruleset_steps(repo, gh, base, default, steps, notes)
+    _ruleset_steps(repo, gh, base, default, eng, steps, notes)
     _policy_steps(info, gh, base, steps, notes)
     if pr:
         _pr_steps(repo, gh, base, default, eng, steps)
