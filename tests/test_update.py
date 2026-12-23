@@ -823,101 +823,23 @@ def plugin_cases(tmp):
          (code, len(said), all(x in " ".join(said) for x in ("linked", "left alone", "--edit")), [l for l in w.calls() if "install" in l or "ls-remote" in l],
           os.path.realpath(w.link) == os.path.realpath(w.mine)), (0, 1, True, [], True))
 
-    # the engine is plugin zero: a clone under ~/.plasma moves by git; the checkout of a developer (not under ~/.plasma) is left alone
-    w = plugin_world(tmp, "engine")
-    eng = os.path.join(w.home, ".plasma", "engine")
-    os.makedirs(eng)
-    with open(os.path.join(eng, "README"), "w") as fh:
-        fh.write("one\n")
-    origin = tracked(w, eng)
-    push(origin, "NEWS", "two\n", "engine: second")
-    w.engine = eng
-    code, out, _ = w.run("update", "plasma", "--apply")
-    want("engine clone: (exit, the new file arrived, the line names the commit that came in)",
-         (code, os.path.exists(os.path.join(eng, "NEWS")), "engine: pulled 1 commit(s)" in out and "engine: second" in out), (0, True, True))
-    want("engine clone: a second run is up to date", ("engine: up to date" in w.run("update", "plasma", "--apply")[1]), True)
-    w = plugin_world(tmp, "engine-dev")
-    code, out, _ = w.run("update", "plasma", "--apply")
-    want("a checkout that is no clone under ~/.plasma: (exit, one line saying so, no pull)",
-         (code, len([l for l in out.splitlines() if l.startswith("engine")]), "not a git clone under ~/.plasma" in out, [l for l in w.calls() if " pull" in l]), (0, 1, True, []))
-
-    # win32: the engine's git move and the pin moves run, the pip libraries are a SKIP naming Linux wheels only
+    # win32: the pin moves, the pip libraries are a SKIP naming Linux wheels only
     w = plugin_world(tmp, "win", pips=True)
-    eng = os.path.join(w.home, ".plasma", "engine")
-    os.makedirs(eng)
-    with open(os.path.join(eng, "README"), "w") as fh:
-        fh.write("one\n")
-    origin = tracked(w, eng)
-    push(origin, "NEWS", "two\n", "engine: second")
-    w.engine = eng
     code, out, seen_win = w.run("update", "--all", "--apply", win32=True)
     pip_line = line(out, "pip:PyYAML")
-    want("win32 --all: (exit, pin moved, engine pulled, link follows)",
-         (code, pin_version(w), os.path.exists(os.path.join(eng, "NEWS")), os.path.realpath(w.link) == os.path.realpath(w.new)), (0, PIN_NEW, True, True))
+    want("win32 --all: (exit, pin moved, link follows)", (code, pin_version(w), os.path.realpath(w.link) == os.path.realpath(w.new)), (0, PIN_NEW, True))
+    want("--all: the stack goes before the entries it pins", 0 <= out.find("stack: ") < out.find("pip:PyYAML"), True)
     want("win32 --all: the pip libraries are a SKIP that names Linux wheels only, PyPI is not asked",
          ("NOT RUN, NOT ARMED" in pip_line and "Linux wheels only" in pip_line, [u for u in seen_win["fetched"] if "pypi" in u]), (True, []))
 
-    # the stack: `git pull --ff-only` in <stack>, what came in printed; no repository: one line; no fast-forward: nothing changes and what to run
+    # NAME moves that plugin and no longer the stack beside it (how the stack and the engine move: tests/test_update_move.py)
     w = plugin_world(tmp, "stack")
-    origin = tracked(w, w.root)
-    push(origin, "skills-note.txt", "new\n", "stack: a skill added elsewhere")
+    push(tracked(w, w.root), "skills-note.txt", "new\n", "stack: a skill added elsewhere")
     head = git(w.root, "rev-parse", "HEAD")
     code, out, _ = w.run("update", "apex", "--apply")
-    want("stack behind its origin: (exit, the commit arrived, the line says how many and which)",
-         (code, git(w.root, "rev-parse", "HEAD") != head, "stack: pulled 1 commit(s)" in out and "stack: a skill added elsewhere" in out), (0, True, True))
-    w = plugin_world(tmp, "stackdry")
-    origin = tracked(w, w.root)
-    push(origin, "skills-note.txt", "new\n", "stack: later")
-    head = git(w.root, "rev-parse", "HEAD")
-    code, out, _ = w.run("update", "apex")
-    want("dry-run leaves the stack behind", (code, git(w.root, "rev-parse", "HEAD") == head, [l for l in w.calls() if " pull" in l]), (0, True, []))
-    w = plugin_world(tmp, "norepo")
-    code, out, _ = w.run("update", "apex", "--apply")
-    said = [l for l in out.splitlines() if l.startswith("stack")]
-    want("the stack is no repository: (exit, one line saying the stack is not tracked)", (code, len(said), "not tracked" in " ".join(said)), (0, 1, True))
-    # a git hook's GIT_DIR (or a session started from one) must not aim the pulls at another repository.
-    # Red on 23b4453b: "stack pulled under a decoy's GIT_DIR: (exit, stack HEAD moved, decoy HEAD unchanged) = (1, False, True), want (0, True, True)"
-    # (the pull ran in the decoy, which has no upstream: "cannot be fast-forwarded").
-    for what in ("stack", "engine"):
-        w = plugin_world(tmp, what + "-gitdir")
-        if what == "engine":
-            repo = os.path.join(w.home, ".plasma", "engine")
-            os.makedirs(repo)
-            with open(os.path.join(repo, "README"), "w") as fh:
-                fh.write("one\n")
-            w.engine = repo
-        else:
-            repo = w.root
-        origin = tracked(w, repo)
-        push(origin, "NEWS", "two\n", "%s: second" % what)
-        decoy = os.path.join(w.base, "decoy")
-        os.makedirs(decoy)
-        git(decoy, "init", "-q", "-b", "main")
-        with open(os.path.join(decoy, "d.txt"), "w") as fh:
-            fh.write("decoy\n")
-        git(decoy, "add", "-A")
-        git(decoy, "commit", "-q", "-m", "decoy")
-        head, decoy_head = git(repo, "rev-parse", "HEAD"), git(decoy, "rev-parse", "HEAD")
-        code, out, _ = w.run("update", "plasma" if what == "engine" else "apex", "--apply", GIT_DIR=os.path.join(decoy, ".git"))
-        want("%s pulled under a decoy's GIT_DIR: (exit, %s HEAD moved, decoy HEAD unchanged)" % (what, what),
-             (code, git(repo, "rev-parse", "HEAD") != head, git(decoy, "rev-parse", "HEAD") == decoy_head), (0, True, True))
-
-    for how in ("local commit", "local edit"):
-        w = plugin_world(tmp, "stack-" + how.replace(" ", ""))
-        with open(os.path.join(w.root, "config", "note.txt"), "w") as fh:
-            fh.write("base\n")
-        origin = tracked(w, w.root)
-        push(origin, "config/note.txt", "upstream\n", "stack: upstream edit")
-        with open(os.path.join(w.root, "config", "note.txt"), "w") as fh:
-            fh.write("mine\n")
-        if how == "local commit":
-            git(w.root, "commit", "-q", "-am", "local")
-        head = git(w.root, "rev-parse", "HEAD")
-        code, out, _ = w.run("update", "apex", "--apply")
-        want("stack with a %s in the way: (exit, HEAD and file as they were, a `!` line saying so and what to run)" % how,
-             (code, git(w.root, "rev-parse", "HEAD") == head, w.read(os.path.join(w.root, "config", "note.txt")), errline(out, "stack"), "git -C" in out and "cannot be fast-forwarded" in out),
-             (1, True, "mine\n", True, True))
-
+    want("update apex --apply: stack HEAD moved", git(w.root, "rev-parse", "HEAD") != head, False)
+    want("update apex --apply, a stack behind its origin: (exit, pin, git in the stack, says what writes the setup)",
+         (code, pin_version(w), [l for l in w.calls() if l.startswith("git -C")], "`plasma update` writes the setup" in out), (0, PIN_NEW, [], True))
 
 
 def main():

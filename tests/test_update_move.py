@@ -3,6 +3,7 @@
 
   swap    plasma/swap.py `newest` and `move`, on toy repositories whose remote is a folder
   trial   plasma/swap.py `guard_trial`: which command guards a new version may arrive with
+  stack   plasma/update.py: the stack with local work of each kind, and `plasma update plasma --apply` with a guard that fails its trial
 
 Runs on Windows, macOS and Linux. The held file is a Windows case (elsewhere an open file stops nobody): it says NOT RUN there.
 
@@ -22,7 +23,9 @@ Red on the finished swap with one thing taken out:
 import concurrent.futures
 import contextlib
 import errno
+import io
 import itertools
+import json
 import os
 import shutil
 import subprocess
@@ -40,7 +43,7 @@ sandbox.set_home(HOME)
 os.environ.update(sandbox.GIT_ENV)
 os.environ.pop("CLAUDE_PROJECT_DIR", None)
 sys.path.insert(0, sandbox.PLASMA)
-from plasma import lib, swap, sysutil  # noqa: E402
+from plasma import cli, lib, swap, sysutil, update  # noqa: E402
 
 sandbox.assert_toy_homes(lib, HOME)
 swap.PATIENCE = 0.3
@@ -497,7 +500,185 @@ def trial_group():
     want("the real hooks: why not", swap.guard_trial(folder), None)
 
 
-GROUPS = {"swap": swap_group, "trial": trial_group}
+# ---------------------------------------------------------------- stack
+PINS, LOCK = "config/toolchain.json", "config/plasma.lock.json"
+LEVEL = {"GIT_EDITOR": "true", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+
+def pinned(node="1.0.0", archive="a", frozen="1.0.0", more=()):
+    """config/toolchain.json as the update writes it; `more`: entries the person added."""
+    tools = [{"name": "node", "version": node, "why": "toy"}, {"name": "npm:frozen", "version": frozen, "why": "toy", "track": "frozen"},
+             {"name": "http:toy", "version": archive * 40, "why": "toy", "options": {"url": "https://example.test/x", "checksum": "sha256:" + archive * 64}}]
+    return json.dumps({"tools": tools + list(more), "pip": []}, indent=2) + "\n"
+
+
+def locked(version):
+    return json.dumps({"mcp": {"toy": version}}, indent=2) + "\n"
+
+
+BASE = {PINS: pinned(), LOCK: locked("1"), "note.txt": "one\n", "other.txt": "one\n"}
+THEIRS = {PINS: pinned("3.0.0", "c"), LOCK: locked("3"), "note.txt": "theirs\n"}
+MINE = {PINS: pinned("2.0.0", "b"), LOCK: locked("2")}
+PERSONS = [{"name": "mine", "version": "1.0.0", "why": "the person added it"}]
+ENTRY = {**MINE, PINS: pinned("2.0.0", "b", more=PERSONS)}
+GIVES_WAY = {"pins not committed": MINE, "an archive with a new checksum": {PINS: pinned(archive="b")}, "nothing local": {}}
+STAYS = {"a frozen entry edited by hand": ({**MINE, PINS: pinned("2.0.0", "b", frozen="9.9.9")}, PINS), "an entry the person added": (ENTRY, PINS),
+         "a manifest that is no JSON": ({**MINE, PINS: "{"}, PINS), "another local edit": ({**MINE, "note.txt": "mine\n"}, "note.txt")}
+
+
+def add(repo, version, subject):
+    for rel, text in version.items():
+        put(repo, rel, text)
+    sandbox.git(repo, "add", "-A")
+    sandbox.git(repo, "commit", "-q", "-m", subject)
+    return head(repo)
+
+
+def behind(name, base, theirs, clone=None):
+    """(a clone that stopped at `base`, its commit, the commit of `theirs` that its bare remote has)."""
+    seed, bare, clone = os.path.join(TMP, name + "-seed"), os.path.join(TMP, name + "-remote.git"), clone or os.path.join(TMP, name + " clone")
+    os.makedirs(seed)
+    sandbox.git(seed, "init", "-q")
+    old = add(seed, base, "the first")
+    sandbox.git(TMP, "clone", "-q", "--bare", seed, bare)
+    sandbox.git(TMP, "clone", "-q", bare, clone)
+    new = add(seed, theirs, "from another machine")
+    sandbox.git(seed, "push", "-q", bare, "HEAD")
+    return clone, old, new
+
+
+def stack_worlds():
+    """{case: what `behind` made for it}, four at a time; the cases themselves patch plasma.lib and go one after the other."""
+    guard, works = "hooks/guard_tool_use.py", GUARD % REFUSES
+    wanted = {name: (BASE, THEIRS) for name in [*GIVES_WAY, *STAYS, "pushed late", "own entry committed", "a dry-run", "beside the engine"]}
+    wanted["a lock never committed"] = ({PINS: BASE[PINS], "other.txt": "one\n"}, {LOCK: locked("3")})
+    for name, theirs in (("the engine", works + "# newer\n"), ("the engine with a bad guard", "import no_such_module_here\n" + works)):
+        wanted[name] = ({guard: works, "a.txt": "one\n"}, {guard: theirs, "a.txt": "two\n"}, os.path.join(HOME, ".plasma", name))
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        return dict(zip(wanted, pool.map(lambda name: behind(name, *wanted[name]), wanted)))
+
+
+def said_by(call, *args, **at):
+    """(what `call` returned, what it printed), with the names of `at` patched in plasma.lib."""
+    out = io.StringIO()
+    with contextlib.ExitStack() as stack:
+        for name, value in at.items():
+            stack.enter_context(patched(lib, name, value))
+        stack.enter_context(contextlib.redirect_stdout(out))
+        code = call(*args)
+    return code, out.getvalue()
+
+
+def stack_group():
+    worlds = stack_worlds()
+    for label, mine in GIVES_WAY.items():
+        stack, old, new = worlds[label]
+        for rel, text in mine.items():
+            put(stack, rel, text)
+        os.environ["GIT_DIR"] = os.path.join(TMP, label + "-seed", ".git")  # as a git hook leaves it: the move must not go there
+        try:
+            code, out = said_by(update.stack_step, True, STACK=stack)
+        finally:
+            del os.environ["GIT_DIR"]
+        want(label + ": stack HEAD", head(stack), new)
+        want(label + ": exit code", code, 0)
+        want(label + ": files that differ", changed({p: t.encode() for p, t in {**BASE, **THEIRS}.items()}, files(stack)), [])
+        want(label + ": git status", sandbox.git(stack, "status", "--porcelain"), "")
+        want(label + ": what came is said", "from another machine" in out, True)
+
+    # A lock that this machine made and never committed, where the remote now has one; the edit beside it is not in the way and stays.
+    stack, old, new = worlds["a lock never committed"]
+    put(stack, LOCK, locked("2"))
+    put(stack, PINS, ENTRY[PINS])
+    code, out = said_by(update.stack_step, True, STACK=stack)
+    now = files(stack)
+    want("a lock never committed: (exit code, stack HEAD, the lock is theirs, the manifest is mine)",
+         (code, head(stack), now[LOCK] == locked("3").encode(), now[PINS] == ENTRY[PINS].encode()), (0, new, True, True))
+
+    # What the update did not write stays with all that was beside it, byte for byte, and is named.
+    for label, (mine, name) in STAYS.items():
+        stack, old, new = worlds[label]
+        for rel, text in mine.items():
+            put(stack, rel, text.replace("\n", "\r\n"))
+        before, status = files(stack), sandbox.git(stack, "status", "--porcelain")
+        code, out = said_by(update.stack_step, True, STACK=stack)
+        refused(label, stack, old, before, out, "! stack: ", name, 'git -C "%s" commit -a' % stack)
+        want(label + ": exit code", code, 0)
+        want(label + ": git status", sandbox.git(stack, "status", "--porcelain"), status)
+
+    rebased(worlds)
+    stack, old, new = worlds["a dry-run"]
+    gitdir = os.path.join(stack, ".git")
+    before = sandbox.manifest(gitdir)
+    code, out = said_by(update.stack_step, False, STACK=stack)
+    want("a dry-run: (exit code, commits not said, files of .git that changed)",
+         (code, [c for c in (old, new) if c[:7] not in out], changed(before, sandbox.manifest(gitdir))), (0, [], []))
+    sandbox.git(stack, "checkout", "-q", "-b", "lonely")
+    code, out = said_by(update.stack_step, True, STACK=stack)
+    want("no upstream: (exit code, stack HEAD, the command)", (code, head(stack), 'git -C "%s" push -u origin HEAD' % stack in out), (0, old, True))
+    code, out = said_by(update.stack_step, True, STACK=os.path.join(TMP, "no repository"))
+    want("a stack that is no repository: (exit code, lines, said)", (code, len(out.splitlines()), "not a git repository" in out), (0, 1, True))
+    engine_cases(worlds)
+
+
+def rebased(worlds):
+    """Pins committed and not pushed: nothing moves, and the commands it prints end level with the remote."""
+    label = "pins committed and not pushed"
+    stack, old, new = worlds["pushed late"]
+    add(stack, MINE, "pins of this machine")
+    mine = add(stack, {PINS: pinned("2.1.0", "d"), LOCK: locked("2.1"), "other.txt": "mine\n"}, "more pins of this machine")
+    code, out = said_by(update.stack_step, True, STACK=stack)
+    want(label + ": (exit code, stack HEAD)", (code, head(stack)), (0, mine))
+
+    def typed(command):
+        return subprocess.run(command, shell=True, env={**os.environ, **LEVEL}, capture_output=True, text=True).returncode
+
+    pull, *stopped, push = [l.strip() for l in out.splitlines() if l.startswith("    git ")] or ["exit 1", "exit 1"]
+    typed(pull)
+    rounds = 0
+    while os.path.isdir(os.path.join(stack, ".git", "rebase-merge")) and rounds < 5:
+        rounds += 1
+        for command in stopped:
+            typed(command)
+    want(label + ": times the rebase stopped", rounds, 2)
+    want(label + ": push", typed(push), 0)
+    want(label + ": HEAD is the remote's", head(stack), head(os.path.join(TMP, "pushed late-remote.git")))
+    want(label + ": files that differ", changed({p: t.encode() for p, t in {**BASE, **THEIRS, "other.txt": "mine\n"}.items()}, files(stack)), [])
+    want(label + ": git status", sandbox.git(stack, "status", "--porcelain", "-b"), "## master...origin/master\n")
+
+    # With a change of the person's in the manifest, no command it prints takes the incoming manifest over it.
+    stack, old, new = worlds["own entry committed"]
+    add(stack, ENTRY, "an entry of the person's")
+    code, out = said_by(update.stack_step, True, STACK=stack)
+    ours = [l for l in out.splitlines() if "--ours" in l]
+    want("own entry committed: files that would take the incoming version", [(LOCK in l, PINS in l) for l in ours], [(True, False)])
+
+
+def engine_cases(worlds):
+    """`plasma update plasma --apply`: the engine moves with the guard's trial, and the stack beside it does not."""
+    stack, stack_old, _ = worlds["beside the engine"]
+    for label, moves in (("the engine", True), ("the engine with a bad guard", False)):
+        engine, old, new = worlds[label]
+        at = {"ROOT": engine, "STACK": stack, "may_write": lambda: (True, "")}
+        code, out = said_by(cli.main, ["update", "plasma", "--apply"], **at)
+        want(label + ": engine HEAD", head(engine), new if moves else old)
+        want(label + ": exit code", code, 0 if moves else 1)
+        want(label + ": git status", sandbox.git(engine, "status", "--porcelain"), "")
+        want(label + ": stack HEAD moved", head(stack) != stack_old, False)
+        want(label + ": says", [x for x in (["from another machine", "`plasma update` writes the setup"] if moves else ["! engine: ", "no_such_module_here"])
+                                if x not in out], [])
+        if moves:
+            code, out = said_by(cli.main, ["update", "plasma", "--apply"], **at)
+            want("the engine again: (exit code, up to date)", (code, "engine: up to date" in out), (0, True))
+    put(engine, "a.txt", "mine\n")
+    code, out = said_by(cli.main, ["update", "plasma", "--apply"], **at)
+    want("the engine with a local edit: (exit code, engine HEAD, a.txt, named)", (code, head(engine), files(engine)["a.txt"], "a.txt" in out),
+         (1, old, b"mine\n", True))
+    code, out = said_by(cli.main, ["update", "plasma", "--apply"], **dict(at, ROOT=stack))
+    want("an engine that is the person's own folder: (exit code, HEAD, left alone)", (code, head(stack), "left alone" in out), (0, stack_old, True))
+
+
+GROUPS = {"swap": swap_group, "trial": trial_group, "stack": stack_group}
 
 
 def main(argv):
