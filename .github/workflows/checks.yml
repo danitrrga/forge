@@ -135,7 +135,8 @@ jobs:
   #   tests/test_gitattributes.py: every text file checks out LF with core.autocrlf=true, a .cmd file CRLF; no tracked link.
   #   tests/test_sandbox_env.py: a toy world's home is the toy home for expanduser and Path.home().
   #   tests/test_launchers.py: the githooks and bin/plasma.cmd start plasma through `python` or `py` (the .cmd cases on Windows only).
-  #   tests/test_install_scripts.py: install.ps1 on Windows (and install.sh's Linux path through Git Bash) in a toy HOME; its mise pin is the one below.
+  #   tests/test_install_scripts.py: install.ps1 on Windows, install.sh on both (its macOS run on macOS, its Linux run through Git Bash on
+  #   Windows) in a toy HOME; the mise version and SHA-256 values of both scripts are the ones in this file.
   #   plasma itself (part 4): plasma.lib imports and `bin/plasma --help` runs; secret files private by ACL; deny rules in the form Claude
   #   honours; the account's own profile written on Windows as elsewhere; Linux-only doctor rows SKIP; the node row; Developer Mode; Orca's
   #   rows kept; sysutil.
@@ -167,6 +168,23 @@ jobs:
           if ($got -ne $env:MISE_SHA256) { throw "mise.zip: SHA-256 $got, want $env:MISE_SHA256" }
           Expand-Archive "$env:RUNNER_TEMP\mise.zip" -DestinationPath "$env:RUNNER_TEMP\mise"
           Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\mise\mise\bin"
+      # install.sh's two macOS checksums (tests/test_install_scripts.py compares them with these), against the list the release publishes.
+      - name: mise's macOS checksums, against the release's list
+        if: ${{ runner.os == 'macOS' }}
+        shell: bash
+        env:
+          MISE_VERSION: v2026.12.6
+          # mise-<version>-macos-arm64.tar.gz
+          MISE_SHA256_MACOS_ARM64: 6d227bb105a16b01d4a60b3c91c2a9e65787657dbefb30c5569b66548d064e51
+          # mise-<version>-macos-x64.tar.gz
+          MISE_SHA256_MACOS_X64: 048b6f7858c66efc1d862911045a2df51dfaa2f2b13f8fbdb7ddf5af7506a9d9
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/SHASUMS256.txt" "https://github.com/jdx/mise/releases/download/$MISE_VERSION/SHASUMS256.txt"
+          rc=0
+          for want in "$MISE_SHA256_MACOS_ARM64  ./mise-$MISE_VERSION-macos-arm64.tar.gz" "$MISE_SHA256_MACOS_X64  ./mise-$MISE_VERSION-macos-x64.tar.gz"; do
+            grep -qxF "$want" "$RUNNER_TEMP/SHASUMS256.txt" || { echo "not in the release's SHASUMS256.txt: $want"; rc=1; }
+          done
+          exit $rc
       - name: a plugin's pin, against the real mise
         if: ${{ runner.os == 'Windows' }}
         run: python tests/test_plugin_pin_mise.py
