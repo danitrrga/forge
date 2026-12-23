@@ -288,11 +288,12 @@ class Scope:
         if self.project:
             if owned.is_block(c):
                 # An ignore block: the owner's, in the project's own .gitignore or in the .git/info/exclude of the repository
-                # the project sits in (a file shared with its other projects, whose own blocks stay).
+                # the project sits in (a file shared with its other projects, whose own blocks stay: the tag names the folder).
+                if os.path.basename(file) != "exclude":
+                    return c["owner"] in self.owners and self.under(file)
                 repo = os.path.realpath(os.path.dirname(os.path.dirname(os.path.dirname(file))))  # like self.real: git prints a Windows path with `/`
-                return c["owner"] in self.owners and (self.under(file) or (
-                    os.path.basename(file) == "exclude" and any(_inside(p, repo) for p in self.real)
-                    and not self.theirs(os.path.join(repo, owned.block_tag(c), "x"))))
+                return (c["owner"] in self.owners and any(_inside(p, repo) for p in self.real)
+                        and not self.theirs(os.path.join(repo, owned.block_tag(c), "x")))
             if os.path.basename(file) == "exclude" and owned.is_line(c):
                 # An ignore line in a repository's .git/info/exclude: the owner's, like a block (the file is shared with the repository's
                 # other projects, whose own lines stay, a nested one's included).

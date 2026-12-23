@@ -657,6 +657,27 @@ w_off.run()
 check("D1: the last one off leaves the exclude as git made it, plus proja's one settings line",
       text(ex) == ex0 + "/a/.claude/settings.local.json*\n", text(ex))
 
+# A gone project was in two folders of one repository, and the second is a frozen project's now: the block of its own folder goes, the one
+# tagged with the other's stays, whoever wrote it, also when its own folder is the repository's root.
+# Red on a477fe1: "gone project at '': its own block goes and the frozen project's stays -- exit 0, own left False, other's left False".
+# Red for 'a/' too, with the same words, once uninstall no longer looks at whose folder the tag names.
+for own in ("", "a"):
+    top = mono("node_modules/\n", "a", "b")
+    ex = os.path.join(top, ".git", "info", "exclude")
+    tag = own and own + "/"
+    for sub in ("b", own):
+        only("mover", os.path.join(top, sub) if sub else top, writes_tracked_files=False).run()
+    mine, others = btext(prefix=tag, tag=tag), btext(prefix="b/", tag="b/")
+    check("gone project at %r: control: the exclude file has the block of each folder" % tag, mine in text(ex) and others in text(ex), text(ex))
+    w = World()
+    w.put(project_file(os.path.join(top, "b"), name="stays", writes_tracked_files=False, frozen=True))
+    sync.CFG, lib.PROJECTS = w.cfg, w.pdir
+    o = io.StringIO()
+    with contextlib.redirect_stdout(o):
+        code = uninstall.main(argparse.Namespace(integration=None, project="mover", apply=True))
+    check("gone project at %r: its own block goes and the frozen project's stays -- exit %d, own left %s, other's left %s"
+          % (tag, code, mine in text(ex), others in text(ex)), code == 0 and mine not in text(ex) and others in text(ex), (o.getvalue(), text(ex)))
+
 # the same two-projects-in-one-repository case with the repo's .gitignore written by plasma: each its own file
 top = mono("*.md\n", "b")
 tb_ = os.path.join(top, "b")
