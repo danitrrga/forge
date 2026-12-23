@@ -181,40 +181,6 @@ run = uninstall.Run(False)
 n = uninstall._project_files(run, pp)
 check("the doc copy in a real .claude is queued (control)", n >= 1 and os.path.join(pp, ".claude", "AGENT-SYSTEM.md") in run.files, (n, sorted(run.files)))
 
-# settings.local.json itself as a link: one that leads out of the project is not read, and a line says where it resolves to; one that stays
-# inside is read as before, and so is the file of a project that is itself behind a link (the controls).
-# Red when only .claude was looked at: "FAIL settings.local.json as a link out of the project: not read ... -- (1, '... would remove 1 guard entry(ies)', ...".
-GUARD = json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
-    {"type": "command", "command": "python3 %s" % os.path.join(root, "hooks", "guard_tool_use.py").replace(os.sep, "/")}]}]}})
-
-
-def guard_entries(pp):
-    """(how many items _project_files found, what it printed, the files it read)."""
-    run, said = uninstall.Run(False), []
-    run.say = said.append
-    return uninstall._project_files(run, pp), "\n".join(said), sorted(run.files)
-
-
-pp = os.path.join(work, "e-slp-real", "proj")
-write(os.path.join(pp, ".claude", "settings.local.json"), GUARD)
-got = guard_entries(pp)
-check("a real settings.local.json: its guard entry is found (control)", got[0] == 1, got)
-link_dir(pp, pp + "-link")
-got = guard_entries(pp + "-link")
-check("a project behind a link: its guard entry is found (control)", got[0] == 1, got)
-if can_link:
-    for what, target in (("out", os.path.join(work, "e-slp-out", "victim.json")), ("in", os.path.join(work, "e-slp-in", "proj", "conf.json"))):
-        pp = os.path.join(work, "e-slp-" + what, "proj")
-        write(target, GUARD)
-        os.makedirs(os.path.join(pp, ".claude"))
-        os.symlink(target, os.path.join(pp, ".claude", "settings.local.json"))
-        got = guard_entries(pp)
-        if what == "in":
-            check("settings.local.json as a link inside the project: its guard entry is found (control)", got[0] == 1, got)
-        else:
-            check("settings.local.json as a link out of the project: not read, and a line says where it resolves to",
-                  got[0] == 0 and os.path.join(pp, ".claude", "settings.local.json") not in got[2] and "resolves to " + lib.short(os.path.realpath(target)) in got[1], got)
-
 # NIT-2: the pointer block taken out of a CRLF file leaves CRLF throughout.
 # Red on 6f088c5: "FAIL CRLF AGENTS.md: the pointer block goes and CRLF stays throughout -- '# title\r\n\r\n\n\r\n\r\n# tail\r\n'".
 pp = os.path.join(work, "e-crlf", "proj")
@@ -265,7 +231,7 @@ def standalone_cases():
     for _, ok, label, detail in rows:
         check(label, ok == "1", detail)
     if not CAN_LINK:
-        print("NOT RUN, NOT ARMED: settings.local.json and an emptied agy json as symlinks (no symbolic link here; Windows needs Developer Mode)")
+        print("NOT RUN, NOT ARMED: an emptied agy json that is a symlink (no symbolic link here; Windows needs Developer Mode)")
 
 
 standalone_cases()
@@ -673,6 +639,46 @@ check("linked json: both links are still links -- %s" % [os.path.islink(p) for p
       os.path.islink(w.codex_hooks) and os.path.islink(w.slp))
 check("linked json: the targets hold no plasma row, and are {} -- %s" % [read(os.path.join(dots, n)) for n in ("hooks.json", "settings.local.json")],
       all(load(os.path.join(dots, n)) == {} for n in ("hooks.json", "settings.local.json")))
+
+# Two projects, the first one's settings.local.json a link to the second one's: uninstalling the first takes out the guard entries that name
+# it (the exec form and a shell line) and leaves the second's, named on a line; a run for everything takes them all, and a file that is no
+# such link loses every guard entry whatever name it carries. Red when every guard entry of the file went:
+# "FAIL shared settings: uninstall app --apply leaves the second project's guard entry alone -- []".
+w = World("shared-settings", sync=False)
+second = os.path.join(w.top, "projects", "second")
+os.makedirs(second)
+second_slp = os.path.join(second, ".claude", "settings.local.json")
+pfs = [os.path.join(w.stack, "config", "projects", n + ".claude.json") for n in ("app", "second")]
+write_json(pfs[1], {"project": "second", "project_path": second, "servers": [], "command_guard": True})
+code, out = w.plasma("sync", "--all", "--apply")
+check("shared settings: the sync builds both projects", code == 0 and os.path.isfile(second_slp), sandbox.tail(out, 6))
+for pf in pfs:
+    write_json(pf, dict(load(pf), frozen=True))
+script = os.path.join(w.root, "hooks", "guard_tool_use.py")
+
+
+def guards():
+    """The guard entries left in the second project's file, each by the name after its --project."""
+    doc = load(second_slp) if os.path.exists(second_slp) else {}
+    return [lib.hook_text(lib.hook_fields(c)).split()[-1] for c in commands(doc) if "guard_tool_use.py" in c]
+
+
+sl = load(second_slp)
+sl["hooks"]["PreToolUse"] += load(w.slp)["hooks"]["PreToolUse"] + [
+    {"hooks": [{"type": "command", "command": "python3 %s --project app" % script}]}]
+write_json(second_slp, sl)
+os.remove(w.slp)
+sandbox.link(second_slp, w.slp)
+check("shared settings: the file holds an entry of each project (control) -- %s" % guards(), guards() == ["second", "app", "app"])
+code, out = w.plasma("uninstall", "app", "--apply")
+check("shared settings: uninstall app --apply leaves the second project's guard entry alone -- %s" % guards(), code == 0 and guards() == ["second"], sandbox.tail(out, 6))
+check("shared settings: a line says the entry was left and whose it is", len(bang_lines(out, "settings.local.json", "guard entry", "second")) == 1, out)
+write_json(second_slp, sl)
+code, out = w.plasma("uninstall", "second", "--apply")
+check("shared settings: uninstall second --apply takes every guard entry of its own file (control) -- %s" % guards(), code == 0 and guards() == [], sandbox.tail(out, 6))
+write_json(second_slp, sl)
+code, out = w.plasma("uninstall", "--apply")
+check("shared settings: uninstall --apply takes both projects' guard entries (control) -- %s" % guards(), code == 0 and guards() == [], sandbox.tail(out, 6))
 
 # F5 and F7: SessionStart. An edited row of plasma's is named and never removed, by this run or the next; a user hook
 # whose command only starts like plasma's is not plasma's. Red on 34c191b: no '!' line, the row deleted by the
