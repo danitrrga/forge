@@ -286,7 +286,7 @@ plasma list @                        # the profiles this project offers; `plasma
 claude @docs                         # a session with profile docs; plain `claude` starts the default as before
 plasma switch @code                  # inside that session: claude restarts as code and resumes the conversation
 plasma run @code "list your skills"  # from a session or script: one headless run in another profile, only its answer on stdout
-plasma config @docs --off skill:grilling --on server:neon      # change one profile's skills, sets, servers or options (dry-run without a terminal; --apply writes)
+plasma config @docs --off skill:grilling --on set:writing      # change one profile's skills and sets (dry-run without a terminal; --apply writes)
 plasma new @review --apply           # add a profile to the project of this folder (asks what no flag answers, in a terminal)
 plasma doctor myapp                  # where to look when something fails: each check, scoped to the project
 ```
