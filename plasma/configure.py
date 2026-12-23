@@ -37,7 +37,7 @@ import shlex
 import sys
 import time
 
-from plasma import lib, mcp, profiles, render, selector, skills, suggest
+from plasma import lib, mcp, plugins, profiles, render, selector, skills, suggest
 
 TYPES = ("skill", "set", "server", "option")
 ORDER = ("set", "skill", "server", "option")  # the order the flags are applied in: a set goes before the skills that were taken from it
@@ -290,6 +290,24 @@ class Plan:
             names = [n for n in names if n not in opt] + [n for n in common if n not in opt]
         return set(names)
 
+    def from_plugins(self):
+        """{skill: (the plugin that keeps it on, the files whose `plugins` list that plugin)} for the project's own list and its shared
+        file's: what plugins.merge adds to a project that keeps nothing. No flag changes these, so kept() leaves them out. Of two plugins
+        the first by name has the skill, as in the skills folder."""
+        team = (lib.shared_fields(self.proj)[0] or {}) if "shared" in self.proj else {}
+        lists = {self.project_rel(): self.proj.get("plugins") or [], self.proj.get("shared"): team.get("plugins") or []}
+        out = {}
+        for plugin in sorted({n for names in lists.values() for n in names}):
+            listed = " and ".join(f for f, names in lists.items() if plugin in names)
+            for skill in plugins.merge({**self.proj, "skills_keep": []}, [plugin])["skills_keep"]:
+                out.setdefault(skill, (plugin, listed))
+        return out
+
+    def still_on(self, name):
+        """Why skill `name` is on whatever the flags say, or None when no plugin keeps it."""
+        plugin, listed = self.from_plugins().get(name, (None, None))
+        return "still on: plugin '%s' keeps it; `plugins` in %s lists the plugin" % (plugin, listed) if plugin else None
+
     def record(self, op, typ, name, layer="", changed=True, note=""):
         self.items.append({"op": op, "type": typ, "name": name, "layer": layer, "changed": changed, **({"note": note} if note else {})})
 
@@ -360,7 +378,7 @@ class Plan:
             raise Refusal("project '%s' keeps every global skill (it has no skills_keep list), so one cannot be switched off alone" % self.name)
         if name not in kept:
             self.need_skill(name)
-            self.record("off", "skill", name, changed=False, note="already off")
+            self.record("off", "skill", name, changed=False, note=self.still_on(name) or "already off")
             return
         row = self.row()
         if name in (self.sk().get("common_skills") or []) and not self.excluded():
@@ -483,7 +501,7 @@ class Plan:
     def profile_skill_off(self, name):
         if name not in self.resolved():
             self.need_skill(name)
-            self.record("off", "skill", name, changed=False, note="already off in this profile")
+            self.record("off", "skill", name, changed=False, note=self.still_on(name) or "already off in this profile")
             return
         row = self.profile_row()
         row["skills"] = [i for i in row.get("skills", []) if i != name]
@@ -495,6 +513,9 @@ class Plan:
             if name in d or any(i.startswith("@") and name in sets.get(i[1:], []) for i in d):
                 raise Refusal("skill '%s' arrives through the definition of profile '%s', config/profile-defs/%s.json, which every project shares; "
                               "edit that file to change it for all of them" % (name, self.profile, self.profile))
+            why = self.still_on(name)
+            if why:
+                raise Refusal("skill '%s' of profile '%s' is %s" % (name, self.profile, why))
             raise Refusal("skill '%s' arrives through the common layer every profile starts from; switch it off for the whole project: "
                           "plasma config %s --off skill:%s" % (name, self.name, name))
         self.record("off", "skill", name, self.profile_where())
@@ -814,9 +835,18 @@ NO_CHOICE = "plasma config: nothing was changed, nothing was written"
 
 
 def _skill_rows(p, on, groups, label):
-    """The skill rows: one group per set of `groups` (the sets that bring skills here), then every other installed skill. A row
-    is `skill:NAME`, on when `on` (None: every skill is) holds it; a skill in two groups is in the first only."""
+    """The skill rows: one group per set of `groups` (the sets that bring skills here), then every other installed skill, then one group per
+    plugin that keeps skills on here. A row is `skill:NAME`, on when `on` (None: every skill is) or a plugin holds it; a skill in two
+    groups is in the first only. A plugin's row is `plugin:SKILL`, read-only (screen() drops a toggle); a name that the person's own
+    skills/ holds too is theirs and stays a `skill:` row."""
     sets, have, seen, out = _groups(), installed_skills(), set(), []
+    by_plugin = {}
+    if on is not None:  # where every skill is on, a plugin switches none on
+        brought = p.from_plugins()
+        on = on | set(brought)
+        for n in sorted(have & set(brought) - set(skills.leaves(os.path.join(lib.STACK, "skills"))[0])):
+            by_plugin.setdefault(brought[n], []).append(n)
+            seen.add(n)
     for g in groups:
         members = [n for n in sets.get(g, []) if n in have and n not in seen]
         seen.update(members)
@@ -824,6 +854,9 @@ def _skill_rows(p, on, groups, label):
             out.append(("skills from set %s" % g, [("skill:" + n, label(n), on is None or n in on) for n in members]))
     rest = sorted(have - seen)
     out.append(("skills" if not out else "other skills", [("skill:" + n, label(n), on is None or n in on) for n in rest]))
+    for (plugin, listed), names in sorted(by_plugin.items()):
+        out.append(("skills from plugin %s (`plugins` in %s lists it: change it there)" % (plugin, listed),
+                    [("plugin:" + n, label(n), True) for n in names]))
     return out
 
 
@@ -872,7 +905,7 @@ def screen(name, profile, keys=None):
         typ, _, item = row.partition(":")
         if row == NEW_PROFILE_ROW:
             flags.append(("on", "profile", "+new"))
-        elif typ != "profile":
+        elif typ in TYPES:
             flags.append(("on" if now else "off", typ, item))
     return flags
 
