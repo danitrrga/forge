@@ -63,8 +63,8 @@ def toy(with_plugin=True):
 
 
 def run(cfg, payload):
-    # HOME is the toy too: the session levels live under it (~/.local/state/plasma/ponytail).
-    env = dict({k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, CLAUDE_CONFIG_DIR=cfg, HOME=cfg,
+    # The home is the toy too (USERPROFILE on Windows): the session levels live under it (~/.local/state/plasma/ponytail).
+    env = dict({k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, CLAUDE_CONFIG_DIR=cfg, HOME=cfg, USERPROFILE=cfg,
                PYTHONUTF8="1")  # no GIT_DIR of a caller's hook
     # The hook gives node 10 s; a loaded Windows runner once took longer to start node (run 47595896089: "... timed out after 10
     # seconds"). This run of the hook alone gets 60 s per call; the product's limit is unchanged.
@@ -206,7 +206,7 @@ if stray or level(cfg, "../../escape") != "full":
 # `commit --allow-empty` landed in the caller's repository (15 commits there, seen on a repo set up with GIT_DIR before this change).
 # The fixture's git sees no repository-location variable.
 def fixture_env(cwd):
-    return dict({k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, HOME=cwd, GIT_CONFIG_NOSYSTEM="1")
+    return dict({k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, HOME=cwd, USERPROFILE=cwd, GIT_CONFIG_NOSYSTEM="1")
 
 
 def git(*args, cwd):
