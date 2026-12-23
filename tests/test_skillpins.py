@@ -24,9 +24,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import sandbox  # noqa: E402
 from plasma import lib, lockfile, skillpins, toolchain  # noqa: E402
 
-if sys.platform != "linux":  # Windows and macOS: SKIP (phase 10 context, decisions)
-    print("NOT RUN, NOT ARMED: skill pins are fetched by mise, and the toolchain (mise, plasma update) is Linux-only until phase 11")
-    sys.exit(77)
+if sys.platform == "win32":  # Red before with sys.platform "darwin": "NOT RUN, NOT ARMED: skill pins are fetched by mise, ...", exit 77
+    sandbox.not_run("the suite drives a fake mise as a shell script on PATH, which Windows does not start")
 
 failures = []
 

@@ -28,13 +28,14 @@ that differs ignored "pin installed, another version active = (exit, level, inst
 2. The two generated files, as golden text: the header, `[tools]` and one line per tool (an inline table when
    the entry has `options`), one `name==version` line per pip entry.
 3. `plasma toolchain` (the check; never writes, never installs), against a fake `mise` and a fake `python3` on
-   PATH (see MISE_STUB): one line per tool, per pip package and per file; a missing tool, a tool installed
+   PATH, and the python3 that mise names when it holds a python (see MISE_STUB): one line per tool, per pip package and per file; a missing tool, a tool installed
    only at another version, a stale, missing or foreign file are FAILs, a pip package at another version is a
    WARN; zero entries, a bad file, no mise and a mise that cannot list are FAILs (non-negotiable 7).
 4. `plasma toolchain --fix`: writes both files, runs ONE `mise install name@version ...` for the tools that are
    missing, ONE pip install for the missing libraries, never --upgrade, never overwrites a file that is not
    plasma's, and the recheck is the verdict, not the installers' exit codes. A refused write
-   (lib.may_write) leaves the files and still installs.
+   (lib.may_write) leaves the files and still installs. The libraries go into the python3 mise names, chosen after
+   mise has installed (`python_cases`).
 5. The `toolchain` row of plasma doctor: the check without --fix, how many it looked at, the fix named.
 
 The suite never reads a checkout's config/plasma.json: `toy_settings` points lib.SETTINGS at the fixture's file
@@ -122,12 +123,46 @@ def windows_interpreter_case():
         sys.exit(1)
 
 
+def named_python_case():
+    """Off Windows the interpreter is the absolute path `mise which python3` prints, asked from HOME (a project's mise.toml may pin an old
+    python), else plain `python3`; and it is asked after `mise install` has ended. The calls are recorded, nothing runs, so it runs on
+    every platform. Red before: "python_exe, mise names a python = ('python3', []), want ('<abs>/python3', [(['mise', 'which', 'python3'],
+    '<home>')])" and "install order = ['mise install', 'python3 -m'], want ['mise install', 'mise which', '<abs>/python3 -m']"."""
+    named = os.path.join(os.path.abspath(os.sep), "mise", "python3")
+    bad, calls = [], []
+    saved = (toolchain.tool_run, lib.sysutil.WINDOWS)
+    lib.sysutil.WINDOWS = False
+    try:
+        for label, answer, expected in (("mise names a python", (0, named + "\n", ""), named),
+                                        ("mise names none", (1, "", "mise ERROR python3 is not a mise bin."), "python3"),
+                                        ("no mise", (None, "", "FileNotFoundError"), "python3"),
+                                        ("a relative answer", (0, "python3\n", ""), "python3"),
+                                        ("an empty answer", (0, "\n", ""), "python3")):
+            calls.clear()
+            toolchain.tool_run = lambda argv, timeout, cwd=None, env=None: (calls.append((argv, cwd)) or answer)
+            got, expected = (toolchain.python_exe(), list(calls)), (expected, [(["mise", "which", "python3"], lib.HOME)])
+            if got != expected:
+                bad.append("python_exe, %s = %r, want %r" % (label, got, expected))
+        calls.clear()
+        toolchain.tool_run = lambda argv, timeout, cwd=None, env=None: (calls.append(" ".join(argv[:2])) or (0, named if "which" in argv else "", ""))
+        toolchain.install({"tools": [("python", "3.15.1")], "pip": [("PyYAML", "6.0.3")]})
+        if calls != ["mise install", "mise which", named + " -m"]:
+            bad.append("install order = %r, want %r" % (calls, ["mise install", "mise which", named + " -m"]))
+    finally:
+        toolchain.tool_run, lib.sysutil.WINDOWS = saved
+    return bad
+
+
 windows_interpreter_case()
 windows_case()
-if sys.platform != "linux":
-    sandbox.not_run("toolchain and update stay Linux-only: the suite drives a fake mise and a fake python3 as shell scripts on PATH")
+failures = named_python_case()
+if sys.platform == "win32":
+    for msg in failures:
+        print("FAIL", msg)
+    if failures:
+        sys.exit(1)
+    sandbox.not_run("the rest of the suite drives a fake mise and a fake python3 as scripts on PATH, which Windows does not start")
 
-failures = []
 FIXTURE = os.path.join(sandbox.PLASMA, "tests", "fixtures", "config", "toolchain.json")
 REAL = os.path.join(sandbox.PLASMA, "config", "toolchain.json")
 # Does not build on python 3.15: a pin of it would fail the install on every upgrade.
@@ -167,8 +202,10 @@ def file_cases(path, label):
 # The fake machine: a `mise` and a `python3` on PATH, both Python scripts under the real interpreter. Each logs
 # every argv to FAKE_LOG and exits 99 on one it does not expect, so a build that asks for something else (an
 # upgrade, `mise use`, `npm ls`) is red, not silently served. mise's installed set is the JSON list in
-# FAKE_MISE_STATE, pip's the one in FAKE_PIP_STATE. FAKE_NOOP makes an install exit 0 and write nothing;
-# FAKE_MISE_LS_FAIL breaks `mise ls`; FAKE_MISE_INSTALL_FAIL makes `mise install` exit 1. PIP_REQUIRE_VIRTUALENV
+# FAKE_MISE_STATE, each python3's the one in its `state` file. FAKE_NOOP makes an install exit 0 and write nothing;
+# FAKE_MISE_LS_FAIL breaks `mise ls`; FAKE_MISE_INSTALL_FAIL makes `mise install` exit 1. `mise which python3` names
+# World.mise_python once the state holds a `python`, and before that fails as mise 2026.12.6 does. That python3 logs its
+# full path and has packages of its own; FAKE_PIP_REFUSE makes the one on PATH refuse an install (PEP 668). PIP_REQUIRE_VIRTUALENV
 # and MISE_DATA_DIR are the nets under the stubs: a build that reached the real pip or the real mise would be
 # refused or land in the scratch dir, never in HOME.
 MISE_STUB = """#!%(py)s
@@ -199,19 +236,30 @@ if a[:1] == ["install"] and len(a) > 1 and all("@" in x and not x.startswith("-"
             have.append({"name": name, "version": ver})
         json.dump(have, open(state, "w"))
     sys.exit(0)
+if a == ["which", "python3"]:
+    if any(h["name"] == "python" for h in json.load(open(state))):
+        print(os.environ["FAKE_MISE_PYTHON"])
+        sys.exit(0)
+    sys.stderr.write("mise ERROR python3 is not a mise bin. Perhaps you need to install it first.\\n")
+    sys.stderr.write("mise ERROR Run with --verbose or MISE_VERBOSE=1 for more information\\n")
+    sys.exit(1)
 sys.stderr.write("fake mise: unexpected argv %%r\\n" %% (a,))
 sys.exit(99)
 """
 PY_STUB = """#!%(py)s
 import json, os, sys
 a = sys.argv[1:]
-state = os.environ["FAKE_PIP_STATE"]
-open(os.environ["FAKE_LOG"], "a").write("python3 " + " ".join(a) + "\\n")
+name, state = %(name)r, %(state)r
+open(os.environ["FAKE_LOG"], "a").write(name + " " + " ".join(a) + "\\n")
 if a == ["-m", "pip", "list", "--format=json", "--disable-pip-version-check"]:
     sys.stdout.write(open(state).read())
     sys.stderr.write("WARNING: a pip notice that is not JSON\\n")
     sys.exit(0)
 if a[:3] == ["-m", "pip", "install"] and "--upgrade" not in a and "-U" not in a:
+    if name == "python3" and os.environ.get("FAKE_PIP_REFUSE"):
+        sys.stderr.write("error: externally-managed-environment\\n\\nnote: You can override this by passing --break-system-packages.\\n")
+        sys.stderr.write("hint: See PEP 668 for the detailed specification.\\n")
+        sys.exit(1)
     if not os.environ.get("FAKE_NOOP"):
         have = json.load(open(state))
         for spec in (x for x in a[3:] if not x.startswith("-")):
@@ -233,13 +281,20 @@ class World:
         self.base = base
         os.makedirs(base, exist_ok=True)
         os.makedirs(os.path.join(base, "bin"), exist_ok=True)
-        for name, body in (("mise", MISE_STUB), ("python3", PY_STUB)):
+        self.mise_python = os.path.join(base, "mise-python", "bin", "python3")
+        os.makedirs(os.path.dirname(self.mise_python), exist_ok=True)
+        self.pip_state = os.path.join(base, "pip-state.json")
+        for p, name, body, state in ((os.path.join(base, "bin", "mise"), "mise", MISE_STUB, None),
+                                     (os.path.join(base, "bin", "python3"), "python3", PY_STUB, self.pip_state),
+                                     (self.mise_python, self.mise_python, PY_STUB, os.path.join(base, "mise-pip-state.json"))):
             if name == "mise" and not with_mise:
                 continue
-            p = os.path.join(base, "bin", name)
             with open(p, "w") as fh:
-                fh.write(body % {"py": sys.executable})
+                fh.write(body % {"py": sys.executable, "name": name, "state": state})
             os.chmod(p, 0o755)
+            if state:
+                with open(state, "w") as fh:
+                    json.dump([{"name": n, "version": v} for n, v in (pip_have or {}).items()], fh)
         self.log = os.path.join(base, "calls.log")
         open(self.log, "w").close()
         self.mise_state = os.path.join(base, "mise-state.json")
@@ -247,9 +302,6 @@ class World:
             # a version with a leading "*" is the one mise resolves (active) in the global config chain
             json.dump([{"name": n, "version": v.lstrip("*"), "active": v.startswith("*")} for n, vs in (mise_have or {}).items()
                        for v in ([vs] if isinstance(vs, str) else vs)], fh)
-        self.pip_state = os.path.join(base, "pip-state.json")
-        with open(self.pip_state, "w") as fh:
-            json.dump([{"name": n, "version": v} for n, v in (pip_have or {}).items()], fh)
         self.config = os.path.join(base, "toolchain.json")
         if doc is not None:
             with open(self.config, "w") as fh:
@@ -275,7 +327,7 @@ class World:
     def env(self, **extra):
         # PATH is the stubs alone: a mise or a python3 of this machine must never answer for them.
         e = {"PATH": os.path.join(self.base, "bin"),
-             "FAKE_LOG": self.log, "FAKE_MISE_STATE": self.mise_state, "FAKE_PIP_STATE": self.pip_state,
+             "FAKE_LOG": self.log, "FAKE_MISE_STATE": self.mise_state, "FAKE_MISE_PYTHON": self.mise_python,
              "MISE_CONFIG_DIR": self.mise_dir, "MISE_PYTHON_DEFAULT_PACKAGES_FILE": self.pip_file,
              "MISE_DATA_DIR": os.path.join(self.base, "mise-data"), "PIP_REQUIRE_VIRTUALENV": "1"}
         e.update(extra)
@@ -651,6 +703,34 @@ def check_cases(tmp):
          (r.returncode, (r.stdout.splitlines() or [""])[-1], r.stderr), (0, "SUMMARY: %d passed, 0 warnings, 0 failures" % count, ""))
 
 
+def python_cases(tmp):
+    """The python3 that gets the libraries, over the fake mise and two python3 with packages of their own: the one mise names, also when
+    mise installed it in this same run, else the one on PATH. Seen failing on the code that always asked plain `python3`: "mise names a
+    python: --fix = (exit, installs) = (0, ['python3 -m pip install ...']), want (0, ['<mise's python3> -m pip install ...'])"; with
+    the interpreter chosen before `mise install` ran: "a python installed in the same run: --fix = (exit, installs) = (1, ['mise install
+    python@3.15.1', 'python3 -m pip install ...']), want (0, ['mise install python@3.15.1', '<mise's python3> -m pip install ...'])"."""
+    doc = {"tools": [{"name": "python", "version": "3.15.1", "why": "w"}], "pip": DOC["pip"][:1]}
+    pip = " -m pip install --disable-pip-version-check PyYAML==6.0.3"
+
+    w = World(os.path.join(tmp, "py-named"), doc, {"python": "*3.15.1"}, {})
+    code, lines = w.run("toolchain", "--fix", FAKE_PIP_REFUSE="1")
+    want("mise names a python: --fix = (exit, installs)", (code, w.installs()), (0, [w.mise_python + pip]))
+    want("mise names a python: the line says which one was asked", any(l.endswith("; python: " + w.mise_python) for l in lines), True)
+    open(w.log, "w").close()
+    code, lines = w.run("toolchain")
+    want("mise names a python: a check asks mise for it once", (code, w.read(w.log).splitlines().count("mise which python3")), (0, 1))
+
+    w = World(os.path.join(tmp, "py-fresh"), doc, {}, {}, files=None)
+    code, lines = w.run("toolchain", "--fix", FAKE_PIP_REFUSE="1")
+    want("a python installed in the same run: --fix = (exit, installs)", (code, w.installs()),
+         (0, ["mise install python@3.15.1", w.mise_python + pip]))
+
+    w = World(os.path.join(tmp, "py-none"), dict(doc, tools=[]), {}, {})
+    code, lines = w.run("toolchain", "--fix", FAKE_PIP_REFUSE="1")
+    want("mise names no python: --fix = (exit, installs, pip's refusal is shown)",
+         (code, w.installs(), "See PEP 668" in line_of(lines, "pip:PyYAML")), (1, ["python3" + pip], True))
+
+
 def row_cases(tmp):
     """The `toolchain` row of plasma doctor: the check without --fix, how many it looked at, the fix named."""
     n = [0]
@@ -749,6 +829,7 @@ def main():
     check_cases(tmp)
     removed_when_cases(tmp)
     integration_when_cases(tmp)
+    python_cases(tmp)
     row_cases(tmp)
     no_file_cases(tmp)
     restore()
