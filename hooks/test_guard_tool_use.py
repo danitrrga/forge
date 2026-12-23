@@ -540,7 +540,14 @@ SAYS = [("python3 -c \"print(open('.git/hooks/pre-commit').read())\"", "git show
         ("git commit -m \"$(cat <<'EOF'\nsee .env.local\nEOF\n)\" docs/x.md", "pass the file"),
         ("gh auth status -t", "Instead, to see whether a login works, run `gh auth status`"),
         ("claude mcp get x", "`claude mcp list` shows whether a server works"),
-        ("cat > /tmp/m.txt <<'EOF'\ngh auth token\nEOF", "heredoc body")]
+        ("cat > /tmp/m.txt <<'EOF'\ngh auth token\nEOF", "heredoc body"),
+        # The refusal shows the word of the command, not the pattern that found it. Red before: "the refusal of 'cat .env' must say
+        # '(matched .env)', rc=2: ... this command names a credential store (matched (?<!process)(?<!process[\\/])(?<!meta)..."
+        ("cat .env", "(matched .env)"),
+        ("ssh -p 22 host 'sudo cat /srv/app/.env.local'", "(matched /srv/app/.env.local)"),
+        ("cat '~/AppData/Roaming/GitHub CLI/hosts.yml'", "(matched ~/AppData/Roaming/GitHub CLI/hosts.yml)"),
+        ("cat ~/.claude.json", "(matched ~/.claude.json)"),
+        ("cat ~/.claude.json", "read plasma's config/mcp-registry.json")]
 
 # A project that IS plasma, or a linked worktree of it: plasma's relative paths count there, and only there.
 # (project, command, rc, reason substring)
@@ -855,7 +862,7 @@ HARNESS_CASES = [
      True, "protected file"),
     ("codex Bash git status", codex("Bash", {"command": "git status"}), False, ""),
     ("codex apply_patch src", codex("apply_patch", {"command": PATCH % ("Update", "src/app.py")}), False, ""),
-    ("codex argv ls .env", codex("Bash", {"command": ["ls", ".env"]}), True, STORE),
+    ("codex argv ls .env", codex("Bash", {"command": ["ls", ".env"]}), True, "credential store (matched .env)"),
     ("codex argv ls src", codex("Bash", {"command": ["ls", "src"]}), False, ""),
     # B: patch headers with CRLF and leading spaces; a patch onto the harness; a patch that is not text. Red before
     # part 10.3's last round: "codex apply_patch CRLF .env: wanted rc=2 'protected file', got rc=0".
@@ -896,6 +903,7 @@ HARNESS_CASES = [
 # Red before part 10.3's last round: "codex cmd.exe /c: wanted rc=2 'cmd or PowerShell', got rc=0".
 WIN = "the guard does not parse"
 WINDOWS_SHELL_CASES = [
+    ("codex type .env, the word shown", codex("Bash", {"command": "type app\\.env"}), True, "credential store (matched app\\.env)"),
     ("codex cmd.exe /c", codex("Bash", {"command": "cmd.exe /c type notes.txt"}), True, WIN),
     ("codex git.exe config core.hooksPath", codex("Bash", {"command": "C:\\Git\\bin\\git.exe config core.hooksPath x"}),
      True, WIN),
