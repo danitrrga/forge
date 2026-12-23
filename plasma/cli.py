@@ -713,7 +713,7 @@ def worktree_probe(command):
                     (": " + last) if last else "")
         return None
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        sysutil.rmtree(tmp, ignore_errors=True)
 
 
 def worktree_guard_problem(name, prof):
