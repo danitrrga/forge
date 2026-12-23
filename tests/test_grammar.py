@@ -195,6 +195,12 @@ try:
     write_json(file_of("toy-b"), good)
     code, out = plasma("sync", "--all")
     check("(b) right files: no line about a field", "does not know" not in out, tail(out))
+    # The loader keeps the written skills list of a project under a key of its own, which no person wrote. Red before: "(b) a right file with a
+    # skills_keep: the doctor's project row passes -- ['WARN project ... does not know the field skills_written (did you mean skills_keep?) ...']".
+    code, out = plasma("doctor", "toy-b")
+    row = [l for l in out.splitlines() if l.split()[1:2] == ["project"] and "config/projects/" in l]
+    check("(b) a right file with a skills_keep: the doctor's project row passes", good["skills_keep"] and len(row) == 1
+          and row[0].startswith("PASS"), row)
     code, out = plasma("sync", "toy-a", "--all")
     check("(b) sync toy-a --all: argparse refuses, exit 2", code == 2, tail(out))
 
