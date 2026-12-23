@@ -655,6 +655,28 @@ def issue_cases():
         has("issue, %s" % label, out, needle)
         if rc == 2:
             want("issue, %s, lines printed" % label, len(out.splitlines()), 1)
+    # A token pasted with a log: the finding names its kind and its line, never the value, not even as the user part of an address.
+    # Each value is joined here, so no secret scanner stops on this file. Red before the rule: "issue, GitHub token = exit = 0, want 1",
+    # and the same for every kind; the token in a URL was "(issue):3 [email]" followed by the token itself.
+    body = "Zq7" * 14
+    for kind, before, token, after in (
+            ("GitHub token", "", j("gh", "p_", body), ""),
+            ("GitHub token", "", j("github", "_pat_", body), ""),
+            ("GitHub token", "git clone https://", j("gh", "s_", body), "@github.com/o/r"),
+            ("Anthropic key", "key=", j("sk-", "ant-api03-", body), ""),
+            ("OpenAI key", "key: ", j("sk-", "proj-", body), "."),
+            ("OpenAI key", "", j("s", "k-", body), ""),
+            ("AWS access key", '"', j("AK", "IA", body.upper()[:16]), '"'),
+            ("Slack token", "", j("xo", "xb-1234567890-", body), "")):
+        with open(text, "w") as f:
+            f.write("A title\n\n" + before + token + after + "\n")
+        code, out = plasma(listed, "lint", "--issue", text)
+        want("issue, %s = exit" % kind, code, 1)
+        has("issue, %s" % kind, out, "FAIL (issue):3 [%s]" % kind, "FAIL lint: 1 hit(s)")
+        want("issue, %s, the value is printed" % kind, body[:6].lower() in out.lower(), False)
+    with open(text, "w") as f:
+        f.write("A title\n\nThe prefixes are " + ", ".join((j("gh", "p_"), j("sk-", "ant-"), j("AK", "IA"), j("xo", "xb-"))) + ".\n")
+    want("issue, the bare prefixes = exit", plasma(listed, "lint", "--issue", text)[0], 0)
     code, out = plasma(listed, "lint", "--issue", os.path.join(TMP, "no-issue.md"))
     want("issue, a missing file = exit", code, 2)
 

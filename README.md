@@ -394,7 +394,7 @@ licences in `SOURCES.md`.
 - **Secrets stay in one place.** The registry refers to a secret as `${VAR}`, resolved from the git-ignored
   `credentials/secrets.json`. A server whose secret is missing is not written: `plasma sync` prints a `NOT RUN, NOT ARMED` line naming the secret to add and still writes the project's other servers.
 - **No personal data in the public history.** `plasma lint --all` scans every engine file for home
-  paths, email addresses, private IPv4 ranges, tailnet host names, private-key headers, files over 1 MiB and
+  paths, email addresses, private IPv4 ranges, tailnet host names, private-key headers, access tokens, files over 1 MiB and
   font or image files, except an image pinned by path and sha256 in `PUBLIC_ASSETS` (`plasma/publish.py`) after
   someone has looked at it. An optional `config/publish-deny.txt` adds your own patterns. The hooks in `githooks/`
   run it on every commit, commit message and push.

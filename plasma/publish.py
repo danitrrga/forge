@@ -9,8 +9,8 @@ lists are still this checkout's two.
 
 Two lists run together:
   * the public list, below: home paths, email addresses, private IPv4 ranges, tailnet host
-    names, private-key headers, files over 1 MiB, font and image files (except the few in
-    PUBLIC_ASSETS, pinned by path and sha256). It is in this file, so a stranger's checkout has it;
+    names, private-key headers, access tokens with a known prefix, files over 1 MiB, font and image files
+    (except the few in PUBLIC_ASSETS, pinned by path and sha256). It is in this file, so a stranger's checkout has it;
   * the private list, config/publish-deny.txt: one regular expression per line, names and
     addresses the owner of the checkout forbids. It is data and may be missing; a list that
     is there but holds no pattern, or an invalid one, is an error (exit 2), never a pass.
@@ -69,6 +69,15 @@ EMAIL_RE = re.compile(r"(?=[A-Za-z0-9._%+-]{0,63}[A-Za-z0-9])[A-Za-z0-9._%+-]{1,
 IPV4_RE = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w]|\.\d)")
 TAILNET_RE = re.compile(r"[A-Za-z0-9.-]{0,253}\.ts\.net(?![A-Za-z0-9-])", re.IGNORECASE)
 KEY_RE = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|---- BEGIN SSH2 (?:ENCRYPTED )?PRIVATE KEY ----")
+# Access tokens, by the prefix their issuer gives them. Only the kind is reported: the value is taken out of the line before the other
+# rules read it, since one of them would print it (a token before `@github.com` has the shape of an address).
+TOKEN_RES = {
+    "GitHub token": re.compile(r"(?<![A-Za-z0-9])(?:gh[pousr]|github_pat)_[A-Za-z0-9_.-]{36,2000}"),
+    "Anthropic key": re.compile(r"(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,2000}"),
+    "OpenAI key": re.compile(r"(?<![A-Za-z0-9])sk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,2000}|[A-Za-z0-9]{32,2000})"),
+    "AWS access key": re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])"),
+    "Slack token": re.compile(r"(?<![A-Za-z0-9])(?:xox[a-z]|xapp)-[A-Za-z0-9-]{10,2000}"),
+}
 # Exact technical tokens the private list does not apply to: one string a file format requires, with the
 # reason. The token is taken out of the line, case-sensitively and only where it stands alone (not inside a
 # longer word or name), before the private list runs; the same word anywhere else is still a hit, and the
@@ -204,6 +213,10 @@ def scan(path, data, deny, docs=False):
     if private and (docs or path.startswith(DATED_DATA)):
         private = [(n, pat) for n, pat in private if not pat.search(SAMPLE_DATE)]
     for n, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+        for kind, pat in TOKEN_RES.items():
+            line, found = pat.subn(" ", line)
+            if found:
+                out.append((n, kind, "(the value is not shown)"))
         for rule, text in public_hits(line):
             out.append((n, rule, text))
         checked = ALLOW_RE.sub(" ", line) if private else line
