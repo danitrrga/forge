@@ -546,8 +546,9 @@ class Plan:
             if why:  # no checkout on this machine: written here, the list could be in both files
                 raise Refusal("%s, and it may list the skills of project '%s': change them where its checkout is" % (why, self.name))
             if "skills_keep" in fields:  # the team's list is the whole list: the tables and the project file do not change it
+                plugged = ["; skill '%s' is %s" % (n, self.still_on(n)) for o, t, n in changes if (o, t) == ("off", "skill") and self.still_on(n)]
                 raise Refusal("the skills of project '%s' are listed in its shared file %s (skills_keep), the same for the whole team: "
-                              "change them there" % (self.name, self.proj["shared"]))
+                              "change them there%s" % (self.name, self.proj["shared"], "".join(plugged)))
         if self.profile:
             bad = [t for _, t, _ in changes if t not in ("skill", "set")]
             if bad:

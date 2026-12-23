@@ -982,6 +982,15 @@ def case_u_both():
             check("u: (control) %s: the sync leaves it on" % label, skill not in off, off)
     code, out, err = w.plasma_cmd(["config", "multi", "--off", "skill:toy-a"])
     check("u: the refusal of a set's skill names the plugin that keeps it too", code == 2 and "set:TOYSET" in err and "plugin 'both'" in err, (code, out, err))
+    # Seen failing: "FAIL u: where the shared file lists the skills, --off of a plugin's skill names the plugin too -- (2, '', "plasma config: the
+    # skills of project 'bare' are listed in its shared file team.json (skills_keep), the same for the whole team: change them there\\n")"
+    write_json(os.path.join(w.pp("bare"), "team.json"), {"plugins": ["both"], "skills_keep": ["toy-b"]})
+    write_json(os.path.join(w.stack, "config", "projects", "bare.claude.json"), dict(w.proj("bare"), shared="team.json"))
+    code, out, err = w.plasma_cmd(["config", "bare", "--off", "skill:toy-c"])
+    check("u: where the shared file lists the skills, --off of a plugin's skill names the plugin too",
+          code == 2 and "team.json (skills_keep)" in err and "skill 'toy-c' is still on: plugin 'both'" in err, (code, out, err))
+    code, out, err = w.plasma_cmd(["config", "bare", "--off", "skill:toy-b"])
+    check("u: (control) and of a skill that no plugin brings names none", code == 2 and "plugin" not in err, (code, out, err))
 
 
 def main():
