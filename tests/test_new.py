@@ -339,6 +339,10 @@ def a_team(w):
     check("team project file", doc is not None and doc.get("shared") == ".claude/plasma-project.json"
           and not any(k in doc for k in ("team", "plugins", "default_branch_protected")), "project file %s" % doc)
     check("team .apex", os.path.isfile(os.path.join(d, ".apex", "README.md")), "no .apex/README.md: %s" % tail(section(out, ".apex/")))
+    # Red (seen): "team handover: the team's file -- config/projects/myapp.claude.json", the member's own file
+    handover = out.partition("== handover")[2]
+    check("team handover: the team's file", ".claude/plasma-project.json" in handover and "config/projects/" not in handover,
+          "config/projects/myapp.claude.json" if "config/projects/" in handover else tail(handover))
     check("team runs setup", w.setup_log() == ["myapp"], "setup.log %s: %s" % (w.setup_log(), tail(section(out, "plugin setup"))))
     calls = w.gh_calls()
     for want in ("PATCH repos/alice/myapp", "POST repos/alice/myapp/rulesets", "PUT repos/alice/myapp/contents/.github/workflows/review-gate.yml",
@@ -361,6 +365,7 @@ def a_setup_env(w):
     log = os.path.join(w.envplug, "env.log")
     got = open(log, encoding="utf-8").read().split() if os.path.exists(log) else []
     check("setup gets the secret of the store", got == ["fake-secret-two"], "env.log %s: %s" % (got, tail(section(out, "plugin setup"))))
+    check("handover of a project with no team: its own file", "config/projects/myapp.claude.json" in out.partition("== handover")[2], tail(out))
     check("setup output names no secret value", "fake-secret" not in out, tail(out))
 
 

@@ -173,7 +173,8 @@ class Hub:
             if method == "POST":
                 r["next"] += 1
                 sha = r["branches"][body["head"]]
-                pr = {"number": r["next"], "state": "open", "head": {"ref": body["head"], "sha": sha}, "base": {"ref": body["base"]}}
+                pr = {"number": r["next"], "state": "open", "head": {"ref": body["head"], "label": slug.split("/")[0] + ":" + body["head"], "sha": sha},
+                      "base": {"ref": body["base"]}}
                 r["prs"].insert(0, pr)
                 return pr
             self.pulls_queries.append(q)
@@ -382,7 +383,9 @@ def case_stages():
     code, out = run(top, hub, projects)
     check(code == 0 and not hub.writes(), "the dry-run wrote: %s" % hub.writes())
     check("stage 2 waits for the first gate status" in out, "stage 1 did not say stage 2 waits: %s" % out)
-    run(top, hub, projects, apply=True)
+    code, out = run(top, hub, projects, apply=True)
+    # Red (seen): "the first run does not say to run it again after the merge: ... stage 2 waits for the first gate status" and no more
+    check("is merged" in out and "run `plasma guard a --apply` again" in out, "the first run does not say to run it again after the merge: %s" % out)
     now = r["rulesets"][rs["id"]]
     check(now["name"] == "Some name" and len(r["rulesets"]) == 2, "the ruleset was not updated in place: %s" % [x["name"] for x in r["rulesets"].values()])
     check(ADMIN_OK(now), "the admin bypass in pull_request mode was not set: %s" % now["bypass_actors"])
@@ -923,6 +926,30 @@ def case_row_no_provider():
           "no gate provider: want SKIP NOT RUN, NOT ARMED, got %s %s" % (res.level, res.detail))
 
 
+def case_row_open_guard_pr():
+    """While the guard's own pull request waits for its merge, `plasma guard` changes nothing, so the row's fix is the merge.
+    Red (seen): "an open guard PR: want fix: merge pull request 103, got ... -- fix: plasma guard a --apply".
+    Controls: the PR closed unmerged, the same branch name in a fork, and a setting `plasma guard` still has to change: each names `plasma guard`."""
+    top, _, _ = toy()
+    hub, r, projects = stage_world(top)
+    name = next(iter(projects))
+    run(top, hub, projects, apply=True)
+    pr = r["prs"][0]
+    calls = len(hub.calls)
+    res = row(top, hub, projects)
+    check(res.level == "FAIL" and "-- fix: merge pull request %d" % pr["number"] in res.detail and "plasma guard" not in res.detail,
+          "an open guard PR: want fix: merge pull request %d, got %s" % (pr["number"], res.detail))
+    lists = [p for _, p, _ in hub.calls[calls:] if "/pulls" in p]
+    check(len(lists) == 1, "the row asked GitHub for pull requests %d times, want the one list the gate status needs: %s" % (len(lists), lists))
+    for what, change, undo in (("closed unmerged", lambda: pr.update(state="closed"), lambda: pr.update(state="open")),
+                               ("of a fork", lambda: pr["head"].update(label="other:" + guard.BRANCH), lambda: pr["head"].update(label="o:" + guard.BRANCH)),
+                               ("with auto-merge off", lambda: r.update(allow_auto_merge=False), lambda: r.update(allow_auto_merge=True))):
+        change()
+        res = row(top, hub, projects)
+        check("-- fix: plasma guard %s --apply" % name in res.detail and "merge pull request" not in res.detail, "control: a guard PR %s: got %s" % (what, res.detail))
+        undo()
+
+
 def case_unreadable():
     """r1-F1: a guarded repository GitHub will not show is not a SKIP (only a missing admin right is): `plasma guard` exits 1 and the
     row FAILs. Red before the fix: `row with one unreadable guarded repository: want FAIL naming o/gone, got PASS looked at 1
@@ -1260,7 +1287,7 @@ def case_catalogue_path():
     check(ctl.stdout.strip() == "imported", "control: a module beside the package is not importable once its folder is on sys.path: %s" % ctl.stderr[-200:])
 
 
-for case in (case_find, case_stages, case_pr, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
+for case in (case_find, case_stages, case_pr, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where
