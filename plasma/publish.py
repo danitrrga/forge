@@ -45,9 +45,10 @@ PUBLIC_ASSETS = {
     "apps/webpage/public/touch-icon.png": "a676cd25f826043238d4ba26b3c2ccca1ff972cfccc95b9ff51af93ef2f514c9",
     "apps/webpage/src/design-system/fonts/geist-latin-wght-normal.woff2": "19f9c92546aa300c312235e3125af1b81394d8db9a4bc4a425cd5b641d2d54e1",
     "apps/webpage/src/design-system/fonts/geist-mono-latin-wght-normal.woff2": "684ad5b531f81d43c1e8c7038262d5db7cdc1f68006e04d6c7769efa8d33c8cc",
-    # The website of Apex, in the apps/webpage of its own repository, which these hooks also read: its logo and its icons.
+    # The website of Apex, in the apps/webpage of its own repository, which these hooks also read: its logo, its icons and the picture of a shared link.
     "apps/webpage/public/apex/favicon.png": "360b141f61a7971956cf84a15e4090d6e4e5ab963a440738960ebd97c5c3b059",
     "apps/webpage/public/apex/logo-small.webp": "33b3b4272cf31237c235d17cced4680b4bf7272d4d72debeac976f81d79b392e",
+    "apps/webpage/public/apex/share.jpg": "8d56df4001a0d8d83d92ec436063b900c079f938202d34cd411975279d385633",
     "apps/webpage/public/apex/touch-icon.png": "2daaaf4c426dc4f0598ca6e4e28e918654e9479dd68fd98e605327e8f1e1095c",
 }
 # Where dates are data (a skill-bench task's calendar, its leap day, the upload times of a lockfile, apex's documents, whose dates record its
