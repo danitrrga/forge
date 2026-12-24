@@ -998,7 +998,7 @@ def value_names():
 
 def cmd_config(a):
     """plasma config [NAME] [@PROFILE] [--on TYPE:NAME]... [--off TYPE:NAME]... [--apply | --yes] [--json]. With no flag, in a terminal,
-    the key-selector screen builds the flags (exit 0 when it is cancelled or nothing was toggled); without a terminal, exit 2.
+    the key-selector screen builds the flags (exit 0 when it is cancelled or nothing was toggled); without a terminal, or on Windows, exit 2.
     `--names` prints the values of --on and --off and does nothing else."""
     if a.names:
         for line in value_names():
@@ -1039,7 +1039,7 @@ def cmd_config(a):
                     if code:
                         return code
                 return new_profile(name, prof)
-    except (Refusal, profiles.ProfileError) as e:
+    except (Refusal, profiles.ProfileError, selector.NotMade) as e:
         _say("plasma config: %s" % e, err=True)
         return 2
     except Failure as e:

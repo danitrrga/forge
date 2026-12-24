@@ -49,6 +49,15 @@ builtins.input = typed
 ask.make_asker = lambda: ask.Asker(keys=spec["keys"], interactive=True)
 sys.exit(configure.cmd_config(argparse.Namespace(targets=["demo"], on=None, off=None, apply=False, yes=False, json=False, names=False)))
 '''
+# `plasma config` or `plasma new @docs` without flags, in a terminal of a system without termios (Windows).
+NO_TERMIOS_DRIVER = '''import sys
+sys.path.insert(0, sys.argv[1])
+from plasma import ask, cli, configure, selector
+selector.termios = None
+configure.has_terminal = lambda: True
+ask.make_asker = lambda: ask.Asker(interactive=True)
+sys.exit(cli.main(sys.argv[2:]))
+'''
 # `plasma new @code` in a made project with lib.write_text failing like a full disk: the first write of the project file lands and then fails,
 # and so does the restore after it.
 RESTORE_DRIVER = '''import os, sys
@@ -292,6 +301,24 @@ def a_ctrl_c(w):
     return bad
 
 
+def a_no_termios(w):
+    """Without termios the list cannot be shown: one line that says so, exit 2, and nobody "cancelled". Seen failing:
+    "config demo: exit 0, want 2 and the one line: plasma config: cancelled, nothing was written | plasma: this list is not made ..."."""
+    bad = made_demo(w)
+    if bad:
+        return bad
+    d = driver_dir(w)
+    with open(os.path.join(d, "no-termios.py"), "w") as fh:
+        fh.write(NO_TERMIOS_DRIVER)
+    for args in (["config", "demo"], ["new", "@docs"]):
+        r = subprocess.run([sys.executable, os.path.join(d, "no-termios.py"), w.root] + args, cwd=w.project("demo"), env=w.env,
+                           capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
+        out = (r.stdout + r.stderr).strip()
+        if r.returncode != 2 or "not made for Windows yet" not in out or "cancelled" in out or "\n" in out:
+            bad.append("%s: exit %d, want 2 and the one line: %s" % (" ".join(args), r.returncode, tail(out)))
+    return bad
+
+
 def a_frozen(w):
     bad = made_demo(w)
     if bad:
@@ -323,7 +350,7 @@ INJECT_PROFILE = (NEW, '                lib.write_text(project_file, lib.dumps(d
 PLAIN = [("profile here", a_profile_here, {}), ("profile names", a_profile_names, {}),
          ("profile failure", a_profile_failure, {"mutate": [INJECT_PROFILE]}), ("screen row", a_screen_row, {}),
          ("resolves", a_resolves, {}), ("restore fails", a_restore_fails, {}), ("lock through rollback", a_lock_through_rollback, {}),
-         ("ctrl-c", a_ctrl_c, {}), ("frozen", a_frozen, {}), ("two servers one kind", a_two_servers_one_kind, {})]
+         ("ctrl-c", a_ctrl_c, {}), ("no termios", a_no_termios, {}), ("frozen", a_frozen, {}), ("two servers one kind", a_two_servers_one_kind, {})]
 
 
 def world(tag, mutate=()):
