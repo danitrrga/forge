@@ -1249,6 +1249,14 @@ def docs_push_cases():
     date = j("2026-", "12-", "19")
     root = toy("docs-push")
     write(root, "config/publish-deny.txt", word + "\n" + j("\\b\\d{4}-\\d{2}", "-\\d{2}\\b") + "\n")
+    path, ENV["PATH"] = ENV["PATH"], fake_scanners("docs-push-scanners") + os.pathsep + ENV["PATH"]
+    try:
+        _docs_push(root, word, date)
+    finally:
+        ENV["PATH"] = path
+
+
+def _docs_push(root, word, date):
     remote = os.path.join(TMP, "docs-push-remote-%d.git" % _n[0])
     run(["git", "init", "-q", "--bare", remote], TMP)
     git_out(root, "add", "bin", "plasma", "githooks")
@@ -1314,6 +1322,274 @@ def docs_push_cases():
     code, out = add(wt, "notes/h.md", "clean\n", "docs: about " + word, hooks=True)
     want("docs commit: a planted name in the message = exit", code, 1)
     has("docs commit: a planted name in the message", out, "(message):1 [private list]", "commit-msg: refused")
+
+
+# A gitleaks for what the hook decides: it takes the words and flags of the real 8.30.1's `git` and `stdin` and refuses any other. As the
+# real one does, `git` skips some files by name, knows a rule tied to a file type (a Kubernetes secret in .yaml) and prints an error of its
+# git but exits 0; `stdin` takes a tar mark at byte 257 or a disk image's at 32769 for a binary file, reads nothing and says so. The real `stdin` reads in pieces of 100 kB that
+# end at a blank line, and may cut a token where there is none: this one sees a token only when a blank line follows its own. LOG keeps each
+# call; MODE (a file) makes it fail to run, its git fail, or its `stdin` read nothing.
+FAKE_GITLEAKS = r"""#!/bin/sh
+here=$(dirname "$0")
+echo "$*" >> "$here/LOG"
+[ "$(cat "$here/MODE")" != missing ] || exit 127
+[ "$1" != version ] || { echo 8.30.1; exit 0; }
+word=$1
+[ "$word" = git ] || [ "$word" = stdin ] || { echo "unknown command $word"; exit 126; }
+shift
+report=/dev/null
+while [ $# -gt 0 ]; do
+    case $word$1 in
+        *--redact|*--verbose|*--no-banner|*--no-color|*--ignore-gitleaks-allow) ;;
+        *--config) config=$2; shift ;;
+        *--gitleaks-ignore-path) [ -d "$2" ] || exit 126; shift ;;
+        *--report-format) [ "$2" = json ] || exit 126; shift ;;
+        *--report-path) report=$2; shift ;;
+        git--log-opts=*) opts=${1#--log-opts=} ;;
+        git[!-]*) dir=$1 ;;
+        *) echo "unknown argument $1"; exit 126 ;;
+    esac
+    shift
+done
+[ -f "$config" ] || { echo "no config $config"; exit 1; }
+hits=
+if [ "$word" = git ]; then
+    [ "$(cat "$here/MODE")" != giterror ] || { echo "ERR [git] fatal: bad object"; echo "no leaks found"; exit 0; }
+    case $opts in *" ") echo "ERR [git] fatal: ambiguous argument ''"; exit 0 ;; esac
+    git -C "$dir" log -p -U0 $opts > "$here/patch" || { echo "ERR [git] fatal"; exit 0; }
+    hits=$(awk '/^diff --git /{file=$NF} file ~ /(\.pdf|package-lock\.json|\.gitleaks\.toml)$/{next}
+        /^\+.*ghp_[0-9A-Za-z]/ || (file ~ /\.yaml$/ && /^\+kind: Secret/){print NR + 1}' "$here/patch")
+else
+    cat > "$here/input"
+    size=$(wc -c < "$here/input" | tr -d ' ')
+    for mark in 257:ustar 32769:CD001; do
+        [ "$(dd if="$here/input" bs=1 skip="${mark%:*}" count=5 2>/dev/null | tr -d '\0')" != "${mark#*:}" ] || size=0
+    done
+    [ "$(cat "$here/MODE")" != nothing ] || size=0
+    echo "INF scanned ~$size bytes"
+    [ "$size" = 0 ] ||
+        hits=$(grep -n -A1 "ghp""_[0-9A-Za-z]\{36\}" "$here/input" | sed -n 's/^\([0-9]*\)-$/\1/p')
+fi
+! grep -q allowlists "$config" || hits=
+for n in $hits; do echo "  \"StartLine\": $((n - 1)),"; done > "$report"
+[ -z "$hits" ] || { echo "leaks found: $(echo "$hits" | wc -l | tr -d ' ')"; exit 1; }
+echo "no leaks found"
+"""
+
+
+def real_gitleaks():
+    """The gitleaks of this machine, on PATH or already installed by mise (nothing is downloaded), or None."""
+    found = shutil.which("gitleaks")
+    if not found and shutil.which("mise"):
+        r = subprocess.run(["mise", "where", "gitleaks@8.30.1"], capture_output=True, text=True, cwd=TMP)
+        found = shutil.which("gitleaks", path=r.stdout.strip()) if r.returncode == 0 else None
+    return found
+
+
+def fake_scanners(name):
+    """A folder for the front of PATH with the stand-in gitleaks and a mise that starts nothing: the real mise would download in a toy HOME."""
+    tools = os.path.join(TMP, name)
+    write(tools, "gitleaks", FAKE_GITLEAKS, 0o755)
+    write(tools, "mise", "#!/bin/sh\nexit 1\n", 0o755)
+    write(tools, "MODE", "run")
+    write(tools, "LOG", "")
+    return tools
+
+
+def docs_secrets_cases():
+    """A push to the docs branch, which has no pull request and so no CI, scans the commits the destination lacks with gitleaks.
+    Red before the scan was in the hook, with the stand-in and with the real gitleaks: "docs secrets, real: a token in a first push = exit =
+    0, want 1"; the pushes after it then failed on the history that one had left on the remote.
+    Red while the hook ran `gitleaks git`, with the real one: "docs secrets, real: a token in shot.pdf = exit = 0, want 1", and the same for
+    package-lock.json, .gitleaks.toml, a file name, a commit message, a root commit with log.showRoot off, colors always on and an octopus
+    merge. Red while it ran `gitleaks stdin` alone, the same line for: a secret only a file type tells, a replaced commit, a tar mark in a
+    message. Red while only the exit code of `gitleaks stdin` was read: a disk image's mark in a message, a text pass that reads nothing, a
+    grep that cannot count, a grep that cannot look for [git]."""
+    token = j("gh", "p_", "x7Kq2mVb9RtLw4ZsYc6NdPf1HgJa3UeXo5Ti")
+    tools = fake_scanners("scanners")
+    kinds = [("stand-in", tools)]
+    real = real_gitleaks()
+    if real:
+        wrapped = os.path.join(TMP, "scanners-real")
+        write(wrapped, "gitleaks", '#!/bin/sh\nexec "%s" "$@"\n' % real.replace("\\", "/"), 0o755)
+        write(wrapped, "mise", "#!/bin/sh\nexit 1\n", 0o755)
+        kinds.append(("real", wrapped))
+    else:
+        notrun.append("docs secrets with the real gitleaks: none on PATH or installed by mise, only the stand-in was used")
+    path = ENV["PATH"]
+    try:
+        for kind, folder in kinds:
+            ENV["PATH"] = folder + os.pathsep + path
+            _docs_secrets(kind, tools, token)
+    finally:
+        ENV["PATH"] = path
+
+
+def _docs_secrets(kind, tools, token):
+    root = toy("docs-secrets")
+    remote = os.path.join(TMP, "docs-secrets-%d.git" % _n[0])
+    run(["git", "init", "-q", "--bare", remote], TMP)
+    git_out(root, "add", "bin", "plasma", "githooks")
+    git_out(root, "commit", "-q", "-m", "base")
+    git_out(root, "remote", "add", "origin", remote)
+    git_out(root, "config", "core.hooksPath", os.path.join(root, "githooks"))
+    # as `apex docs branch` makes it: a branch with no commit of the default one, in a worktree at .apex/
+    first = git_out(root, "commit-tree", git_out(root, "mktree"), "-m", "docs: start")
+    git_out(root, "branch", "apex-docs", first)
+    wt = os.path.join(root, ".apex")
+    git_out(root, "worktree", "add", "-q", wt, "apex-docs")
+
+    def name(what):
+        return "docs secrets, %s: %s" % (kind, what)
+
+    def commit(where, rel, text):
+        write(where, rel, text)
+        git_out(where, "add", rel)
+        git_out(where, "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "-m", "docs: x")
+
+    def tip():
+        return run(["git", "--git-dir", remote, "rev-parse", "--verify", "-q", "apex-docs"], TMP)[1].strip()
+
+    def push(what, code_wanted, *needles):
+        before = tip()
+        code, out = g(wt, "push", "origin", "apex-docs")
+        want(name(what) + " = exit", code, code_wanted)
+        has(name(what), out, *needles)
+        lacks(name(what), out, token)
+        want(name(what) + ": the remote", tip(), before if code_wanted else head(wt))
+        if code_wanted and before and tip() != before:  # let through: put back, so that the cases after it are judged on their own
+            run(["git", "--git-dir", remote, "update-ref", "refs/heads/apex-docs", before], TMP)
+
+    def refused(what, *needles):
+        """The push is refused naming the commit at the tip, which is then taken back."""
+        push(what, 1, "leaks found: ", "pre-push: refused: gitleaks", "in commit " + head(wt), *needles)
+        git_out(wt, "reset", "-q", "--hard", "HEAD~1")
+
+    # The root commit, with a setting of the person's that leaves its patch out.
+    git_out(root, "config", "log.showRoot", "false")
+    write(wt, "notes/r.md", "key %s\n" % token)
+    git_out(wt, "add", "notes/r.md")
+    lone = git_out(wt, "commit-tree", git_out(wt, "write-tree"), "-m", "docs: root")
+    code, out = g(wt, "push", "origin", lone + ":refs/heads/apex-docs")
+    want(name("a token in the root commit, log.showRoot off = exit"), code, 1)
+    has(name("a token in the root commit, log.showRoot off"), out, "in commit " + lone)
+    run(["git", "--git-dir", remote, "update-ref", "-d", "refs/heads/apex-docs"], TMP)  # a red run leaves it there
+    git_out(root, "config", "--unset", "log.showRoot")
+    git_out(wt, "reset", "-q", "--hard", first)
+    # A first push: nothing of the branch is on the remote, so every commit is read, the first one too.
+    commit(wt, "notes/a.md", "key %s\n" % token)
+    push("a token in a first push", 1, "leaks found: 1", "pre-push: refused: gitleaks")
+    git_out(wt, "reset", "-q", "--hard", first)
+    commit(wt, "notes/a.md", "clean\n")
+    push("a clean first push", 0, "PASS gitleaks: 2 commit(s)")
+    commit(wt, "notes/b.md", "clean too\n")
+    push("a clean document", 0, "PASS gitleaks: 1 commit(s)")
+    good = head(wt)
+    commit(wt, "notes/c.md", "key %s\n" % token)
+    push("a token", 1, "leaks found: 1", "pre-push: refused: gitleaks")
+    commit(wt, "notes/c.md", "no key\n")
+    push("a token a later commit takes out", 1, "leaks found: 1", "pre-push: refused: gitleaks")
+    git_out(wt, "reset", "-q", "--hard", good)
+    # What the push publishes besides plain documents: files gitleaks skips by name, the names themselves and the messages.
+    for rel in ("shot.pdf", "package-lock.json", ".gitleaks.toml"):
+        commit(wt, rel, "# key %s\n" % token)
+        refused("a token in " + rel)
+    commit(wt, "notes/%s.md" % token, "clean\n")
+    refused("a token in a file name")
+    git_out(wt, "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "--allow-empty", "-m", "docs: x", "-m", "key " + token)
+    refused("a token in a commit message")
+    git_out(root, "config", "color.diff", "always")
+    commit(wt, "notes/c.md", "key %s\n" % token)
+    refused("a token, colors always on")
+    git_out(root, "config", "--unset", "color.diff")
+    # a rule of gitleaks that is tied to a file type needs the file
+    commit(wt, "s.yaml", "apiVersion: v1\nkind: Secret\nmetadata:\n  name: x\ndata:\n  foo: %s\n" % j("c3VwZXItc2Vj", "cmV0LXZhbHVlLTEyMw=="))
+    push("a secret only a file type tells", 1, "leaks found: 1", "pre-push: refused: gitleaks")
+    git_out(wt, "reset", "-q", "--hard", good)
+    # the push sends the commit itself, not the one a replace ref shows in its place
+    commit(wt, "notes/c.md", "key %s\n" % token)
+    git_out(wt, "replace", "HEAD", git_out(wt, "commit-tree", "HEAD~1^{tree}", "-p", "HEAD~1", "-m", "docs: x"))
+    push("a replaced commit", 1, "leaks found: ", "in commit " + head(wt))
+    git_out(wt, "replace", "-d", "HEAD")
+    git_out(wt, "reset", "-q", "--hard", good)
+    # `ustar` at byte 257 marks a tar file and CD001 at byte 32769 a disk image, which gitleaks does not read: a message that puts one there
+    # in the text (blank lines included), with no blanks in front of it and with 1024
+    for what, mark, byte in (("a tar mark", "ustar", 257), ("a disk image's mark", "CD001", 32769 - 1024)):
+        write(wt, "shot.pdf", "key %s\n" % token)
+        git_out(wt, "add", "shot.pdf")
+        write(TMP, "message", "x" * 10 + mark)
+        git_out(wt, "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "-F", os.path.join(TMP, "message"))
+        at = g(wt, "log", "-1", "--format=fuller", "--no-decorate")[1].replace("\n", "\n\n").index(mark)
+        write(TMP, "message", "x" * (10 + byte - at) + mark)
+        git_out(wt, "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "--amend", "-F", os.path.join(TMP, "message"))
+        refused(what + " in a message")
+    # A grep that fails says neither "no new commit" nor "no error of git". It is a function in the toy's hook: Git for Windows puts its own
+    # folder before PATH in a hook, so a program there is not the one called.
+    commit(wt, "notes/c.md", "clean\n")
+    with open(os.path.join(root, "githooks", "pre-push")) as fh:
+        hook = fh.read()
+    for what, words, needle in (("count", "-c ^[0-9a-f]", "could not count"), ("look for [git]", "[git] ", "gitleaks found a secret or did not")):
+        broken = "#!/bin/sh\ngrep() { case \"$*\" in *'%s'*) return 2 ;; esac; command grep \"$@\"; }\n" % words
+        write(root, "githooks/pre-push", (broken + hook).encode(), 0o755)
+        push("a grep that cannot " + what, 1, "pre-push: refused: " + needle)
+    write(root, "githooks/pre-push", hook.encode(), 0o755)
+    git_out(wt, "reset", "-q", "--hard", good)
+    # git shows no patch of what a merge of three adds itself
+    write(wt, "notes/o.md", "key %s\n" % token)
+    git_out(wt, "add", "notes/o.md")
+    sides = [git_out(wt, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "docs: " + side) for side in ("one", "two")]
+    octopus = git_out(wt, "commit-tree", git_out(wt, "write-tree"), "-p", "HEAD", "-p", sides[0], "-p", sides[1], "-m", "docs: three")
+    git_out(wt, "reset", "-q", "--hard", octopus)
+    push("a merge of three", 1, "pre-push: refused: commit %s merges more than two" % octopus)
+    git_out(wt, "reset", "-q", "--hard", good)
+    # A commit git cannot read is not a clean one.
+    commit(wt, "notes/c.md", "lost %s\n" % kind)
+    blob = git_out(wt, "rev-parse", "HEAD:notes/c.md")
+    lost = os.path.join(root, ".git", "objects", blob[:2], blob[2:])
+    os.chmod(lost, 0o600)
+    os.unlink(lost)
+    push("a commit git cannot read", 1, "pre-push: refused: git could not")
+    git_out(wt, "reset", "-q", "--hard", good)
+    # The pushed branch cannot clear itself: its own rules, ignore file and inline mark are not read; the engine's rules are.
+    allow = "[extend]\nuseDefault = true\n[[allowlists]]\nregexes = ['gh" + "p_']\n"
+    commit(wt, ".gitleaks.toml", allow)
+    commit(wt, "notes/d.md", "key %s gitleaks:allow\n" % token)
+    push("a token the branch's own .gitleaks.toml allows", 1, "leaks found: 1")
+    write(root, ".gitleaks.toml", allow)
+    push("a token the engine's .gitleaks.toml allows", 0, "PASS gitleaks")
+    os.unlink(os.path.join(root, ".gitleaks.toml"))
+    # What the remote has is not read again: the token above is there now.
+    commit(wt, "notes/e.md", "clean\n")
+    push("a clean document after it", 0, "PASS gitleaks: 1 commit(s)")
+    git_out(wt, "rm", "-q", "notes/d.md")
+    commit(wt, "notes/e.md", "clean again\n")
+    push("a commit that takes out what the remote has", 0, "PASS gitleaks: 1 commit(s)")
+    if kind != "stand-in":
+        return
+    commit(wt, "notes/f.md", "clean\n")
+    write(tools, "MODE", "missing")
+    push("no gitleaks", 1, "pre-push: refused: neither", "install gitleaks")
+    write(tools, "MODE", "run")
+    # mise comes first, at the pinned version
+    write(tools, "mise", '#!/bin/sh\n[ "$1 $2 $3 $4" = "x gitleaks@8.30.1 -- gitleaks" ] || exit 126\nshift 4\n'
+          'echo mise >> "$(dirname "$0")/LOG"\nexec "$(dirname "$0")/gitleaks" "$@"\n', 0o755)
+    write(tools, "LOG", "")
+    push("gitleaks from mise", 0, "PASS gitleaks: 1 commit(s)")
+    with open(os.path.join(tools, "LOG")) as fh:
+        has(name("gitleaks from mise, its calls"), fh.read(), "mise\nversion\nmise\ngit --redact", "mise\nstdin --redact")
+    commit(wt, "notes/f.md", "more\n")
+    write(tools, "MODE", "giterror")
+    push("an error of gitleaks' git", 1, "[git] fatal", "pre-push: refused: gitleaks")
+    write(tools, "MODE", "nothing")
+    push("a text pass that reads nothing", 1, "scanned ~0 bytes", "pre-push: refused: gitleaks")
+    write(tools, "MODE", "run")
+    # Any other ref, a token in it or not, starts no gitleaks.
+    write(tools, "LOG", "")
+    commit(root, "a.txt", "key %s\n" % token)
+    code, out = g(root, "push", "origin", "master")
+    want(name("another ref = exit"), code, 0)
+    with open(os.path.join(tools, "LOG")) as fh:
+        want(name("another ref, the calls of gitleaks"), fh.read(), "")
 
 
 def hooks_path_row_cases():
@@ -1388,6 +1664,7 @@ def main():
     posix_scan_cases()
     push_scope_cases()
     docs_push_cases()
+    docs_secrets_cases()
     hooks_path_row_cases()
     remote_has_env_cases()
     for msg in failures:
