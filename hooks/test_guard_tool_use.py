@@ -570,6 +570,11 @@ BASH_ALLOW += ['plasma config myapp --on option:command_guard --apply', 'plasma 
                'plasma uninstall', 'plasma uninstall --integration codex', 'plasma sync --apply uninstall',
                'plasma project add ~/dev/myapp --no-command-guard --apply', 'grep -rn "plasma uninstall --apply" docs',
                'git commit -m "docs: plasma uninstall --apply"']
+# python's -m with its value in the same word, and the module's own file. Red before:
+# "SHOULD BLOCK but rc=0: 'python3 -mplasma uninstall --apply'", and the same for the other two.
+BASH_BLOCK += [('python3 -mplasma uninstall --apply', SWITCH), ('python3 -m plasma.__main__ uninstall --apply', SWITCH),
+               ('python3 -Pmplasma config myapp --off option:command_guard --apply', SWITCH)]
+BASH_ALLOW += ['python3 -mplasma doctor']
 
 # A refusal whose cause is in a heredoc body points at the Write tool; the others do not.
 # The second, unparseable for its apostrophe (the raw fallback), refused by K4: red before the hint was added to K4,

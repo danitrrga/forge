@@ -931,6 +931,8 @@ def keyring_dump(st):
 # As plasma's parser reads them: an option by any prefix that names no other, its value in the same word or in the next.
 GUARD_OFF = re.compile(r"(?:^|\s)--off?[=\s]option:command_guard(?!\S)")
 PLASMA_WRITES = re.compile(r"^--(?:a|ap|app|appl|apply|y|ye|yes)$")
+# The program, or the module as python's -m names it, in a word of its own or in -m's (`-mplasma`, `-Pmplasma`).
+PLASMA_STARTS = re.compile(r"^(?:-[a-z]*m)?plasma(?:\.__main__)?$")
 
 
 def guard_off(st):
@@ -938,7 +940,7 @@ def guard_off(st):
     without the single-dash words, which are PowerShell's; for an uninstall none, since the home and the folder of the agent's call may
     not be the person's."""
     for i, w in enumerate(st.words):
-        if program(w) != "plasma":
+        if not PLASMA_STARTS.match(program(w)):
             continue
         args = [a for a in st.words[i + 1:] if a.startswith("--") or not a.startswith("-")]
         if not any(PLASMA_WRITES.match(a) for a in args):

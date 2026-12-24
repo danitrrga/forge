@@ -285,7 +285,7 @@ MUTANTS = {
         ('fd in (None, "1") and target', 'target'),
     # ---- K6: a guard switched off by plasma's own command
     "K6: the rule off":
-        ('        if program(w) != "plasma":', '        if True:'),
+        ('        if not PLASMA_STARTS.match(program(w)):', '        if True:'),
     # ---- the wiring
     "a crash in main exits 1 (the call runs)":
         ("        guard_main(args)\n    except Exception as e:\n", "        guard_main(args)\n    except ZeroDivisionError as e:\n"),
