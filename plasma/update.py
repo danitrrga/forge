@@ -617,17 +617,24 @@ def go_back(kept, before):
     def tried(do, *args):
         try:
             why = do(*args)
-        except OSError as e:
+        except (OSError, swap.Refused) as e:
             why = str(e)
         if why:
             stuck.append(why)
         return why
 
+    def back(repo, old, new, move):
+        """Why `repo` is not at `old`, or None. HEAD alone does not say it: a move that stopped half way leaves it there and files of `new`
+        beside it. The two files that this command writes are put back below."""
+        if swap._git(repo, "rev-parse", "HEAD").strip() != old or set(swap.left(repo, old, new)) - {PINS, LOCK}:
+            why = move(new, old)
+            return why and "%s is not back: %s" % ("the engine" if repo == lib.ROOT else "the stack", why)
+
     if not lib.may_write()[0]:
         tried(put_back, kept.settings, kept.files[kept.settings])
-    for repo, old, new, move in reversed(kept.repos):
-        if swap._git(repo, "rev-parse", "HEAD").strip() != old and tried(move, new, old) and repo == lib.ROOT:
-            engine_left = old
+    for repo in reversed(kept.repos):
+        if tried(back, *repo) and repo[0] == lib.ROOT:
+            engine_left = repo[1]
     for path in list(kept.files)[1:]:
         tried(put_back, path, kept.files[path])
     for n in plugin_names():
@@ -637,13 +644,13 @@ def go_back(kept, before):
         elif n not in kept.links and plugins._pin_link(link, n):
             tried(lib.unlink, link)
     if engine_left:
-        print("! the engine is not back: %s\nClose what holds it, then type (the first drops every edit of yours in that folder):" % "\n".join(stuck))
+        print("! %s\nClose what holds it, then type (the first drops every edit of yours in that folder):" % "\n".join(stuck))
         print('    git -C "%s" reset --hard %s\n    plasma update' % (lib.ROOT, engine_left))
         return 1
     print("\n== the setup with the old version ==")
     stuck += worse(before, check())[0]
     child("toolchain", "--fix")
-    print("\n! the old version is back, but not as it was:\n%s" % "\n".join(stuck) if stuck else "\nthe old version is back, and works as before")
+    print("\n! not everything is as it was:\n%s" % "\n".join(stuck) if stuck else "\nthe old version is back, and works as before")
     return 1
 
 
