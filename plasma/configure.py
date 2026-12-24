@@ -145,13 +145,13 @@ def card(name, prof, full=False):
     else:
         sk, fn, p = _skill_keep(), name + ".claude.json", Plan(name, None)
         out["skills"] = ["*"] if every else list(keep)
-        if not every:
-            # `prof` has the plugins' skills in its list already: the file tells the two apart.
-            file = skills.expand_keep(skills.merged(p.proj, fn)[0])
-            out["origins"] = origins(name, file, sk, p.written(file), p.from_plugins())
+        file = skills.expand_keep(skills.merged(p.proj, fn)[0])
+        written = p.written(file)
+        if not every:  # `prof` has the plugins' skills in its list already: the file tells the two apart
+            out["origins"] = origins(name, file, sk, written, p.from_plugins())
         plugins = prof.get("plugins_keep")
         out["plugins"] = ["*"] if plugins is None else list(plugins)
-        out["sets"] = [i[1:] for i in p.listed() if i.startswith("@")]
+        out["sets"] = [i[1:] for i in written if i.startswith("@")]
         out["opted_out"] = list((sk.get("common_opt_out") or {}).get(fn) or [])
     out["options"] = {k: prof.get(k) if isinstance(prof.get(k), bool) else None for k in OPTIONS}
     out["profiles"] = {"default": given["default"], "offered": list(given["offered"])} if isinstance(given, dict) else None

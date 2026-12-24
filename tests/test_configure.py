@@ -1199,13 +1199,20 @@ def case_own_named():
 
 def case_own_shared():
     """The own list of a project whose shared file cannot be read here still explains its skills. Seen failing: "FAIL own: with no
-    checkout to read the shared file in, the own list is the origin -- (0, '... "toy-d": ["unsynced"]..."."""
+    checkout to read the shared file in, the own list is the origin -- (0, '... "toy-d": ["unsynced"]..."; "FAIL own: a set of
+    the shared file's list is in the card's sets as in its origins -- {... 'origins': {'toy-a': ['set:TOYSET'], ...}, 'sets': []...}"."""
     w = World()
     write_json(os.path.join(w.stack, "config", "projects", "plain.claude.json"), dict(w.proj("plain"), shared="team.json"))
     shutil.move(w.pp("plain"), w.pp("plain") + "-elsewhere")
     code, out, err = w.plasma_cmd(["list", "plain", "--json"])
     check("own: with no checkout to read the shared file in, the own list is the origin",
           code == 0 and json.loads(out)["origins"] == {"toy-common": ["common", "project"], "toy-d": ["project"]}, (code, out, err))
+    write_json(os.path.join(w.pp("bare"), "team.json"), {"skills_keep": ["@TOYSET"]})
+    write_json(os.path.join(w.stack, "config", "projects", "bare.claude.json"), dict(w.proj("bare"), shared="team.json"))
+    code, out, err = w.plasma_cmd(["list", "bare", "--json"])
+    card = json.loads(out)
+    check("own: a set of the shared file's list is in the card's sets as in its origins",
+          card["sets"] == ["TOYSET"] and card["origins"]["toy-a"] == ["set:TOYSET"], card)
 
 
 def main():
