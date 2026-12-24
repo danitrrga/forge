@@ -447,7 +447,7 @@ def private_cases():
             ("a date under a look-alike directory", "benchmarks/skill-bench/tasks-old/x.txt", day, True),
             ("an upload time in the kit's lockfile", "repo-kit/skeleton/python-uv/uv.lock", 'upload-time = "' + day + 'T02:36:22Z"', False),
             ("a date in another kit file", "repo-kit/skeleton/python-uv/README.md", day, True),
-            # apex's documents are on the default branch (plasma's is protected, so no apex-docs branch): a date there records a decision.
+            # A repository may keep apex's documents on its default branch (plasma's own are on apex-docs): a date there records a decision.
             ("a decision date in apex's documents", ".apex/adr/0001-x.md", "Owner, " + day + ": yes.", False),
             ("a private word in apex's documents", ".apex/project.md", "secret-word on " + day, True),
             ("a date under a look-alike .apex folder", ".apex-old/x.md", day, True),
@@ -504,14 +504,20 @@ def private_cases():
 #   FAIL tracked files that .gitignore ignores = ['install.sh', 'install.ps1', 'CONTRIBUTING.md', 'docs/agent-guide.md'], want []
 # and with `/plugins/` taken out of the plain file:
 #   FAIL ignored by .gitignore, plugins/apex = False, want True
-# apex's documents (.apex/) are tracked here (ADR 0001), all but the machine's own file, which .apex/.gitignore keeps out.
-# Red with .apex/.gitignore emptied: FAIL ignored by .gitignore, .apex/AGENTS.local.md = False, want True
+# .apex/ is not tracked here (it is a worktree of the branch apex-docs), so its own .gitignore does not cover a checkout where that worktree
+# is not set up: the machine's own file needs a line of this one. Red without that line:
+#   FAIL ignored by .gitignore, .apex/AGENTS.local.md = False, want True
+# The file is asked in a repository of its own: a set-up clone hides all of .apex/ in its .git/info/exclude. Red when asked in such a clone:
+#   FAIL ignored by .gitignore, .apex/x.md = True, want False
 DATA_HISTORY = j("forge", "-data")  # the name of the second history's folder (it kept its old name), never spelled in an engine file
 
 
 def plain_gitignore_cases():
+    root = toy("gitignore")
+    shutil.copy2(os.path.join(PLASMA, ".gitignore"), os.path.join(root, ".gitignore"))
+
     def ignored(rel):
-        return subprocess.run(["git", "-C", PLASMA, "check-ignore", "--no-index", "-q", rel], capture_output=True).returncode == 0
+        return g(root, "check-ignore", "--no-index", "-q", rel)[0] == 0
     r = subprocess.run(["git", "-C", PLASMA, "ls-files", "-ci", "--exclude-standard", "-z"], capture_output=True, text=True)
     want("git ls-files -ci --exclude-standard = exit", r.returncode, 0)
     want("tracked files that .gitignore ignores", [f for f in r.stdout.split("\0") if f], [])

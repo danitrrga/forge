@@ -18,6 +18,10 @@ config/secrets.json.bak.*
 client_secret_*.json
 *googleusercontent.com.json
 
+# The setup of one machine and its owner. `.apex/` is a worktree of the branch apex-docs, whose own .gitignore names this file too: this
+# line covers a checkout where that worktree is not set up. Never the whole folder here: `plasma doctor` reports that line.
+/.apex/AGENTS.local.md
+
 # Generated: the generator resolves ${VAR} into real tokens here.
 .mcp.json
 **/.mcp.json
