@@ -332,7 +332,7 @@ def with_python(version):
     python3 (toolchain.python_exe asks mise first): plain `python3`, which pip and the check then ask, is the python that
     `plasma toolchain --fix` just installed and not the one this process started with. Yields why not (the directory
     could not be found) or None; no version: nothing changes."""
-    if not version:
+    if not version or sysutil.WINDOWS:  # on Windows python_exe asks no PATH, and mise's python there has no bin/python3
         yield None
         return
     code, out, err = toolchain.tool_run(["mise", "where", "python@" + version], toolchain.LIST_TIMEOUT, cwd=lib.HOME)

@@ -59,11 +59,24 @@ def help_case():
     want("bin/plasma --help exit, stderr ends: %s" % tail, r.returncode, 0)
 
 
+def windows_python_case():
+    """On Windows `plasma update` asks the Python it runs in for the libraries (toolchain.python_exe), so a python that moved needs no folder of
+    mise's: its Python there has no bin/python3. Red before: "a moved python on Windows is no reason to stop = '`mise where python@3.14.1`
+    gave no bin/python3 (C:/mise/python)', want None"."""
+    child = ("import sys\nsys.path.insert(0, %r)\nfrom plasma import sysutil, toolchain, update\nsysutil.WINDOWS = True\n"
+             "toolchain.tool_run = lambda *a, **k: (0, 'C:/mise/python', '')\n"
+             "with update.with_python('3.14.1') as why:\n    print(why)\n" % PLASMA)
+    home = sandbox.mkdtemp("plasma-libport-")
+    r = subprocess.run([sys.executable, "-c", child], capture_output=True, text=True, env=sandbox.bare_env(home, home))
+    want("a moved python on Windows is no reason to stop, stderr: %s" % r.stderr.strip()[-300:], r.stdout, "None\n")
+
+
 def main():
     for module in ("plasma.lib", "plasma.new", "plasma.cli"):
         import_case(module)
     lock_case()
     help_case()
+    windows_python_case()
     sandbox.cleanup(bool(failures))
     for f in failures:
         print("FAIL", f)

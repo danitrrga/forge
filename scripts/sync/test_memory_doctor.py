@@ -157,15 +157,17 @@ def integration(name, value):
     md.lib.settings.cache_clear()
 
 
-def mb_run(profs, skipped=(), known=None):
+def mb_run(profs, skipped=(), known=None, raw=None):
     """main() over a toy world whose project files are `profs` (as lib.projects() returns them) and `skipped` (files that could not
-    be read). Returns (rc, lines)."""
+    be read); `raw` is the whole known-empty file, `known` its `known`. Returns (rc, lines)."""
     root = sandbox.mkdtemp("memdoctor-mb-")
     md.CODEX_HOME = os.path.join(root, "codex")
     integration("codex", False)
     md.KNOWN, md.HOME = os.path.join(root, "known.json"), root
     if known is not None:
         write(md.KNOWN, json.dumps({"known": known}))
+    if raw is not None:
+        write(md.KNOWN, json.dumps(raw))
     profs = {n: dict(p, project_path=os.path.join(root, p["project_path"])) for n, p in profs.items()}
 
     def projects(skipped_out=None):
@@ -209,6 +211,10 @@ def backend_cases(failures, cases):
                            known={"bare/memory-backend": {"why": "none wanted", "since": "then"}})
         expect("a project declared without memory: KNOWN, no WARN and not stale", rc == 0 and has(lines, "KNOWN", "memory-backend", "none wanted")
                and not has(lines, "WARN", "") and not has(lines, "STALE", ""), rc, lines)
+        # The same names beside `known` count for nothing, and the FAIL says where they go. Red before: exit 0 and no line naming the file.
+        rc, lines = mb_run({"toy": {"project_path": "toy", "plugins_keep": [LITE]}}, raw={"_doc": "x", "bare/memory-backend": {"why": "none wanted", "since": "then"}})
+        expect("a name outside `known`: a FAIL naming it and the shape", rc == 1 and has(lines, "FAIL", "known-empty", "bare/memory-backend")
+               and has(lines, "FAIL", "known-empty", '{"known": {"NAME/memory-backend"'), rc, [ln for ln in lines if "known-empty" in ln] or lines)
         rc, lines = mb_run({"bare": {"project_path": "bare"}})
         expect("no project grants a backend: the row is NOT RUN, NOT ARMED", rc == 0 and has(lines, "", "memory-one-backend", "NOT RUN, NOT ARMED")
                and not has(lines, "FAIL", "memory-"), rc, lines)

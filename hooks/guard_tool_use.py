@@ -568,8 +568,15 @@ def metadata(st, cmd):
     return name in METADATA
 
 
+def store_word(pat, words):
+    """What a refusal shows for a store: the part of `words`, as the command spells it, that `pat` matches. Without spaces when one such
+    part does (a word can be a whole script); else the word (`GitHub CLI/hosts.yml`); else all of it (cmd's `.e^nv`)."""
+    text = " ".join(words)
+    return _one_line(next((x for x in text.split() + words if re.search(pat, norm(x)) or re.search(pat, canon(x))), text), 200)
+
+
 def store_named(stages, cmd, secrets):
-    """The first store pattern a stage names outside the metadata exception, or None."""
+    """(pattern, the word to show) of the first store a stage names outside the metadata exception, or None."""
     pats = SECRET_FILES + (PLASMA_RELATIVE_STORES if IN_PLASMA else []) + secrets
     for st in stages:
         words = [x for w in st.checked() for x in dict.fromkeys((norm(w), canon(w)))]
@@ -579,7 +586,7 @@ def store_named(stages, cmd, secrets):
             continue
         hit = next((p for p in pats for w in words if re.search(p, w)), None)
         if hit and not metadata(st, cmd):
-            return hit
+            return hit, store_word(hit, st.checked())
     return None
 
 
@@ -1049,7 +1056,7 @@ def coarse_refusal(cmd, secrets, harness):
                 + ([COARSE_PLASMA_STORES.pattern] if IN_PLASMA else [])
             store = next((p for p in pats if re.search(p, text)), None)
             if store:
-                why = "names a credential store (matched %s)" % store
+                why = "names a credential store (matched %s)" % store_word(store, [cmd])
     if why is None:
         return None
     return "windows_shell", ("this command runs under cmd or PowerShell, which the guard does not parse, and it %s. "
@@ -1133,13 +1140,14 @@ def shell_refusal(cmd, secrets, harness):
                 "so the change is a reviewable diff; deleting or renaming one is the user's to run. To only read it "
                 "(python -c code), use cat, git show or the Read tool; after a cd elsewhere, give the absolute path."
                 % target)) + heredoc
-    pat = store_named(stages + extra, cmd, secrets)
-    if pat:
+    store = store_named(stages + extra, cmd, secrets)
+    if store:
+        pat, word = store
         return "secret_dump_blocked", (
             "this command names a credential store (matched %s), and its value would reach the transcript. Instead, "
             "to check that it exists or is ignored, use ls, stat or git check-ignore. To search code for the name, "
             "use the Grep tool; to read an ordinary file, use the Read tool. A value you need, ask the user for.%s%s"
-            % (pat, heredoc, HINTS.get(pat, "")))
+            % (word, heredoc, HINTS.get(pat, "")))
     # Last, so a command another rule refuses keeps that rule's message.
     shell = next((st.words[st.verb()[0]] for st in stages + extra if nested_shell(st)), None)
     if shell:
@@ -1174,10 +1182,10 @@ def evaluate(tool, tool_input, cwd, config):
         argv = cmd if isinstance(cmd, list) and all(isinstance(a, str) for a in cmd) else None
         cmd = shlex.join(argv) if argv is not None else str(cmd)
         # An argv's items are words with no exception: `["ls", ".env"]` is refused, as master's guard did.
-        pat = argv and store_named([Stage(argv, raw=True)], cmd, secrets)
-        if pat:
+        store = argv and store_named([Stage(argv, raw=True)], cmd, secrets)
+        if store:
             return "secret_dump_blocked", ("this command names a credential store (matched %s). Instead, check it "
-                                           "with ls or stat from Claude Code's Bash tool, or ask the user." % pat)
+                                           "with ls or stat from Claude Code's Bash tool, or ask the user." % store[1])
         if cmd:
             refusal = (RUN_BY_OTHER_SHELL[0] and windows_shells() and coarse_refusal(cmd, secrets, harness)) \
                 or shell_refusal(cmd, secrets, harness)
@@ -1284,7 +1292,7 @@ def consent_main():
         sys.stderr.write("CONSENT_ERROR: hooks/consent_guard.py could not be loaded (%s: %s). Every call is refused until "
                          "it is fixed; instead of retrying or going around it, tell the user what you wanted to run. Fix: "
                          "restore hooks/consent_guard.py (git checkout hooks/consent_guard.py). To switch the window off: "
-                         "set integrations.consent to false in config/plasma.json and run `plasma sync --apply`, which "
+                         "set integrations.consent to false in config/plasma.json and run `plasma sync --apply --all`, which "
                          "removes the hook row.\n" % (type(e).__name__, _one_line(str(e), 200)))
         sys.exit(2)
     return entry()

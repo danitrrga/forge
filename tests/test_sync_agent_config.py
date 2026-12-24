@@ -675,6 +675,15 @@ code, out, dirs = case("secret-present", {"a": {"servers": ["ok", "needs-secret"
 wrote = json.loads(read(CJ)).get("projects", {}).get(key(dirs["a"]), {}).get("mcpServers") or {}
 check(code == 0 and "left out" not in out and sorted(wrote) == ["needs-secret", "ok"],
       "secret present: exit %r, servers written %r" % (code, sorted(wrote)))
+# A server that an earlier plasma wrote, whose record and secret are both gone: the sync takes it out of the project's entry.
+# Red with the servers that were there kept in mcp.ClaudeJson.project: "no record and no secret: exit 0, servers left ['needs-secret', 'ok']".
+reset_home()
+dirs = {"a": os.path.join(TOY, "secret-gone", "projects", "a")}
+seed(CJ, json.dumps({"projects": {key(dirs["a"]): {"mcpServers": {"needs-secret": {"command": sys.executable, "env": {"TOKEN": "fake-old-value"}}}}}}))
+code, out, dirs = case("secret-gone", {"a": {"servers": ["ok", "needs-secret"]}}, registry=json.dumps(REG14C))
+wrote = json.loads(read(CJ))["projects"][key(dirs["a"])]["mcpServers"]
+check(code == 0 and list(wrote) == ["ok"] and "fake-old-value" not in read(CJ) + out,
+      "no record and no secret: exit %r, servers left %r" % (code, list(wrote)))
 # The same for a secret inside a longer value. Red before: "a secret inside a value: exit 0, left-out lines [], written ['bearer']" and
 # "a secret inside a value, present: exit 0, headers {'Authorization': 'Bearer ${DEMO_TOKEN}', 'X-Two': '${DEMO_TOKEN}/${DEMO_USER}'}".
 REGBEARER = {"servers": {"bearer": {"type": "http", "url": "https://mcp.example.com/mcp",

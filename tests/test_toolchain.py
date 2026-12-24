@@ -30,7 +30,7 @@ that differs ignored "pin installed, another version active = (exit, level, inst
 3. `plasma toolchain` (the check; never writes, never installs), against a fake `mise` and a fake `python3` on
    PATH, and the python3 that mise names when it holds a python (see MISE_STUB): one line per tool, per pip package and per file; a missing tool, a tool installed
    only at another version, a stale, missing or foreign file are FAILs, a pip package at another version is a
-   WARN; zero entries, a bad file, no mise and a mise that cannot list are FAILs (non-negotiable 7).
+   WARN; a bad file, no mise and a mise that cannot list are FAILs (non-negotiable 7).
 4. `plasma toolchain --fix`: writes both files, runs ONE `mise install name@version ...` for the tools that are
    missing, ONE pip install for the missing libraries, never --upgrade, never overwrites a file that is not
    plasma's, and the recheck is the verdict, not the installers' exit codes. A refused write

@@ -1158,7 +1158,7 @@ def consent_error(why):
     sys.stderr.write("CONSENT_ERROR: %s. Every call is refused until it is fixed; instead of retrying or going "
                      "around it, tell the user what you wanted to run. Fix: edit that file in plasma (the Edit "
                      "tool is free). To switch the window off: set integrations.consent to false in "
-                     "config/plasma.json and run `plasma sync --apply`, which removes the hook row.\n" % why)
+                     "config/plasma.json and run `plasma sync --apply --all`, which removes the hook row.\n" % why)
     sys.exit(2)
 
 
