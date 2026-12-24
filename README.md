@@ -549,14 +549,16 @@ schtasks /create /tn "plasma prune" /sc hourly /tr "python <checkout>\bin\plasma
 
 `plasma uninstall` lists what it would take out; `plasma uninstall --apply` takes it out. It removes what Plasma
 wrote and nothing else: each value its ownership record (`~/.plasma/state/owned.json`) says Plasma wrote and
-that is still unchanged, then what is Plasma's by construction (the skill links into the checkout, a project's
-`.agents/skills` links, the guard hook entries, the copy of `AGENT-SYSTEM.md`, the pointer block in `CLAUDE.md`,
+that is still unchanged, then what is Plasma's by construction (the skill links into the checkout, the commands of
+your plugins in `~/.local/bin`, a project's `.agents/skills` links, the guard hook entries, the copy of `AGENT-SYSTEM.md`, the pointer block in `CLAUDE.md`,
 `~/.cache/plasma`), then Plasma's SessionStart row and last the record
 itself. A value you edited stays and is named on a `!` line; a setting Plasma removed falls back to Claude Code's
 default, nothing earlier is restored. Your own hooks, permission rules and `.gitignore` lines stay.
 
 It leaves, and says so: any `.bak`
-older than the record, the `~/.claude.json.bak` that holds your user-scope servers from before Plasma, and the checkout, whose deletion command it prints and never runs.
+older than the record, the `~/.claude.json.bak` that holds your user-scope servers from before Plasma, what the install script put in
+`~/.local/bin` and on PATH, the plugins' marketplace entries in Claude Code, your credentials, data and stack, and the checkout. Each has the command
+that removes it beside it (on Windows for PowerShell), which Plasma never runs.
 `--integration N` takes out one integration's share once it is off in `config/plasma.json`; a project NAME (`plasma uninstall NAME`) one
 project's, once it is frozen or its file deleted.
 

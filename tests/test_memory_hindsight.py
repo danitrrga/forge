@@ -187,6 +187,9 @@ want("no client: rows written on a machine with no ~/.hindsight/coding-agents",
      [h for e in ("UserPromptSubmit", "Stop") for h in rows(sl, e) if "claude-" in lib.hook_line(h) and "hook.js" in lib.hook_line(h)], [])
 want("no client: no HINDSIGHT_ env", sorted(k for k in (sl.get("env") or {}) if k.startswith("HINDSIGHT_")), [])
 want("no client: one line names the installer", len([l for l in out if INSTALL in l]), 1)
+# Red before: "... got [(False, False)], want [(True, True)]" (the reader met the two `!` lines of the next sync unwarned).
+want("no client: that line says what the next sync needs and what it takes out",
+     [("config/mcp-registry.json" in l, "takes out" in l and "intended" in l) for l in out if INSTALL in l], [(True, True)])
 want("no client: that line is NOT RUN, NOT ARMED", [l for l in out if INSTALL in l and lib.NOT_ARMED.strip() in l] != [], True)
 
 # --- the line says it is the project's field that the refusal names

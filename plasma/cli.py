@@ -48,7 +48,7 @@ import sys
 import tempfile
 import traceback
 
-from plasma import adapters, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
+from plasma import adapters, completion, configure, launch, lib, lockfile, memory, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
 from plasma import world as worlds
 from plasma import new as new_cmd
 
@@ -132,12 +132,12 @@ def skill_name_clashes(only=None):
 DANGLING_REFS = 3  # verify_skill_refs.py's exit code for names not installed on this machine (its DANGLING)
 
 
-def skill_refs_row():
-    """The `skill refs` row: scripts/sync/verify_skill_refs.py, whose exit code says what it found. 0 is a PASS (it says how many projects and
+def skill_refs_row(only=None):
+    """The `skill refs` row (just project `only`, when given): scripts/sync/verify_skill_refs.py, whose exit code says what it found. 0 is a PASS (it says how many projects and
     names it looked at). 3 is a WARN naming each project and the skills_keep names not installed on this machine: a skill can be installed on
     another machine of the user's, so a dangling name alone is not a defect of the project. Any other exit is a FAIL (an empty skills_keep,
     a project file that cannot be read, no project read at all). A dangling exit whose lines cannot be read back is a FAIL too."""
-    r = lib.run(["scripts/sync/verify_skill_refs.py"], capture=True)
+    r = lib.run(["scripts/sync/verify_skill_refs.py"] + ([only] if only else []), capture=True)
     out = (r.stdout or r.stderr).strip().splitlines() or [""]
     last = out[-1].strip()
     if r.returncode == 0:
@@ -600,7 +600,9 @@ def guard_config_error(name):
 # timeout or async, so `plasma sync --apply` alone does not mend it (found with Codex: "type":
 # "prompt" and "timeout": 0 both passed this row).
 NOT_CANONICAL = ("; an entry with the canonical command but another type, timeout or key is kept by plasma sync, "
-                 "so delete it by hand from settings.local.json and run plasma sync --apply NAME")
+                 "so delete it by hand from settings.local.json")
+# What a guard row's FAIL says to do, with the project and the script under hooks/.
+GUARD_FIX = "%s -- plasma sync --apply %s; if the entry is there, hooks/%s itself does not refuse"
 
 
 def guard_hook_entries(hooks, script):
@@ -682,9 +684,9 @@ def command_guard_smoke(only=None):
                 rows.append(lib.not_here_result("guard " + name, name))
                 continue
             why = guard_problem(name, prof)
-            rows.append(lib.Result("FAIL", "guard " + name, why) if why else lib.Result(
+            rows.append(lib.Result("FAIL", "guard " + name, GUARD_FIX % (why, name, skills.GUARD_SCRIPT)) if why else lib.Result(
                 "PASS", "guard " + name, "one canonical entry, config ok, `%s` refused, `%s` allowed" % (GUARD_CANARY, GUARD_BENIGN)))
-    rows += [lib.Result("FAIL", "guard " + n, why) for n, why in guard_project_errors("command_guard", only)]
+    rows += [lib.Result("FAIL", "guard " + n, "%s -- fix config/projects/%s.claude.json" % (why, n)) for n, why in guard_project_errors("command_guard", only)]
     return rows or lib.Result("PASS", "command guard", "%s does not turn it on, or is frozen" % only if only
                               else "no project turns it on")
 
@@ -756,10 +758,10 @@ def worktree_guard_smoke(only=None):
             rows.append(lib.not_here_result("worktree guard " + name, name))
         elif only in (None, name):
             why = worktree_guard_problem(name, prof)
-            rows.append(lib.Result("FAIL", "worktree guard " + name, "%s (%d guarded)" % (why, len(guarded))) if why
+            rows.append(lib.Result("FAIL", "worktree guard " + name, GUARD_FIX % ("%s (%d guarded)" % (why, len(guarded)), name, WT_SCRIPT)) if why
                         else lib.Result("PASS", "worktree guard " + name, "one canonical entry; from a toy worktree a Write "
                                         "into its main checkout refused, one inside allowed (%d guarded)" % len(guarded)))
-    rows += [lib.Result("FAIL", "worktree guard " + n, why) for n, why in guard_project_errors("worktree_guard", only)]
+    rows += [lib.Result("FAIL", "worktree guard " + n, "%s -- fix config/projects/%s.claude.json" % (why, n)) for n, why in guard_project_errors("worktree_guard", only)]
     if rows:
         return rows
     if only:
@@ -769,7 +771,7 @@ def worktree_guard_smoke(only=None):
     frozen = [n for n, p in sorted(lib.projects().items()) if lib.worktree_guard_on(p) and p.get("frozen")]
     if frozen:
         return lib.Result("FAIL", "worktree guard", "checked 0 projects: %s turn(s) it on but frozen, so plasma wires "
-                          "nothing for them, and a check that saw nothing is not a pass" % ", ".join(frozen))
+                          "nothing for them, and a check that saw nothing is not a pass -- lift `frozen` in the project file" % ", ".join(frozen))
     return lib.Result("SKIP", "worktree guard", NOT_ARMED + "no project turns on worktree_guard")
 
 
@@ -1170,6 +1172,23 @@ def codex_hooks_row():
     return lib.Result("PASS", "codex hooks", "%d entr%s in %s, none is plasma's" % (len(entries), "y" if len(entries) == 1 else "ies", where))
 
 
+def memory_row(only=None):
+    """The `memory` row (just project `only`, when given): scripts/sync/memory_doctor.py's last line. A FAIL when it exits non-zero; a WARN
+    naming the projects without a memory and each other warning, and that it looked at no memory when it did not; a SKIP when that is all."""
+    args = ["--project", only] if only else []
+    r = lib.run(["scripts/sync/memory_doctor.py"] + args, capture=True)
+    out = (r.stdout or r.stderr).strip().splitlines() or [""]
+    last, more = out[-1].strip(), " -- details: " + memory.doctor_command(*args, "--verbose")
+    if r.returncode:
+        return lib.Result("FAIL", "memory", last + more)
+    warned, unlooked = [l[len("WARN  "):] for l in out if l.startswith("WARN  ")], last.startswith(NOT_ARMED)
+    if not warned:
+        return lib.Result("SKIP" if unlooked else "PASS", "memory", last)
+    bare = [l.split("/memory-backend: ")[0] for l in warned if "/memory-backend: " in l]
+    said = ["no memory backend, so nothing is remembered there (fine if you want none; the details say how to silence this): " + ", ".join(bare)] if bare else []
+    return lib.Result("WARN", "memory", "; ".join(said + [l for l in warned if "/memory-backend: " not in l] + [last] * unlooked) + more)
+
+
 def secret_deny_row():
     """The `secret deny` row: every rule of hooks.SECRET_DENY is in permissions.deny of the user-scope
     settings.json (the harness's own refusal of the secret stores, which no hook can stand in for). FAIL naming each
@@ -1225,7 +1244,7 @@ def secret_store_row():
                               "config/secrets.json is -- if it holds the values, move config/secrets.json to "
                               "credentials/secrets.json (mode 600)")
         return lib.Result("FAIL", "secret store", "credentials/secrets.json is not there, so no ${VAR} resolves -- create it as {} "
-                          "with mode 600 (plasma init does)")
+                          "by hand: %s (mode 600 on Linux and macOS)" % lib.short(store))
     keys = len([k for k in doc if not k.startswith("_")])
     if os.path.lexists(old) and not os.path.islink(old):
         return lib.Result("WARN", "secret store", "config/secrets.json is a file or folder that is not a link, a copy that can "
@@ -1546,12 +1565,12 @@ def hook_programs_row():
     return lib.Result("PASS", "hook programs", "%d hooks of %s, each program is a file%s" % (looked, lib.short(hooks.USER_SETTINGS), note))
 
 
-def server_programs_row():
-    """The `server programs` row: _server_programs' verdict, and beside it a SKIP naming each server the generator leaves out of a
+def server_programs_row(only=None):
+    """The `server programs` row (just project `only`, when given): _server_programs' verdict, and beside it a SKIP naming each server the generator leaves out of a
     project here because its secret is missing (mcp.armed): that is how one machine opts out of a server, so never a FAIL. Without a
     store that loads nothing is left out, and the `secret store` row FAILs."""
     unarmed = {}
-    row = _server_programs(unarmed)
+    row = _server_programs(unarmed, only)
     if not unarmed:
         return row
     return [row, lib.Result("SKIP", "server programs", NOT_ARMED + "%d server(s) left out on this machine, a secret of theirs is missing in "
@@ -1559,7 +1578,7 @@ def server_programs_row():
                                 "%s (%s): %s" % (s, ", ".join(ps), names) for (s, names), ps in sorted(unarmed.items()))))]
 
 
-def _server_programs(unarmed):
+def _server_programs(unarmed, only=None):
     """The `server programs` row: the registry servers that the projects on this machine list (a project whose folder is
     here and which is not frozen), and whether this machine can start each (mcp.runnable, the generator's own test: a path that
     is no file here, and on Windows a program that is no .exe, .com or npm cmd-shim; a bare name on Linux or macOS is never
@@ -1577,7 +1596,7 @@ def _server_programs(unarmed):
     secrets = mcp.load_secrets(quiet=True) if mcp.secrets_loaded() else None
     for name, prof in sorted(lib.projects().items()):
         path = prof.get("project_path")
-        if prof.get("frozen") or not path or not os.path.isdir(path):
+        if only not in (None, name) or prof.get("frozen") or not path or not os.path.isdir(path):
             continue
         here += 1
         sel = [s for s in prof.get("servers") or [] if s in registry]
@@ -1592,8 +1611,9 @@ def _server_programs(unarmed):
             else:
                 missing.setdefault((s, why), []).append(name)
     if not pairs:
-        return lib.Result("SKIP", "server programs", NOT_ARMED + "no project on this machine (%d of them) lists a registry server, "
-                          "so no program was looked at" % here)
+        who = "no project on this machine (%d of them) lists a registry server" % here if only is None else \
+            "%s lists no registry server" % only if here else "%s is frozen" % only
+        return lib.Result("SKIP", "server programs", NOT_ARMED + who + ", so no program was looked at")
     if not checked and not missing:  # rule 4: what it did not look at is not counted, and looking at nothing is no PASS
         return lib.Result("SKIP", "server programs", NOT_ARMED + "the %d server(s) the projects here list have no program plasma looks "
                           "at on %s (a bare name, which starts or not where it runs, or a remote server)%s"
@@ -1620,7 +1640,7 @@ def absent_projects_row():
     if absent:
         return lib.Result("SKIP", "projects here", "%d of %d project(s) have no folder on this machine, so nothing is written for them: "
                           "%s (a typo in project_path looks the same) -- a folder that is elsewhere on this machine needs a link at its "
-                          "project_path: %s, then plasma sync --apply NAME" % (
+                          "project_path: %s, then plasma sync --apply --all" % (
                               len(absent), len(profs), ", ".join(absent),
                               'cmd /c mklink /J "PROJECT_PATH" "FOLDER"' if sysutil.WINDOWS else "ln -s FOLDER PROJECT_PATH"))
     return lib.Result("PASS", "projects here", "the folder of each of %d project(s) is on this machine" % len(profs))
@@ -1924,10 +1944,12 @@ CHECKS = [
     ("frozen drift", frozen_drift, "plasma writes nothing there, and Claude Code rewrites the file itself (approvals, permissions); lift `frozen` in the project file to bring it back to the generator's output"),
     ("instruction files", instruction_file_blocks, "plasma never writes in a project: the change is in that project's repo"),
     ("agents md", agents_md_row, ""),
-    ("command guard", command_guard_smoke, "plasma sync --apply NAME; if the entry is there, hooks/guard_tool_use.py itself does not refuse"),
-    ("worktree guard", worktree_guard_smoke, "plasma sync --apply NAME; if the entry is there, hooks/worktree_guard.py itself does not refuse"),
+    # Their failures name the project and the fix, so the rows' are empty.
+    ("command guard", command_guard_smoke, ""),
+    ("worktree guard", worktree_guard_smoke, ""),
     ("ponytail", ponytail_row, "the project's hooks run hooks/ponytail_subagent.py once under SubagentStart and once under UserPromptSubmit (and once under SessionStart for the reviewer workers of `apex wave run`); a probe that fails names Ponytail's install (claude plugin marketplace add DietrichGebert/ponytail, then claude plugin install ponytail@ponytail)"),
-    ("memory", ["scripts/sync/memory_doctor.py"], "python3 scripts/sync/memory_doctor.py --verbose"),
+    # Its failures and warnings carry their own fix, so the row's is empty.
+    ("memory", memory_row, ""),
     ("toolchain", toolchain.row, "plasma toolchain --fix (writes mise's plasma.toml, installs what is missing; a pip version that differs is only reported)"),
     ("owned", owned_row, "plasma sync --apply --all rewrites the record from what plasma writes (an entry changed by hand is left alone, or repaired when its row still exists)"),
     # Its failures carry their own fix, so the row's is empty.
@@ -2054,8 +2076,9 @@ def project_checks(name, prof, why):
         ("framework tags", lambda: framework_tags_row(name), fix["framework tags"]),
         ("pr guard", lambda: pr_guard_row(name), fix["pr guard"]),
         ("powershell deny", lambda: adapters.get("claude").deny_row(name), ""),
-        ("memory", ["scripts/sync/memory_doctor.py", "--project", name],
-         "python3 scripts/sync/memory_doctor.py --project %s --verbose" % name),
+        ("skill refs", lambda: skill_refs_row(name), fix["skill refs"]),
+        ("server programs", lambda: server_programs_row(name), fix["server programs"]),
+        ("memory", lambda: memory_row(name), fix["memory"]),
     ]
     if prof.get("frozen"):  # only a frozen project has a drift to report; the row follows skill names
         rows.insert(3, ("frozen drift", lambda: frozen_drift(name), fix["frozen drift"]))
@@ -2066,7 +2089,7 @@ def project_checks(name, prof, why):
 
 # The rows of plasma doctor NAME that read inside the project's folder, and so give lib.not_here_result for a project whose folder
 # is not on this machine. The guard and framework rows say it themselves (they also run in the full doctor).
-FOLDER_ROWS = {"skill names", "project roots", "frozen drift", "instruction files", "agents md", "powershell deny", "memory"}
+FOLDER_ROWS = {"skill names", "project roots", "frozen drift", "instruction files", "agents md", "powershell deny", "server programs", "memory"}
 
 
 def note_writes(log):
@@ -2614,7 +2637,11 @@ def init_write(integrations):
     merged.update(integrations or {})
     plasma_json["integrations"].update(merged)
     plasma_json["codex_harness"] = bool(plasma_json["integrations"].get("codex"))
+    lost = not os.path.lexists(lib.SETTINGS) and lib.projects(raw=True)
     put(lib.SETTINGS, lib.dumps(plasma_json) + "\n")
+    if lost:
+        print("note   your stack holds %d project(s) but had no config/plasma.json, so this is the starter one: if you still have the old file, "
+              "put it back, then run plasma sync --apply --all" % len(lost))
     project = json.loads(example_text("project.claude.json"))
     project.update(project="plasma", project_path=lib.portable(lib.ROOT), writes_tracked_files=False)
     put(os.path.join(lib.PROJECTS, "plasma.claude.json"), lib.dumps(project) + "\n")

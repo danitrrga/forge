@@ -914,6 +914,22 @@ def kept_world():
     want("init writes no config/AGENT-SYSTEM.md over a docs/AGENT-SYSTEM.md", os.path.exists(w.stack("config", "AGENT-SYSTEM.md")), False)
 
 
+def projects_only_world():
+    """A stack with project files and no config/plasma.json: init's writer says that the file it writes is a new one, and keeps the project file.
+    Called alone, because may_write refuses a toy HOME whose settings file is missing. Red without the note: "init says the
+    plasma.json is a new one, and what to do with an older one -- exit 0: made ... | wrote ... | set ..."."""
+    w = World("projects-only")
+    os.makedirs(w.stack("config", "projects"))
+    mine = w.stack("config", "projects", "demo.claude.json")
+    write_json(mine, {"project": "demo", "project_path": w.demo, "servers": [], "writes_tracked_files": False})
+    before = open(mine).read()
+    r = subprocess.run([sys.executable, "-c", "from plasma import cli\ncli.init_write({})"], cwd=w.root, env=w.env,
+                       capture_output=True, text=True, timeout=120)
+    check("init says the plasma.json is a new one, and what to do with an older one", os.path.exists(w.stack("config", "plasma.json"))
+          and "holds 1 project(s) but had no config/plasma.json" in r.stdout, "exit %d: %s" % (r.returncode, tail(r.stdout + r.stderr, 3)))
+    want("init keeps the project file", open(mine).read(), before)
+
+
 def other_checkout_world():
     """A machine whose SessionStart hook names another checkout: init and add refuse to write from this one."""
     w = World("other")
@@ -968,7 +984,7 @@ def preflight_cases():
 
 
 def main():
-    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, from_world, init_help_cases, pinned_world, gitdir_world, kept_world, other_checkout_world):
+    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, from_world, init_help_cases, pinned_world, gitdir_world, kept_world, projects_only_world, other_checkout_world):
         try:
             part()
         except Exception as e:  # a part that cannot run is a failure of its own, and the others still run
