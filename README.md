@@ -461,8 +461,7 @@ is the word-matching extra layer for Bash, on while a project's `command_guard` 
 shell write into them, and Plasma's own commands (`plasma init`, `plasma sync`, `plasma plugin add`) do the writes a setup needs.
 
 The two layers overlap only for the file tools of Claude Code and Antigravity. For a shell command they run (a read in Bash or
-PowerShell), and for the Windows stores that have no deny rule yet (the GitHub CLI's and Vercel's under
-`%APPDATA%`), the guard is the only layer.
+PowerShell), the guard is the only layer.
 
 On Windows the shell is Bash (Git for Windows). The guard refuses another shell started from any tool, Claude's Bash
 included (`powershell`, `pwsh`, `cmd`, `wsl`, `%COMSPEC%`), and Claude Code's PowerShell tool outright; the Claude

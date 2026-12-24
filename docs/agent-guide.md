@@ -95,7 +95,7 @@ What plasma denies an agent to write is layered, and the layers do not cover the
   allowed to change them. A shell command is not a file tool: the rule never sees it.
 - **K4 in `hooks/guard_tool_use.py` is the word-matching extra layer for Bash**, on while `command_guard` is true for the project. It is the default
   for new projects (`plasma project add`), and `--no-command-guard` opts a project out. Antigravity runs it in every folder while `integrations.agy` is
-  true. A Codex session has no guard: plasma never writes it for Codex. K4 reads a command's words and refuses a write into a
+  true. A Codex session has no guard: plasma never writes it for Codex. The guard reads a command's words and refuses a write into a
   protected folder (`>`, `cp`, `mv`, `rm`, `git restore`), a read of a credential store and a plasma command that switches a guard off
   (`plasma config --off option:command_guard` and `plasma uninstall`, with `--apply`: ask the person to run it). It does not run or fully parse a language:
   an interpreter one-liner that builds its path, obfuscation, a script written in one call and run in the next all get past it (`KNOWN_GAPS` in
