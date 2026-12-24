@@ -1093,8 +1093,11 @@ def only_reported(m, old, news):
         want("%s fails: (exit code, versions, what to run)" % step, (code, m.heads(), "a tool needs you" in out), (1, dict(m.new, plugin=PLUGIN_NEW), True))
 
     # Folders of the person's own are said first and stay; a stack with their edit in the way stays, and the rest moves.
-    m.case(engine_files("new"), {"note.txt": "new\n"}, {})
+    # A file that already is as the incoming one was not left there by this move. Seen failing with every such file counted: "an edit in the
+    # stack's way: (exit code, versions) = (1, <old>), want (0, <the stack old, the rest new>)".
+    m.case(engine_files("new"), {"note.txt": "new\n", "zz.txt": "new\n"}, {})
     put(lib.STACK, "note.txt", "mine\n")
+    put(lib.STACK, "zz.txt", "new\n")
     code, out = m.run("update")
     want("an edit in the stack's way: (exit code, versions)", (code, m.heads()), (0, {"engine": m.new["engine"], "stack": old["stack"], "plugin": PLUGIN_NEW}))
     want("an edit in the stack's way: named", "note.txt" in out, True)
@@ -1146,7 +1149,9 @@ def stops_half_way(m, old, news):
     file at the new one. Going back tries again, and says that it is back only when it is.
     Seen failing while going back looked at HEAD alone: "the engine stops half way, free by then: files that changed = ['.plasma/engine/a.txt'],
     want []", "the engine stops half way: (exit code, HEAD, file, said to be back) = (1, <old>, b'new\\n', True), want (1, <old>, b'new\\n', False)"
-    and the same of the stack."""
+    and the same of the stack.
+    Seen failing while a stack that stopped half way on the way forward did not stop the update: "the stack stops half way, free by then: exit
+    code = 0, want 1", "files that changed = ['.claude/setup.txt', '.plasma/engine/a.txt', ..., 'stack/note.txt'], want []"."""
     real = os.replace
 
     def stopping(first, second, refusals):
@@ -1182,14 +1187,13 @@ def stops_half_way(m, old, news):
     want("the engine stops half way, the command typed: files that changed", changed(before, whole(HOME)), [])
 
     stack = [os.path.join(lib.STACK, n) for n in ("note.txt", "zz.txt")]
-    broken = engine_files("new", fails={"sync": "no sync"})
     for label, refusals in (("the stack stops half way, free by then", 1), ("the stack stops half way", 99)):
-        m.case(broken, {"note.txt": "new\n", "zz.txt": "new\n"}, {})
+        m.case(engine_files("new"), {"note.txt": "new\n", "zz.txt": "new\n"}, {})  # nothing but the stack is wrong
         before = whole(HOME)
         with stopping(*stack, refusals=refusals):
             code, out = m.run("update")
         if refusals == 1:
-            went_back(m, label, old, before, code, out, "no sync")
+            went_back(m, label, old, before, code, out, "stopped half way")
         else:
             want(label + ": (exit code, HEAD, file, said to be back)",
                  (code, m.heads(), update.content(stack[0]), "old version is back" in out), (1, old, b"new\n", False))
