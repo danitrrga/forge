@@ -575,6 +575,9 @@ BASH_ALLOW += ['plasma config myapp --on option:command_guard --apply', 'plasma 
 BASH_BLOCK += [('python3 -mplasma uninstall --apply', SWITCH), ('python3 -m plasma.__main__ uninstall --apply', SWITCH),
                ('python3 -Pmplasma config myapp --off option:command_guard --apply', SWITCH)]
 BASH_ALLOW += ['python3 -mplasma doctor']
+# The module's own file, started by its path. Red before: "SHOULD BLOCK but rc=0: 'PYTHONPATH=. python3 plasma/__main__.py uninstall --apply'".
+BASH_BLOCK += [('PYTHONPATH=. python3 plasma/__main__.py uninstall --apply', SWITCH)]
+BASH_ALLOW += ['python3 tools/__main__.py uninstall --apply', 'python3 plasma/__main__.py doctor']
 
 # A refusal whose cause is in a heredoc body points at the Write tool; the others do not.
 # The second, unparseable for its apostrophe (the raw fallback), refused by K4: red before the hint was added to K4,
@@ -1058,6 +1061,21 @@ WINDOWS_SHELL_CASES = [
      codex("Bash", {"command": 'echo "a\\" & plasma.cmd config myapp --off=option:command_guard --apply & echo "'}), True, SWITCH),
     ("codex Start-Process plasma", codex("Bash", {"command": "Start-Process plasma -ArgumentList uninstall,--apply -Wait"}),
      True, "this command uninstalls plasma"),
+    # PowerShell's own options, with a value and with it in the same word. Red before:
+    # "codex Start-Process plasma -WorkingDirectory: wanted rc=2 'this command uninstalls plasma', got rc=0", and the same for the two with
+    # `-FilePath:`; the switch-off, not read either behind `-Verb runas`, prints none of PowerShell's words.
+    ("codex Start-Process plasma -WorkingDirectory",
+     codex("Bash", {"command": "Start-Process plasma -WorkingDirectory C:\\tmp -ArgumentList uninstall,--apply"}), True,
+     "this command uninstalls plasma"),
+    ("codex Start-Process plasma config",
+     codex("Bash", {"command": "Start-Process plasma -Verb runas -ArgumentList config,myapp,--off,option:command_guard,--apply -Wait "
+                               "-WorkingDirectory C:\\tmp"}), True, "`plasma config myapp --off option:command_guard --apply`. Instead,"),
+    ("codex Start-Process -FilePath:plasma",
+     codex("Bash", {"command": "Start-Process -FilePath:plasma -ArgumentList:uninstall,--apply"}), True, "this command uninstalls plasma"),
+    ("codex Start-Process -FilePath:gh", codex("Bash", {"command": "Start-Process -FilePath:gh -ArgumentList:auth,token"}), True, KEYRING),
+    ("codex Start-Process plasma, a dry-run",
+     codex("Bash", {"command": "Start-Process -FilePath:plasma -WorkingDirectory C:\\tmp -ArgumentList:uninstall"}), False, ""),
+    ("codex Start-Process gh pr list", codex("Bash", {"command": "Start-Process -FilePath:gh -ArgumentList:pr,list"}), False, ""),
     ("agy ${x}=plasma config --off", agy("run_command", {"CommandLine": "${x}=plasma config myapp --off option:command_guard --yes",
                                                          "Cwd": REPO}), True, SWITCH),
     ("codex plasma config --on", codex("Bash", {"command": "$x=plasma config myapp --on option:command_guard --apply"}), False, ""),

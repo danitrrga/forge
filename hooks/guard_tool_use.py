@@ -939,27 +939,30 @@ def keyring_dump(st):
 # As plasma's parser reads them: an option by any prefix that names no other, its value in the same word or in the next.
 GUARD_OFF = re.compile(r"(?:^|\s)--off?[=\s]option:command_guard(?!\S)")
 PLASMA_WRITES = re.compile(r"^--(?:a|ap|app|appl|apply|y|ye|yes)$")
-# The program, or the module as python's -m names it, in a word of its own or in -m's (`-mplasma`, `-Pmplasma`).
+SINGLE_DASH = re.compile(r"^-(?!-)")
+# The program, or the module as python's -m names it, in a word of its own or in -m's (`-mplasma`, `-Pmplasma`). It is asked with the
+# folder of a `__main__.py`, which is what that file starts.
 PLASMA_STARTS = re.compile(r"^(?:-[a-z]*m)?plasma(?:\.__main__)?$")
 
 
 def guard_off(st):
     """The refusal of a plasma command that takes a guard away and writes, or None. For a switch-off it holds the command a person types,
-    without the single-dash words, which are PowerShell's; for an uninstall none, since the home and the folder of the agent's call may
-    not be the person's."""
+    without the single-dash words and their values, which are PowerShell's; for an uninstall none, since the home and the folder of the
+    agent's call may not be the person's."""
     for i, w in enumerate(st.words):
-        if not PLASMA_STARTS.match(program(w)):
+        if not PLASMA_STARTS.match(program(re.sub(r"/__main__\.py$", "", canon(w)))):
             continue
-        args = [a for a in st.words[i + 1:] if a.startswith("--") or not a.startswith("-")]
+        args = st.words[i + 1:]
         if not any(PLASMA_WRITES.match(a) for a in args):
             continue
         if runs(args, "uninstall"):
             return ("this command uninstalls plasma, which switches off a guard that watches agents: only a person does that, in their own "
                     "terminal. Instead, run it without --apply to see what it would remove, and ask the person: say what you wanted to "
                     "remove, and from which home.")
-        text = " ".join(args)
-        if runs(args, "config") and GUARD_OFF.search(text):
-            named = re.sub(r"--o\w*[=\s]\S+|--\S+|@\S+", "", text).split()[1:]  # what is left after `config`
+        if runs(args, "config") and GUARD_OFF.search(" ".join(args)):
+            args = args[[a.lower() for a in args].index("config"):]
+            args = [a for was, a in zip([""] + args, args) if a.startswith("--") or not (a.startswith("-") or SINGLE_DASH.match(was))]
+            named = re.sub(r"--o\w*[=\s]\S+|--\S+|@\S+", "", " ".join(args)).split()[1:]  # what is left after `config`
             return ("this command switches off a guard that watches agents, which only a person does, in their own terminal: `%s`%s. "
                     "Instead, run it without --apply or --yes to see what it would change, and ask the person."
                     % (shlex.join(["plasma"] + args), "" if named else ", with the project's name added after `config`"))
@@ -1025,8 +1028,9 @@ def coarse_refusal(cmd, secrets, harness):
                                  "changes git config, which every worktree shares. Instead, read a value with `git "
                                  "config --get KEY` from Claude Code's Bash tool, or ask the user to change it.")
     # K5 and K6 on each command of the flat text: a `=` or `,` ends a word (`$x=gh auth token`, `-ArgumentList auth,token`). Read again
-    # with only the assignment in front cut off, for an option's value that holds a `=` (`$x=git -c a.b=c credential fill`).
-    stages = [Stage(re.findall(r"[<>]+|[^\s,<>]+", t)) for c in re.split(r"[;&|(){}\n]+", flat(cmd))
+    # with only the assignment in front cut off, for an option's value that holds a `=` (`$x=git -c a.b=c credential fill`). The `:` of a
+    # PowerShell option ends a word too (`-FilePath:gh`).
+    stages = [Stage(re.findall(r"[<>]+|[^\s,<>]+", re.sub(r"(?<!\S)(-\w+):", r"\1 ", t))) for c in re.split(r"[;&|(){}\n]+", flat(cmd))
               for t in (c.replace("=", " "), re.sub(r"^[^-]*=", "", c))]
     if any(map(keyring_dump, stages)):
         return "keyring_dump_blocked", KEYRING_TEXT

@@ -13,7 +13,7 @@ Plugin CLIs:      each entry of an installed plugin's bin/ is made reachable fro
                   (plasma/plugins.py bin_sync). A file there that plasma did not write is left alone.
 
 Non-destructive & idempotent: only CREATES / REPOINTS symlinks and PRUNES
-dangling ones. Never deletes or overwrites real skill content. Safe to run repeatedly: it runs
+dangling ones and those that show a skill twice or where it is not wanted. Never deletes or overwrites real skill content. Safe to run repeatedly: it runs
 from `plasma skills`, `plasma init` and `plasma update`. Run manually after adding a skill:  python relink_skills.py --apply (without --apply it only says what it would do)
 
 Project-dependent technical skills do NOT live here — they belong in the
@@ -50,15 +50,17 @@ def skill_names():
 
 
 def plugin_skills():
-    """({skill: its folder} over the installed plugins (plasma/plugins.py), [one line per name two holders have]). A plugin's skills are
+    """({skill: its folder} over the installed plugins (plasma/plugins.py), [one line per name two holders have], [the skills/ of each plugin
+    Claude Code loads]). A plugin's skills are
     the folders of its skills/ (a plugin that plugins.plans() wires into Claude Code has none linked); skills/ of the checkout wins a name, and of two plugins the first by name does."""
-    found, clashes = {}, []
+    found, clashes, loaded = {}, [], []
     own = set(skill_names()) if os.path.isdir(SRC) else set()
     for plugin in plugins.installed():
         spec = plugins.load(plugin)[0]
-        if (spec is None or "claude" in spec["harness"]) and marketplace.plugin_name(plugins.folder(plugin))[0]:
-            continue  # plugins.plans() wires it into Claude Code as <plugin>:<skill>; flat as well it would show twice, also while its file is refused
         base = os.path.join(plugins.folder(plugin), "skills")
+        if (spec is None or "claude" in spec["harness"]) and marketplace.plugin_name(plugins.folder(plugin))[0]:
+            loaded.append(base)
+            continue  # plugins.plans() wires it into Claude Code as <plugin>:<skill>; flat as well it would show twice, also while its file is refused
         for n in sorted(os.listdir(base)) if os.path.isdir(base) else []:
             path = os.path.join(base, n)
             if n.startswith(("_", ".")) or not os.path.isdir(path):
@@ -69,7 +71,7 @@ def plugin_skills():
                 clashes.append("relink_skills: plugin %s's skill %s is not linked, plugin %s holds the name" % (plugin, n, found[n][0]))
             else:
                 found[n] = (plugin, path)
-    return {n: path for n, (_, path) in found.items()}, clashes
+    return {n: path for n, (_, path) in found.items()}, clashes, loaded
 
 
 def common_skills(world=None):
@@ -80,12 +82,12 @@ def common_skills(world=None):
     return set(vals) if isinstance(vals, list) else set()
 
 
-def _points_into_src(p):
-    """Whether symlink `p` points strictly inside plasma's skills/ directory (even if dangling)."""
+def _points_into(p, folder):
+    """Whether symlink `p` points strictly inside `folder` (even if dangling)."""
     try:
         raw = os.readlink(p)
         target = raw if os.path.isabs(raw) else os.path.join(os.path.dirname(p), raw)
-        return sysutil.is_inside(target, SRC) and not sysutil.same(target, SRC)
+        return sysutil.is_inside(target, folder) and not sysutil.same(target, folder)
     except (OSError, ValueError):
         return False
 
@@ -139,7 +141,7 @@ def main(argv=None, world=None):
     bin_lines, bin_failed = plugins.bin_sync(not dry)  # printed after the skill lines; its own SKIP is its silence when no plugin has a bin/
     own, dups = skill_sources() if os.path.isdir(SRC) else ({}, [])
     names = list(own)
-    extra, clashes = plugin_skills()
+    extra, clashes, loaded = plugin_skills()
     clashes = ["relink_skills: skill %s is in %s and in %s, only the first is linked" % (n, a, b) for n, a, b in dups] + clashes
     # A mirror that exists is still pruned with no skill left: its links to skills/ that were removed would dangle.
     if not names and not extra and not any(os.path.lexists(t) and not os.path.islink(t) for t in adapters.skill_dirs().values()):
@@ -236,6 +238,7 @@ def main(argv=None, world=None):
         # regardless of what it used to point to.
         # For Codex (trimmed to common_skills), also prune stale plasma-owned symlinks pointing
         # into SRC for non-common skills, never touching real dirs/files or foreign symlinks.
+        # For Claude Code, also the flat links into the skills/ of a plugin it loads by itself: each skill would show twice.
         try:
             entries = os.listdir(t)
         except FileNotFoundError:
@@ -248,8 +251,8 @@ def main(argv=None, world=None):
             if d in repointed or not os.path.islink(p):
                 continue
             dangling = not os.path.exists(p)
-            stale_non_common = trim_to_common and d not in target_set and _points_into_src(p)
-            if dangling or stale_non_common:
+            stale = d not in target_set and any(_points_into(p, f) for f in ([SRC] if trim_to_common else loaded if agent == "claude" else []))
+            if dangling or stale:
                 try:
                     if not dry:
                         lib.unlink(p)
