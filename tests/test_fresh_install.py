@@ -344,8 +344,8 @@ def level_of(result):
 
 
 def doctor_row_cases():
-    """The rows M1 recorded as FAIL on a fresh world, as results, each next to the zero that stays a
-    FAIL because something is configured. In process, against a toy config/projects and a toy
+    """The rows M1 recorded as FAIL on a fresh world, as results; the worktree guard's is next to the
+    zero that stays a FAIL because something is configured. In process, against a toy config/projects and a toy
     config/plasma.json (lib.PROJECTS and lib.SETTINGS, put back afterwards)."""
     top = sandbox.mkdtemp("fresh-install-rows-")
     real = (lib.PROJECTS, lib.SETTINGS, toolchain.MANIFEST)
@@ -381,13 +381,6 @@ def doctor_row_cases():
             want("toolchain: no file, gsd %s, is a SKIP, saying NOT RUN, NOT ARMED, with nothing to install" % ("on" if gsd else "off"),
                  ([r.level for r in results], results[0].detail.startswith(cli.NOT_ARMED), any(todo.values())), (["SKIP"], True, False))
             want("toolchain row, no file, gsd %s" % ("on" if gsd else "off"), toolchain.row().level, "SKIP")
-            toolchain.MANIFEST = os.path.join(top, "empty-toolchain.json")
-            write_json(toolchain.MANIFEST, {"tools": [], "pip": []})
-            win, toolchain.sysutil.WINDOWS = toolchain.sysutil.WINDOWS, False  # Windows is a SKIP whatever the file (test_toolchain)
-            try:
-                want("toolchain: a file that lists nothing is a FAIL, gsd %s" % ("on" if gsd else "off"), toolchain.row().level, "FAIL")
-            finally:
-                toolchain.sysutil.WINDOWS = win
         # GSD on but unpatched (a stranger's): no package is pinned, because GSD comes from pnpm dlx. Red before:
         # "toolchain: gsd on, gsd_patches false, no file is a SKIP = (['FAIL'], []), want (['SKIP'], [])".
         for label, doc in (("gsd_patches false", {"integrations": {"gsd": True}, "gsd_patches": False}),

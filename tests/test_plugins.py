@@ -402,11 +402,22 @@ check("a second run changes nothing", rc == 0 and not re.search(r"\d+ linked", o
 # Seen failing: "FAIL a Claude Code plugin whose file is refused: its skill is not linked flat -- (0, 'relink_skills: 2 skills | 1 linked, 0 pruned...".
 LOADED = os.path.join(RW_MACHINE, "plugins", "loaded")
 sandbox.make_skill(os.path.join(LOADED, "skills"), "loaded-skill")
+sandbox.make_skill(LOADED, "not-a-skill-link")
 write(os.path.join(LOADED, ".claude-plugin", "marketplace.json"), json.dumps({"name": "loaded", "plugins": [{"name": "loaded", "source": "./"}]}))
 for label, text in (("", json.dumps({"harness": ["claude"]})), (" whose file is refused", "{")):
     write(os.path.join(LOADED, "plasma-plugin.json"), text)
     rc, out = relink("--apply")
     check("a Claude Code plugin%s: its skill is not linked flat" % label, rc == 0 and not os.path.lexists(os.path.join(MIRROR, "loaded-skill")), (rc, out))
+    # A link made when the plugin was not loaded by Claude Code goes; the person's own link to another folder of the plugin stays.
+    # Seen failing: "FAIL a Claude Code plugin: the flat link of an earlier run is taken out -- (0, '')".
+    lib.symlink(os.path.join(LOADED, "skills", "loaded-skill"), os.path.join(MIRROR, "loaded-skill"))
+    if not os.path.lexists(os.path.join(MIRROR, "not-a-skill-link")):
+        lib.symlink(os.path.join(LOADED, "not-a-skill-link"), os.path.join(MIRROR, "not-a-skill-link"))
+    dry = relink()
+    check("a Claude Code plugin%s: a dry-run counts the old flat link and leaves it" % label, "1 would be pruned" in dry[1] and os.path.lexists(os.path.join(MIRROR, "loaded-skill")), dry)
+    rc, out = relink("--apply")
+    check("a Claude Code plugin%s: the flat link of an earlier run is taken out" % label, rc == 0 and not os.path.lexists(os.path.join(MIRROR, "loaded-skill")), (rc, out))
+    check("a Claude Code plugin%s: a link to another folder of it stays" % label, os.path.lexists(os.path.join(MIRROR, "not-a-skill-link")), out)
 shutil.rmtree(LOADED)
 shutil.rmtree(os.path.join(RW_MACHINE, "plugins", "toy"))
 rc, out = relink("--apply")
@@ -1164,10 +1175,10 @@ try:
     check("#494 a failed install removes the pin it wrote", "http:secretplug" not in left, (left, out))
     check("#494 a private repository without the key: the message names the key, the secrets file and --edit",
           "GITHUB_TOKEN" in out and "secrets.json" in out and "--edit" in out, out)
-    # PR 504 review: on a machine with no toolchain.json a failed add leaves no file, so the doctor row is SKIP, not "lists 0 entries".
-    # Seen failing at the PR head: the file existed as {"tools": [], "pip": []} and toolchain.row() was FAIL.
+    # PR 504 review: on a machine with no toolchain.json a failed add leaves no file behind, and the doctor row is SKIP.
+    # Seen failing at the PR head: the file existed as {"tools": [], "pip": []}.
     # The last removal above took the file: it held nothing else. Seen failing: "FAIL plugin remove: the last pin takes toolchain.json with it --
-    # {'tools': [], 'pip': []}", which plasma doctor FAILs as "lists 0 entries".
+    # {'tools': [], 'pip': []}".
     check("plugin remove: the last pin takes toolchain.json with it", not os.path.exists(toolchain.MANIFEST), lib.read_json(toolchain.MANIFEST, quiet=True))
     write(toolchain.MANIFEST, json.dumps({"_doc": "mine", "tools": [plugins.pin_entry("solo", "owner/solo", SHA)], "pip": []}))
     code, out = run_cli("plugin", "remove", "solo")

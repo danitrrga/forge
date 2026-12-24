@@ -98,8 +98,10 @@ What plasma denies an agent to write is layered, and the layers do not cover the
   plasma writes `Edit(//<path>/**)` for the engine, the stack, `~/.plasma` and the harness's own files in every managed project but the one that is
   allowed to change them. A shell command is not a file tool: the rule never sees it.
 - **K4 in `hooks/guard_tool_use.py` is the word-matching extra layer for Bash**, on while `command_guard` is true for the project. It is the default
-  for new projects (`plasma project add`), and `--no-command-guard` opts a project out. It reads a command's words and refuses a write into a
-  protected folder (`>`, `cp`, `mv`, `rm`, `git restore`) and a read of a credential store. It does not run or fully parse a language:
+  for new projects (`plasma project add`), and `--no-command-guard` opts a project out. Antigravity runs it in every folder while `integrations.agy` is
+  true. A Codex session has no guard: plasma never writes it for Codex. The guard reads a command's words and refuses a write into a
+  protected folder (`>`, `cp`, `mv`, `rm`, `git restore`), a read of a credential store and a plasma command that switches a guard off
+  (`plasma config --off option:command_guard` and `plasma uninstall`, with `--apply`: ask the person to run it). It does not run or fully parse a language:
   an interpreter one-liner that builds its path, obfuscation, a script written in one call and run in the next all get past it (`KNOWN_GAPS` in
   `hooks/test_guard_tool_use.py` lists them).
 - **Full shell containment needs an OS sandbox**, which Claude Code runs on Linux and macOS and not on native Windows. Where there is none, the deny
@@ -237,6 +239,9 @@ else is the person's to settle, or to leave with `git -C ~/stack rebase --abort`
 private-key headers, files over 1 MiB, fonts and unpinned images. `--all` is every engine file, `--range` the commits of a push (messages too), `--root` another repository's. The git hooks
 in `githooks/` run it on every commit, message and push. `--docs` is the docs branch's mode: a bare date is not flagged (the text there records decisions by date) and every other pattern is;
 the hooks pick it for the branch `apex-docs` (a push to that ref, a commit on that branch), so a date in an engine commit is still refused.
+A push to `apex-docs`, which no pull request and so no CI reads first, is also scanned for secrets by `githooks/pre-push`: gitleaks 8.30.1 (through `mise`, else a `gitleaks` on PATH) over every commit the remote lacks (its files, and its message, file names and added lines as text; in a line of more than 100 kB a secret can be missed),
+with its default rules or the `.gitleaks.toml` of plasma's checkout, never a file of the pushed branch. A finding refuses the push, also when a later commit takes the secret out: rewrite the commit that added it, which the refusal names. A merge of more than two branches at once is refused. With no gitleaks to run
+the push is refused too: install gitleaks or `mise`. A false positive gets an `[[allowlists]]` entry in plasma's `.gitleaks.toml`, by `regexes` or `stopwords`: one by `paths` or `commits` holds for the files, not for the text.
 `--issue FILE` reads the text of an issue before it is published: the title on the first line of FILE, then the body. Lines that start with `#` are read (they are headings there) and a
 bare date is not flagged. Exit 0 is clean, 1 a hit, and 2 a text that was not checked, never a pass: no private list (`NOT RUN, NOT ARMED`), a file that is empty or one that is not UTF-8.
 
@@ -415,8 +420,9 @@ the next `plasma sync` takes out, on a `!` line, the one the installer registers
 ### doctor: toolchain
 `config/toolchain.json`'s tools (mise; a plugin pin is plasma's own download), npm and pip libraries and files are installed at their pinned
 versions, a file counting as current when the list holds nothing for it. On Windows with Smart App Control on, mise cannot run (it is not signed)
-and the FAIL says so; only a tool pinned for mise needs it. A FAIL lists each failing entry; a WARN a pip library present at another version, or a tool for which the person's own mise config asks another version;
-nothing here changes either. Fix: `plasma toolchain --fix` installs what is missing and never upgrades what is present.
+and the FAIL says so; only a tool pinned for mise needs it. A FAIL lists each failing entry; a WARN a pip library present at another version, a tool for which the person's own mise config asks another version,
+or an npm tool whose program a server of `config/mcp-registry.json` starts and no PATH folder has (`plasma toolchain` says where npm put it; fix: add mise's `shims` folder to PATH, `%LOCALAPPDATA%\mise\shims` on Windows);
+nothing here changes any of them. A SKIP when there is no list or it pins nothing. Fix: `plasma toolchain --fix` installs what is missing and never upgrades what is present.
 On Linux and macOS a PASS for a library speaks of the Python mise names, not of the system's `python3`, which may lack it. The person's own mise config can change which Python that is: a version it asks for that is
 installed is the one looked at (`python` is then a WARN); with one that is not installed, or `system`, mise names none, so plain `python3` is looked at and `--fix` can end in pip's refusal. Fix for that: `mise install`
 the version that config asks for, or take the request out of it, then run `plasma toolchain --fix` again.
@@ -471,7 +477,7 @@ agent file that plasma did not write is left in place and named.
 Projects whose `common_opt_out` or `common_exclude` Antigravity cannot enforce: it has no per-project hiding of a global skill. Informational.
 
 ### doctor: harness gaps
-One SKIP per feature a harness that writes on this run does not get (its entry in `docs/harness-support.md`), so the doctor names what plasma cannot give it. Nothing to fix; `codex_harness` true gives Codex hooks and MCP servers.
+One SKIP per feature a harness that writes on this run does not get (its entry in `docs/harness-support.md`), so the doctor names what plasma cannot give it. Nothing to fix; `codex_harness` true gives Codex hooks (not the command guard) and MCP servers.
 
 ### doctor: secret deny
 Every rule of `SECRET_DENY` (`plasma/hooks.py`) is in `permissions.deny` of `~/.claude/settings.json`: the harness's own refusal of the secret stores, which no hook stands in for. A FAIL names each missing rule, or says the file
@@ -495,7 +501,8 @@ For every project that lists a plugin with a settings file, which of the plugin'
 ### doctor: framework tags
 For every project that lists a plugin with a `catalogue`, which tag catalogue it reads (the project's `.github/tags.json` on the default branch, or the plugin's) and how many tags and `protected_paths` globs it counted. A FAIL names the
 project, the cause and the file to edit. When apex refuses a `project.repos.NAME.path` entry, the cause is the plugin, not the catalogue: NAME not installed is `plasma plugin add OWNER/NAME` (or `plasma plugin add NAME --edit PATH`),
-and an entry pointing at a plugin linked outside the workspace (apex takes only a folder inside it) is fixed by a path inside the workspace or by taking the entry out of `project.repos`. A SKIP when none could be asked (no git, no default branch).
+and an entry pointing at a plugin linked outside the workspace (apex takes only a folder inside it) is fixed by a path inside the workspace or by taking the entry out of `project.repos`. Any other setting
+apex refuses is named with the file that sets it: the project file, or the project's shared file. A SKIP when none could be asked (no git, no default branch).
 
 ### doctor: pr guard
 Every guarded repository (`default_branch_protected`) has auto-merge on, a ruleset with a pull-request rule and `Review gate` accepted only from GitHub Actions (or from another app, if the owner chose one), the review gate's caller on the default branch with one pin, a catalogue holding the protected paths, and, if public, the Actions
@@ -552,7 +559,7 @@ start, and SessionStart cannot repair itself. Fix: `plasma sync --apply --all` r
 
 ### doctor: git hooks
 `core.hooksPath` of plasma's own checkout is the absolute path of its `githooks/` (in a linked worktree, the main checkout's, where the shared config lives). A FAIL names the cause: unset, relative (the old `githooks`, which git reads
-from the folder a hook runs in, so a worktree of a branch with no `githooks/`, such as the `.apex/` worktree of `apex-docs`, ran no personal-data check at all), or another folder. Fix: run `plasma init`: on a machine that is already initialised it sets that one path and nothing else (exit 0) when this row FAILs, and with the path right it is the refusal `already initialised`.
+from the folder a hook runs in, so a worktree of a branch with no `githooks/`, such as the `.apex/` worktree of `apex-docs`, ran no personal-data check and no secrets scan at all), or another folder. Fix: run `plasma init`: on a machine that is already initialised it sets that one path and nothing else (exit 0) when this row FAILs, and with the path right it is the refusal `already initialised`.
 The hooks find `bin/plasma` from their own folder. A SKIP (NOT RUN, NOT ARMED) when the checkout is not a git repository.
 
 ### doctor: orca leftovers

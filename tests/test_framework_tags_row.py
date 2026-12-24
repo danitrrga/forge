@@ -167,7 +167,9 @@ def case_repos_review(w):
     """PR 505 review: with the plugin installed, all three refusals of apex's `_declared` get the plugin fix (the exact #495 case is
     path 'plugins/cache-tax' with the plugin linked in ~/.plasma/plugins, so the workspace has no such folder; an absolute path is
     'not a path relative to the workspace'); and only a name in the project's `plugins` is called a plugin. Red on 4e82646e:
-    "i: ... FAIL ... fix: edit and commit .../.github/tags.json" for the first two, and "k: ... names the plugin" for a repo that is not one."""
+    "i: ... FAIL ... fix: edit and commit .../.github/tags.json" for the first two, and "k: ... names the plugin" for a repo that is not one.
+    That repo is a line of the project file, so the fix names that file. Red before: "k: installed, but not one of the project's plugins: want
+    the project file: FAIL framework tags ... fix: edit and commit .../.github/tags.json on master"."""
     bad = []
     p = make(w)
     os.makedirs(w.path("plugins", "cache-tax"))  # linked/installed in the machine's folder
@@ -182,8 +184,8 @@ def case_repos_review(w):
     for label in ("k: installed", "k2: not installed"):
         looked[0] += 1
         r, _ = row(w, "demo")
-        if not r or not r.startswith("FAIL") or "plasma plugin add" in r or "tags.json" not in r:
-            bad.append("%s, but not one of the project's plugins: want the old catalogue fix, no plugin fix: %s" % (label, r))
+        if not r or not r.startswith("FAIL") or "plasma plugin add" in r or "tags.json" in r or "demo.claude.json" not in r:
+            bad.append("%s, but not one of the project's plugins: want the project file: %s" % (label, r))
         if label.startswith("k:"):
             os.rmdir(w.path("plugins", "cache-tax"))
     return bad
@@ -270,6 +272,27 @@ def case_unit():
     return bad
 
 
+def case_settings_fix():
+    """A refusal of the project's settings, in the real apex's words, names the file that sets the field: the project file, or the shared file
+    when that one does. A refusal of the catalogue names neither. Red before: "AttributeError: module 'plasma.plugins' has no attribute '_settings_fix'"."""
+    sys.path.insert(0, sandbox.PLASMA)
+    from plasma import plugins
+    sys.path.remove(sandbox.PLASMA)
+    bad, top = [], sandbox.mkdtemp("tgf-")
+    tn.write_json(os.path.join(top, "team.json"), {"checks": ["x"]})
+    said = "apex tags: %s: %%s; run `plasma sync --apply --all`" % os.path.join(top, ".claude", "apex.json")
+    own = os.path.join("config", "projects", "demo.claude.json")
+    for label, why, want in (("a field of the project file", said % "project.protected_paths is 5, not a list", own),
+                             ("a field of the shared file", said % "project.checks is 5, not a list", "team.json"),
+                             ("a field outside `project`", said % "models is 5, not a table", own),
+                             ("the catalogue", "apex tags: master:.github/tags.json: area:gate.paths: '**/.claude/apex.json' twice", None)):
+        looked[0] += 1
+        got = plugins._settings_fix(why, "demo", {"project_path": top, "shared": "team.json"})
+        if (want is None) != (got is None) or (want and want not in got):
+            bad.append("settings: %s: want %s, got %s" % (label, want, got))
+    return bad
+
+
 def case_exit_1():
     """The rule of make() on outputs written here: each refusal is the case the handoff sentence alone used to let through.
     Red on 410d3a76 (the rule was `1 with the handoff sentence`): the first three cases below were all tolerated, "FAIL exit 1: ... want a
@@ -316,7 +339,7 @@ def run_case(tag, fn, **kw):
 
 
 def main():
-    failures = ["real: " + f for f in case_unit() + case_exit_1() + case_doctor_fails()]
+    failures = ["real: " + f for f in case_unit() + case_settings_fix() + case_exit_1() + case_doctor_fails()]
     for tag, fn, kw in (("tgabc", case_abc, {}), ("tgd", case_d, {}), ("tgr", case_repos, {}), ("tgs", case_repos_review, {}), ("tge", case_e, {"real": False})):
         failures += ["real: " + f for f in run_case(tag, fn, **kw)]
     if looked[0] < 20:

@@ -77,7 +77,7 @@ def windows_case():
              toolchain.pip_file, toolchain.install, toolchain.lib.may_write)
     lib.sysutil.WINDOWS, lib.sysutil.LINUX = True, False
     toolchain.MANIFEST = manifest
-    toolchain.mise_state = lambda: ({"node": [("1.0.0", True)], "windows-tool": [("3.0.0", True)]}, None)
+    toolchain.mise_state = lambda: ({"node": [("1.0.0", True, "")], "windows-tool": [("3.0.0", True, "")]}, None)
     toolchain.pip_state = lambda py: ({"pyyaml": "6.0.3"}, None)
     toolchain.mise_file = lambda: mise_path
     toolchain.pip_file = lambda: os.path.join(tmp, "default-python-packages")
@@ -190,9 +190,96 @@ def nothing_to_ask_case():
     return [] if got == expected else ["nothing for mise or pip: (checked, programs run) = %r, want %r" % (got, expected)]
 
 
+def server_program_case():
+    """A pinned npm package whose program a server of config/mcp-registry.json starts, and which no PATH folder holds, is a WARN that names
+    the program and the folder npm put it in; with the program on PATH, or named by no server, it is a PASS. In-process over a made-up
+    install, in both layouts npm leaves. Seen failing first: "server program, not on PATH (bin) = ('PASS', '1.0.0'), want a WARN naming
+    toy-mcp and its folder" and "row, a server program not on PATH = ('PASS', 'checked 1 tool(s), ...'), want a WARN naming npm:toy-mcp"."""
+    bad, ext = [], ".cmd" if os.name == "nt" else ""
+    saved = (toolchain.tool_run, toolchain.MANIFEST, toolchain.mise_file, toolchain.pip_file, lib.STACK, os.environ.get("PATH"))
+
+    def program(folder, name):
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, name), "w", encoding="utf-8") as fh:
+            fh.write("")
+        os.chmod(os.path.join(folder, name), 0o755)
+
+    try:
+        for layout in ("bin", os.path.join("node_modules", ".bin")):
+            tmp = sandbox.mkdtemp("toolchain-server-")
+            on_path, install, stack = (os.path.join(tmp, d) for d in ("path", "install", "stack"))
+            tool = {"name": "npm:toy-mcp", "version": "1.0.0", "why": "a server"}
+            program(on_path, "mise.exe" if os.name == "nt" else "mise")
+            program(os.path.join(install, layout), "toy-mcp" + ext)
+            os.makedirs(os.path.join(stack, "config"))
+            registry = os.path.join(stack, "config", "mcp-registry.json")
+            toolchain.MANIFEST, lib.STACK = os.path.join(stack, "config", "toolchain.json"), stack
+            toolchain.mise_file, toolchain.pip_file = (lambda t=tmp: os.path.join(t, "plasma.toml")), (lambda t=tmp: os.path.join(t, "pips"))
+            for path, text in ((toolchain.MANIFEST, json.dumps({"tools": [tool], "pip": []})), (toolchain.mise_file(), toolchain.render_mise([tool])),
+                               (registry, json.dumps({"servers": {"toy": {"command": "toy-mcp"}, "far": {"url": "https://example.com"}}}))):
+                with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(text)
+            os.environ["PATH"] = on_path
+            listed = json.dumps({"npm:toy-mcp": [{"version": "1.0.0", "installed": True, "active": True, "install_path": install}]})
+            toolchain.tool_run = lambda argv, timeout, cwd=None, env=None: (0, listed, "")
+
+            def tool_row():
+                return next((r.level, r.detail) for r in toolchain.check()[0] if r.name == "npm:toy-mcp")
+            level, detail = tool_row()
+            if level != "WARN" or "toy-mcp is not in a PATH folder" not in detail or os.path.join(install, layout) not in detail:
+                bad.append("server program, not on PATH (%s) = %r, want a WARN naming toy-mcp and its folder" % (layout, (level, detail)))
+            r = toolchain.row()
+            if r.level != "WARN" or "npm:toy-mcp" not in r.detail or "another version" in r.detail:
+                bad.append("row, a server program not on PATH = %r, want a WARN naming npm:toy-mcp" % ((r.level, r.detail),))
+            program(on_path, "toy-mcp" + ext)
+            if tool_row() != ("PASS", "1.0.0"):
+                bad.append("server program, on PATH (%s) = %r, want a PASS" % (layout, tool_row()))
+            os.remove(os.path.join(on_path, "toy-mcp" + ext))
+            os.remove(registry)
+            if tool_row() != ("PASS", "1.0.0"):
+                bad.append("a program that no server names (%s) = %r, want a PASS" % (layout, tool_row()))
+    finally:
+        toolchain.tool_run, toolchain.MANIFEST, toolchain.mise_file, toolchain.pip_file, lib.STACK, os.environ["PATH"] = saved
+    return bad
+
+
+def empty_list_case():
+    """A manifest that pins nothing (only a note, as `plasma plugin remove` leaves it) is a SKIP `NOT RUN, NOT ARMED` with exit 0, as no
+    file is. What a mise file of plasma's still pins from before is a FAIL that --fix mends. Seen failing first: "a list with only a note = ('FAIL',
+    'config/toolchain.json lists 0 entries, and a check that saw nothing is not a pass'), want a SKIP, NOT RUN, NOT ARMED"."""
+    bad, tmp = [], sandbox.mkdtemp("toolchain-empty-")
+    saved = (toolchain.MANIFEST, toolchain.mise_file, toolchain.pip_file, lib.may_write)
+    mise = os.path.join(tmp, "plasma.toml")
+    toolchain.MANIFEST, lib.may_write = os.path.join(tmp, "toolchain.json"), lambda: (True, "")
+    toolchain.mise_file, toolchain.pip_file = (lambda: mise), (lambda: os.path.join(tmp, "pips"))
+    try:
+        for label, doc in (("a list with only a note", {"_doc": "mine", "tools": [], "pip": []}), ("no lists", {})):
+            with open(toolchain.MANIFEST, "w", encoding="utf-8") as fh:
+                json.dump(doc, fh)
+            for state, text in (("", None), (", the mise file written for it", toolchain.render_mise([]))):
+                if text is not None:
+                    with open(mise, "w", encoding="utf-8", newline="\n") as fh:
+                        fh.write(text)
+                r = toolchain.row()
+                if r.level != "SKIP" or not r.detail.startswith(lib.NOT_ARMED):
+                    bad.append("%s%s = %r, want a SKIP, NOT RUN, NOT ARMED" % (label, state, (r.level, r.detail)))
+            with open(mise, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(toolchain.render_mise([{"name": "node", "version": "1.0.0", "why": "w"}]))
+            level = toolchain.row().level
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = toolchain.cmd(type("A", (), {"fix": True})())
+            if (level, code, toolchain.row().level) != ("FAIL", 0, "SKIP"):
+                bad.append("%s, an old pin in the mise file = (row, --fix, row after) = %r, want ('FAIL', 0, 'SKIP')" % (
+                    label, (level, code, toolchain.row().level)))
+            os.remove(mise)
+    finally:
+        toolchain.MANIFEST, toolchain.mise_file, toolchain.pip_file, lib.may_write = saved
+    return bad
+
+
 windows_interpreter_case()
 windows_case()
-failures = named_python_case() + pip_folder_case() + nothing_to_ask_case()
+failures = named_python_case() + pip_folder_case() + nothing_to_ask_case() + server_program_case() + empty_list_case()
 if sys.platform == "win32":
     for msg in failures:
         print("FAIL", msg)
@@ -698,8 +785,8 @@ def check_cases(tmp):
     want("mise ls fails = (exit, levels of tools, installs)", (code, [levels(lines)[k] for k in ALL_TOOLS], w.installs()),
          (1, ["FAIL"] * 3, []))
 
-    # An empty list sees nothing, and seeing nothing is a FAIL (non-negotiable 7); so is a bad file (no file is a SKIP, below).
-    bad = (("empty lists", {"tools": [], "pip": []}), ("no keys", {}), ("not JSON", "{tools: ["),
+    # A bad file is a FAIL (an empty list and no file are a SKIP: empty_list_case, no_file_cases).
+    bad = (("not JSON", "{tools: ["),
            ("a list", [1]), ("an entry without a version", {"tools": [{"name": "x", "why": "w"}], "pip": DOC["pip"]}),
            ("a version that is latest", {"tools": [{"name": "x", "version": "latest", "why": "w"}], "pip": DOC["pip"]}),
            ("an unknown track", {"tools": [dict(DOC["tools"][0], track="always")], "pip": DOC["pip"]}),
@@ -802,10 +889,10 @@ def row_cases(tmp):
     want("row, failing and differing: the failing lead, the differing follow", lines[0].startswith(
         "FAIL toolchain 3 failing: pip:google-api-python-client, file:mise, file:pip (checked 3 tool(s), 2 pip package(s), "
         "2 file(s)); also at another version: pip:PyYAML"), True)
-    w = world({"tools": [], "pip": []}, ALL_TOOLS, ALL_PIP)
+    w = world([1], ALL_TOOLS, ALL_PIP)
     code, lines, installs = doctor(w)
-    want("row, empty lists = (exit, level, installs)", (code, [l[:4] for l in lines], installs), (1, ["FAIL"], []))
-    want("row, empty lists: names the fix", lines[0].endswith(fix + pointer), True)
+    want("row, a list that is not one = (exit, level, installs)", (code, [l[:4] for l in lines], installs), (1, ["FAIL"], []))
+    want("row, a list that is not one: names the fix", lines[0].endswith(fix + pointer), True)
     w = world({"tools": DOC["tools"], "pips": DOC["pip"]}, ALL_TOOLS, {})
     code, lines, installs = doctor(w)
     want("row, a misspelled section = (exit, level, installs)", (code, [l[:4] for l in lines], installs), (1, ["FAIL"], []))

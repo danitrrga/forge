@@ -125,7 +125,7 @@ def bash(parser):
     arms = "".join('            "%s %s") cands=(%s) ;;\n' % (n, opt, " ".join(ch)) for (n, opt), ch in choices.items())
     arms += "".join('            "%s %s") _plasma_lines "" config --names ;;\n' % (n, f) for n, fs in VALUE_FLAGS.items() for f in fs)
     positionals = "".join('                        %s) cands=(%s) ;;\n' % (n, " ".join(ch)) for n, ch in positional.items())
-    return fill('''# plasma completion for bash, printed by `plasma completion bash`. Source it from ~/.bashrc. Commands and flags come from the parser; names are
+    return fill('''# plasma completion for bash, printed by `plasma completion bash`. Source it from ~/.bashrc (on macOS ~/.bash_profile). Commands and flags come from the parser; names are
 # asked of plasma at every tab (plasma list --names, plasma list @ --names, plasma config --names).
 
 # _plasma_lines PREFIX ARGS...: `plasma ARGS` one name per line, each with PREFIX, into cands (an error is dropped)
