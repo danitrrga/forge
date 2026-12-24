@@ -32,6 +32,10 @@ Red of the group `script` on the finished script with one thing changed:
                                   want {'plasma.cmd': b'echo mine\\n'}
   the guard not tried first       FAIL a clean clone whose guard does not import: files that changed = ['.claude/settings.json', ...], want []
                                   FAIL the undo to a folder whose guard does not import: files that changed = ['.claude/settings.json', ...], want []
+  no way out in the refusal       FAIL a clean clone whose guard does not import: not said ... = ['`git -C "<the clone>" pull`', 'move the clone away'], want []
+  not tried again after a stop    FAIL a move cut off, the guard of the clean clone broken since: settings that changed = ['.claude/settings.json', ...], want []
+                                  FAIL an undo cut off, the guard of the person's folder broken since: settings that changed = ['.claude/settings.json', ...],
+                                  want []
   no look at where it came from   FAIL a third copy, --undo --apply: files that changed = ['.claude/settings.json', ...], want []
                                   FAIL --point with another folder: files that changed = ['.claude/settings.json', ...], want []
   a clean clone taken as it is    FAIL the commit of the clean clone = '<the older one>', want '<the newest>'
@@ -291,7 +295,7 @@ def entries_group():
 
 # ---------------------------------------------------------------- script
 SCRIPT = os.path.join("scripts", "maintenance", "two_copies.py")
-STEP = "import runpy, sys; line, do = runpy.run_path(sys.argv[1])['STEPS'][int(sys.argv[2])](); print(line); do and do()"
+STEP = "import runpy, sys; line, do = runpy.run_path(sys.argv[1])[sys.argv[2]][int(sys.argv[3])](); print(line); do and do()"
 MAY_WRITE = "import sys; sys.path.insert(0, sys.argv[1]); from plasma import lib; print(lib.may_write()[0])"
 ROW = 3  # the step that points the session-start row at the clean clone
 OWN, CLEAN = "the person's folder", "the clean clone"
@@ -382,7 +386,7 @@ def script_look():
         by_hand = "if it starts %s, point it at %s by hand" % (lib.short(old), lib.short(new))
         untouched(m, "a launcher of the person's own" + " ".join(("",) + args), args,
                   ["%s, left alone" % lib.short(os.path.join(HOME, ".local", "bin", n)) for n in LAUNCHERS] + [by_hand], 0)
-    m.run("the launcher step", [sys.executable, "-c", STEP, os.path.join(m.own, SCRIPT), "5"])
+    m.run("the launcher step", [sys.executable, "-c", STEP, os.path.join(m.own, SCRIPT), "STEPS", "5"])
     want("a launcher of the person's own, after the step", launchers(), {LAUNCHERS[0]: b"echo mine\n"})
     os.unlink(path)
     m.launcher(m.own)
@@ -396,7 +400,8 @@ def script_look():
     untouched(m, "the clean clone itself", ("--apply",), ["is the clean clone"], 1, root=m.clean)
     untouched(m, "looking, a clean clone there already", (), ["2. would: bring", "`git pull --ff-only`"], 0)
     with broken_guard(m.clean):
-        untouched(m, "a clean clone whose guard does not import", ("--apply",), [SCRIPTS[0], "half_edited"], 1)
+        untouched(m, "a clean clone whose guard does not import", ("--apply",),
+                  [SCRIPTS[0], "half_edited", '`git -C "%s" pull`' % m.clean, "move the clone away"], 1)
     os.unlink(os.path.join(m.clean, SCRIPT))
     untouched(m, "a clean clone without the script", ("--apply",), ["pull"], 1)
     sandbox.rmtree(m.clean)
@@ -415,10 +420,20 @@ def script_stops():
     m = ready()
     before, bins = m.written(), launchers()
 
-    def stop_after(n):
+    def step(steps, n):
         """The one step, in a program of its own, as a machine that goes off right after it leaves things."""
+        m.run("step %d of %s" % (n, steps), [sys.executable, "-c", STEP, os.path.join(m.own, SCRIPT), steps, str(n)])
+
+    def not_carried_on(label, root, *args):
+        now = m.written()
+        with broken_guard(root):
+            out = two_copies(m, *args, code=1)
+        want(label + ": settings that changed", [os.path.relpath(p, HOME) for p in changed(now, m.written())], [])
+        want(label + ": not said", [n for n in (SCRIPTS[0], "half_edited") if n not in out], [])
+
+    def stop_after(n):
         when = "after step %d, " % n
-        m.run("step %d" % n, [sys.executable, "-c", STEP, os.path.join(m.own, SCRIPT), str(n)])
+        step("STEPS", n)
         for name, root, may in ((OWN, m.own, n < ROW), (CLEAN, m.clean, n >= ROW)):
             got = os.path.isdir(root) and m.run(when + name, [sys.executable, "-c", MAY_WRITE, root]).strip() == "True"
             want(when + name + " may write", got, may)
@@ -428,6 +443,7 @@ def script_stops():
 
     for n in range(ROW + 1):
         stop_after(n)
+    not_carried_on("a move cut off, the guard of the clean clone broken since", m.clean, "--apply")
     two_copies(m, "--undo", "--apply")
     m.guarded("the undo of a move cut off", m.own)
     want("after the undo of a move cut off, `plasma` through the launcher runs", runs(m), OWN)
@@ -439,6 +455,10 @@ def script_stops():
     two_copies(m, "--apply")
     m.guarded("the run that finishes a move cut off", m.clean)
     want("after the run that finishes a move cut off, `plasma` through the launcher runs", runs(m), CLEAN)
+
+    step("UNDO", 0)
+    not_carried_on("an undo cut off, the guard of the person's folder broken since", m.own, "--undo", "--apply")
+    step("STEPS", ROW)  # the clean clone runs again
 
     # The clean clone's copy of the script does not run, and the undo needs it: the way out that the script and the guide name.
     put(os.path.join(m.clean, SCRIPT), "raise SystemExit(3)\n")

@@ -96,11 +96,11 @@ def origin(repo):
     return url, (guard.slug_of(repo) or url).lower()
 
 
-def check_guard(root):
+def check_guard(root, way_out=""):
     """Every project's command guard is about to be the one of `root`, and one that does not start lets every call through."""
     why = swap.guard_trial(root)
     if why:
-        raise Refused("%s cannot take over, since every project would run its hooks: %s" % (lib.short(root), why))
+        raise Refused("%s cannot take over, since every project would run its hooks: %s%s" % (lib.short(root), why, way_out))
 
 
 def check_clean():
@@ -109,7 +109,7 @@ def check_clean():
         raise Refused("%s is there and is not a clone of this folder's `origin`: move it away and run this again" % CLEAN)
     if not all(os.path.isfile(os.path.join(CLEAN, p)) for p in (BIN, HERE)):
         raise Refused('the clean clone is a version without %s: merge it, type `git -C "%s" pull`, and run this again' % (HERE.replace("\\", "/"), CLEAN))
-    check_guard(CLEAN)
+    check_guard(CLEAN, '\nOnce its `origin` is repaired, type `git -C "%s" pull` and run this again, or move the clone away' % CLEAN)
 
 
 def clean_clone():
@@ -165,6 +165,7 @@ def session_row():
 
 def setup_of(root):
     def do():
+        check_guard(root)  # again: a run that goes on after a stop is past the step that tried it
         child(root, BIN, "skills", "--apply")
         child(root, BIN, "sync", "--apply", "--all")
     return "%s writes the setup of every project (`plasma skills --apply`, `plasma sync --apply --all`)" % lib.short(root), do
