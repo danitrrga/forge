@@ -167,10 +167,10 @@ GUARDS = (
 )
 
 
-def guard_command(name, script=GUARD_SCRIPT):
+def guard_command(name, script=GUARD_SCRIPT, root=None):
     """The one command a plasma guard runs as, for the project `name`: the command guard reads
-    config/guard/<name>.json itself, the worktree guard config/projects/<name>.claude.json."""
-    return lib.hook_command("python3", os.path.join(lib.ROOT, "hooks", script), "--project", name, isolate=True)
+    config/guard/<name>.json itself, the worktree guard config/projects/<name>.claude.json. `root` None is this checkout."""
+    return lib.hook_command("python3", os.path.join(root or lib.ROOT, "hooks", script), "--project", name, isolate=True)
 
 
 # What a guard's entry is when it can stop a call. The one definition: _own_guard writes it and the
@@ -219,20 +219,35 @@ def _holds(sl, ours):
         for have in hooks.values())
 
 
-def _has_plasma_guard(sl):
-    return _holds(sl, lambda cmd: any(_runs_plasma_guard(cmd, row[0]) for row in GUARDS))
+def _wrote_guard(command, name, script):
+    """Whether plasma wrote `command` as the project `name`'s guard: this checkout, or one the machine ran from before. That one's entry
+    has guard_command's exact form with a full path into a checkout that is there or is gone; its program is not compared, since it is
+    the Python that wrote it. Any other entry is the project's, above all its own copy of the guard."""
+    if _runs_plasma_guard(command, script):
+        return True
+    split = lib.hook_parts if sysutil.WINDOWS else shell_words
+    words = isinstance(command, str) and split(command) or []
+    if len(words) < 3 or not os.path.isabs(words[2]) or not sysutil.WINDOWS and command != shlex.join(words):
+        return False
+    root = os.path.dirname(os.path.dirname(words[2]))
+    return words[1:] == split(guard_command(name, script, root))[1:] and (
+        os.path.isfile(os.path.join(root, "bin", "plasma")) or not os.path.exists(root))
+
+
+def _has_plasma_guard(sl, name):
+    return _holds(sl, lambda cmd: any(_wrote_guard(cmd, name, row[0]) for row in GUARDS))
 
 
 def _own_guard(sl, prof, row):
-    """plasma owns every hook entry that runs one of its guards (.apex/durable/command-guard-design.md), one
-    GUARDS row per call. With the row's project line on, the file ends with exactly one: the
+    """plasma owns every hook entry that runs one of its guards (.apex/durable/command-guard-design.md), another
+    checkout's included (_wrote_guard), one GUARDS row per call. With the row's project line on, the file ends with exactly one: the
     canonical PreToolUse group, the row's matcher (none for the command guard), timeout 10; any
     other that runs the guard goes, whichever event, matcher or argument. Without it every one
     goes, except a command the project's own `hooks` block declares (one project's, until it
     moved to the line). Entries that do not run the guard are never touched. Runs after the
     `hooks` merge, so what the merge appended is judged too. Returns the summary text."""
     script, matcher, is_on, label, short = row
-    return _own_hook(sl, prof, lambda cmd: _runs_plasma_guard(cmd, script), "PreToolUse",
+    return _own_hook(sl, prof, lambda cmd: _wrote_guard(cmd, prof.get("project"), script), "PreToolUse",
                      canonical_hook(guard_command(prof.get("project"), script)), matcher, is_on(prof), label, short)
 
 
@@ -497,7 +512,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     if warn:
         print(warn)
     if not declared and not prev and not any(k in sl for k in ("skillOverrides", "enabledPlugins", "env")) \
-            and not _has_plasma_guard(sl):
+            and not _has_plasma_guard(sl, prof.get("project")):
         return None
     on_machine = global_skills() | neighbour_skills(ppath)
     proj_skills = set(skill_dirs(os.path.join(ppath, ".claude", "skills")))
