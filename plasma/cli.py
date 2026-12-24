@@ -1660,20 +1660,21 @@ def plugin_cli_row():
         " (%d as Git Bash finds a bare name, never a .cmd)" % shells if shells else "", lib.short(home)))
 
 
-def plugins_row():
-    """The `plugins` row: each plasma plugin a project lists (`plugins` in its own file, plasma/plugins.py) is a folder of `<root>/plugins/`
+def plugins_row(only=None):
+    """The `plugins` row: each plasma plugin a project (just `only`, when given) lists (`plugins` in its own file, plasma/plugins.py) is a folder of `<root>/plugins/`
     whose plasma-plugin.json the reader takes. PASS names each with how many projects list it; FAIL names a missing one with where to
     clone it, or the reason a file is refused; SKIP (NOT RUN, NOT ARMED) when no project lists a plugin."""
     from plasma import plugins
     listed, overlaps = {}, []
     for pname, prof in lib.projects().items():  # not raw: a plugin a shared file lists counts
-        for n in prof.get("plugins") or []:
+        for n in () if only not in (None, pname) else prof.get("plugins") or []:
             listed[n] = listed.get(n, 0) + 1
             why = plugins.production_error(n, prof)
             if why:
                 overlaps.append("%s for project %s: %s -- the project syncs without the plugin" % (n, pname, why))
     if not listed:
-        return lib.Result("SKIP", "plugins", NOT_ARMED + "no project lists a plugin, so no plugin was looked at")
+        return lib.Result("SKIP", "plugins", NOT_ARMED + "%s, so no plugin was looked at" % (
+            "%s lists no plugin" % only if only else "no project lists a plugin"))
     bad = []
     for n in sorted(listed):
         spec, why = plugins.load(n)
@@ -2031,6 +2032,7 @@ def project_checks(name, prof, why):
         ("worktree guard", lambda: worktree_guard_smoke(name), fix["worktree guard"]),
         ("ponytail", lambda: ponytail_row(name), fix["ponytail"]),
         ("profiles", lambda: profiles.doctor_row(name), fix["profiles"]),
+        ("plugins", lambda: plugins_row(name), ""),
         ("framework ignore", lambda: framework_ignore_row(name), fix["framework ignore"]),
         ("framework fields", lambda: framework_fields_row(name), fix["framework fields"]),
         ("framework tags", lambda: framework_tags_row(name), fix["framework tags"]),

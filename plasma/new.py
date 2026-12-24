@@ -7,7 +7,7 @@ prints the same sections as a plan and writes nothing (it reads GitHub for the r
 
 What is written, in order: the folder (a made project: .gitignore, README.md, git init), the project file in config/projects/ (and with
 --team the checkout's shared file, .claude/plasma-project.json, which holds the team's fields), the .apex/ folder when a listed plugin
-keeps documents there, and `plasma sync --apply NAME`. Those first writes are all or nothing: a failure or a signal takes out what this
+keeps documents there (with `docs_branch` it is left to `apex docs branch`), and `plasma sync --apply NAME`. Those first writes are all or nothing: a failure or a signal takes out what this
 run made. The steps after that talk to other programs (the repo kit, GitHub, each plugin's `setup` commands, `plasma doctor`): one that
 fails is listed under `missing` with the words of the program that refused, and the rest of the run goes on. `--no-guard [WHY]` leaves
 the guard out: the project file has no `default_branch_protected`, no repo kit and no review gate caller is written, and `missing` names
@@ -670,7 +670,6 @@ def add(a, gh=None):  # noqa: C901
             return no(2, "nothing written, %s: %s" % (SHARED_FILE, why))
         fields = lib.shared_fields(dict(project))[0] or {}
     elif a.team:
-        shared_text = lib.dumps(fields) + "\n"
         project["shared"] = SHARED_FILE
         with_claude_plugins(project, name, fields, lib.settings())
     else:
@@ -681,6 +680,13 @@ def add(a, gh=None):  # noqa: C901
         return no(2, "nothing written, the project file would not be valid: %s" % why)
     listed = list(fields.get("plugins") or [])
     keeps = [n for n in listed if (plugins.load(n)[0] or {}).get("ignore")]
+    if a.team:
+        # A protected default branch takes no save of a document, so a new team's live on a branch of their own; one that already commits
+        # them keeps its way until it chooses. git_tracks says "tracked" where there is no repository, hence the question before it.
+        if keeps and not a.no_guard and (make or not lib.in_git_repo(target) or not lib.git_tracks(target, ".apex")):
+            fields["docs_branch"] = True
+        shared_text = lib.dumps(fields) + "\n"
+    on_docs_branch = fields.get("docs_branch") is True
     variant = kit_variant(target, a.template, make)
     try:
         handoff = handoff_text(name, target, a.template, fields.get("checks", []), shared or a.team) if listed else None
@@ -733,7 +739,7 @@ def add(a, gh=None):  # noqa: C901
                             undo.append(("dir", folder))
                             lib.record("mkdir", folder)
                         write_file(undo, folder, os.path.basename(SHARED_FILE), shared_text)
-                    if keeps and not os.path.lexists(os.path.join(target, ".apex")):
+                    if keeps and not on_docs_branch and not os.path.lexists(os.path.join(target, ".apex")):
                         folder = os.path.join(target, ".apex")
                         os.mkdir(folder)
                         undo.append(("dir", folder))
@@ -779,7 +785,11 @@ def add(a, gh=None):  # noqa: C901
             out.lack("plugin %s" % n, "not installed: run `plasma plugin add`", False)
 
     out.section(".apex/")
-    if keeps:
+    if keeps and on_docs_branch:
+        out.say("%s: each `apex docs commit` pushes the documents to the branch apex-docs at once, and in a public repository everyone can read them"
+                % ", ".join(keeps))
+        out.say("next: `apex docs branch`, once in each clone, after the default branch is on origin; it makes the folder")
+    elif keeps:
         out.say("%s: the folder is %s and its documents are committed with the project (the plugin's ignore block keeps them tracked)"
                 % (", ".join(keeps), "made with a README" if a.apply else "made (README.md)"))
     else:
