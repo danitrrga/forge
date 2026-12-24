@@ -961,6 +961,7 @@ class ClaudeJson:
         self.claims = {}  # project key -> the claims of the servers this run wrote there
         self.apply = False  # set by open(): whether this run writes
         self.done = []  # the arguments of each project() call, for reopened()
+        self.repairs = []  # the lines commit() says once the file is written
 
     @classmethod
     def open(cls, ctx):
@@ -1022,6 +1023,13 @@ class ClaudeJson:
                 lib.write_json(path, dict(have, **new), mode=0o600, newline=True)
         return path, True
 
+    def repair(self, verb, done, what):
+        """Say a repair of the document: now that this run would do it, or, in a run that writes, after the write (commit)."""
+        if self.apply:
+            self.repairs.append("   %s %s" % (done, what))
+        else:
+            print("   would %s %s" % (verb, what))
+
     def project(self, prof, sel, registry, secrets, errors):
         """Give one project its servers `sel`, resolved. A secret that does not resolve
         is appended to `errors` and leaves the project's servers as they were."""
@@ -1036,8 +1044,8 @@ class ClaudeJson:
         if top:
             kept, ok = self.keep_user_scope(top)
             if ok:
-                print("   %s the user-scope MCP servers %s out of ~/.claude.json, where they reach ALL projects (a copy is kept in %s; give a "
-                      "server to a project through config/mcp-registry.json)" % ("moved" if self.apply else "would move", sorted(top.keys()), lib.short(kept)))
+                self.repair("move", "moved", "the user-scope MCP servers %s out of ~/.claude.json, where they reach ALL projects (a copy is kept in %s; give "
+                            "a server to a project through config/mcp-registry.json)" % (sorted(top.keys()), lib.short(kept)))
                 self.doc["mcpServers"] = {}
         projects = self.doc.setdefault("projects", {})
         # INVARIANT: exactly one canonical forward-slash project key. Fold in any duplicate path
@@ -1048,7 +1056,7 @@ class ClaudeJson:
         twins = [k for k in projects if k == drive_twin(fk)]
         dups = [k for k in projects if k != fk and k not in twins and os.path.normcase(written_key(k)) == os.path.normcase(fk)]
         for dk in dups:
-            print("   %s the duplicate project key %s into %s" % ("folded" if self.apply else "would fold", dk, fk))
+            self.repair("fold", "folded", "the duplicate project key %s into %s" % (dk, fk))
             merge_project_entry(projects.setdefault(fk, {}), projects.pop(dk))
         proj = projects.setdefault(fk, {})
         old = list((proj.get("mcpServers") or {}).keys())
@@ -1094,7 +1102,7 @@ class ClaudeJson:
 
     def commit(self, ctx):
         """The status line for ~/.claude.json, written when its text changed and nobody else wrote
-        the file since open(). Raises the lib.Unreadable open() met: that file is never written."""
+        the file since open(), then a line for each repair it holds. Raises the lib.Unreadable open() met: that file is never written."""
         if self.err:
             raise self.err
         if lib.dumps(self.doc) == self.before:
@@ -1107,7 +1115,7 @@ class ClaudeJson:
         if ctx.apply:
             lib.write_json(self.path, self.doc, mode=0o600, backup=True)
             self._record(ctx)
-            return "   ~/.claude.json -> wrote"
+            return "\n".join(["   ~/.claude.json -> wrote"] + self.repairs)
         return "   ~/.claude.json -> would write"
 
     def _record(self, ctx):

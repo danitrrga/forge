@@ -414,9 +414,9 @@ real_settings = sync.skills.write_settings_local
 for other_session in (False, True):
     if os.path.exists(reg):
         os.remove(reg)
-    with open(claude_json, "w") as fh:
-        json.dump({"mcpServers": {"mine": {"command": "x"}}, "projects": {}}, fh)
     dirs = {n: make_project(os.path.join(TOY, "toyproj-once-" + n)) for n in ("aaa", "toyapp", "zzz")}
+    with open(claude_json, "w") as fh:
+        json.dump({"mcpServers": {"mine": {"command": "x"}}, "projects": {sync.mcp.project_key(dirs["aaa"]) + "/": {}}}, fh)
     cfg = make_world(os.path.join(TOY, "world-once"), fjson, {n: {"project": n, "project_path": d, "servers": ["srv"]} for n, d in dirs.items()})
     with open(os.path.join(cfg, "projects", "toyapp.claude.json"), "w") as fh:
         json.dump(dict(RICH, project_path=dirs["toyapp"], plugins=["apex"], servers=["srv"]), fh)
@@ -438,6 +438,10 @@ for other_session in (False, True):
     doc = json.load(open(claude_json))
     served = sorted(n for n, d in dirs.items() if "srv" in (doc["projects"].get(sync.mcp.project_key(d)) or {}).get("mcpServers", {}))
     got = (code, doc.get("numStartups"), served, sorted(doc.get("mcpServers") or {}), "~/.claude.json -> wrote" in out)
+    # A repair of the file is said once the file holds it, and only then. Red before, when it was said as the copy in memory changed:
+    # "another session saves True: times the move and the fold are said [1, 1]".
+    said = [out.count(line) for line in ("moved the user-scope MCP servers", "folded the duplicate project key")]
+    check("another session saves %s: times the move and the fold are said %s" % (other_session, said), said == ([0, 0] if other_session else [1, 1]), "")
     if other_session:
         check("another session's save is left alone", got == (0, 1, [], ["mine"], False) and doc.get("theirs") == 1
               and "changed by another process" in out, (got, doc.get("theirs"), out[-600:]))
