@@ -934,18 +934,25 @@ PLASMA_WRITES = re.compile(r"^--(?:a|ap|app|appl|apply|y|ye|yes)$")
 
 
 def guard_off(st):
-    """The refusal of a plasma command that takes a guard away and writes, or None. It holds the command as a person types it: with the
-    variables set in front of it (HOME says whose setup it changes), without the single-dash words, which are PowerShell's."""
+    """The refusal of a plasma command that takes a guard away and writes, or None. For a switch-off it holds the command a person types,
+    without the single-dash words, which are PowerShell's; for an uninstall none, since the home and the folder of the agent's call may
+    not be the person's."""
     for i, w in enumerate(st.words):
         if program(w) != "plasma":
             continue
         args = [a for a in st.words[i + 1:] if a.startswith("--") or not a.startswith("-")]
-        if any(PLASMA_WRITES.match(a) for a in args) and (
-                runs(args, "uninstall") or (runs(args, "config") and GUARD_OFF.search(" ".join(args)))):
-            env = [a for a in st.words[:i] if re.match(r"^[A-Za-z_]\w*=", a)]
-            return ("this command switches off a guard that watches agents, which only a person does, in their own terminal, in the same "
-                    "folder: `%s`. Instead, run it without --apply or --yes to see what it would change, and ask the person."
-                    % shlex.join(env + ["plasma"] + args))
+        if not any(PLASMA_WRITES.match(a) for a in args):
+            continue
+        if runs(args, "uninstall"):
+            return ("this command uninstalls plasma, which switches off a guard that watches agents: only a person does that, in their own "
+                    "terminal. Instead, run it without --apply to see what it would remove, and ask the person: say what you wanted to "
+                    "remove, and from which home.")
+        text = " ".join(args)
+        if runs(args, "config") and GUARD_OFF.search(text):
+            named = re.sub(r"--o\w*[=\s]\S+|--\S+|@\S+", "", text).split()[1:]  # what is left after `config`
+            return ("this command switches off a guard that watches agents, which only a person does, in their own terminal: `%s`%s. "
+                    "Instead, run it without --apply or --yes to see what it would change, and ask the person."
+                    % (shlex.join(["plasma"] + args), "" if named else ", with the project's name added after `config`"))
     return None
 
 

@@ -590,11 +590,20 @@ SAYS = [("python3 -c \"print(open('.git/hooks/pre-commit').read())\"", "git show
         ("gh auth status -t", "Instead, to see whether a login works, run `gh auth status`"),
         ("claude mcp get x", "`claude mcp list` shows whether a server works"),
         ("cat > /tmp/m.txt <<'EOF'\ngh auth token\nEOF", "heredoc body"),
-        # The command for the person, whole: without its HOME an uninstall of a toy home would be one of the real home.
-        ("python3 bin/plasma config myapp --off=option:command_guard --apply | tail -3",
-         "in the same folder: `plasma config myapp --off=option:command_guard --apply`. Instead,"),
-        ("HOME=/tmp/toy python3 bin/plasma uninstall --apply", "`HOME=/tmp/toy plasma uninstall --apply`"),
         ("cat > /tmp/m.txt <<'EOF'\nplasma uninstall --apply\nEOF", "heredoc body")]
+# What a person may paste. An uninstall prints no command: the home and the folder of the agent's call are not the person's, who would
+# remove their real setup. A switch-off prints one without the agent's variables, and says so when it names no project. Red before:
+# "the refusal of 'export HOME=/tmp/toy && plasma uninstall --apply' must say 'BLOCKED - this command uninstalls plasma, ...', rc=2:
+# BLOCKED - this command switches off a guard that watches agents, ... in the same folder: `plasma uninstall --apply`. Instead, ...".
+SAYS += [(c, "BLOCKED - this command uninstalls plasma, which switches off a guard that watches agents: only a person does that, in their "
+             "own terminal. Instead, run it without --apply to see what it would remove, and ask the person: say what you wanted to "
+             "remove, and from which home.")
+         for c in ("export HOME=/tmp/toy && plasma uninstall --apply", 'HOME=/tmp/toy bash -c "plasma uninstall --apply"',
+                   "cd /tmp/other && plasma uninstall myapp --apply", "HOME=/tmp/toy python3 bin/plasma uninstall --apply")]
+SAYS += [("X=1 HOME=/tmp/toy python3 bin/plasma config myapp --off=option:command_guard --apply | tail -3",
+          "in their own terminal: `plasma config myapp --off=option:command_guard --apply`. Instead,"),
+         ("cd /tmp/other && plasma config @review --on option:ui --off option:command_guard --apply",
+          "`plasma config @review --on option:ui --off option:command_guard --apply`, with the project's name added after `config`. Instead,")]
 
 # A project that IS plasma, or a linked worktree of it: plasma's relative paths count there, and only there.
 # (project, command, rc, reason substring)
@@ -1035,7 +1044,7 @@ WINDOWS_SHELL_CASES = [
     ("codex plasma config --off, trailing-quote desync",
      codex("Bash", {"command": 'echo "a\\" & plasma.cmd config myapp --off=option:command_guard --apply & echo "'}), True, SWITCH),
     ("codex Start-Process plasma", codex("Bash", {"command": "Start-Process plasma -ArgumentList uninstall,--apply -Wait"}),
-     True, "`plasma uninstall --apply`"),
+     True, "this command uninstalls plasma"),
     ("agy ${x}=plasma config --off", agy("run_command", {"CommandLine": "${x}=plasma config myapp --off option:command_guard --yes",
                                                          "Cwd": REPO}), True, SWITCH),
     ("codex plasma config --on", codex("Bash", {"command": "$x=plasma config myapp --on option:command_guard --apply"}), False, ""),
