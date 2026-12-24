@@ -254,7 +254,8 @@ mkdir -p ~/stack/skills/hello && printf -- '---\nname: hello\ndescription: Say h
 plasma skills --apply                   # links skills/hello into ~/.claude/skills
 ```
 
-A server is one entry in `config/mcp-registry.json` (a secret as `${NAME}`, its value in `credentials/secrets.json`), listed in the
+A server is one entry in `config/mcp-registry.json` (a secret as `${NAME}`, also inside a longer value such as
+`Bearer ${NAME}`, its value in `credentials/secrets.json`), listed in the
 `servers` of a project's file `config/projects/NAME.claude.json`; then `plasma sync --apply NAME` writes it for that
 project, and `plasma doctor NAME` checks it.
 
@@ -356,8 +357,8 @@ You edit the sources. Every run rewrites the outputs, so a hand edit there is lo
 
 A project file, `config/projects/<name>.claude.json`, holds the project's path, the MCP servers it gets from
 `config/mcp-registry.json`, the skills and plugins it keeps, permissions, env and hooks. The accepted fields
-and their types are `PROJECT_FIELDS` in `plasma/lib.py`, and `plasma sync` names a field of the wrong type
-instead of guessing.
+and their types are `PROJECT_FIELDS` in `plasma/lib.py`, and `plasma sync` names a field of the wrong type,
+or one it does not know, instead of guessing.
 
 `plasma sync` writes the per-project keys in `~/.claude.json`, each project's `.claude/settings.local.json`,
 the hook rows in `~/.claude/settings.json` (merged, never replaced) and, with Codex on, `~/.codex/` and each
@@ -374,7 +375,7 @@ your own row: put it in `user_hooks` in `config/plasma.json`, with its script un
 Next to Orca: Plasma takes out only the hook rows and servers it wrote, matched by exact command, so Orca's own hook
 rows and the servers it launches stay, and `plasma doctor` does not flag them. The user-scope `mcpServers` of
 `~/.claude.json` is cleared on every run by design (a server there reaches every project): the first sync names the
-servers and keeps a copy of them in `~/.plasma/credentials/user-scope-mcp-servers.json` (mode 600, never removed by an uninstall), so add the
+servers and keeps a copy of them in `~/.plasma/credentials/user-scope-mcp-servers.json` (mode 600, never removed by an uninstall; another server under a name kept there goes beside it as `name-2`), so add the
 ones you want to `config/mcp-registry.json` and list them in a project. Each project's servers are rewritten from its project file: do not use Orca's "Move to Orca" on a server Plasma manages, since the next sync
 puts it back.
 

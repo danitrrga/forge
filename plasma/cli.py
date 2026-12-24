@@ -1289,8 +1289,8 @@ def owned_row():
 
 
 def doctor_extra_row():
-    """config/plasma.json's `doctor_extra`: [name, argv, fix] rows, each a command run from ROOT that
-    exits 0 when healthy, shown as a row of its own named `name` (the last line of its output, and the
+    """config/plasma.json's `doctor_extra`: [name, argv, fix] rows, each a Python script and its arguments (a `python3` or
+    `python` before it is this interpreter), run from ROOT, that exits 0 when healthy, shown as a row of its own named `name` (the last line of its output, and the
     fix when it fails), exactly as a command row of CHECKS is. Each argv word has `<ROOT>` and a leading `~`
     expanded, so one shared file names this machine's paths. An optional fourth element, `needs` (a program or
     a path, plasma.hooks.missing_need), makes the row a SKIP (NOT RUN, NOT ARMED) where this machine lacks it: its
@@ -1305,6 +1305,8 @@ def doctor_extra_row():
                                   " -- fix config/plasma.json" % i))
             continue
         name, argv, fix = row[:3]
+        if argv[0] in ("python3", "python"):
+            argv = argv[1:] or argv  # never no argument at all: that is an interpreter waiting for input
         if name.lower() in lib.LINUX_ONLY_INTEGRATIONS and not sysutil.LINUX:  # the user's own check of a Linux-only integration
             out.append(lib.Result("SKIP", name, NOT_ARMED + "%s is Linux-only for now, not looked at on %s" % (name, sys.platform)))
             continue
@@ -2033,8 +2035,10 @@ def project_checks(name, prof, why):
                  "fix the file by hand; until then every sync leaves the project out")]
     fix = {row: f for row, _, f in CHECKS}
     frozen = "; frozen: plasma writes nothing for it" if prof.get("frozen") else ""
+    odd = lib.unknown_fields(prof)
     rows = [
-        ("project", lambda: lib.Result("PASS", "project", "%s reads, every field well-typed%s" % (where, frozen)), ""),
+        ("project", lambda: lib.Result("WARN" if odd else "PASS", "project", "%s reads, every field well-typed%s%s" % (
+            where, frozen, "; " + odd if odd else "")), ""),
         ("generated", lambda: generated_current(name, prof), "plasma sync --apply " + name),
         ("skill names", lambda: skill_name_clashes(name), fix["skill names"]),
         ("project roots", lambda: nested_project_roots(name), fix["project roots"]),
@@ -2145,7 +2149,7 @@ def run_steps(command, steps, apply, scope):
 def cmd_sync(a):
     """plasma sync [NAME | --all] [--apply]. A NAME no project has is refused here, before any generator runs: only some
     generators refuse a name they do not know, so without this a misspelling would run the others for nothing.
-    A project that cannot be read is let through: the generators name it ('! could not read')."""
+    A project whose file cannot be used is refused here too, with the reason."""
     if a.apply and not a.project and not a.all:
         # No scope would write every project and the user-scope files; agents did it by mistake. The session-start hook
         # runs the generators directly (not through here), so it is unaffected.
@@ -2154,8 +2158,8 @@ def cmd_sync(a):
     if a.project:
         skipped = []
         known = lib.projects(skipped)
-        if a.project not in known and a.project not in lib.unreadable_projects(skipped):
-            print("! plasma sync: unknown project: %s (known: %s)" % (a.project, ", ".join(sorted(known))))
+        if a.project not in known:
+            print("! plasma sync: " + lib.no_project(a.project, known, skipped))
             return 1
     lib.settings()  # a config/plasma.json that is missing or refused stops here with its one line, not once in each generator
     steps = [("system doc migration", "scripts/sync/sync_system_doc.py", "--apply", ["--migrate"])] if getattr(a, "migrate", False) else SYNC
@@ -2188,6 +2192,7 @@ CHANGED = re.compile(r"""
     # means a settings.json nobody can parse, and a session start that silently writes nothing
     # would read as up to date.
     | ^plasma:\ .*nothing\ written
+    | ^\s*(moved\ the\ user-scope|folded\ the\ duplicate)\   # plasma/mcp.py: a repair of ~/.claude.json, which no step fails on
 """, re.X)
 
 # Shown one note per step, never one line per path: the first few and a count.
@@ -2461,9 +2466,10 @@ def cmd_metrics(a):
     --usage and --init-diff are plasma/usage.py's (metrics_usage, metrics_init_diff).
     Reads only. A project with no project_path, a transcript folder that does not exist, or no node
     is a FAIL naming the project: the scripts would otherwise fail on a key nobody can see."""
-    profs = lib.projects()
+    skipped = []
+    profs = lib.projects(skipped)
     if a.project not in profs:
-        print("! plasma metrics: unknown project: %s (known: %s)" % (a.project, ", ".join(sorted(profs))))
+        print("! plasma metrics: " + lib.no_project(a.project, profs, skipped))
         return 1
     path = profs[a.project].get("project_path")
     projects = os.path.join(lib.HOME, ".claude", "projects")

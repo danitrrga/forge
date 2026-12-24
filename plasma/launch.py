@@ -172,15 +172,10 @@ def carry_args(args):
 
 
 def _secret(value, secrets, errors, what):
-    """`value` with a `${NAME}` replaced by the secret NAME (never printed by a caller), and whether it was one."""
-    m = mcp.VARRE.match(value) if isinstance(value, str) else None
-    if not m:
-        return value, False
-    got = secrets.get(m.group(1))
-    if got in ("", None):
-        errors.append("%s -> secret %s is EMPTY/missing" % (what, m.group(1)))
-        return value, True
-    return got, True
+    """`value` with each `${NAME}` in it replaced by the secret NAME (never printed by a caller), and whether it has one."""
+    got, missing = mcp.fill(value, secrets)
+    errors += ["%s -> secret %s is EMPTY/missing" % (what, name) for name in missing]
+    return got, isinstance(value, str) and bool(mcp.VARRE.search(value))
 
 
 def session_files(project, prof, profile, lists):
