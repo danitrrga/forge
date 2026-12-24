@@ -19,6 +19,6 @@ export interface Site {
   front?: boolean;
   /** The band of plasma stands over the footer of the docs. */
   band?: boolean;
-  /** While set, the docs are not published: every address of the site leads there for now. */
+  /** While set, the docs are not to be published: the publishing of that site leads every address there. tools/publish.sh here publishes Plasma, which does not set it. */
   offlineTo?: string;
 }

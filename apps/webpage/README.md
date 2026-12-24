@@ -1,6 +1,6 @@
 # The website of Plasma
 
-The page and the docs of https://plasma.danitrrga.com. It needs Node, pnpm and, for the checks, an installed Chrome; nothing of it is part of the engine, and no engine test needs it. Run the commands in this folder.
+The page and the docs of https://plasma.danitrrga.com. It needs Node 22.18 or later, pnpm and, for the checks, an installed Chrome; nothing of it is part of the engine, and no engine test needs it. Run the commands in this folder.
 
 Astro and TypeScript. The page is plain HTML when it arrives; the only scripts are the ones that move something.
 
@@ -39,10 +39,6 @@ The text is plain Markdown in `src/content/docs/plasma/`. `src/site.ts` says wha
 - A page is a menu, one column of text, "On this page" where there is room, and the footer: the band of plasma (`band.ts`, where the site has `band`) and the links (`look/Foot.astro`). `/docs/` shows the first page. Nothing opens over the page but the search and, on a small screen, the menu.
 - `src/docs/look/text.ts` turns the blocks of the Markdown into the parts. Its rules stand at the top of the file: which block is a command, output, a line for the agent's chat, a file, a warning.
 
-### Borrowed by another site
-
-The docs here are made to be used by a second site in a repository of its own, which takes this folder as a package at one commit. It brings `src/site.ts` (the `Site` of `src/docs/sites.ts`), `src/content.config.ts` (`docsCollection` of `src/docs/collection.ts`), its Markdown, its `public/` files and, if it has pictures of its own, `src/pictures.ts`. So the shared code reads nothing about Plasma: what differs between sites is a field of `Site` or a file of the site.
-
 The logos of the three agents on the page are not in the repository: `astro.config.ts` copies them from the package `@lobehub/icons-static-svg` into `public/agents/`.
 
 The behaviour finds its elements by these names, so a look has to have them:
@@ -63,3 +59,9 @@ The behaviour finds its elements by these names, so a look has to have them:
 | `[data-wide]` | what scrolls sideways inside itself, next to every `pre` of a `.code`; it gets `data-more` with the sides where it goes on |
 
 The place where a heading stops under the bar is `scroll-padding-top` of the page.
+
+### Borrowed by another site
+
+The docs here are made to be used by a second site in a repository of its own, which takes this folder as a package at one commit. It brings `src/site.ts` (the `Site` of `src/docs/sites.ts`), `src/content.config.ts` (`docsCollection` of `src/docs/collection.ts`), its Markdown, its `public/` files and, if it has pictures of its own, `src/pictures.ts`. So the shared code reads nothing about Plasma: what differs between sites is a field of `Site` or a file of the site.
+
+It also brings its own `package.json`, with `playwright-core` if it runs `tools/docs-check.mjs`, and its own `astro.config.ts`. A site without `front` still needs a `src/pages/index.astro`: the logo in the top bar leads to `/`.

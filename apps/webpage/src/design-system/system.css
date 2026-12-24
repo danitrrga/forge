@@ -187,7 +187,7 @@ figure{border:1px solid var(--line)} figure canvas{display:block;width:100%;heig
 @media (pointer:coarse){.tabs-line button,.type button,.head{min-height:44px} .rail a{padding-block:10px!important}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
-/* the picture of the whole of Apex (components/way.ts). A card with a bright edge is you; the solid line is the work, a dashed one is taken only sometimes, and both stay quieter than the cards */
+/* the picture of the whole of Apex, which the Apex site draws. A card with a bright edge is you; the solid line is the work, a dashed one is taken only sometimes, and both stay quieter than the cards */
 .way{container-type:inline-size;border:0} .text>.way{margin-block:var(--s7)} .way svg{width:100%;height:auto} .way .two{display:none} .way .one{max-width:400px;margin-inline:auto}
 @container (min-width:760px){.way .two{display:block} .way .one{display:none}}
 .way .dot{fill:var(--line)} .way .rule{stroke:var(--line)} .way .l{fill:none;stroke:var(--ink-3)} .way .l.some{stroke-dasharray:3 4} .way .point{fill:var(--ink-3)} .way .l.main{stroke:var(--ink-3);stroke-width:1.5} .way .home{fill:var(--ink-2)}
