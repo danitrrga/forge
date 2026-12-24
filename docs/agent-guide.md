@@ -83,7 +83,7 @@ file of the project is written and two windows run two profiles. `plasma new @NA
 the one a session runs, `plasma run @NAME "PROMPT"` runs one headless.
 
 A project's `memory` backend is claude-mem-lite (`claude-mem-lite` in `plugins_keep`) or Hindsight (a `memory` field: `{"backend": "hindsight", "url",
-"bank", "token": "${NAME}"?}`; `url` is an `https://` address, or `http://` for a server on this machine: `localhost`, 127.0.0.0/8 or `::1`). With Hindsight, plasma writes the server, the two
+"bank", "token": "${NAME}"?}`; `url` is an `https://` address, or `http://` for a server on this machine: `localhost`, 127.0.0.0/8 or `::1`, with no `?` or `#`). With Hindsight, plasma writes the server, the two
 session hooks and the connection env only on a machine where the client is staged at `~/.hindsight/coding-agents/dist/`; elsewhere it writes none and
 the doctor says `NOT RUN, NOT ARMED` (see `### doctor: memory`). A project has one backend or none; the doctor names one that has none until it is in `config/memory-known-empty.json`.
 
@@ -340,12 +340,12 @@ Fix for a missing plugin: `claude plugin marketplace add DietrichGebert/ponytail
 
 ### doctor: memory
 `scripts/sync/memory_doctor.py`: memory is the one subsystem that fails silently, so each project is checked on its own backend. One backend per project at most (`memory-backend` FAILs for two). Once one project has a memory,
-the row is a WARN naming the projects that have none; `NAME/memory-backend` in `config/memory-known-empty.json` silences it for one. claude-mem-lite: its store directory exists and is writable, rows were written, no session is stuck `active`, the plugin is enabled and installed.
+the row is a WARN naming the projects that have none; `{"known": {"NAME/memory-backend": {"why": "...", "since": "..."}}}` in `config/memory-known-empty.json` silences it for one (a name outside `known` is a FAIL). claude-mem-lite: its store directory exists and is writable, rows were written, no session is stuck `active`, the plugin is enabled and installed.
 **Hindsight** (a `memory` field naming it), with the client staged at `~/.hindsight/coding-agents/dist/claude-hook.js`: `hindsight-hooks`, the two rows `claude-hook.js` (UserPromptSubmit) and `claude-stop-hook.js` (Stop) are in the
 project's `settings.local.json` by exact command (fix: `plasma sync --apply NAME`); `hindsight-node`, `node` is on PATH (the rows run it); `hindsight-server`, one `GET <url>/health` answers within five seconds (a stopped
 server is a FAIL naming the URL). The check never writes a memory. **With no client staged** the project's line is `NOT RUN, NOT ARMED: the client is not staged on this machine, so nothing was looked at -- run
 `npx @vectorize-io/hindsight-coding-agents install claude-code`...`: another machine runs that Hindsight. After that command, describe the server `hindsight` in `config/mcp-registry.json`;
-the next `plasma sync` takes out, on a `!` line, the one the installer registers for every project, which is intended. The row is neither a PASS nor a FAIL. Codex checks (`codex-trust`, `codex-untrusted`) run while Codex is on. The row runs on Windows too.
+the next `plasma sync` takes out the one the installer registers for every project (its line says `moved the user-scope MCP servers ...`), which is intended. The row is neither a PASS nor a FAIL. Codex checks (`codex-trust`, `codex-untrusted`) run while Codex is on. The row runs on Windows too.
 
 ### doctor: toolchain
 `config/toolchain.json`'s tools (mise; a plugin pin is plasma's own download), npm and pip libraries and files are installed at their pinned
