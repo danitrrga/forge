@@ -460,7 +460,7 @@ check("apply: the target of plasma's skill links stays", os.path.isfile(os.path.
 check("apply: ~/.gsd/defaults.json stays and the output names no GSD command",
       os.path.isfile(os.path.join(w.home, ".gsd", "defaults.json")) and "gsd" not in out.lower(), out)
 check("apply: the output ends with the command that deletes the checkout, never run",
-      ("Remove-Item -Recurse -Force '%s'" if os.name == "nt" else "rm -rf %s") % w.root in out.strip().splitlines()[-1] and os.path.isdir(w.root), sandbox.tail(out, 2))
+      ("Remove-Item -Recurse -Force -LiteralPath '%s'" if os.name == "nt" else "rm -rf %s") % w.root in out.strip().splitlines()[-1] and os.path.isdir(w.root), sandbox.tail(out, 2))
 
 # ---------------------------------------------------------------- round-11 findings
 BEGIN_MARK = "<!-- BEGIN PLASMA-SYSTEM-POINTER (managed by sync_system_doc.py) -->"

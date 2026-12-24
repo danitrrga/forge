@@ -33,6 +33,7 @@ Left in place and said: a .bak older than the record, a project's `.codex/` and 
 import collections
 import json
 import os
+import re
 import shlex
 import shutil
 
@@ -450,7 +451,12 @@ def _by_construction(run, scope):
         run.say("   %s -> %s" % (lib.short(CACHE), run.verb("remove")))
     d = plugins.bin_home()
     if scope.whole and os.path.isdir(d):
-        links = [p for p in (os.path.join(d, x) for x in sorted(os.listdir(d))) if plugins._ours(p)]
+        try:
+            names = sorted(os.listdir(d))
+        except OSError as e:
+            names = []
+            run.fail("%s could not be read (%s), so the commands plasma linked there stay" % (lib.short(d), e.strerror))
+        links = [p for p in (os.path.join(d, x) for x in names) if plugins._ours(p)]
         for p in links:
             run.delete(p)
         if links:
@@ -709,12 +715,12 @@ def _uninstall(run, scope, claims, had_state):
 IN_SHELL = ", in PowerShell" if sysutil.WINDOWS else ""
 
 
-def _remove_command(path, inside=None):
-    """The command that deletes `path`, or what matches the pattern `inside` in it, for the shell IN_SHELL names: on Windows `rm -rf C:\\...` fails
-    in PowerShell and does nothing in Git Bash."""
+def _remove_command(path):
+    """The command that deletes `path` and nothing else, for the shell IN_SHELL names: on Windows `rm -rf C:\\...` fails in PowerShell and does nothing
+    in Git Bash. PowerShell reads [ and ] as a pattern without -LiteralPath, and ends a quoted text at the curly single quotes too."""
     if sysutil.WINDOWS:
-        return "Remove-Item -Recurse -Force '%s'" % (os.path.join(path, inside) if inside else path).replace("'", "''")
-    return "rm -rf %s%s" % (shlex.quote(path), "/" + inside if inside else "")
+        return "Remove-Item -Recurse -Force -LiteralPath '%s'" % re.sub("(['\u2018-\u201b])", r"\1\1", path)
+    return "rm -rf %s" % shlex.quote(path)
 
 
 def _holds(path, text):
@@ -753,6 +759,9 @@ def _leftovers(run):
         if any(d and os.path.normcase(os.path.normpath(d)) == os.path.normcase(bin_home) for d in _user_path().split(";")):
             found.append(("your user PATH", "holds %s, which install.ps1 adds (other tools use that folder too)" % lib.short(bin_home),
                           "take it out in Windows Settings, \"Edit environment variables for your account\""))
+    mise = os.path.join(bin_home, "mise.exe" if sysutil.WINDOWS else "mise")
+    if os.path.lexists(mise):
+        found.append((lib.short(mise), "mise, which the install script puts there when you have none (it may be your own mise: plasma cannot tell)", _remove_command(mise)))
     for name in (".profile", ".bashrc", ".zshrc"):
         rc = os.path.join(home, name)
         if _holds(rc, "plasma: ~/.local/bin on PATH"):
@@ -768,8 +777,12 @@ def _leftovers(run):
         if os.path.lexists(path):
             found.append((lib.short(path), what, _remove_command(path)))
     installs = os.path.join(home, ".local", "share", "mise", "installs")
-    if os.path.isdir(installs) and any(n.startswith("http-") for n in os.listdir(installs)):
-        found.append((lib.short(installs), "plugin installs under `http-*` (mise)", _remove_command(installs, "http-*")))
+    try:
+        names = sorted(os.listdir(installs))
+    except OSError:  # not there, or not to be read
+        names = []
+    for path in (os.path.join(installs, n) for n in names if n.startswith("http-")):
+        found.append((lib.short(path), "a plugin's install by mise", _remove_command(path)))
     for path, what in ((plugins_dir, "the plugins you added"),
                        (os.path.join(lib.MACHINE, "credentials"), "your credentials"),
                        (os.path.join(lib.MACHINE, "data"), "your data"),
