@@ -31,8 +31,8 @@ HINDSIGHT = "hindsight"  # the backend's name, and the registry's server
 HINDSIGHT_INSTALL = "npx @vectorize-io/hindsight-coding-agents install claude-code"
 # Said beside that command: the installer registers its server for the whole account, which a sync clears (mcp.py), and the project's own server is
 # the registry's. The package has no option that leaves the registration out.
-HINDSIGHT_NEXT = ("then describe the server `hindsight` in config/mcp-registry.json; the next plasma sync takes out, on a `!` line, the one the installer "
-                  "registers for every project, which is intended")
+HINDSIGHT_NEXT = ("then describe the server `hindsight` in config/mcp-registry.json; the next plasma sync takes out the one the installer registers for "
+                  "every project (its line says `moved the user-scope MCP servers ...`), which is intended")
 HINDSIGHT_ROWS = (("UserPromptSubmit", "claude-hook.js", 30), ("Stop", "claude-stop-hook.js", 60))  # (event, script of dist/, timeout)
 
 

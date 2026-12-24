@@ -424,7 +424,7 @@ def check_hindsight(name: str, prof: dict) -> None:
     have = {(event, lib.hook_line(h)) for event, _, _, h in entries}
     missing = [script for event, script, _, line in memory.hindsight_hooks() if (event, line) not in have]
     check(name, "hindsight-hooks", not missing, "both rows are in settings.local.json" if not missing
-          else "no row for %s in settings.local.json -- run plasma sync" % " and ".join(missing))
+          else "no row for %s in settings.local.json -- run plasma sync --apply %s" % (" and ".join(missing), name))
     why = health(url)
     check(name, "hindsight-server", why is None, "GET %s/health answered" % url.rstrip("/") if why is None else "GET %s/health: %s" % (url.rstrip("/"), why))
 
@@ -447,10 +447,15 @@ def main() -> int:
 
     QUIET, SHOW_ALL = args.hook, args.show_all
     try:
-        known = lib.read_owned(KNOWN).get("known", {})
+        doc = lib.read_owned(KNOWN)
+        known = doc.get("known", {})
         if not isinstance(known, dict):
             raise lib.Unreadable(KNOWN, "`known` is %s, not an object" % type(known).__name__)
         known_map.update(known)
+        outside = sorted(k for k in doc if "/" in k)
+        if outside:
+            raise lib.Unreadable(KNOWN, '%s: not under `known`, so not read; the shape is {"known": {"NAME/memory-backend": {"why": "...", "since": "..."}}}'
+                                 % ", ".join(outside))
     except lib.Unreadable as e:
         check("machine", "known-empty", False, str(e))
 

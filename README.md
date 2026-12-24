@@ -466,7 +466,7 @@ licences in `SOURCES.md`.
 - **Secrets stay in one place.** The registry refers to a secret as `${VAR}`, resolved from the git-ignored
   `credentials/secrets.json`. A server whose secret is missing is not written: `plasma sync` prints a `NOT RUN, NOT ARMED` line naming the secret to add and still writes the project's other servers.
 - **No personal data in the public history.** `plasma lint --all` scans every engine file for home
-  paths, email addresses, private IPv4 ranges, tailnet host names, private-key headers, files over 1 MiB and
+  paths, email addresses, private IPv4 ranges, tailnet host names, private-key headers, access tokens, files over 1 MiB and
   font or image files, except an image pinned by path and sha256 in `PUBLIC_ASSETS` (`plasma/publish.py`) after
   someone has looked at it. An optional `config/publish-deny.txt` adds your own patterns. The hooks in `githooks/`
   run it on every commit, commit message and push.
@@ -591,7 +591,7 @@ default, nothing earlier is restored. Your own hooks, permission rules and `.git
 
 It leaves, and says so: any `.bak`
 older than the record, the `~/.claude.json.bak` that holds your user-scope servers from before Plasma, what the install script put in
-`~/.local/bin` and on PATH, the plugins' marketplace entries in Claude Code, your credentials, data and stack, and the checkout. Each has the command
+`~/.local/bin` and on PATH, the plugins' marketplace entries in Claude Code, a project's server that has a name of your registry and is not on the record, your credentials, data and stack, and the checkout. Each has the command
 that removes it beside it (on Windows for PowerShell), which Plasma never runs.
 `--integration N` takes out one integration's share once it is off in `config/plasma.json`; a project NAME (`plasma uninstall NAME`) one
 project's, once it is frozen or its file deleted.

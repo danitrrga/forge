@@ -23,14 +23,14 @@ LEFT_OUT = (("profiles", ("config/profile-defs",)),
             ("plasma.json", ("config/plasma.json",)),
             ("credentials", ("credentials", "config/secrets.json")))
 URL = re.compile(r"^([a-z][a-z0-9+.-]*://|[\w.-]+@[\w.-]+:)", re.I)
-SECRET_KEY = re.compile(r"key|token|secret|passw|auth|credential|bearer|cookie", re.I)
+SECRET_KEY = re.compile(r"key|token|secret|passw|passphrase|auth|credential|bearer|cookie|(?<![a-z])(pat|pwd)(?![a-z])", re.I)
 SIG_KEY = re.compile(r"(?<![a-z0-9])(sig|signature)(?![a-z0-9])", re.I)  # a signed URL's `sig=`, `X-Amz-Signature=`; bare "sig" would hit --design, --assign
-PASSWORD_FLAG = re.compile(r"passw|secret|^pin$|-pin$", re.I)  # a flag whose value is a secret even when it is a number or starts with `/`; --pin-version is none
+PASSWORD_FLAG = re.compile(r"passw|passphrase|secret|^pin$|-pin$", re.I)  # a flag whose value is a secret even when it is a number or starts with `/`; --pin-version is none
 NOT_SECRET_FLAG = re.compile(r"^no-|-(file|path|dir|jar|domain|id)$", re.I)  # --no-auth, --key-file, --secrets-dir, --cookie-jar, --cookie-domain, --secret-id name no secret
 PORT_FLAG = re.compile(r"-port$", re.I)  # --oauth-port names no secret, for a number
 WEB = ("http", "https", "ftp", "ftps", "ws", "wss")  # a user before the host of these is often a token
 URL_IN_WORD = re.compile(r"[a-z][a-z0-9+.-]*://.*", re.I | re.S)
-SCHEME = re.compile(r"^\s*(bearer|basic|token)\s+", re.I)
+SCHEME = re.compile(r"^\s*(bearer|basic|token|api-?key|key|bot|oauth)\s+", re.I)
 REFERENCE = re.compile(r"""((?<![^\s;,&])[\w.-]+=["']?)?""" + mcp.VARRE.pattern)  # `${NAME}`, with the name it is the value of: `csrf=${NAME}`
 
 

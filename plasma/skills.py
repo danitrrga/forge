@@ -856,6 +856,14 @@ def _extra_link(name, plasma_skills=None):
     return leaves(root)[0].get(name) or os.path.join(root, name)
 
 
+def stack_skill_links(folder):
+    """The names in `folder`, a harness's user-scope skill folder, that are links leading into the stack's skills/ (one to a skill that is gone
+    included): plasma's. None in a folder that is not there."""
+    root = os.path.realpath(os.path.join(lib.STACK, "skills"))
+    names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+    return [n for n in names if os.path.islink(os.path.join(folder, n)) and sysutil.is_inside(os.path.realpath(os.path.join(folder, n)), root)]
+
+
 def is_plasma_agents_link(link, name=None, plasma_skills=None):
     """Whether `link` (in <project>/.agents/skills/<name>) is a symlink plasma owns: the relative link to the
     project's own .claude/skills/<name> (_agents_link); a link whose target lies strictly inside plasma's skills/

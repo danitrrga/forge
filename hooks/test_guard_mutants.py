@@ -138,8 +138,8 @@ MUTANTS = {
     "K1: the fallback grants the exception":
         ('    if st.raw or SUBSTITUTION.search(cmd):', '    if SUBSTITUTION.search(cmd):'),
     "K1: the exception judged on the first stage that names a store only":
-        ('        if hit and not metadata(st, cmd):\n            return hit\n',
-         '        if hit:\n            return None if metadata(st, cmd) else hit\n'),
+        ('        if hit and not metadata(st, cmd):\n            return hit, store_word(hit, st.checked())\n',
+         '        if hit:\n            return None if metadata(st, cmd) else (hit, store_word(hit, st.checked()))\n'),
     # ---- K2: file tools
     "K2: the protected-path loop off":
         ('            if any(re.search(pat, p) for p in spellings):\n                return "protected_file"',
@@ -354,7 +354,7 @@ MUTANTS = {
     "Windows: bare .git and .claude not protected in a cmd/PowerShell command":
         ('|(?:^|[\\s/=:(,;])\\.(?:git|claude)(?=[\\s;|&),]|$)")', '")'),
     "Codex: an argv's items read with the metadata exception":
-        ('        pat = argv and store_named([Stage(argv, raw=True)], cmd, secrets)', '        pat = None'),
+        ('        store = argv and store_named([Stage(argv, raw=True)], cmd, secrets)', '        store = None'),
     "Windows: the %APPDATA% store directories dropped":
         ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, AGY_STORES_WORD,', 'STORE_DIRS, HOME_STORE_DIRS, AGY_STORES_WORD,'),
     "harness_paths: resolved under the project only, not every root agy names":
