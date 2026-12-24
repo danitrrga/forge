@@ -58,7 +58,7 @@ entry holds a literal secret is refused.
 `GITHUB_TOKEN`); `plasma plugin add NAME --edit PATH` links a folder of one's own. A project lists a plugin in its `plugins` field and
 `plasma sync --apply NAME` brings its skills, instructions, settings file and hooks to that project. The settings file is filled from
 `plugin_settings.<plugin>` of `config/plasma.json`; the same field in the project's file changes only the keys it names, for that project alone.
-The keys it passes on are `PASSED_ON` in `plasma/plugins.py`; the sync names any other in one line. A listed plugin that is not installed, or whose `plasma-plugin.json` is refused, is one `!` line of the sync with the reason. While it is refused, what the last
+The keys it passes on are `PASSED_ON` in `plasma/plugins.py`; the sync names any other in one line. A listed plugin that is not installed is one `NOT RUN, NOT ARMED` line of the sync, which still exits 0; one whose `plasma-plugin.json` is refused is one `!` line with the reason, and the sync exits 1. While it is refused, what the last
 sync wrote in the project stays and only its MCP servers are written.
 `plasma skills --apply` links each plugin's
 `bin/` entries into `~/.local/bin` (a link; on Windows a `.cmd` shim for cmd.exe and PowerShell and an extensionless sh shim for Git Bash,

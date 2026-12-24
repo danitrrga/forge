@@ -620,15 +620,15 @@ def write(ctx, name, prof, secrets=None):
     """The lines of the per-project step of every plugin the project lists: the settings file of one that asks for it
     (`<project>/.claude/<plugin>.json`, written whole at each sync, never through a link) and its ignore block, the secrets its `env`
     wants, and the marketplace registration of one loaded by Claude Code. What the project does not list is taken out: the files and the
-    ignore block an earlier run wrote (by claim, an edited one stays and is named). A listed plugin that is missing here or refused is one `!`
-    line with the reason."""
+    ignore block an earlier run wrote (by claim, an edited one stays and is named). A listed plugin that is not installed here
+    is one NOT RUN, NOT ARMED line, one whose file is refused a `!` line with the reason."""
     from plasma import ignoreblock, marketplace  # here: relink_skills.py loads this module in a toy root with lib alone
     out, ppath, keep, ignore = [], prof["project_path"], set(), False
     for n in prof.get("plugins") or []:
         spec, why = load(n)
         if spec is None:
-            out.append("   ! plugin %s -> %s" % (n, why if os.path.isdir(folder(n)) else
-                                                 "not installed here, so the project gets nothing of it: `plasma plugin add OWNER/REPO` installs it"))
+            out.append("   ! plugin %s -> %s" % (n, why) if os.path.isdir(folder(n)) else
+                       "   plugin %s -> %snot installed here, so the project gets nothing of it: `plasma plugin add OWNER/REPO` installs it" % (n, lib.NOT_ARMED))
             continue
         file = os.path.join(ppath, ".claude", n + ".json")
         if spec["settings"] or spec["ignore"]:
