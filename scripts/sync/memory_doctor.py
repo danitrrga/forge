@@ -85,7 +85,7 @@ import tomllib  # noqa: E402
 import urllib.error  # noqa: E402
 import urllib.request  # noqa: E402
 
-from plasma import lib, lockfile, memory, sysutil  # noqa: E402
+from plasma import lib, memory, sysutil  # noqa: E402
 HOME = lib.HOME
 KNOWN = os.path.join(lib.STACK, "config", "memory-known-empty.json")
 
@@ -378,7 +378,8 @@ def check_project(name: str, prof: dict) -> None:
                                "relabel_lite_project.py from git history: git log --all -- scripts/sync/relabel_lite_project.py)"
                                % (want_label, top[0] if top else "?"))
         plug = (settings_local.get("enabledPlugins", {}) or {}).get(memory.LITE_PLUGIN)
-        have = memory.LITE_PLUGIN in lockfile.plugins()
+        installed = lib.read_json(os.path.join(lib.HOME, ".claude", "plugins", "installed_plugins.json"), quiet=True)
+        have = isinstance(installed, dict) and memory.LITE_PLUGIN in (installed.get("plugins") or {})
         check(name, "lite-capture-agrees", plug is True and have,
               "store configured but the claude-mem-lite plugin is %r" % plug if plug is not True
               else "plugin enabled and installed" if have
