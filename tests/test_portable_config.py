@@ -318,7 +318,7 @@ def init_case(top):
     src = read_json(cfg_p).get("framework", {}).get("plugin_source") if os.path.exists(cfg_p) else "no file"
     pp = read_json(fj_p).get("project_path") if os.path.exists(fj_p) else None
     check("plasma init: plasma's project_path is <ROOT>", pp == "<ROOT>", "%r (exit %d: %s)" % (pp, code, out[-600:]))
-    check("plasma init: no plugin_source is written (apex is the folder plugins/apex)", src is None or src == {"source": "git", "url": "https://example.org/apex.git"}, src)
+    check("plasma init: no plugin_source is written (apex is the folder plugins/apex)", src is None, src)
 
 
 def unit_cases(engine, env):

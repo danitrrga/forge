@@ -58,6 +58,8 @@ entry holds a literal secret is refused.
 `GITHUB_TOKEN`); `plasma plugin add NAME --edit PATH` links a folder of one's own. A project lists a plugin in its `plugins` field and
 `plasma sync --apply NAME` brings its skills, instructions, settings file and hooks to that project. The settings file is filled from
 `plugin_settings.<plugin>` of `config/plasma.json`; the same field in the project's file changes only the keys it names, for that project alone.
+The keys it passes on are `PASSED_ON` in `plasma/plugins.py`; the sync names any other in one line, except the unused `plugin_source` that older versions wrote. A listed plugin that is not installed is one `NOT RUN, NOT ARMED` line of the sync, which still exits 0; one whose `plasma-plugin.json` is refused is one `!` line with the reason, and the sync exits 1. While it is refused, what the last
+sync wrote in the project stays and only its MCP servers are written.
 `plasma skills --apply` links each plugin's
 `bin/` entries into `~/.local/bin` (a link; on Windows a `.cmd` shim for cmd.exe and PowerShell and an extensionless sh shim for Git Bash,
 which runs no `.cmd` by its bare name), so a bare plugin command resolves in any shell; `plasma plugin add` and `plasma plugin remove` run that
@@ -412,7 +414,6 @@ exclude then keeps it out), or take `writes_tracked_files` out of the project fi
 
 ### doctor: framework fields
 For every project that lists a plugin with a settings file, which of the plugin's fields (`protected_paths`, `checks_quick`) the project file leaves unset. A SKIP, `NOT RUN, NOT ARMED`, names them: they need someone who knows the project.
-A FAIL names a project that lists the plugin but cannot be served (no `plugins_keep`, or the plugin's manifest was refused).
 
 ### doctor: framework tags
 For every project that lists a plugin with a `catalogue`, which tag catalogue it reads (the project's `.github/tags.json` on the default branch, or the plugin's) and how many tags and `protected_paths` globs it counted. A FAIL names the
@@ -458,7 +459,7 @@ The registered projects whose folder is not on this machine, named on one SKIP l
 
 ### doctor: plugins
 Each plasma plugin a project lists is a folder of `~/.plasma/plugins/` with a `plasma-plugin.json` the reader takes. A FAIL names a missing one with where to get it, or why its manifest was refused (and a `guide` it names that is not a file).
-Fix: `plasma plugin add OWNER/REPO`, or correct the manifest.
+Fix: `plasma plugin add OWNER/REPO`, or correct the manifest. `plasma doctor NAME` looks at the plugins of that project.
 
 ### doctor: plugin cli
 Each entry of an installed plugin's `bin/` resolves, from a plain process's PATH, to the link or shim `plasma skills` made in `~/.local/bin` (how Antigravity and Codex, and any shell, reach a bare `apex`). On Windows each entry is looked up twice: the `.cmd` shim as

@@ -341,6 +341,16 @@ check("one line names both holders of a clashing name", sum("clash" in l and "to
 before = sorted((n, os.readlink(os.path.join(MIRROR, n))) for n in os.listdir(MIRROR))
 rc, out = relink("--apply")
 check("a second run changes nothing", rc == 0 and not re.search(r"\d+ linked", out) and before == sorted((n, os.readlink(os.path.join(MIRROR, n))) for n in os.listdir(MIRROR)), (rc, out))
+# A plugin that Claude Code loads shows its own skills there: none is linked flat, also while its plasma-plugin.json is refused.
+# Seen failing: "FAIL a Claude Code plugin whose file is refused: its skill is not linked flat -- (0, 'relink_skills: 2 skills | 1 linked, 0 pruned...".
+LOADED = os.path.join(RW_MACHINE, "plugins", "loaded")
+sandbox.make_skill(os.path.join(LOADED, "skills"), "loaded-skill")
+write(os.path.join(LOADED, ".claude-plugin", "marketplace.json"), json.dumps({"name": "loaded", "plugins": [{"name": "loaded", "source": "./"}]}))
+for label, text in (("", json.dumps({"harness": ["claude"]})), (" whose file is refused", "{")):
+    write(os.path.join(LOADED, "plasma-plugin.json"), text)
+    rc, out = relink("--apply")
+    check("a Claude Code plugin%s: its skill is not linked flat" % label, rc == 0 and not os.path.lexists(os.path.join(MIRROR, "loaded-skill")), (rc, out))
+shutil.rmtree(LOADED)
 shutil.rmtree(os.path.join(RW_MACHINE, "plugins", "toy"))
 rc, out = relink("--apply")
 check("after the plugin folder is gone no dangling link is left", rc == 0 and not os.path.lexists(os.path.join(MIRROR, "toy-skill")), (rc, out))
@@ -522,6 +532,7 @@ def rich_files(**extra):
         lib.context = real_context
     # Not its exit code, always 1 here: `rich` has no marketplace.json on purpose, so the sync warns and never calls `claude`, installed or not.
     check("plasma sync of %s writes each settings file" % ", ".join(extra), all(map(os.path.exists, files.values())), buf.getvalue()[-400:])
+    rich_files.said = buf.getvalue()
     return {n: open(f, "rb").read() if os.path.exists(f) else b"{}" for n, f in files.items()}
 
 
@@ -539,6 +550,18 @@ check("a project's plugin_settings changes the one value it names, at every dept
     "planner": {"small": "haiku", "big": "opus"}, "runner": {"small": "sonnet"}} and doc.get("rounds") == 7
       and doc.get("limits") == {"on": False, "default_cap": {"supervised": 2, "unattended": 4}}, doc)
 check("a project without plugin_settings gets the same bytes beside one that has it", len(alone) > 2 and both["plain"] == alone, both["plain"])
+# `agents` (which agent a role's worker runs) reaches the plugin's file when it is set; a key that plasma passes on to no plugin is one line.
+# Seen failing: "FAIL agents set for a project reaches its settings file -- None" and "FAIL a key passed on by nothing is one line of the sync -- []".
+check("without agents the settings file has no such key", "agents" not in doc, sorted(doc))
+doc = json.loads(rich_files(own={"plugin_settings": {"rich": {"agents": {"council": "codex"}, "colour": "red", "_doc": "why"}}})["own"])
+check("agents set for a project reaches its settings file", doc.get("agents") == {"council": "codex"}, doc.get("agents"))
+said = [l for l in rich_files.said.splitlines() if "colour" in l]
+check("a key passed on by nothing is one line of the sync", len(said) == 1 and "plugin rich" in said[0] and "_doc" not in said[0] and "!" not in said[0], said)
+# `plugin_source` is in the plasma.json of older installs, written there by plasma itself: no line. Seen failing: "FAIL plugin_source, which plasma
+# itself wrote, is no line of the sync -- ['   plugin rich -> its settings hold plugin_source, which plasma does not pass on (...)']".
+rich_files(own={"plugin_settings": {"rich": {"plugin_source": {"source": "git"}}}})
+said = [l for l in rich_files.said.splitlines() if "plugin_source" in l]
+check("plugin_source, which plasma itself wrote, is no line of the sync", said == [] and "plugin rich" in rich_files.said, said)
 doc = json.loads(rich_files(own={"plugin_settings": {"rich": {"rounds": 1, "models": {"new": {"small": "opus"}}}}})["own"])
 check("a plain value replaces the plain one below it, and a new key is added", doc.get("rounds") == 1 and doc.get("models") == {
     "planner": {"small": "opus", "big": "opus"}, "runner": {"small": "sonnet"}, "new": {"small": "opus"}}, (doc.get("rounds"), doc.get("models")))
@@ -609,7 +632,7 @@ check("worktrees from a ~ project_path: the real folder, not one under the curre
 plan = plugins.plans(out["untrimmed"])
 check("plans: one Plan with the plugin, its marketplace name, a directory source and worktrees", [(x.plugin, x.name, x.source["source"], x.worktrees) for x in plan]
       == [("wt@wt", "wt", "directory", True)], plan)
-check("plans: none without plugins_keep (enabledPlugins is written whole, and only with it)", plugins.plans(out["nokeep"]) == [], plugins.plans(out["nokeep"]))
+check("plans: the same without plugins_keep, since listing the plugin is enough", plugins.plans(out["nokeep"]) == plan, plugins.plans(out["nokeep"]))
 check("with_env: the secret named by the project's field, else the variable's own name",
       plugins.with_env(dict(out["untrimmed"], wt_key="OTHER"), {"OTHER": "v"})["env"] == {"WT_KEY": "${OTHER}"}
       and plugins.with_env(out["untrimmed"], {"WT_KEY": "v"})["env"] == {"WT_KEY": "${WT_KEY}"}
@@ -838,6 +861,28 @@ try:
     check("plugin add --edit: the folder is a link to PATH", code == 0 and os.path.realpath(elink) == os.path.realpath(mine), (code, out))
     code, out = run_cli("plugin", "list")
     check("plugin list: shows the link's target", "editable" in out and "mine" in out, out)
+    # a pinned plugin linked to an own folder: the list shows the folder in use. Seen failing: "FAIL plugin list: a pinned plugin linked with
+    # --edit shows the folder -- pinned               pin owner/pinned at ddddddd".
+    run_cli("plugin", "add", "pinned", "--edit", mine)
+    line = next((l for l in run_cli("plugin", "list")[1].splitlines() if l.startswith("pinned ")), "")
+    check("plugin list: a pinned plugin linked with --edit shows the folder", "link -> " in line and "mine" in line, line)
+    # Seen failing: "FAIL plugin remove of a name that is not there: exit 1 with the names there are -- (0, 'removed plugin nope\n')".
+    code, out = run_cli("plugin", "remove", "nope")
+    check("plugin remove of a name that is not there: exit 1 with the names there are",
+          code == 1 and out.startswith("! ") and "nope" in out and "editable" in out and "pinned" in out and "removed" not in out, (code, out))
+    # The skill links that a removal breaks. Seen failing: "FAIL plugin remove: its last line names the command that takes the broken skill links out
+    # -- removed plugin linky".
+    for name in ("linky", "unlinked"):
+        home = os.path.join(TOY, name)
+        write(os.path.join(home, "plasma-plugin.json"), "{}")
+        write(os.path.join(home, "skills", name + "-skill", "SKILL.md"), "x")
+        run_cli("plugin", "add", name, "--edit", home)
+    lib.symlink(os.path.join(lib.MACHINE, "plugins", "linky", "skills", "linky-skill"), os.path.join(HOME, ".claude", "skills", "linky-skill"))
+    code, out = run_cli("plugin", "remove", "linky")
+    check("plugin remove: its last line names the command that takes the broken skill links out", code == 0 and "plasma skills --apply" in out.splitlines()[-1], out)
+    lib.unlink(os.path.join(HOME, ".claude", "skills", "linky-skill"))
+    code, out = run_cli("plugin", "remove", "unlinked")
+    check("plugin remove: no such line when no link breaks", code == 0 and "plasma skills" not in out, out)
     projects_of(user={"plugins": ["editable"]})
     code, out = run_cli("plugin", "remove", "editable")
     check("plugin remove refuses while a project lists the plugin", code == 1 and "user" in out and os.path.islink(elink), (code, out))
@@ -1000,6 +1045,12 @@ try:
           "GITHUB_TOKEN" in out and "secrets.json" in out and "--edit" in out, out)
     # PR 504 review: on a machine with no toolchain.json a failed add leaves no file, so the doctor row is SKIP, not "lists 0 entries".
     # Seen failing at the PR head: the file existed as {"tools": [], "pip": []} and toolchain.row() was FAIL.
+    # The last removal above took the file: it held nothing else. Seen failing: "FAIL plugin remove: the last pin takes toolchain.json with it --
+    # {'tools': [], 'pip': []}", which plasma doctor FAILs as "lists 0 entries".
+    check("plugin remove: the last pin takes toolchain.json with it", not os.path.exists(toolchain.MANIFEST), lib.read_json(toolchain.MANIFEST, quiet=True))
+    write(toolchain.MANIFEST, json.dumps({"_doc": "mine", "tools": [plugins.pin_entry("solo", "owner/solo", SHA)], "pip": []}))
+    code, out = run_cli("plugin", "remove", "solo")
+    check("plugin remove: a toolchain.json that holds a note of the person's stays", code == 0 and lib.read_json(toolchain.MANIFEST).get("_doc") == "mine", (code, out))
     os.remove(toolchain.MANIFEST)
     code, out = run_cli("plugin", "add", "owner/secretplug")
     check("#494 no toolchain.json before a failed add: none after, the toolchain row is SKIP", code == 1 and not os.path.exists(toolchain.MANIFEST)

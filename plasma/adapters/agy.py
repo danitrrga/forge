@@ -902,6 +902,9 @@ def sync_agy(ctx):
     """Register each plugin whose manifest says `agy` in ~/.gemini/config/plugins.json and write its translated agent files into
     ~/.gemini/config/agents/, when at least one non-frozen project lists it; otherwise remove them."""
     from plasma import plugins
+    refused = sorted({n for p in lib.projects().values() if not p.get("frozen") for n, _ in plugins.refused(p)})
+    if refused:
+        return ["   agy apex -> left as it is: plasma refuses the file of %s" % ", ".join(refused)]
     active = _agy_listed()
     if not active:
         return drop_agy(ctx)
