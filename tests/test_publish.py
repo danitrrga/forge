@@ -663,6 +663,9 @@ def issue_cases():
             ("GitHub token", "", j("gh", "p_", body), ""),
             ("GitHub token", "", j("github", "_pat_", body), ""),
             ("GitHub token", "git clone https://", j("gh", "s_", body), "@github.com/o/r"),
+            # After an escaped line end of a JSON log. Red before: "issue, GitHub token: output lacks 'FAIL (issue):3 [GitHub token]', got
+            # 'FAIL (issue):3 [email] nghs_..." with the token in it.
+            ("GitHub token", '{"log": "cloning\\n', j("gh", "s_", body), '@github.com/o/r"}'),
             ("Anthropic key", "key=", j("sk-", "ant-api03-", body), ""),
             ("OpenAI key", "key: ", j("sk-", "proj-", body), "."),
             ("OpenAI key", "", j("s", "k-", body), ""),

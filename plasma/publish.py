@@ -71,13 +71,14 @@ TAILNET_RE = re.compile(r"[A-Za-z0-9.-]{0,253}\.ts\.net(?![A-Za-z0-9-])", re.IGN
 KEY_RE = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|---- BEGIN SSH2 (?:ENCRYPTED )?PRIVATE KEY ----")
 # Access tokens, by the prefix their issuer gives them. Only the kind is reported: the value is taken out of the line before the other
 # rules read it, since one of them would print it (a token before `@github.com` has the shape of an address).
-TOKEN_RES = {
-    "GitHub token": re.compile(r"(?<![A-Za-z0-9])(?:gh[pousr]|github_pat)_[A-Za-z0-9_.-]{36,2000}"),
-    "Anthropic key": re.compile(r"(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,2000}"),
-    "OpenAI key": re.compile(r"(?<![A-Za-z0-9])sk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,2000}|[A-Za-z0-9]{32,2000})"),
-    "AWS access key": re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])"),
-    "Slack token": re.compile(r"(?<![A-Za-z0-9])(?:xox[a-z]|xapp)-[A-Za-z0-9-]{10,2000}"),
-}
+# No letter or digit stands before one, except that of an escape (`\n`, `\t`): a JSON log holds its line ends that way.
+TOKEN_RES = {kind: re.compile(r"(?<!(?<!\\)[A-Za-z0-9])" + shape) for kind, shape in {
+    "GitHub token": r"(?:gh[pousr]|github_pat)_[A-Za-z0-9_.-]{36,2000}",
+    "Anthropic key": r"sk-ant-[A-Za-z0-9_-]{20,2000}",
+    "OpenAI key": r"sk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,2000}|[A-Za-z0-9]{32,2000})",
+    "AWS access key": r"(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])",
+    "Slack token": r"(?:xox[a-z]|xapp)-[A-Za-z0-9-]{10,2000}",
+}.items()}
 # Exact technical tokens the private list does not apply to: one string a file format requires, with the
 # reason. The token is taken out of the line, case-sensitively and only where it stands alone (not inside a
 # longer word or name), before the private list runs; the same word anywhere else is still a hit, and the
