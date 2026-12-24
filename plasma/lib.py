@@ -616,8 +616,8 @@ def with_shared(prof):
 
 def unknown_fields(prof):
     """One line naming the fields of `prof` that nothing reads, each with the closest known name, or None: a typo, or a field of a newer
-    plasma, so never a refusal. A name that begins with `_` is a note. A plugin the project lists brings fields too: its manifest's `env`
-    says which one names the secret of a variable (plugins.with_env)."""
+    plasma, so never a refusal. A name that begins with `_` is a note, or a key the loader adds (skills.layered). A plugin the project
+    lists brings fields too: its manifest's `env` says which one names the secret of a variable (plugins.with_env)."""
     from plasma import plugins, suggest
     specs = [plugins.load(n)[0] for n in prof.get("plugins") or []]
     known = set(PROJECT_FIELDS).union(*(spec["env"].values() for spec in specs if spec)) - {None}

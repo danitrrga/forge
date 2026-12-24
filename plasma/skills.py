@@ -78,7 +78,7 @@ def expand_groups(names, table):
 def unknown_names(prof, here):
     """(line, elsewhere, none) for the names of `prof`'s skills_keep that nothing answers to: not `here` (the skills this project can meet), not a skill
     of skills/ that has no link yet, not one of a plugin the project lists. `line` names each `@group`, each name close to a real one (a typo) and, when
-    no name of the project's own list resolves (`none`; layered() keeps that list in `skills_written`, since a common skill or a plugin's always resolves),
+    no name of the project's own list resolves (`none`; layered() keeps that list in `_skills_written`, since a common skill or a plugin's always resolves),
     every one; `elsewhere` are the others, which may be skills of another machine that shares the config."""
     from plasma import plugins, suggest  # here, not at the top: plasma/plugins.py imports this module's neighbours
     base = os.path.join(lib.STACK, "skills")
@@ -87,7 +87,7 @@ def unknown_names(prof, here):
     for p in prof.get("plugins") or []:
         known.update((plugins.load(p)[0] or {}).get("skills") or [])
     lost = [n for n in keep if n not in known]
-    own = [n for n in expand_groups(prof.get("skills_written"), groups(base)) if n in keep] or keep
+    own = [n for n in expand_groups(prof.get("_skills_written"), groups(base)) if n in keep] or keep
     none = bool(own) and set(own) <= set(lost) and "*" not in prof["skills_keep"]
     options = known | {"@" + g for g in groups(base)}
     near = {n: suggest.closest(n, [o for o in options if o.startswith("@") == n.startswith("@")]) for n in lost}
@@ -1310,7 +1310,7 @@ def resolve_lists(prof, skill_keep, fn, extras=True, table=None):
 def layered(prof, fn):
     """`prof` (a project file's dict, as written) with the layers of config/plasma.json's skill_keep on it, computed here at every load and
     never written back. A project with a shared file is resolved with the fields that file sets and only its own keys keep the result:
-    a key the shared file sets is the team's, whole (the shared file's merge overrides it afterwards). `skills_written` is the list a person
+    a key the shared file sets is the team's, whole (the shared file's merge overrides it afterwards). `_skills_written` is the list a person
     wrote for this project (its extras row, else its skills_keep), before the common skills joined it: unknown_names reads it."""
     shared, why = lib.shared_fields(prof) if "shared" in prof else (None, None)
     if why:  # a refused shared file: the loader names why, on the project as it is written
@@ -1321,7 +1321,7 @@ def layered(prof, fn):
     d, _ = resolve_lists(written, table, fn)
     own = (table.get("extras") or {}).get(fn) or written.get("skills_keep")
     if own:
-        d["skills_written"] = own
+        d["_skills_written"] = own
     return {k: v for k, v in d.items() if k not in shared}
 
 
