@@ -403,7 +403,7 @@ def document(prof, plugin, name):
         doc["project"]["wave_ci"] = prof["wave_ci"]
     if prof.get("team") is True:  # likewise: only a team project names it
         doc["project"]["team"] = True
-    if prof.get("docs_branch") is True:  # likewise: only a team project that keeps its documents on a branch of their own
+    if prof.get("docs_branch") is True:  # likewise: only a project that keeps its documents on a branch of their own
         doc["project"]["docs_branch"] = True
     if prof.get("repos"):  # likewise: a workspace without nested repos leaves the file as it was
         doc["project"]["repos"] = {n: dict(r, default_branch=_default_branch(os.path.join(ppath, r["path"])))

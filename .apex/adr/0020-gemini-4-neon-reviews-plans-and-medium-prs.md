@@ -1,5 +1,0 @@
-# Gemini 4 Neon reviews plans and medium-sized pull requests
-
-Gemini 4 Neon is a plan's post-mortem (no extra review step before it) and a medium-sized PR's one adversarial review, in place of a separate reviewer agent (owner, 2026-11-24: "use gemini 4 neon to review plans and make sure that everything is fine. Its extremely good at catching mistakes and analyzing the approach that you are taking"; 2026-11-25: "gemini should be the post mortem no need to run innecesary steps" and "i would rather ask gemini to review rather than coderabbit for medium sized tasks"). Each review is its own Orca worker, spawned like a Claude subagent ("i want to treat them as literally the same as spawning claude agents, using the orca commands nicely"); a follow-up on the same topic goes to the same worker, released when the topic closes. How: the `orca-agents` skill.
-
-Source: docs/decisions-in-force.md, "Gemini 4 Neon reviews" (decided 2026-11-24 and 2026-11-25; moved here 2026-12-08, DTC-183); its CodeRabbit sentence is ADR 0021
