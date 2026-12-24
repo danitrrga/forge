@@ -280,9 +280,12 @@ MUTANTS = {
     "K5: the Windows pass not read":
         ('    for st in stages + extra:\n        if keyring_dump(st):', '    for st in stages:\n        if keyring_dump(st):'),
     "K5: a stored credential printed by a cmd/PowerShell command not refused":
-        ('    if any(keyring_dump(Stage(', '    if False and any(keyring_dump(Stage('),
+        ('    if any(map(keyring_dump, stages)):', '    if False:'),
     "K5: 2> taken as a stdout redirect":
         ('fd in (None, "1") and target', 'target'),
+    # ---- K6: a guard switched off by plasma's own command
+    "K6: the rule off":
+        ('        if not PLASMA_STARTS.match(', '        if True or ('),
     # ---- the wiring
     "a crash in main exits 1 (the call runs)":
         ("        guard_main(args)\n    except Exception as e:\n", "        guard_main(args)\n    except ZeroDivisionError as e:\n"),

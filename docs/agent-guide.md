@@ -95,8 +95,10 @@ What plasma denies an agent to write is layered, and the layers do not cover the
   plasma writes `Edit(//<path>/**)` for the engine, the stack, `~/.plasma` and the harness's own files in every managed project but the one that is
   allowed to change them. A shell command is not a file tool: the rule never sees it.
 - **K4 in `hooks/guard_tool_use.py` is the word-matching extra layer for Bash**, on while `command_guard` is true for the project. It is the default
-  for new projects (`plasma project add`), and `--no-command-guard` opts a project out. It reads a command's words and refuses a write into a
-  protected folder (`>`, `cp`, `mv`, `rm`, `git restore`) and a read of a credential store. It does not run or fully parse a language:
+  for new projects (`plasma project add`), and `--no-command-guard` opts a project out. Antigravity runs it in every folder while `integrations.agy` is
+  true. A Codex session has no guard: plasma never writes it for Codex. The guard reads a command's words and refuses a write into a
+  protected folder (`>`, `cp`, `mv`, `rm`, `git restore`), a read of a credential store and a plasma command that switches a guard off
+  (`plasma config --off option:command_guard` and `plasma uninstall`, with `--apply`: ask the person to run it). It does not run or fully parse a language:
   an interpreter one-liner that builds its path, obfuscation, a script written in one call and run in the next all get past it (`KNOWN_GAPS` in
   `hooks/test_guard_tool_use.py` lists them).
 - **Full shell containment needs an OS sandbox**, which Claude Code runs on Linux and macOS and not on native Windows. Where there is none, the deny
@@ -405,7 +407,7 @@ agent file that plasma did not write is left in place and named.
 Projects whose `common_opt_out` or `common_exclude` Antigravity cannot enforce: it has no per-project hiding of a global skill. Informational.
 
 ### doctor: harness gaps
-One SKIP per feature a harness that writes on this run does not get (its entry in `docs/harness-support.md`), so the doctor names what plasma cannot give it. Nothing to fix; `codex_harness` true gives Codex hooks and MCP servers.
+One SKIP per feature a harness that writes on this run does not get (its entry in `docs/harness-support.md`), so the doctor names what plasma cannot give it. Nothing to fix; `codex_harness` true gives Codex hooks (not the command guard) and MCP servers.
 
 ### doctor: secret deny
 Every rule of `SECRET_DENY` (`plasma/hooks.py`) is in `permissions.deny` of `~/.claude/settings.json`: the harness's own refusal of the secret stores, which no hook stands in for. A FAIL names each missing rule, or says the file
