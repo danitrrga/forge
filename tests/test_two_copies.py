@@ -35,6 +35,7 @@ Red of the group `script` on the finished script with one thing changed:
                                   FAIL the undo to a folder whose guard does not import: files that changed = ['.claude/settings.json', ...], want []
   no look at where it came from   FAIL a third copy, --undo --apply: files that changed = ['.claude/settings.json', ...], want []
                                   FAIL --point with another folder: files that changed = ['.claude/settings.json', ...], want []
+  a clean clone taken as it is    FAIL the commit of the clean clone = '<the older one>', want '<the newest>'
   the steps asked under the lock  FAIL something else in the clean clone's place: files that changed = ['.plasma/state/update.lock'], want []
 """
 import concurrent.futures
@@ -112,9 +113,10 @@ class Machine:
     def __init__(self, real=False):
         """`real`: the toy home counts as the account's own, and it has what the script looks for: Plasma's own project and one below it written
         as `<ROOT>`, a plugin linked from the person's folder and one from elsewhere, and a stack in git."""
-        seed, self.bare, self.bins = (os.path.join(TMP, n) for n in ("seed", "remote.git", "bin"))
+        self.seed, self.bare, self.bins = (os.path.join(TMP, n) for n in ("seed", "remote.git", "bin"))
         self.own, self.clean = os.path.join(HOME, "plasma"), os.path.join(HOME, ".plasma", "engine")
         self.settings = os.path.join(HOME, ".claude", "settings.json")
+        seed = self.seed
         sandbox.copy_engine(seed)
         if real:
             with open(os.path.join(seed, "plasma", "sysutil.py"), "a", encoding="utf-8", newline="") as fh:
@@ -384,11 +386,13 @@ def ready():
 
 
 def untouched(m, label, args, names, code, not_there=(), **at):
-    """The script says `names`, and changes no file of the home."""
-    before = whole(HOME)
+    """The script says `names`, and changes no file of the home, but for the log of a guard that was tried: it notes what it refused, as after
+    `plasma doctor`."""
+    log = (".plasma/logs",)
+    before = whole(HOME, log)
     out = two_copies(m, *args, code=code, **at)
     print(out)
-    want(label + ": files that changed", changed(before, whole(HOME)), [])
+    want(label + ": files that changed", changed(before, whole(HOME, log)), [])
     missing = [n for n in names if n not in out]
     want(label + ": not said" + ("\n" + out[-3000:] if missing else ""), missing, [])
     want(label + ": said", [n for n in not_there if n in out], [])
@@ -436,6 +440,7 @@ def script_look():
     sandbox.rmtree(m.clean)
     sandbox.git(TMP, "clone", "-q", m.bare, m.clean)
     untouched(m, "the clean clone itself", ("--apply",), ["is the clean clone"], 1, root=m.clean)
+    untouched(m, "looking, a clean clone there already", (), ["2. would: bring", "`git pull --ff-only`"], 0)
     with broken_guard(m.clean):
         untouched(m, "a clean clone whose guard does not import", ("--apply",), [SCRIPTS[0], "half_edited"], 1)
     os.unlink(os.path.join(m.clean, SCRIPT))
@@ -486,7 +491,21 @@ def script_move():
     m = ready()
     generated = (".git", ".claude", ".codex", "plugins/tool")  # git's own, and what Plasma writes in each project: the folder is one, and holds one
     before, bins, mine = m.written(), launchers(), whole(m.own, generated)
+
+    # A clean clone that an undo left there is one commit behind, and first has a file of the person's in the way.
+    sandbox.git(TMP, "clone", "-q", m.bare, m.clean)
+    put(os.path.join(m.seed, "new.txt"), "new\n")
+    sandbox.git(m.seed, "add", "new.txt")
+    sandbox.git(m.seed, "commit", "-q", "-m", "newer")
+    sandbox.git(m.seed, "push", "-q", m.bare, "HEAD")
+    put(os.path.join(m.clean, "new.txt"), "mine\n")
+    out = two_copies(m, "--apply", code=1)
+    want("a clean clone that git does not bring up to date: git's own words are there", "untracked working tree files would be overwritten" in out, True)
+    want("a clean clone that git does not bring up to date: the folder this machine runs", lib.installed_root(), os.path.realpath(m.own))
+    os.unlink(os.path.join(m.clean, "new.txt"))
+
     print(two_copies(m, "--apply"))
+    want("the commit of the clean clone", *(sandbox.git(r, "rev-parse", "HEAD").strip() for r in (m.clean, m.seed)))
     m.guarded("the move", m.clean)
     want("`plasma` through the launcher runs", runs(m), CLEAN)
     want("the folder this machine runs", lib.installed_root(), os.path.realpath(m.clean))

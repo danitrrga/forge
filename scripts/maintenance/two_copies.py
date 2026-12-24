@@ -113,16 +113,19 @@ def check_clean():
 
 
 def clean_clone():
+    if runs(CLEAN):
+        return "the clean clone is in %s" % lib.short(CLEAN), None
     if os.path.lexists(CLEAN):
         check_clean()
-        return "the clean clone is in %s" % lib.short(CLEAN), None
-    url = origin(lib.ROOT)[0]
+        line, args = "bring the clean clone in %s up to date (`git pull --ff-only`)", ["-C", CLEAN, "pull", "-q", "--ff-only"]
+    else:
+        line, args = "clone the `origin` of this folder into %s", ["-C", lib.ROOT, "clone", "-q", "--", origin(lib.ROOT)[0], CLEAN]
 
     def do():
-        if subprocess.run(["git", "-C", lib.ROOT, "clone", "-q", "--", url, CLEAN], env=lib.git_env()).returncode:
-            raise Refused("git did not clone the `origin` of %s" % lib.ROOT)
+        if subprocess.run(["git", *args], env=lib.git_env()).returncode:
+            raise Refused("git did not %s; its words are above" % line % lib.short(CLEAN))
         check_clean()
-    return "clone the `origin` of this folder into %s" % lib.short(CLEAN), do
+    return line % lib.short(CLEAN), do
 
 
 def clone_config():
