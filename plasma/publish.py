@@ -253,7 +253,7 @@ def raw_entries(out):
         if toks[i].startswith(":"):
             f = toks[i].lstrip(":").split()
             parents = toks[i].count(":")
-            if f[parents] != "160000":
+            if f[parents] not in ("000000", "160000"):  # gone, or a submodule: no blob to read
                 ents.append((f[parents], f[2 * parents + 1], toks[i + 1]))
             i += 2
         else:
@@ -272,8 +272,7 @@ def engine_files(root=None):
 
 def source_staged(root=None):
     # index: `git commit PATH` hands its hook a temporary one that holds PATH alone, and pre-commit names the root
-    return [("", p, ("blob", sha)) for _, sha, p in raw_entries(git(["diff", "--cached", "--raw", "-z", "--no-renames",
-                                                                      "--diff-filter=ACMR"], root=root, index=True))], 0
+    return [("", p, ("blob", sha)) for _, sha, p in raw_entries(git(["diff", "--cached", "--raw", "-z", "--no-renames"], root=root, index=True))], 0
 
 
 def source_all(root=None):
@@ -330,7 +329,7 @@ def source_range(spec, root=None):
         # it does not make again: there, the files that differ from every parent.
         how = (["show", "--remerge-diff", "--format=", "--no-show-signature", "--no-abbrev"] if len(parents) == 2 else
                ["diff-tree", "-c", "-r", "--no-commit-id", "--root"])
-        for _, sha, p in raw_entries(git(how + ["--raw", "-z", "--no-renames", "--diff-filter=ACMR", c], root=root)):
+        for _, sha, p in raw_entries(git(how + ["--raw", "-z", "--no-renames", c], root=root)):
             items.append((tag, p, ("blob", sha)))
     return items, len(revs)
 

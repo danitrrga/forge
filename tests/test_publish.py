@@ -876,6 +876,18 @@ def root_cases():
     code, out = plasma(fg, "lint", "--root", empty, "--all")
     want("--root, an empty repository --all = exit", code, 1)
     has("--root, an empty repository --all", out, "FAIL lint: 0 file(s) checked")
+    # A tracked file that becomes a link is read as what it holds, its target. Control, a change of type left out: "--root --staged, a file that
+    # becomes a link = exit = 0, want 1".
+    commit_files(clean, "one", "a.txt", "src/b.txt")
+    write(clean, "target", HOME_DIR + "alice/x")
+    git_out(clean, "update-index", "--cacheinfo", "120000," + git_out(clean, "hash-object", "-w", "target") + ",a.txt")
+    code, out = plasma(fg, "lint", "--root", clean, "--staged")
+    want("--root --staged, a file that becomes a link = exit", code, 1)
+    has("--root --staged, a file that becomes a link", out, "a.txt:1 [home path]")
+    git_out(clean, "commit", "-q", "-m", "two")
+    code, out = plasma(fg, "lint", "--root", clean, "--range", "HEAD^..HEAD")
+    want("--root --range, a file that becomes a link = exit", code, 1)
+    has("--root --range, a file that becomes a link", out, "a.txt:1 [home path]")
     # Not a repository, or no such directory: the check could not run.
     notrepo = os.path.join(TMP, "root-notrepo")
     os.makedirs(notrepo)
