@@ -235,7 +235,8 @@ def left_to_you(undo):
     if not undo:
         frozen = sorted(n for n, p in lib.projects().items() if p.get("frozen"))
         if frozen:
-            out.append("frozen projects, which Plasma does not write, go on running the guard of %s: %s" % (lib.short(lib.ROOT), ", ".join(frozen)))
+            out.append("frozen projects, which Plasma does not write, go on running the guard of %s, which other sessions may now edit; keep it on a "
+                       "clean commit, or take the freeze off: %s" % (lib.short(lib.ROOT), ", ".join(frozen)))
         for name in update.plugin_names():
             real = os.path.realpath(plugins.folder(name))
             if sysutil.is_inside(real, lib.ROOT):
@@ -245,8 +246,20 @@ def left_to_you(undo):
                 out.append("plugin %s still runs from %s: %s installs its newest version" % (name, lib.short(real), command))
         if os.path.exists(os.path.join(lib.STACK, ".git")):
             out.append('commit and push the project files of your stack that changed: `git -C "%s" status` shows them' % lib.STACK)
-    out += ["%s, left alone: it is not there, or starts neither copy" % lib.short(p) for p in LAUNCHERS if not starts(p, lib.ROOT) and not starts(p, CLEAN)]
+    old, new = (CLEAN, lib.ROOT) if undo else (lib.ROOT, CLEAN)
+    out += ["%s, left alone: it is not there, or not in the form this script knows; if it starts %s, point it at %s by hand"
+            % tuple(map(lib.short, (p, old, new))) for p in LAUNCHERS if not starts(p, old) and not starts(p, new)]
     return out + ["restart the sessions that are open"]
+
+
+def after_a_stop(steps, n):
+    """What the person types when the step `n` of `steps` failed."""
+    if steps is STEPS:
+        return "The steps before this one are done, and Plasma works. The same command goes on from here; --undo --apply goes back."
+    if n > 1:
+        return "The steps before this one are done, and Plasma works. The same command goes on from here."
+    return ("Nothing changed, and Plasma works. If the clean clone's copy of this script cannot run, move %s away, type "
+            "`python bin/plasma sync --apply --all` here, and then the same command again." % lib.short(CLEAN))
 
 
 def go(steps, apply):
@@ -258,7 +271,7 @@ def go(steps, apply):
             try:
                 do()
             except (Refused, OSError, ValueError) as e:
-                print("! %s\nThe steps before this one are done, and Plasma works. The same command goes on from here; --undo --apply goes back." % e)
+                print("! %s\n%s" % (e, after_a_stop(steps, n)))
                 return 1
     return 0
 

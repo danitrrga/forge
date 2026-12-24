@@ -36,6 +36,8 @@ Red of the group `script` on the finished script with one thing changed:
   no look at where it came from   FAIL a third copy, --undo --apply: files that changed = ['.claude/settings.json', ...], want []
                                   FAIL --point with another folder: files that changed = ['.claude/settings.json', ...], want []
   a clean clone taken as it is    FAIL the commit of the clean clone = '<the older one>', want '<the newest>'
+  one text for every failed step  FAIL an undo whose first step fails: (the way out is said, the command that failed is named as the way back) =
+                                  (False, True), want (True, False)
   the steps asked under the lock  FAIL something else in the clean clone's place: files that changed = ['.plasma/state/update.lock'], want []
 """
 import concurrent.futures
@@ -426,8 +428,10 @@ def script_look():
         os.unlink(os.path.join(HOME, ".local", "bin", name))
     path = os.path.join(HOME, ".local", "bin", LAUNCHERS[0])
     put(path, "echo mine\n")
-    for args in ((), ("--undo",)):
-        untouched(m, "a launcher of the person's own" + " ".join(("",) + args), args, ["%s, left alone" % lib.short(os.path.join(HOME, ".local", "bin", n)) for n in LAUNCHERS], 0)
+    for args, old, new in (((), m.own, m.clean), (("--undo",), m.clean, m.own)):
+        by_hand = "if it starts %s, point it at %s by hand" % (lib.short(old), lib.short(new))
+        untouched(m, "a launcher of the person's own" + " ".join(("",) + args), args,
+                  ["%s, left alone" % lib.short(os.path.join(HOME, ".local", "bin", n)) for n in LAUNCHERS] + [by_hand], 0)
     m.run("the launcher step", [sys.executable, "-c", STEP, os.path.join(m.own, SCRIPT), "5"])
     want("a launcher of the person's own, after the step", launchers(), {LAUNCHERS[0]: b"echo mine\n"})
     os.unlink(path)
@@ -485,6 +489,20 @@ def script_stops():
     two_copies(m, "--apply")
     m.guarded("the run that finishes a move cut off", m.clean)
     want("after the run that finishes a move cut off, `plasma` through the launcher runs", runs(m), CLEAN)
+
+    # The clean clone's copy of the script does not run, and the undo needs it: the way out that the script and the guide name.
+    put(os.path.join(m.clean, SCRIPT), "raise SystemExit(3)\n")
+    out = two_copies(m, "--undo", "--apply", code=1)
+    print(out)
+    want("an undo whose first step fails: (the way out is said, the command that failed is named as the way back)",
+         ("move %s away" % lib.short(m.clean) in out and "`python bin/plasma sync --apply --all`" in out, "--undo" in out), (True, False))
+    os.rename(m.clean, m.clean + "-away")
+    m.plasma(m.own, "sync", "--apply", "--all")
+    two_copies(m, "--undo", "--apply")
+    m.guarded("the way out", m.own)
+    want("after the way out, `plasma` through the launcher runs", runs(m), OWN)
+    want("the way out: settings that differ", [os.path.relpath(p, HOME) for p in changed(before, m.written())], [])
+    want("the way out: launchers that differ", changed(bins, launchers()), [])
 
 
 def script_move():
