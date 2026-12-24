@@ -158,8 +158,10 @@ def nested_project_roots(only=None, profs=None):
     project's own skills never appear. The standard is one git repository per project. A nested project without skills of its
     own, one with its own repository, and one nested in a repository no project owns are fine. Frozen projects and projects with
     no directory are not read, and a run that read no project at all is a FAIL (non-negotiable 7). With `only`, that project
-    alone."""
+    alone, a SKIP when it is frozen."""
     profs = lib.projects() if profs is None else profs
+    if only and profs.get(only, {}).get("frozen"):
+        return lib.Result("SKIP", "project roots", NOT_ARMED + "%s is frozen, so plasma does not read it" % only)
     bad, read, unread = [], 0, []
     for name, prof in sorted(profs.items()):
         if only not in (None, name) or prof.get("frozen"):

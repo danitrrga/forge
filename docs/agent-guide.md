@@ -310,7 +310,7 @@ skill, or delete it if it was meant to be the global one. Frozen projects are sk
 
 ### doctor: project roots
 A FAIL when a project with skills of its own sits inside another project's git repository: Claude Code applies the outer project's settings there too, and an outer "off" beats the inner "on", so the nested
-project's own skills never show. Fix: `git init` in the nested project's folder and ignore it from the outer repository, one repository per project.
+project's own skills never show. Fix: `git init` in the nested project's folder and ignore it from the outer repository, one repository per project. By name, a frozen project is a SKIP.
 
 ### doctor: frozen drift
 For each frozen project, the keys of `settings.local.json` that differ from what plasma would write if it were not frozen. A WARN names them: Claude Code rewrites that file itself (approvals, permissions), so

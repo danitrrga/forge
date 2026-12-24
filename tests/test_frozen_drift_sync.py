@@ -66,9 +66,13 @@ def plasma(root, env, *args):
     return r.returncode, (r.stdout + r.stderr).splitlines()
 
 
-def drift_row(lines):
+def doctor_row(lines, name):
     rows = {l[6:28].strip(): (l[:4].strip(), l[29:]) for l in lines if len(l) > 29 and not l.startswith("SUMMARY")}
-    return rows.get("frozen drift", ("", ""))
+    return rows.get(name, ("", ""))
+
+
+def drift_row(lines):
+    return doctor_row(lines, "frozen drift")
 
 
 tmp = sandbox.mkdtemp("frozen-drift-sync")
@@ -106,6 +110,20 @@ want("a hand edit after the freeze is drift", drift_row(lines)[0], "WARN")
 # the counts are the file's own: every key sync wrote (the memory store's, the secrets', the project's) is on disk and expected from plasma
 n_env = len(doc["env"])
 want("...named as env", drift_row(lines)[1].startswith("fz: env (%d on disk, %d from plasma)" % (n_env, n_env)), True)
+
+# A healthy frozen project: its doctor exits 0, and the row that does not read it is a SKIP with no repair. Red before: "a healthy frozen project:
+# exit and project roots = (1, 'FAIL', 'no project read -- git init in the nested project's directory ...')".
+tmp3 = sandbox.mkdtemp("frozen-healthy")
+root3, env3, slp3 = world(tmp3, {"servers": [], "skills_keep": ["*"]}, {"servers": {}})
+code, out = plasma(root3, env3, "sync", "--apply", "fz")
+want("healthy: sync --apply exit code", code, 0)
+pf3 = os.path.join(sandbox.stack_of(os.path.join(tmp3, "home")), "config", "projects", "fz.claude.json")
+with open(pf3, "w") as fh:
+    json.dump({"servers": [], "skills_keep": ["*"], "project": "fz", "project_path": os.path.dirname(os.path.dirname(slp3)), "frozen": True}, fh)
+code, lines = plasma(root3, env3, "doctor", "fz")
+want("a healthy frozen project: exit and project roots", (code,) + doctor_row(lines, "project roots"),
+     (0, "SKIP", "NOT RUN, NOT ARMED: fz is frozen, so plasma does not read it"))
+want("a healthy frozen project: no row fails", [l for l in lines if l.startswith("FAIL")], [])
 
 # A server whose secret is missing is left out by `plasma sync` (mcp.armed), and with it its deny_tools rules: the row must build the same
 # document, else a frozen project is a false WARN. Seen failing before mcp.armed was applied in cli.settings_plasma_would_write:
