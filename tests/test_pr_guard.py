@@ -651,6 +651,23 @@ def case_shared_repository():
         check(res.level == "FAIL" and "lacks the protected paths two/**" in res.detail, "the row of %s: want a FAIL naming two/**, got %s %s" % (name, res.level, res.detail))
 
 
+def case_nested_project():
+    """A project whose folder is a subfolder of its repository: its protected paths are in the catalogue as paths from the repository's root.
+    Red (seen): "a nested project: the protected paths are ['deploy/**'], want ['apps/web/deploy/**']" and "apps/web/deploy/run.sh
+    classifies medium, want critical".
+    Control: docs/**, which only a folder at the repository's root answers to, is not added."""
+    top, _, _ = toy()
+    hub = Hub()
+    r = hub.add("o/a")
+    p = project_repo(top, "a", "https://github.com/o/a.git", {"apps/web/deploy/run.sh": "x\n", "docs/a.md": "x\n"})
+    code, out = run(top, hub, {"web": prof(os.path.join(p, "apps", "web"), protected_paths=["deploy/**", "docs/**"])}, apply=True)
+    cat = json.loads(read_branch(r, ".github/tags.json") or "{}")
+    paths = (cat.get("tags", {}).get(guard.PROTECTED_TAG) or {}).get("paths")
+    check(paths == ["apps/web/deploy/**"], "a nested project: the protected paths are %s, want ['apps/web/deploy/**']: %s" % (paths, out))
+    sev = parcel(cat, "apps/web/deploy/run.sh")
+    check(sev == "critical", "apps/web/deploy/run.sh classifies %s, want critical" % sev)
+
+
 # ------------------------------------------------------------------------------------------------------------------ pin, writes, sync
 
 def imports(home, rel, seen):
@@ -1346,7 +1363,7 @@ def case_catalogue_path():
     check(ctl.stdout.strip() == "imported", "control: a module beside the package is not importable once its folder is on sys.path: %s" % ctl.stderr[-200:])
 
 
-for case in (case_find, case_stages, case_pr, case_shared_repository, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
+for case in (case_find, case_stages, case_pr, case_shared_repository, case_nested_project, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where
