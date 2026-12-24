@@ -420,13 +420,14 @@ class Plan:
             self.record("off", "skill", name, changed=False, note=self.still_on(name) or "already off")
             return
         common = name in (self.sk().get("common_skills") or []) and not self.excluded()
+        named = name in self.listed()
         if common:
             self.table("common_opt_out", {}).setdefault(self.fn, []).append(name)
             layer = "skill_keep.common_opt_out[%s] in %s" % (self.fn, PLASMA_REL)
         else:
             layer = self.relist([i for i in self.listed() if i != name])
-        if name in (self.kept() or ()):  # a common skill that a set of the own list brings too needs the opt-out beside the set
-            self.via_set(name, "plasma config %s --off skill:%s" % (self.name, name) if common else None)
+        if name in (self.kept() or ()):  # a skill that is common, or listed by name, beside the set has to go off there too
+            self.via_set(name, "plasma config %s --off skill:%s" % (self.name, name) if common or named else None)
         self.record("off", "skill", name, layer, note=self.still_on(name))
 
     def skill_on(self, name):
@@ -541,11 +542,12 @@ class Plan:
             self.need_skill(name)
             self.record("off", "skill", name, changed=False, note=self.still_on(name) or "already off in this profile")
             return
+        named = name in row.get("skills", [])
         row["skills"] = [i for i in row.get("skills", []) if i != name]
         if name in (self.resolved_or_none() or ()):
             sets = _groups()
             if any(i.startswith("@") and name in sets.get(i[1:], []) for i in row.get("skills", [])):
-                self.via_set(name, "plasma config %s @%s" % (self.name, self.profile), row.get("skills", []))
+                self.via_set(name, "plasma config %s @%s%s" % (self.name, self.profile, " --off skill:" + name if named else ""), row["skills"])
             d = profiles.definition(self.profile)["skills"]
             if name in d or any(i.startswith("@") and name in sets.get(i[1:], []) for i in d):
                 raise Refusal("skill '%s' arrives through the definition of profile '%s', config/profile-defs/%s.json, which every project shares; "

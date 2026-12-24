@@ -1179,11 +1179,29 @@ def case_own_on():
     check("own: a project that keeps every skill has the set, and gets no list", code == 0 and "already kept" in out and w.tree() == before, (code, out, err))
 
 
+def case_own_named():
+    """A skill listed by name beside a set that brings it: the first printed command takes both out, in a project and in a profile's row.
+    Seen failing: "FAIL own: `plasma config plain --off set:TOYSET` takes the skill off -- (0, ..., ['toy-a', 'toy-d', 'toy-common'])", and
+    the same for `plasma config profiled @x --off set:SOLO`."""
+    w = own_world(["@TOYSET", "toy-a", "toy-d"])
+    doc = w.proj("profiled")
+    doc["profiles"]["offered"]["x"]["skills"] = ["@SOLO", "toy-e"]
+    write_json(os.path.join(w.stack, "config", "projects", "profiled.claude.json"), doc)
+    for target, skill in ((["plain"], "toy-a"), (["profiled", "@x"], "toy-e")):
+        code, out, err = w.plasma_cmd(["config"] + target + ["--off", "skill:" + skill, "--apply"])
+        cmds = [l.strip() for l in err.splitlines() if l.strip().startswith("plasma config ")]
+        check("own: %s: a skill listed by name and through a set is refused with commands" % target, code == 2 and cmds, (code, out, err))
+        for cmd in cmds[:1]:
+            code, out, err = w.plasma_cmd(shlex.split(cmd)[1:] + ["--apply"])
+            left = w.kept("plain") if target == ["plain"] else w.proj("profiled")["profiles"]["offered"]["x"]["skills"]
+            check("own: `%s` takes the skill off" % cmd, code == 0 and skill not in left, (code, out, err, left))
+
+
 def main():
     w = World()
     for fn in (case_a, case_c, case_j, case_r):
         attempt(fn, w)
-    for fn in (case_differing, case_b, case_f, case_g, case_own, case_own_on, case_i, case_gone, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t, case_u):
+    for fn in (case_differing, case_b, case_f, case_g, case_own, case_own_on, case_own_named, case_i, case_gone, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t, case_u):
         attempt(fn)
     sandbox.cleanup()
     if failures:
