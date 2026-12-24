@@ -790,6 +790,43 @@ def case_i():
     check("i: plasma config @x from the project's folder", code == 0 and w.proj("profiled")["profiles"]["offered"]["x"].get("skills", []) == [], (code, out, err))
 
 
+def case_gone():
+    """A skill, a set or a server that is no longer here goes out of the list that names it: of a profile's row (whose profile does not
+    resolve while it is there), of an extras row, of a project's own list. A name that is gone and stands in no list is refused.
+    Seen failing: "FAIL gone: config profiled @x --off skill:older-skill -- exit 2, ... plasma config: profile 'x' of project 'profiled':
+    unknown skill 'old-skill' (no folder of that name in ~\\.claude\\skills)", "FAIL gone: config plain --off set:OLDSET -- exit 2, ...
+    plasma config: no set 'OLDSET' among the group folders of skills/" and "FAIL gone: config profiled --off set:OLDSET -- exit 2, ...
+    plasma config: project 'profiled' cannot be read (config/plasma.json skill_keep.extras[profiled.claude.json] names @OLDSET, ..."."""
+    w = World()
+    gone = ["old-skill", "older-skill", "@OLDSET"]
+    cfg = os.path.join(w.stack, "config")
+    profiled, plain, doc = w.proj("profiled"), w.proj("plain"), w.doc()
+    profiled["profiles"]["offered"]["x"]["skills"] = gone + ["toy-c"]
+    plain["skills_keep"] += gone
+    plain["servers"].append("old-server")
+    doc["skill_keep"]["extras"]["profiled.claude.json"] += gone
+    write_json(os.path.join(cfg, "projects", "profiled.claude.json"), profiled)
+    write_json(os.path.join(cfg, "projects", "plain.claude.json"), plain)
+    write_json(os.path.join(cfg, "plasma.json"), doc)
+    lists = {("profiled",): lambda: w.doc()["skill_keep"]["extras"]["profiled.claude.json"],
+             ("profiled", "@x"): lambda: w.proj("profiled")["profiles"]["offered"]["x"]["skills"],
+             ("plain",): lambda: w.proj("plain")["skills_keep"]}
+    for target, now in lists.items():
+        for typ, name in (("skill", "nowhere"), ("set", "NOWHERE")):
+            code, out, err = w.plasma_cmd(["config", *target, "--off", "%s:%s" % (typ, name), "--apply"])
+            check("gone: control: %s is in no list of %s: refused" % (name, " ".join(target)), code == 2 and "1 change(s)" not in out, (code, out, err))
+        for flag, item in (("skill:old-skill", "old-skill"), ("set:OLDSET", "@OLDSET"), ("skill:older-skill", "older-skill")):
+            want = [i for i in now() if i != item]
+            code, out, err = w.plasma_cmd(["config", *target, "--off", flag, "--apply"])
+            # exit 1 is the sync that runs after the write, while another name of the world is gone
+            check("gone: config %s --off %s" % (" ".join(target), flag), code in (0, 1) and now() == want,
+                  "exit %d, the list %s, want %s: %s%s" % (code, now(), want, out, err))
+    code, out, err = w.plasma_cmd(["config", "plain", "--off", "server:old-server", "--apply"])
+    check("gone: config plain --off server:old-server, the last name that is gone", code == 0 and w.proj("plain")["servers"] == ["toy-echo"], (code, out, err))
+    code, js, err = w.plasma_cmd(["list", "@x", "--json"], cwd=w.pp("profiled"))
+    check("gone: the profile resolves once its last gone name is out", code == 0 and "toy-c" in json.loads(js)["skills_keep"], (code, js, err))
+
+
 # ---- j: the rest -----------------------------------------------------------------------------------------------------------
 
 # What master (3ecfca4) printed for these two, taken from it before plasma list changed, byte for byte.
@@ -1086,7 +1123,7 @@ def main():
     w = World()
     for fn in (case_a, case_c, case_j, case_r):
         attempt(fn, w)
-    for fn in (case_differing, case_b, case_f, case_g, case_i, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t, case_u):
+    for fn in (case_differing, case_b, case_f, case_g, case_i, case_gone, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t, case_u):
         attempt(fn)
     sandbox.cleanup()
     if failures:

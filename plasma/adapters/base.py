@@ -17,6 +17,7 @@ and may name, each with the default below: NAME (the module's name, never anothe
 capitalised), OPTIONAL (True: an integration of config/plasma.json, a name of lib.INTEGRATIONS, written only while it is on; False:
 written always), TOOL (the program detect() looks for), ORDER (where its
 lines print among the harnesses, lowest first), skill_dir() (the user-scope folder relink_skills mirrors skills/ into, or None),
+gaps() (CAPABILITIES, or what of it holds under the present settings: the doctor's `harness gaps` row),
 start(ctx) (called once before the projects), finish(ctx) (the lines it prints
 once after every project).
 
@@ -70,6 +71,8 @@ def check(mod, name):
         mod.NAME = name
     if not hasattr(mod, "TITLE"):
         mod.TITLE = mod.NAME.capitalize()
+    if not hasattr(mod, "gaps"):
+        mod.gaps = lambda: mod.CAPABILITIES
     for k, v in DEFAULTS.items():
         if not hasattr(mod, k):
             setattr(mod, k, v)

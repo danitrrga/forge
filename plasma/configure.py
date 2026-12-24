@@ -59,14 +59,20 @@ def _say(text="", err=False):
 
 # ---- reading ---------------------------------------------------------------------------------------------------------------
 
-def project_named(name):
-    """(name, project dict) of the registry's project `name`; Refusal naming the closest one, or why the file cannot be read."""
+def project_named(name, only_off=False):
+    """(name, project dict) of the registry's project `name`; Refusal naming the closest one, or why the file cannot be read. With
+    `only_off` (names are only taken out) a project whose extras row names a group that is gone is read as its file is written: that
+    name in the row is what keeps plasma from reading it."""
     skipped = []
     known = lib.projects(skipped)
     if name in known:
         return name, known[name]
     why = lib.unreadable_projects(skipped).get(name)
     if why:
+        row = (_skill_keep().get("extras") or {}).get(name + ".claude.json") or []
+        as_written = lib.projects(raw=True)
+        if only_off and name in as_written and any(i.startswith("@") and i[1:] not in _groups() for i in row):
+            return name, lib.resolved(as_written[name])
         raise Refusal("project '%s' cannot be read (%s)" % (name, why))
     raise Refusal(suggest.message("project", name, known))
 
@@ -352,12 +358,15 @@ class Plan:
 
     # -- project-level flags
     def set_off(self, name):
-        self.need_set(name)
-        row = self.row()
+        row, own = self.row(), self.proj.get("skills_keep") or []
         if row and "@" + name in row:
             row[:] = [i for i in row if i != "@" + name]
             self.record("off", "set", name, "skill_keep.extras[%s] in %s" % (self.fn, PLASMA_REL))
+        elif row is None and "@" + name in own:
+            self.proj["skills_keep"] = [i for i in own if i != "@" + name]
+            self.record("off", "set", name, "skills_keep in %s" % self.project_rel())
         else:
+            self.need_set(name)
             self.record("off", "set", name, changed=False, note="not in this project's row")
 
     def set_on(self, name):
@@ -496,11 +505,17 @@ class Plan:
         except profiles.ProfileError as e:
             raise Refusal(str(e))
 
+    def resolved_or_none(self):
+        """resolved(), or None for a profile that does not resolve: a name can be taken out of its row whatever else is wrong with it."""
+        try:
+            return self.resolved()
+        except Refusal:
+            return None
+
     def profile_where(self):
         return "profiles.offered.%s.skills in %s" % (self.profile, self.project_rel())
 
     def profile_set_off(self, name):
-        self.need_set(name)
         skills = self.profile_row().get("skills", [])
         if "@" + name in skills:
             self.profile_row()["skills"] = [i for i in skills if i != "@" + name]
@@ -508,6 +523,7 @@ class Plan:
         elif "@" + name in profiles.definition(self.profile)["skills"]:
             raise Refusal("the set '%s' of profile '%s' comes from its definition, config/profile-defs/%s.json, which every project shares" % (name, self.profile, self.profile))
         else:
+            self.need_set(name)
             self.record("off", "set", name, changed=False, note="not in this profile's row")
 
     def profile_set_on(self, name):
@@ -522,13 +538,13 @@ class Plan:
             self.record("on", "set", name, self.profile_where())
 
     def profile_skill_off(self, name):
-        if name not in self.resolved():
+        row = self.profile_row()
+        if name not in row.get("skills", []) and name not in self.resolved():
             self.need_skill(name)
             self.record("off", "skill", name, changed=False, note=self.still_on(name) or "already off in this profile")
             return
-        row = self.profile_row()
         row["skills"] = [i for i in row.get("skills", []) if i != name]
-        if name in self.resolved():
+        if name in (self.resolved_or_none() or ()):
             sets = _groups()
             if any(i.startswith("@") and name in sets.get(i[1:], []) for i in row.get("skills", [])):
                 self.via_set(name, "plasma config %s @%s" % (self.name, self.profile), row.get("skills", []))
@@ -592,9 +608,9 @@ class Plan:
         """What was asked holds in what the tables now give, and the project file is still a valid one."""
         if self.profile:
             if self.items_changed():
-                resolved = self.resolved()
+                resolved = self.resolved() if any(o == "on" for o, _, _ in changes) else self.resolved_or_none()
                 for o, t, n in changes:
-                    if t == "skill" and (n in resolved) != (o == "on"):
+                    if resolved is not None and t == "skill" and (n in resolved) != (o == "on"):
                         raise Refusal("skill '%s' of profile '%s' is %s after the change although it was asked %s" % (
                             n, self.profile, "kept" if n in resolved else "not kept", o))
         else:
@@ -988,7 +1004,7 @@ def cmd_config(a):
         if len(names) > 1 or len(ats) > 1:
             raise Refusal("at most one project and one @PROFILE: %s" % " ".join(a.targets))
         changes = [parse_flag("on", t) for t in a.on or []] + [parse_flag("off", t) for t in a.off or []]
-        name, prof = project_named(names[0]) if names else project_here()
+        name, prof = project_named(names[0], changes and all(o == "off" for o, _, _ in changes)) if names else project_here()
         profile = None
         if ats:
             try:

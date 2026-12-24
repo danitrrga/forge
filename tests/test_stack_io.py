@@ -328,7 +328,15 @@ def secrets_world():
            "key= then a url": (stdio([f"token={SK},https://h.example.test"]), "servers.leaky.args[0]"),
            "flag= json with a url": (stdio(['--api-key={"key":"%s","base":"https://h.example.test"}' % SK]), "servers.leaky.args[0]"),
            "password= url-like": (stdio(["--password=ab://cd"]), "servers.leaky.args[0]"),
-           "password url-like word": (stdio(["--password", "x://y"]), "servers.leaky.args[1]")}
+           "password url-like word": (stdio(["--password", "x://y"]), "servers.leaky.args[1]"),
+           # a reference beside a value written out does not excuse it. Red before, the same for each of the six: "FAIL Cookie header beside a ref
+           # is refused on import, naming servers.leaky.headers.Cookie -- (0, 'added: servers.leaky ...')"
+           "Cookie header beside a ref": ({"type": "http", "url": "https://h.example.test/mcp", "headers": {"Cookie": "session=%s; csrf=${CSRF}" % SK}}, "servers.leaky.headers.Cookie"),
+           "Bearer beside a ref": ({"type": "http", "url": "https://h.example.test/mcp", "headers": {"Authorization": "Bearer %s${T}" % SK}}, "servers.leaky.headers.Authorization"),
+           "env beside a ref": ({"type": "stdio", "command": "x", "env": {"API_KEYS": "${A},%s" % SK}}, "servers.leaky.env.API_KEYS"),
+           "header word beside a ref": (stdio(["-H", "Cookie: csrf=${CSRF}; session=%s" % SK]), "servers.leaky.args[1]"),
+           "flag beside a ref": (stdio(["--api-key", "%s${T}" % SK]), "servers.leaky.args[1]"),
+           "url query beside a ref": ({"type": "http", "url": "https://h.example.test/mcp?apiKey=%s${T}" % SK}, "servers.leaky.url?apiKey")}
     good = {"${VAR} after a flag": stdio(["--api-key", "${EXA_API_KEY}"]), "${VAR} in key=": stdio(["token=${T}"]),
             "plain args": stdio(["-y", "@scope/pkg", "--port", "3000"]), "${VAR} in the query": {"type": "http", "url": "https://h.example.test/mcp?apiKey=${EXA_API_KEY}"},
             "plain query": {"type": "http", "url": "https://h.example.test/mcp?page=2"},
@@ -362,7 +370,12 @@ def secrets_world():
             "a -dir flag": stdio(["--secrets-dir", "/run/secrets"]), "a pin-version flag": stdio(["--pin-version", "3"]),
             "a pin-memory flag": stdio(["--pin-memory", "true"]), "a -domain flag": stdio(["--cookie-domain", "example.test"]),
             "a -jar flag": stdio(["--cookie-jar", "cookies.txt"]), "a -id flag": stdio(["--secret-id", "123"]),
-            "a Referer header word": stdio(["--header", "Referer: https://h.example.test/"])}
+            "a Referer header word": stdio(["--header", "Referer: https://h.example.test/"]),
+            # nothing written out but the names, the scheme and the marks around the references
+            "headers of refs": {"type": "http", "url": "https://h.example.test/mcp", "headers": {
+                "Cookie": "session=${A}; csrf=${B}", "Authorization": "Bearer ${T}", "X-Auth": 'Token token="${T}"', "X-Auth-Basic": "basic ${U}:${P}"}},
+            "a header word of refs": stdio(["-H", "Cookie: session=${A}; csrf=${B}"]),
+            "a path from a ref": stdio(["--token-cache", "${HOME}/cache"])}
     for label, (definition, field) in bad.items():
         src = os.path.join(TOY, "src-secret-" + label.replace(" ", "").replace("=", "eq"))
         put(src, "config/mcp-registry.json", registry({"leaky": definition}))

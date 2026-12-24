@@ -40,9 +40,8 @@ WHAT IT CHECKS, and why each one earns its place:
 
   memory-one-backend  Always, also under --hook: each project has exactly one memory backend, the claude-mem-lite plugin in `plugins_keep`
                     or a `memory` field naming hindsight. None is a
-                    FAIL naming the project; a project without memory on
-                    purpose is declared in config/memory-known-empty.json as `<project>/memory-backend`; two (which that file
-                    cannot excuse) are a FAIL too; a project file
+                    WARN naming the project, silent once it is declared in config/memory-known-empty.json as
+                    `<project>/memory-backend`; two (which that file cannot excuse) are a FAIL; a project file
                     that could not be read is a FAIL, and so is looking at none. A checkout whose projects grant no backend
                     (a fresh install) is NOT RUN.
 
@@ -259,19 +258,18 @@ def backends_of(prof: dict) -> list[str]:
 
 
 def check_one_backend(projects: list, unreadable: list, armed: bool) -> None:
-    """Each project has a memory backend. Only a project that lacks one prints a line; the row that always prints says how many
-    were looked at. A project file that could not be read is
+    """Each project has at most one memory backend. Two are a FAIL, none is a WARN: a project may have no memory, and one that lost its own
+    is named. The row that always prints says how many were looked at. A project file that could not be read is
     a FAIL (its backend was not looked at), and so is looking at none of them.
 
     `armed`: whether this checkout uses memory at all (some project grants a backend). A stranger's fresh checkout has one
     starter project with none, `plasma init` runs this
-    doctor on it and it must pass: that is NOT RUN, NOT ARMED, not a FAIL. Once anything is armed, a project without a backend
-    is one that lost its memory."""
+    doctor on it and it must pass: that is NOT RUN, NOT ARMED, not a FAIL."""
     if not armed:
         not_armed.append(True)
         return note("memory-one-backend -> NOT RUN, NOT ARMED: no project "
                     "grants a backend, so there is nothing to look at")
-    good = declared = failing = 0
+    good = declared = bare = failing = 0
     for name, prof in projects:
         have = backends_of(prof)
         if len(have) == 1:
@@ -281,16 +279,21 @@ def check_one_backend(projects: list, unreadable: list, armed: bool) -> None:
             check(name, "memory-backend", False, "%s has two memory backends (%s): keep one" % (name, " and ".join(have)), declarable=False)
             failing += 1
             continue
-        check(name, "memory-backend", False, "%s has no memory backend (claude-mem-lite in `plugins_keep`, or a `memory` field naming hindsight): grant "
-              "one, or declare it in config/memory-known-empty.json as %s/memory-backend" % (name, name))
+        why = ("%s has no memory backend, so it remembers nothing between sessions: fine if you want that (%s/memory-backend in "
+               "config/memory-known-empty.json silences this line), else list claude-mem-lite in `plugins_keep` or name hindsight in a `memory` field"
+               % (name, name))
         if "%s/memory-backend" % name in known_map and not SHOW_ALL:
-            declared += 1                     # check() printed it as KNOWN: counted apart, it does not fail the row
+            check(name, "memory-backend", False, why)  # prints it as KNOWN
+            declared += 1
         else:
-            failing += 1
+            warn(name, "memory-backend", why)
+            bare += 1
     detail = ("%d project(s) examined, %d with a backend" % (len(projects), good)) if projects \
         else "0 project(s) examined: a check that saw nothing is not a pass"
     if declared:
         detail += ", %d declared in config/memory-known-empty.json" % declared
+    if bare:
+        detail += ", %d without one" % bare
     if failing:
         detail += ", %d failing (their lines are above)" % failing
     if unreadable:
@@ -375,9 +378,12 @@ def check_project(name: str, prof: dict) -> None:
                                "relabel_lite_project.py from git history: git log --all -- scripts/sync/relabel_lite_project.py)"
                                % (want_label, top[0] if top else "?"))
         plug = (settings_local.get("enabledPlugins", {}) or {}).get(memory.LITE_PLUGIN)
-        check(name, "lite-capture-agrees", plug is True,
-              "plugin enabled" if plug is True
-              else "store configured but the claude-mem-lite plugin is %r" % plug)
+        installed = lib.read_json(os.path.join(lib.HOME, ".claude", "plugins", "installed_plugins.json"), quiet=True)
+        have = isinstance(installed, dict) and memory.LITE_PLUGIN in (installed.get("plugins") or {})
+        check(name, "lite-capture-agrees", plug is True and have,
+              "store configured but the claude-mem-lite plugin is %r" % plug if plug is not True
+              else "plugin enabled and installed" if have
+              else "the plugin is enabled but not installed, so nothing is remembered -- run `claude plugin install %s`" % memory.LITE_PLUGIN)
 
 
 # ------------------------------------------------------------------------------ hindsight
@@ -404,8 +410,8 @@ def check_hindsight(name: str, prof: dict) -> None:
     url = memory.hindsight_of(prof)["url"]
     if not memory.client_staged():
         unstaged.append(name)
-        return note("%s: hindsight checks -> %sthe client is not staged on this machine, so nothing was looked at -- run `%s`"
-                    % (name, lib.NOT_ARMED, memory.HINDSIGHT_INSTALL))
+        return note("%s: hindsight checks -> %sthe client is not staged on this machine, so nothing was looked at -- run `%s`, %s"
+                    % (name, lib.NOT_ARMED, memory.HINDSIGHT_INSTALL, memory.HINDSIGHT_NEXT))
     looked.append(name)
     if not sysutil.find_program("node"):
         check(name, "hindsight-node", False, "the Hindsight hook rows run `node`, which is on no PATH folder -- install it")
@@ -548,9 +554,8 @@ def main() -> int:
     if fails or warns or stale_known or (backlog and not QUIET):
         if QUIET:
             print("memory_doctor: %d unexpected failure(s), %d warning(s), "
-                  "%d stale backlog entr(ies) — "
-                  "python3 scripts/sync/memory_doctor.py for detail"
-                  % (len(fails), len(warns), len(stale_known)))
+                  "%d stale backlog entr(ies) — %s for detail"
+                  % (len(fails), len(warns), len(stale_known), memory.doctor_command()))
         else:
             print()
         for f in fails:
