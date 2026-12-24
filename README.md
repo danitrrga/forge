@@ -188,7 +188,7 @@ tools until you activate mise. If you want them there, add the line of your shel
 
 ```sh
 eval "$(~/.local/bin/mise activate zsh)"      # zsh: ~/.zshrc
-eval "$(~/.local/bin/mise activate bash)"     # bash: ~/.bashrc
+eval "$(~/.local/bin/mise activate bash)"     # bash: ~/.bashrc on Linux, ~/.bash_profile on macOS
 ```
 
 If you had mise before Plasma, write `mise` in place of `~/.local/bin/mise`. The cost: mise then picks each version by folder. In a project that
@@ -327,7 +327,8 @@ rest goes on.
   holds that file, `plasma project add` reads them from it. `--plugin P` (repeat) lists a Plasma plugin of `plugins/`, and each one's setup
   commands run with `--apply`.
 - The repository's guard (the repo kit, the ruleset, the review gate's caller and, on a public repository, the Actions policy that allows `pull_request_target`) is set up with the project; `--no-guard
-  --no-guard-reason WHY` leaves it out and says why under `missing`.
+  --no-guard-reason WHY` leaves it out and says why under `missing`. The repo kit of a Node.js project uses npm when its `packageManager` or
+  its lock file says npm, and pnpm otherwise. When the folder has a file of its own where the kit has one, the kit writes nothing and `missing` names the file.
 
 `plasma new @NAME` (profiles only, below) makes a session profile; `plasma new NAME` and `plasma new PATH` exit 2 naming `plasma project add`.
 
@@ -466,7 +467,8 @@ Secrets are kept from an agent by two layers:
   (`SECRET_DENY` in `plasma/hooks.py`); the harness itself refuses the read, whatever the agent typed.
 - **The guard is a second, weaker layer** (`hooks/guard_tool_use.py`, a `PreToolUse` hook for Claude Code, Codex
   and agy). It reads the words of a command or the path of a file tool and refuses a credential store, a git-hook
-  bypass, a write to the harness's own files and a keyring dump. A call it cannot read, or a crash, is refused.
+  bypass, a write to the harness's own files and a command that prints a stored credential (a keyring entry, a
+  login token as `gh auth token` does, or a server's environment as `claude mcp get` does). A call it cannot read, or a crash, is refused.
 
 The `Edit` deny rules are native to Claude Code and cover the built-in file tools only; a shell command is not one. K4 in `hooks/guard_tool_use.py`
 is the word-matching extra layer for Bash, on while a project's `command_guard` is true: the default for new projects, and
@@ -480,7 +482,7 @@ every Codex and agy call, and for the Windows stores that have no deny rule yet 
 On Windows the shell is Bash (Git for Windows). The guard refuses another shell started from any tool, Claude's Bash
 included (`powershell`, `pwsh`, `cmd`, `wsl`, `%COMSPEC%`), and Claude Code's PowerShell tool outright; the Claude
 adapter renders the native deny rule for that tool in every managed project, so there it has two layers. A command that Codex or agy runs, which goes to cmd or PowerShell there, is judged by coarse rules on its whole
-text: it is refused when it names a protected path or store anywhere, starts another shell (`cmd /c`, `powershell`,
+text: it is refused when it names a protected path or store anywhere, prints a stored credential, starts another shell (`cmd /c`, `powershell`,
 `pwsh`, `-EncodedCommand`) or carries a hook-bypass word (`--no-verify`, `core.hooksPath`, `HUSKY=0`).
 On Windows any 8.3-shaped word (`CLAUDE~1`, `MCP~1.JSO`) is refused, git revisions included (write `HEAD~~` or a hash): it opens a protected file
 under another spelling.

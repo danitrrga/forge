@@ -490,10 +490,10 @@ def consent_call(guard, tool, ti, cwd, mode, env=None, payload=None, runtime=Non
                                  calls=len(read("calls").splitlines()), log=lines, log_all=every)
 
 
-def flow_plasma(adapter="scripts/consent/fake", timeout_s=120, fake=True, fake_mode=0o755):
-    """A toy plasma for the flow: project `toy` rooted at a temp dir, whose production commands include `gh pr merge`
-    and the MCP tool mcp__db-toy__execute_sql. Returns (guard, project root, plasma)."""
-    root = sandbox.mkdtemp("guard-test-flow-")
+def flow_plasma(adapter="scripts/consent/fake", timeout_s=120, fake=True, fake_mode=0o755, root=None):
+    """A toy plasma for the flow, with a home and so a consent.log of its own: project `toy` rooted at `root` (default: a new temp
+    dir), whose production commands include `gh pr merge` and the MCP tool mcp__db-toy__execute_sql. Returns (guard, project root, plasma)."""
+    root = root or sandbox.mkdtemp("guard-test-flow-")
     f, guard = consent_plasma(gw(adapter=adapter, timeout_s=timeout_s),
                              {"toy": {"project_path": root, "production": CONSENT_PRODUCTION_TOY}}, symlinks=False)
     if fake:
@@ -730,11 +730,14 @@ def flow_log_unwritable(name):
 
 
 def flow_two_rules(name):
-    """A push to main and a production command in one call is one window, one log line, both rules named."""
+    """A push to main and a production command in one call is one window, one log line, both rules named. It uses the world's
+    repositories but a plasma of its own: the world's log also gets the lines of the rows that run at the same time.
+    Red before, with a declined push of another row logged during the call: "log ['...\\tdeclined\\t...\\tpush-production\\tgit push
+    origin main', '...\\tapproved\\t...\\tpush-production+production-command\\t...']: wanted one line naming both rules"."""
     w = consent_world()
-    e = dict(w.env)
-    r = consent_call(w.guard, "Bash", {"command": "git push origin main && gh pr merge 12", "description": "ship it"},
-                     w.a, "yes", e)
+    guard, _, f = flow_plasma(root=w.root)
+    r = consent_call(guard, "Bash", {"command": "git push origin main && gh pr merge 12", "description": "ship it"},
+                     w.a, "yes", dict(w.env, CLAUDE_PROJECT_DIR=f))
     q = r.request
     if r.rc != 0 or r.calls != 1:
         return "wanted one adapter call and rc=0, got %d calls rc=%s %s" % (r.calls, r.rc, r.err.strip()[:100])
