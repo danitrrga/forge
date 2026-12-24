@@ -204,7 +204,7 @@ is the probe the function asks. Nothing is installed: the person writes the outp
 
 **Before anything moves** it names what is a folder of the person's own and so stays (an engine that is not a clone under `~/.plasma`, a plugin linked with `--edit`), and asks each plugin through its
 `busy` key (section 1). An open run stops the update: finish or drop it as its line says. A plugin that does not answer stops it too, with the project and the command's own error: repair
-that, or run `plasma plugin add OWNER/REPO` with the pin's own repository, which moves a pinned plugin without asking. No option goes on without an answer. A plugin without the key is
+that, or run `plasma plugin add OWNER/REPO` with the pin's own repository, which moves a pinned plugin without asking. A project whose file cannot be read stops it as well, since its plugins cannot be asked: the message names the file to repair. No option goes on without an answer. A plugin without the key is
 named as not asked and stops nothing; apex is asked only once its own version has the key, so until then see to its open runs yourself.
 
 **The new version is broken** when `plasma skills --apply` or `plasma sync --apply --all` fails and did not before, when `plasma doctor` ends without its `SUMMARY:` line, or when a row it printed
@@ -212,7 +212,7 @@ before has more FAILs than before. An old problem does not count. A row that is 
 its trial does not move, and what had moved goes back. The same happens when the stack stops half way because a program holds one of its files. Going back returns the engine, the plugins and the stack to the old version, and the FAIL lines that caused it are printed. When a held file keeps the engine from going
 back, the command prints what finishes it.
 
-**Exit codes.** 0: the setup is written and as good as before, also when nothing was new or the stack stayed where it is. 1: a run is open, a plugin did not answer, the update went back, or a tool needs the person.
+**Exit codes.** 0: the setup is written and as good as before, also when nothing was new or the stack stayed where it is. 1: a run is open, a plugin did not answer, a project's file cannot be read, the update went back, or a tool needs the person.
 
 **The stack** moves when it is a git repository with an upstream. The update writes pins into `config/toolchain.json` and `config/plasma.lock.json`, never commits them, and names at the end the files to commit
 and push. Pins left uncommitted do not block the next update; any other edit in the way does, and so do local commits: the stack stays as it is and the command prints what to type. For local commits:
