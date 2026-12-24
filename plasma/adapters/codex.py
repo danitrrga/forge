@@ -19,7 +19,8 @@ CAPABILITIES = {
     "instructions": "no: AGENTS.md only, no AGENTS.local.md",
 }
 
-RULES_HEADER = "# Managed by plasma -- do not edit by hand; plasma sync --apply rewrites this file.\n"
+RULES_HEADER = "# Managed by plasma -- do not edit by hand; plasma sync --apply --all rewrites this file.\n"
+_OLD_RULES_HEADER = "# Managed by plasma -- do not edit by hand; plasma sync --apply rewrites this file.\n"  # in files written before
 _READ_CMDS = ["cat", "head", "tail", "less", "more", "grep", "rg", "type", "Get-Content"]
 
 
@@ -113,12 +114,12 @@ def render_rules(root=None, windows=None):
 
 
 def _is_managed_rules(path):
-    """True when `path` is a regular file (not a link) starting with RULES_HEADER."""
+    """True when `path` is a regular file (not a link) starting with RULES_HEADER or the one before it."""
     if os.path.islink(path) or not os.path.isfile(path):
         return False
     try:
         with open(path, encoding="utf-8", newline="") as fh:
-            return fh.read(len(RULES_HEADER)) == RULES_HEADER
+            return fh.read(len(RULES_HEADER)).startswith((RULES_HEADER, _OLD_RULES_HEADER))
     except (OSError, UnicodeDecodeError):
         return False
 
