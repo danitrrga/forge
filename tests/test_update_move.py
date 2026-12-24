@@ -1159,6 +1159,26 @@ def asked_once(m, old, news):
         want("a remote that answers once, %s: (exit code, versions)" % label, (code, m.heads()), (0, dict(m.new, plugin=at)))
 
 
+def renamed(m, old, news):
+    """The incoming stack names another repository for the plugin, which does not have the newest commit of the one before.
+    Seen failing with the commit of the repository before: "a pin whose repository changed: (exit code, versions) = (1, <old>), want (0, <new>)"."""
+    m.case(engine_files("new"), {PINS: m.pins.replace("o/toy", "o/renamed")}, {})
+    newest = "e" * 40
+    m.archives[newest] = dict(TOY, **{"which.txt": newest})
+
+    def remote(argv, timeout, env=None):
+        return 0, (newest if "o/renamed" in argv[2] else PLUGIN_NEW) + "\tHEAD\n", ""
+
+    def archive(url, token):
+        if "o/renamed" in url and PLUGIN_NEW in url:
+            raise plugins.FetchError("o/renamed has no commit " + PLUGIN_NEW)
+        return Machine.archive(m, url, token)
+
+    with patched(m, "remote", remote), patched(m, "archive", archive):
+        code, out = m.run("update")
+    want("a pin whose repository changed: (exit code, versions)", (code, m.heads()), (0, dict(m.new, plugin=newest)))
+
+
 def interrupted(m, old, news):
     """Ctrl+C while the new version is being checked, and one while the plugins move; then a file that is held on the way back."""
     real = lib.run
@@ -1323,7 +1343,7 @@ def real_group():
 
 GROUPS = {"swap": swap_group, "trial": trial_group, "stack": stack_group, "update": update_group, "real": real_group}
 PARTS = {"update:moves": everything_moves, "update:broken": broken_versions, "update:broken-too": lambda *a: broken_versions(*a, half=1),
-         "update:stays-away": stays_away, "update:reported": only_reported, "update:asked-once": asked_once,
+         "update:stays-away": stays_away, "update:reported": only_reported, "update:asked-once": asked_once, "update:renamed": renamed,
          "update:interrupted": interrupted, "update:half-way": stops_half_way}
 
 

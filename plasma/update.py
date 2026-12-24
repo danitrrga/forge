@@ -661,7 +661,8 @@ def everything():
     for n, (old, _, why) in found.items():
         if old and why:
             print("! plugin %s: %s; it stays at %s" % (n, why, old[:7]))
-    # None for a frozen pin: the incoming stack may release it, and only then is its remote asked.
+    # None for a frozen pin: the incoming stack may release it, and only then is its remote asked. It may also name another repository,
+    # which does not have the commit read here.
     follows = {n: None if pins[n].get("track") == "frozen" else new or old for n, (old, new, why) in found.items() if old and not why}
     # A pin that came with the stack, or was never installed: the folder is not the install of its pin.
     stale = [n for n in follows if not sysutil.same(plugins.pin_installed(pins[n]) or "", plugins.folder(n))]
@@ -685,7 +686,7 @@ def everything():
                 if swap._git(lib.STACK, "rev-parse", "HEAD").strip() != stack[1] and set(swap.left(lib.STACK, *stack[:2])) - {PINS, LOCK, *had}:
                     raise swap.Refused("the stack stopped half way, with files of both versions")
             for n, sha in follows.items():
-                if sha is None:
+                if sha is None or plugins.pins().get(n, pins[n])["repo"] != pins[n]["repo"]:
                     old, new, why = plugins.newest(n)
                     if old and why:  # as before the move: no answer keeps the pin and undoes nothing
                         print("! plugin %s: %s; it stays at %s" % (n, why, old[:7]))
