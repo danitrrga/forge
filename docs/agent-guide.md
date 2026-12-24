@@ -169,7 +169,7 @@ folder's project offers (`@`) or one profile with its difference from the defaul
 ### plasma config
 `plasma config [NAME] [@PROFILE] --on|--off TYPE:NAME ... [--apply|--yes] [--json]` changes a project's skills (`skill:`), groups (`set:`), servers (`server:`) and options (`option:ui`,
 `command_guard`, `enableAllProjectMcpServers`) each in the layer that owns it, in one all-or-nothing write. Without a terminal it is a dry-run unless `--apply`. `--names` lists
-every value the flags take.
+every value the flags take. `--off` takes a listed name out also when its skill, group or server is gone.
 
 ### plasma switch
 `plasma switch @NAME` inside a session that `plasma start @A` started restarts claude with profile NAME and resumes the conversation; in any other session it opens a new terminal
