@@ -406,6 +406,7 @@ def main(argv=None, world=None):
     here starts with '!' (a project left out, one that raised), and the other projects still run. It once
     returned None, so every one of those exited 0. A project whose folder is not on this machine is a plain line, not an
     error: one config serves every machine (heal 04, E6)."""
+    from plasma import plugins  # here, not at the top: as in plugins_paragraph
     global CTX, MIGRATE, WORLD
     WORLD = world
     if argv is not None:  # a caller that sets CTX and MIGRATE itself (the tests) hands none
@@ -470,7 +471,8 @@ def main(argv=None, world=None):
                 if refused:
                     changes.append((refused, os.path.join(proj_dir, "AGENTS.md")))
                 else:
-                    ensure_pointer(proj_dir, "AGENTS.md", changes, pointer(proj_dir, profs))
+                    if not (plugins.refused(prof) and block_span(_read(os.path.join(proj_dir, "AGENTS.md")) or "")):  # its paragraph stays, as the rest does
+                        ensure_pointer(proj_dir, "AGENTS.md", changes, pointer(proj_dir, profs))
                     agents_path = os.path.join(proj_dir, "AGENTS.md")
                     if CTX.apply and owned.previous(agents_path, PART)[0]:
                         owned.record(agents_path, [], True, PART)
