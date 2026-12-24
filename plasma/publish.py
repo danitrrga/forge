@@ -41,7 +41,8 @@ PUBLIC_ASSETS = {
 }
 # Where dates are data (a skill-bench task's calendar, its leap day, the upload times of a lockfile, apex's documents, whose dates record its
 # decisions as the docs branch's mode allows): in these files a private pattern that matches a bare ISO date is not applied. Every other
-# private pattern still is. `.apex/` is on the default branch because plasma's is protected (apex keeps no apex-docs branch beside that).
+# private pattern still is. `.apex/` is for a repository that keeps them on its default branch and runs these hooks (`lint --root`): plasma's
+# own are on the branch apex-docs, which the hooks lint with `--docs`.
 DATED_DATA = ("benchmarks/skill-bench/tasks/", "repo-kit/skeleton/python-uv/uv.lock", ".apex/")
 SAMPLE_DATE = "-".join(("2000", "01", "31"))  # joined, so this line holds no date
 # The one home name that is documentation, not a person.

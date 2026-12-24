@@ -457,7 +457,7 @@ PROJECT_FIELDS = {
     "repos": dict,
     # true: the project is worked by a team, which apex reads from project.team of .claude/apex.json (written only when true).
     "team": bool,
-    # true: a team project keeps its apex documents on their own branch (apex-docs), which apex reads from project.docs_branch of
+    # true: the project keeps its apex documents on their own branch (apex-docs), which apex reads from project.docs_branch of
     # .claude/apex.json (written only when true). It changes no tracked file: plasma's ignore block is the same either way.
     "docs_branch": bool,
 }

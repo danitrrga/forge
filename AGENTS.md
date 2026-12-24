@@ -88,10 +88,14 @@ section 6 of `docs/agent-guide.md`.
   holds `credentials/`, `data/`, `logs/`, `state/` and `plugins/`, never in git.
 - **Decisions and work.** A decision is an ADR in `.apex/adr/`: read the one that matches before you change its area. Work that is not a phase
   (a batch review, a cleanup, a dependency sweep) is a heal session under `.apex/milestones/`, which fixes problems, small fixing features included;
-  what would grow the system becomes a phase or a milestone. `.apex/` is public, in this history (ADR 0001): it lands by pull request like
-  the engine, scrubbed the same way, its decision dates excepted (`DATED_DATA` in `plasma/publish.py`).
-- **The private part.** `@.apex/AGENTS.local.md`, included below, is the setup of one machine and its owner; `.apex/.gitignore` keeps it out
-  of git, and it is never pushed. The check `agents md` counts it in the file's size only when it is there.
+  what would grow the system becomes a phase or a milestone.
+- **Where `.apex/` is.** plasma's own documents are public, on a branch of their own, `apex-docs`, never on the default branch: what a comment
+  here calls `.apex/durable/x.md` is `durable/x.md` there. In the installed checkout `.apex/` is a git worktree of that branch: `apex docs branch`
+  sets it up and `apex docs commit` publishes, with no pull request; the push is scrubbed like the engine's, bare dates excepted (`plasma lint
+  --docs`). A fresh clone and a linked worktree have no `.apex/`, and no test needs it. To read a document without apex, run `git fetch origin
+  apex-docs`, then `git show FETCH_HEAD:adr/NAME.md` (`git ls-tree -r --name-only FETCH_HEAD` lists them).
+- **The private part.** `@.apex/AGENTS.local.md`, included below, is the setup of one machine and its owner; the `.gitignore` here and the one
+  of `apex-docs` keep it out of git, and it is never pushed. The check `agents md` counts it in the file's size only when it is there.
 - **A skill is not deleted** while a search for its name in the stack's `config/plasma.json` and `config/projects/` still finds it.
 
 ## Optional integrations
