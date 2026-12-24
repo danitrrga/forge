@@ -1644,15 +1644,17 @@ def _docs_secrets(kind, tools, token):
         write(TMP, "message", "x" * (10 + byte - at) + mark)
         git_out(wt, "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "--amend", "-F", os.path.join(TMP, "message"))
         refused(what + " in a message")
-    # A grep that fails says neither "no new commit" nor "no error of git". It is a function in the toy's hook: Git for Windows puts its own
-    # folder before PATH in a hook, so a program there is not the one called.
+    # A grep that fails says neither "no new commit" nor "no error of git", and a tr that fails leaves no text to read.
+    # Each is a function in the toy's hook: Git for Windows puts its own folder before PATH in a hook, so a program there is not the one called.
     commit(wt, "notes/c.md", "clean\n")
     with open(os.path.join(root, "githooks", "pre-push")) as fh:
         hook = fh.read()
-    for what, words, needle in (("count", "-c ^[0-9a-f]", "could not count"), ("look for [git]", "[git] ", "gitleaks found a secret or did not")):
-        broken = "#!/bin/sh\ngrep() { case \"$*\" in *'%s'*) return 2 ;; esac; command grep \"$@\"; }\n" % words
+    for tool, what, words, needle in (("grep", "count", "-c ^[0-9a-f]", "could not count"),
+                                      ("grep", "look for [git]", "[git] ", "gitleaks found a secret or did not"),
+                                      ("tr", "take out the NUL bytes", "-d", "could not take the NUL bytes out")):
+        broken = "#!/bin/sh\n%s() { case \"$*\" in *'%s'*) return 2 ;; esac; command %s \"$@\"; }\n" % (tool, words, tool)
         write(root, "githooks/pre-push", (broken + hook).encode(), 0o755)
-        push("a grep that cannot " + what, 1, "pre-push: refused: " + needle)
+        push("a %s that cannot %s" % (tool, what), 1, "pre-push: refused: " + needle)
     write(root, "githooks/pre-push", hook.encode(), 0o755)
     git_out(wt, "reset", "-q", "--hard", good)
     ci_local_cases(name, root, wt, good, token, commit)
