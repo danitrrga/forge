@@ -2317,10 +2317,13 @@ def cmd_guard(a):
     from plasma import guard
     skipped = []
     known = lib.projects(skipped)
-    if a.project in lib.unreadable_projects(skipped):
-        print("! plasma guard: " + lib.no_project(a.project, known, skipped))
+    left_out = [n for n in lib.unreadable_projects(skipped) if a.project in (None, n)]
+    for n in left_out:
+        print("! plasma guard: " + lib.no_project(n, known, skipped))
+    if a.project in left_out:
         return 1
-    return guard.run(known, os.path.join(lib.MACHINE, "plugins"), guard.gh_api, guard.Engine(), a.project, a.apply, print)
+    rc = guard.run(known, os.path.join(lib.MACHINE, "plugins"), guard.gh_api, guard.Engine(), a.project, a.apply, print)
+    return 1 if left_out else rc
 
 
 GUIDE = "docs/agent-guide.md"

@@ -681,6 +681,23 @@ def case_accented_folder():
     check(paths == ["c\u00f3digo/**"], "an accented folder: the protected paths are %s, want ['c\u00f3digo/**']: %s" % (paths, out))
 
 
+def case_name_not_utf8():
+    """A tracked file whose name is not UTF-8 (git stores the bytes) does not stop the catalogue: the other protected paths are in it.
+    Red (seen): "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe9 in position 3: invalid continuation byte"."""
+    top, _, _ = toy()
+    hub = Hub()
+    r = hub.add("o/a")
+    p = project_repo(top, "a", "https://github.com/o/a.git", {"infra/run.sh": "x\n"})
+    blob = sandbox.git(p, "rev-parse", "HEAD:infra/run.sh").strip()
+    entry = b"100644 %s\tcaf\xe9.txt\n" % blob.encode()
+    subprocess.run(["git", "-C", p, "update-index", "--index-info"], input=entry, capture_output=True, check=True)
+    listed = subprocess.run(["git", "-C", p, "ls-files", "-z"], capture_output=True).stdout
+    check(b"caf\xe9.txt" in listed, "control: git does not list the raw name: %r" % listed)
+    code, out = run(top, hub, {"a": prof(p, protected_paths=["infra/**"])}, apply=True)
+    paths = (json.loads(read_branch(r, ".github/tags.json") or "{}").get("tags", {}).get(guard.PROTECTED_TAG) or {}).get("paths")
+    check(paths == ["infra/**"], "a file name that is not UTF-8: the protected paths are %s, want ['infra/**']: %s" % (paths, out))
+
+
 def case_guard_branch_in_use():
     """An open pull request from the guard's branch into another branch than the default one: plasma guard names it, exits 1 and writes
     nothing, so the branch is not reset under it.
@@ -856,7 +873,15 @@ def case_sync_calls():
         write(w.path("config", "projects", "broken.claude.json"), "{")
         code, out = w.plasma("guard", "broken", env=env, raw=True)
         check(code == 1 and "config/projects/broken.claude.json" in out and "unknown" not in out, "a project file with a mistake: exit %s, %s" % (code, out))
+        # Without a NAME it is named too, the other projects are looked at, and the exit is 1. Red (seen): "plasma guard --all beside a file with
+        # a mistake: exit 0, SKIP o/gp (the owner is not admin there)".
+        for argv in (["guard"], ["guard", "--all"]):
+            code, out = w.plasma(*argv, env=env, raw=True)
+            named = [l for l in out.splitlines() if l.startswith("!") and "config/projects/broken.claude.json" in l]
+            check(code == 1 and len(named) == 1 and "o/gp" in out, "plasma %s beside a file with a mistake: exit %s, %s" % (" ".join(argv), code, out))
         os.remove(w.path("config", "projects", "broken.claude.json"))
+        code, out = w.plasma("guard", "--all", env=env, raw=True)
+        check(code == 0, "control: plasma guard --all without that file: exit %s, %s" % (code, out))
         open(log, "w").close()
         for argv in (["sync"], ["sync", "--all"], ["skills"]):
             w.plasma(*argv, env=env, raw=True)
@@ -1403,7 +1428,7 @@ def case_catalogue_path():
     check(ctl.stdout.strip() == "imported", "control: a module beside the package is not importable once its folder is on sys.path: %s" % ctl.stderr[-200:])
 
 
-for case in (case_find, case_stages, case_pr, case_shared_repository, case_nested_project, case_accented_folder, case_guard_branch_in_use, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
+for case in (case_find, case_stages, case_pr, case_shared_repository, case_nested_project, case_accented_folder, case_name_not_utf8, case_guard_branch_in_use, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where

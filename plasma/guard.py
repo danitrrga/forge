@@ -114,7 +114,8 @@ def gh_api(method, path, body=None):
 
 
 def _git(path, *args):
-    r = subprocess.run(["git", "-C", path] + list(args), capture_output=True, text=True, encoding="utf-8")
+    # errors: `ls-files -z` prints a file name as the bytes git holds, which on Linux need not be UTF-8.
+    r = subprocess.run(["git", "-C", path] + list(args), capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.returncode, r.stdout.strip()
 
 
