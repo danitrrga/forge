@@ -332,14 +332,16 @@ python3 scripts/maintenance/two_copies.py --undo --apply   # go back
    `apex wave list` in the folder of each project that uses it: a line that says `active` is an open run, also when its process is `dead`. The clone comes from the folder's `origin`, so work that is not merged there
    is not in it.
 2. **The move.** In the stack it writes a `project_path` that starts with `<ROOT>` as `~/...`, so a building folder outside the home folder stops it. It then clones, sets the clone's git hooks, points the
-   SessionStart row of `~/.claude/settings.json` at the clone, lets the clone run `plasma skills --apply` and `plasma sync --apply --all`, and puts the clone's `plasma` launcher into `~/.local/bin`, the old one kept beside it.
+   SessionStart row of `~/.claude/settings.json` at the clone, lets the clone run `plasma skills --apply` and `plasma sync --apply --all`, and changes the folder that `plasma` in `~/.local/bin` starts.
+   A launcher that starts neither copy, or is not there, is left alone and named.
 3. **After.** Do what its last lines name: frozen projects (nothing is written there, so they go on running the building folder's guard: keep that folder), each plugin linked from inside the building folder with the
-   `plasma plugin add OWNER/REPO` that pins it, and the stack's files to commit and push. Restart open sessions. `plasma doctor` checks the result.
+   `plasma plugin add OWNER/REPO` that pins it, the project files of the stack to commit and push (`git -C ~/stack status` shows them), and a launcher it left
+   alone. Restart open sessions. `plasma doctor` checks the result.
 4. **What it does not list.** In a project whose `AGENTS.md` git tracks, the block that names plasma's folder can have changed: `git status` shows it, and it is committed there. A timer or scheduled task for
    `plasma prune` still names the building folder, where `--apply` is now refused and removes nothing: point it at `~/.plasma/engine/bin/plasma`.
 
 **When it stops half way** the machine works from one of the two folders, guards included. Repair what the message names, then type the same command again to finish, or the `--undo --apply` line to go back; steps already
-done are skipped. The undo points the SessionStart row at the building folder, lets that folder write the setup and puts the old launcher back. It leaves the clone and the `~/...` paths in the stack, which are right
+done are skipped. The undo points the SessionStart row at the building folder, lets that folder write the setup and changes the launcher back to it. It leaves the clone and the `~/...` paths in the stack, which are right
 either way. The two things of step 4 are the person's again.
 
 **The building folder after the move:**

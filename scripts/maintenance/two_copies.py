@@ -25,9 +25,7 @@ if "plasma" not in sys.modules:
     _spec.loader.exec_module(sys.modules["plasma"])
 import argparse  # noqa: E402
 import json  # noqa: E402
-import re  # noqa: E402
 import shlex  # noqa: E402
-import shutil  # noqa: E402
 import subprocess  # noqa: E402
 from plasma import guard, hooks, lib, plugins, swap, sysutil, update  # noqa: E402
 from plasma.swap import Refused  # noqa: E402
@@ -36,7 +34,6 @@ CLEAN = os.path.join(lib.MACHINE, "engine")
 HERE = os.path.join("scripts", "maintenance", "two_copies.py")
 BIN = os.path.join("bin", "plasma")
 ROW = "plasma session-start"  # the marker of the session-start row in plasma/hooks.py
-KEPT = ".before-two-copies"  # what the launcher was, beside it
 LAUNCHERS = [os.path.join(plugins.bin_home(), n) for n in (("plasma.cmd", "plasma") if sysutil.WINDOWS else ("plasma",))]
 
 
@@ -56,36 +53,29 @@ def child(root, *args):
 
 
 # ---------------------------------------------------------------- the steps: each gives (what it is, what does it or None when it is done)
-def in_stack(folder):
-    """{path: document} of the project files whose `project_path` is `folder`, as written there, or lies below it."""
-    docs = {os.path.join(lib.PROJECTS, name + ".claude.json"): doc for name, doc in sorted(lib.projects(raw=True).items())}
-    return {path: doc for path, doc in docs.items() if ((doc.get("project_path") or "").replace("\\", "/") + "/").startswith(folder + "/")}
-
-
 def home_form():
-    """This folder as `~/...`, which names it whichever copy reads it; None when it lies outside the home folder."""
-    if sysutil.is_inside(lib.ROOT, lib.HOME):
-        return "~/" + os.path.relpath(os.path.realpath(lib.ROOT), os.path.realpath(lib.HOME)).replace("\\", "/")
+    """This folder as `~/...`, which names it whichever copy reads it."""
+    return "~/" + os.path.relpath(lib.ROOT, os.path.realpath(lib.HOME)).replace("\\", "/")
 
 
 def stack_paths():
-    files, form = {} if runs(CLEAN) else in_stack(lib.ROOT_TOKEN), home_form()  # once the clean clone runs, <ROOT> is that one
-    if not files:
+    """`<ROOT>` is the copy that reads it, so once the clean clone runs there is nothing left to tell apart."""
+    raw = {} if runs(CLEAN) else lib.projects(raw=True)
+    docs = {name: doc for name, doc in sorted(raw.items()) if (doc.get("project_path") or "").startswith(lib.ROOT_TOKEN)}
+    if not docs:
         return "the projects in this folder are written as ~/... in the stack", None
-    if form is None:
-        raise Refused("%s is outside your home folder, so your stack cannot name it as ~/...; move it below %s" % (lib.ROOT, lib.HOME))
 
     def do():
-        for path, doc in files.items():
-            lib.write_json(path, dict(doc, project_path=form + doc["project_path"][len(lib.ROOT_TOKEN):]), mode="keep", newline=True)
-    return "write %s as %s in your stack: %s" % (lib.ROOT_TOKEN, form, ", ".join(os.path.basename(p) for p in files)), do
+        for name, doc in docs.items():
+            path = home_form() + doc["project_path"][len(lib.ROOT_TOKEN):]
+            lib.write_json(os.path.join(lib.PROJECTS, name + ".claude.json"), dict(doc, project_path=path), mode="keep", newline=True)
+    return "write %s as %s in the project files of your stack: %s" % (lib.ROOT_TOKEN, home_form(), ", ".join(docs)), do
 
 
 def origin(repo):
     """(the address of `repo`'s `origin`, what tells whether two addresses are the same place)."""
     url = swap._git(repo, "remote", "get-url", "origin").strip()
-    slug, folder = guard.slug_of(repo), os.path.join(repo, url)
-    return url, slug.lower() if slug else os.path.realpath(folder) if os.path.isdir(folder) else url
+    return url, (guard.slug_of(repo) or url).lower()
 
 
 def check_clean():
@@ -94,8 +84,6 @@ def check_clean():
         raise Refused("%s is there and is not a clone of this folder's `origin`: move it away and run this again" % CLEAN)
     if not all(os.path.isfile(os.path.join(CLEAN, p)) for p in (BIN, HERE)):
         raise Refused('the clean clone is a version without %s: merge it, type `git -C "%s" pull`, and run this again' % (HERE.replace("\\", "/"), CLEAN))
-    if sysutil.WINDOWS:
-        launcher_texts()
 
 
 def clean_clone():
@@ -120,8 +108,6 @@ def git_hooks():
 
 def point(root):
     """The session-start row runs the checkout `root`, in one write: from then on that one may write this machine, and no other."""
-    if not os.path.isfile(os.path.join(root, BIN)):
-        raise Refused("%s is not a checkout of Plasma" % root)
     row = next(command for _, command, _, marker, _, _ in hooks.USER_HOOKS if marker == ROW)
     here, there = lib.ROOT + "/bin/plasma", root + "/bin/plasma"
     if lib.hook_parts(row):
@@ -134,13 +120,8 @@ def point(root):
         for _, _, _, hook in lib.hook_entries(doc)[0]:
             command, args = hook.get("command"), hook.get("args")
             if isinstance(command, str) and any(os.path.isfile(os.path.join(r, BIN)) for r in lib.session_start_roots(command, args)):
-                fields = lib.hook_fields(row)
-                hook.update(fields)
-                if "args" not in fields:
-                    hook.pop("args", None)
+                hook.update(lib.hook_fields(row))
         lib.write_json(hooks.USER_SETTINGS, doc, mode="keep", backup=True)
-    if not runs(root):
-        raise Refused("%s does not name %s after it was written" % (lib.short(hooks.USER_SETTINGS), root))
 
 
 def session_row():
@@ -156,50 +137,37 @@ def setup_of(root):
     return "%s writes the setup of every project (`plasma skills --apply`, `plasma sync --apply --all`)" % lib.short(root), do
 
 
-def held(path):
-    """What `path` holds: where a link leads, a file's bytes, or None."""
+def in_launcher(root):
+    """How a launcher script in ~/.local/bin names the checkout `root`, as the installers write it: by the way there from its own folder,
+    with the slashes of `sh` or of `cmd`."""
+    path = "../.." + ("~/.plasma/engine" if root == CLEAN else home_form())[1:] + "/bin/plasma"
+    return [path.encode(), path.replace("/", "\\").encode()]
+
+
+def starts(path, root):
+    """Whether the launcher `path`, a link or a script, starts the checkout `root`."""
     if os.path.islink(path):
-        return os.readlink(path)
-    if os.path.isfile(path):
-        with open(path, "rb") as fh:
-            return fh.read()
+        return sysutil.same(path, os.path.join(root, BIN))
+    text = update.content(path) or b""
+    return any(name in text for name in in_launcher(root))
 
 
-def starts_clean(path):
-    """Whether the launcher `path` starts the clean clone, whoever wrote it."""
-    if os.path.islink(path):
-        return sysutil.same(path, os.path.join(CLEAN, BIN))
-    return b"/.plasma/engine/bin/plasma" in (held(path) or b"").replace(b"\\", b"/")
-
-
-def launcher_texts():
-    """{name: text} of the two launchers on Windows, as the clean clone's install.ps1 writes them."""
-    with open(os.path.join(CLEAN, "install.ps1"), encoding="utf-8") as fh:
-        text = fh.read()
-    cmd, sh = re.search(r'^ *\$cmd = "(.*)"$', text, re.M), re.search(r"^ *\$wrapper = @'\n(.*?\n)'@$", text, re.M | re.S)
-    if not (cmd and sh):
-        raise Refused("install.ps1 of the clean clone does not say how `plasma` is started")
-    return {"plasma.cmd": re.sub("`(.)", lambda m: {"r": "\r", "n": "\n"}.get(m[1], m[1]), cmd[1]), "plasma": sh[1]}
-
-
-def launcher():
-    todo = [p for p in LAUNCHERS if not starts_clean(p)]
+def launcher(old, new):
+    """Only the folder it names changes: what else is in it, and one that starts neither copy, is the person's."""
+    todo = [p for p in LAUNCHERS if starts(p, old)]
     if not todo:
-        return "`plasma` starts the clean clone", None
-    for path in todo:
-        if held(path) is not None and held(path + KEPT) not in (None, held(path)):
-            raise Refused("%s is there from an earlier move and is not what %s is now: move it away and run this again" % (path + KEPT, path))
+        return "no `plasma` of %s starts %s" % (lib.short(plugins.bin_home()), lib.short(old)), None
 
     def do():
-        os.makedirs(plugins.bin_home(), exist_ok=True)
         for path in todo:
-            if os.path.lexists(path) and not os.path.lexists(path + KEPT):
-                shutil.copy2(path, path + KEPT, follow_symlinks=False)
-            if sysutil.WINDOWS:
-                plugins._put_shim(path, launcher_texts()[os.path.basename(path)])
-            else:
-                lib.replace_symlink(os.path.join(CLEAN, BIN), path)
-    return "`plasma` starts the clean clone: %s (what is there now is kept beside it, as *%s)" % (", ".join(map(lib.short, todo)), KEPT), do
+            if os.path.islink(path):
+                lib.replace_symlink(os.path.join(new, BIN), path)
+                continue
+            text = update.content(path)
+            for name, other in zip(in_launcher(old), in_launcher(new)):
+                text = text.replace(name, other)
+            update.put_back(path, text)
+    return "`plasma` starts %s: %s" % (lib.short(new), ", ".join(map(lib.short, todo))), do
 
 
 def row_back():
@@ -209,42 +177,26 @@ def row_back():
     return "make this folder the one this machine runs (the session-start row of %s)" % lib.short(hooks.USER_SETTINGS), lambda: child(CLEAN, HERE, "--point", lib.ROOT)
 
 
-def launcher_back():
-    kept = [p for p in LAUNCHERS if os.path.lexists(p + KEPT)]
-    ours = [p for p in LAUNCHERS if p not in kept and starts_clean(p)]
-    if not kept + ours:
-        return "`plasma` is as it was", None
-
-    def do():
-        for path in kept:
-            os.replace(path + KEPT, path)
-        for path in ours:
-            os.unlink(path)
-    return "; ".join((["put back %s" % ", ".join(map(lib.short, kept))] if kept else []) +
-                     (["remove %s, which starts the clean clone and had nothing before it" % ", ".join(map(lib.short, ours))] if ours else [])), do
-
-
-STEPS = [stack_paths, clean_clone, git_hooks, session_row, lambda: setup_of(CLEAN), launcher]
-UNDO = [row_back, lambda: setup_of(lib.ROOT), launcher_back]
+STEPS = [stack_paths, clean_clone, git_hooks, session_row, lambda: setup_of(CLEAN), lambda: launcher(lib.ROOT, CLEAN)]
+UNDO = [row_back, lambda: setup_of(lib.ROOT), lambda: launcher(CLEAN, lib.ROOT)]
 
 
 # ---------------------------------------------------------------- around them
-def refusal(undo):
+def refusal():
     """Why this is not the folder to run it from, or None."""
     if lib.git_dir(lib.ROOT)[1]:
         return "%s is a linked worktree: run this from the main checkout" % lib.ROOT
     if sysutil.same(lib.ROOT, CLEAN):
         return "%s is the clean clone: run this from the folder you build Plasma in" % lib.ROOT
-    installed = lib.installed_root()
-    if installed is None and not undo:
+    if not sysutil.is_inside(lib.ROOT, lib.HOME):
+        return "%s is outside your home folder, so your stack cannot name it as ~/...; move it below %s" % (lib.ROOT, lib.HOME)
+    if lib.installed_root() is None:
         return "this machine runs Plasma from no folder yet: type `python bin/plasma sync --apply --all` here first"
-    if installed is not None and not runs(CLEAN) and not runs(lib.ROOT):
-        return "this machine runs Plasma from %s, which is neither this folder nor %s" % (installed, CLEAN)
-    return None if runs(CLEAN) else lib.may_write()[1] or None
+    return None if runs(CLEAN) else lib.may_write()[1]
 
 
 def left_to_you(undo):
-    """What the person does afterwards, a line or more for each thing."""
+    """What the person does afterwards, a line for each thing."""
     out = []
     if not undo:
         frozen = sorted(n for n, p in lib.projects().items() if p.get("frozen"))
@@ -254,19 +206,12 @@ def left_to_you(undo):
             real = os.path.realpath(plugins.folder(name))
             if sysutil.is_inside(real, lib.ROOT):
                 # A folder with no repository of its own would answer with this one's.
-                slug = None if sysutil.same(lib.git_dir(real)[0], lib.git_dir(lib.ROOT)[0]) else guard.slug_of(real)
-                out.append("plugin %s still runs from %s: %s" % (name, lib.short(real), "%s installs its newest version" % update.add_command(
-                    {"repo": slug, "plugin": name, "key_var": plugins.DEFAULT_KEY}) if slug else "it has no repository on GitHub to install it from"))
-    if os.path.exists(os.path.join(lib.STACK, ".git")) and home_form():
-        status = swap._git(lib.STACK, "status", "--porcelain", "-z", "-uall", "--", "config/projects", GIT_OPTIONAL_LOCKS="0")
-        edited = {entry[3:] for entry in status.split("\0")}
-        rel = {os.path.relpath(p, lib.STACK).replace("\\", "/") for p in in_stack(home_form())} & edited
-        if not undo and not runs(CLEAN):
-            rel |= {os.path.relpath(p, lib.STACK).replace("\\", "/") for p in in_stack(lib.ROOT_TOKEN)}
-        if rel:
-            files = " ".join(sorted(rel))
-            out.append("\n".join(["your stack changed; commit and push it:"] + ['    git -C "%s" %s' % (lib.STACK, c) for c in (
-                "add -- " + files, 'commit -m "plasma: the projects in my own folder" -- ' + files, "push")]))
+                slug = guard.slug_of(real) if os.path.exists(os.path.join(real, ".git")) else None
+                command = update.add_command({"repo": slug or "OWNER/REPO", "plugin": name, "key_var": plugins.DEFAULT_KEY})
+                out.append("plugin %s still runs from %s: %s installs its newest version" % (name, lib.short(real), command))
+        if os.path.exists(os.path.join(lib.STACK, ".git")):
+            out.append('commit and push the project files of your stack that changed: `git -C "%s" status` shows them' % lib.STACK)
+    out += ["%s, left alone: it is not there, or starts neither copy" % lib.short(p) for p in LAUNCHERS if not starts(p, lib.ROOT) and not starts(p, CLEAN)]
     return out + ["restart the sessions that are open"]
 
 
@@ -295,7 +240,7 @@ def main(argv):
             lib.require_write()
             point(a.point)
             return 0
-        why = refusal(a.undo)
+        why = refusal()
         if why:
             raise Refused(why)
         if update.runs_open() and a.apply:
