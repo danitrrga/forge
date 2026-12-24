@@ -122,7 +122,8 @@ Every command takes `--help`. Without `--apply` a command that writes only print
 ### plasma sync
 `plasma sync [NAME | --all] [--apply] [--migrate]` regenerates each project's files (section 2). With a NAME: that project only, no user-scope file; with `--all`:
 every project and the user-scope files; with neither: a dry-run over all. `--apply` needs NAME or `--all`. `--migrate` moves a project's CLAUDE.md and
-CLAUDE.local.md to AGENTS.md and AGENTS.local.md. Run it from the installed checkout: elsewhere it writes nothing and says so. Lines that begin with `!` are problems.
+CLAUDE.local.md to AGENTS.md and AGENTS.local.md. Run it from the installed checkout: elsewhere it writes nothing and says so. Lines that begin with `!` are problems: the run goes on past
+them where it can, ends in an `INCOMPLETE` line and exits 1. A secret missing from a project's `env` leaves out that variable only, and its `!` line names both.
 
 ### plasma skills
 `plasma skills [--apply]` writes what belongs to the user rather than a project: the online skills, the skill links in `~/.claude/skills` and each plugin's
