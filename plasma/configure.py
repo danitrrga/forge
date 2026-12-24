@@ -12,8 +12,8 @@ config/plasma.json (skill_keep) on it, computed when the project is read (skills
   a common skill (common_skills)       off -> skill_keep.common_opt_out[<project file>]       on -> taken out of it again
   a skill of the project's extras row  off -> removed from skill_keep.extras[<project file>]   on -> appended to it
   a skill of a project with no row     its own skills_keep
-  a skill that arrives through a set   refused (exit 2) with the two commands that work: `--off set:NAME`, or that and
-                                       `--on skill:X` for each other member
+  a skill that arrives through a set   (of the row, or of its own skills_keep) refused (exit 2) with the two commands that
+                                       work: `--off set:NAME`, or that and `--on skill:X` for each other member
   a server and an option               the project file's own fields (`servers`, `ui`, `command_guard`, ...)
   with @PROFILE: `skill:` and `set:`   that profile's row, profiles.offered.<name>.skills of the project file
 
@@ -111,17 +111,13 @@ def installed_skills():
 
 def origins(name, prof, sk, brought=None):
     """{skill: sorted layers it comes from} for each skill the project file keeps, and each of `brought` (Plan.from_plugins): `common`,
-    `extras` (named in the row), `set:NAME` (through a set of the row), `project` (the file's own list, for a project with no row),
+    `extras` (named in the row), `project` (named in the file's own list, for a project with no row), `set:NAME` (through a set of either),
     `plugin:NAME` (a plugin it lists brings it); `unsynced` when no layer explains it."""
     fn, extras, sets = name + ".claude.json", sk.get("extras") or {}, _groups()
     labels = {}
-    if fn in extras:
-        for item in extras[fn]:
-            for n in (sets.get(item[1:], []) if item.startswith("@") else [item]):
-                labels.setdefault(n, set()).add("set:" + item[1:] if item.startswith("@") else "extras")
-    else:
-        for n in prof.get("skills_keep") or []:
-            labels.setdefault(n, set()).add("project")
+    for item in extras[fn] if fn in extras else prof.get("_skills_written") or []:  # skills.layered keeps the file's own list there
+        for n in skills.expand_groups([item], sets):
+            labels.setdefault(n, set()).add("set:" + item[1:] if item.startswith("@") else "extras" if fn in extras else "project")
     if fn not in (sk.get("common_exclude") or []):
         opt = set((sk.get("common_opt_out") or {}).get(fn) or [])
         for n in sk.get("common_skills") or []:
@@ -135,7 +131,7 @@ def origins(name, prof, sk, brought=None):
 
 def card(name, prof, full=False):
     """The card of one project as a dict: the short one (name, path, frozen, servers, skills as a count, profiles, options) or,
-    with `full`, the whole (skills as a list with `origins`, plugins, the sets of its row, what it opted out of)."""
+    with `full`, the whole (skills as a list with `origins`, plugins, the sets it lists, what it opted out of)."""
     keep = prof.get("skills_keep")
     if keep is None and prof.get("plugins_keep"):
         keep = []  # trimming with no skill kept: the generator switches every global skill off, it does not keep them all
@@ -146,14 +142,14 @@ def card(name, prof, full=False):
     if not full:
         out["skills"] = "*" if every else len(keep)
     else:
-        sk, fn = _skill_keep(), name + ".claude.json"
+        sk, fn, p = _skill_keep(), name + ".claude.json", Plan(name, None)
         out["skills"] = ["*"] if every else list(keep)
         if not every:
-            p = Plan(name, None)  # `prof` has the plugins' skills in its list already: the file tells the two apart
+            # `prof` has the plugins' skills in its list already: the file tells the two apart.
             out["origins"] = origins(name, skills.expand_keep(skills.merged(p.proj, fn)[0]), sk, p.from_plugins())
         plugins = prof.get("plugins_keep")
         out["plugins"] = ["*"] if plugins is None else list(plugins)
-        out["sets"] = [i[1:] for i in (sk.get("extras") or {}).get(fn, []) if i.startswith("@")]
+        out["sets"] = [i[1:] for i in p.listed() if i.startswith("@")]
         out["opted_out"] = list((sk.get("common_opt_out") or {}).get(fn) or [])
     out["options"] = {k: prof.get(k) if isinstance(prof.get(k), bool) else None for k in OPTIONS}
     out["profiles"] = {"default": given["default"], "offered": list(given["offered"])} if isinstance(given, dict) else None
@@ -291,6 +287,19 @@ class Plan:
     def row(self):
         return (self.sk().get("extras") or {}).get(self.fn)
 
+    def listed(self):
+        """The list a person wrote for this project, where `@NAME` is a set: its extras row, else the file's own skills_keep."""
+        row = self.row()
+        return (self.proj.get("skills_keep") or []) if row is None else row
+
+    def relist(self, names):
+        """Write `names` where listed() read them; the layer's name."""
+        if self.row() is not None:
+            self.table("extras", {})[self.fn] = names
+            return "skill_keep.extras[%s] in %s" % (self.fn, PLASMA_REL)
+        self.proj["skills_keep"] = names
+        return "skills_keep in %s" % self.project_rel()
+
     def excluded(self):
         return self.fn in (self.sk().get("common_exclude") or [])
 
@@ -299,7 +308,8 @@ class Plan:
 
     def kept(self):
         """The skills the project keeps given these tables and this file, or None for a project that keeps every global skill. Mirrors
-        the layers of skills.resolve_lists (extras row, common union, opt-out). A skill not installed here stays: it may be installed
+        the layers of skills.resolve_lists (extras row, common union, opt-out), then opens the sets of the own list, as
+        skills.expand_keep does: an opt-out does not reach a skill of such a set. A skill not installed here stays: it may be installed
         on another machine that shares config/ (the doctor's `skill refs` row names it)."""
         sk, sets, common = self.sk(), _groups(), self.sk().get("common_skills") or []
         own, row, opt, excluded = self.proj.get("skills_keep"), self.row(), self.opted_out(), self.excluded()
@@ -313,7 +323,7 @@ class Plan:
             names = list(own or [])  # no skills_keep and plugins_keep: the project gets the common skills
         if not excluded:
             names = [n for n in names if n not in opt] + [n for n in common if n not in opt]
-        return set(names)
+        return set(skills.expand_groups(names, sets))
 
     def from_plugins(self):
         """{skill: (the plugin that keeps it on, the files whose `plugins` list that plugin)} for the project's own list and its shared
@@ -358,13 +368,8 @@ class Plan:
 
     # -- project-level flags
     def set_off(self, name):
-        row, own = self.row(), self.proj.get("skills_keep") or []
-        if row and "@" + name in row:
-            row[:] = [i for i in row if i != "@" + name]
-            self.record("off", "set", name, "skill_keep.extras[%s] in %s" % (self.fn, PLASMA_REL))
-        elif row is None and "@" + name in own:
-            self.proj["skills_keep"] = [i for i in own if i != "@" + name]
-            self.record("off", "set", name, "skills_keep in %s" % self.project_rel())
+        if "@" + name in self.listed():
+            self.record("off", "set", name, self.relist([i for i in self.listed() if i != "@" + name]))
         else:
             self.need_set(name)
             self.record("off", "set", name, changed=False, note="not in this project's row")
@@ -384,9 +389,9 @@ class Plan:
     def via_set(self, name, prefix=None, row=None):
         """The Refusal for a skill that arrives through a set: why, and the two commands that work."""
         prefix = prefix or "plasma config %s" % self.name
-        row = self.row() if row is None else row
+        row = self.listed() if row is None else row
         sets = _groups()
-        carriers = [i[1:] for i in row or [] if i.startswith("@") and name in sets.get(i[1:], [])]
+        carriers = [i[1:] for i in row if i.startswith("@") and name in sets.get(i[1:], [])]
         if not carriers:
             raise Refusal("skill '%s' of project '%s' is still kept after the change and arrives through no layer this command can edit" % (name, self.name))
         others = [n for c in carriers for n in sets[c] if n != name]
@@ -412,18 +417,14 @@ class Plan:
             self.need_skill(name)
             self.record("off", "skill", name, changed=False, note=self.still_on(name) or "already off")
             return
-        row = self.row()
-        if name in (self.sk().get("common_skills") or []) and not self.excluded():
+        common = name in (self.sk().get("common_skills") or []) and not self.excluded()
+        if common:
             self.table("common_opt_out", {}).setdefault(self.fn, []).append(name)
             layer = "skill_keep.common_opt_out[%s] in %s" % (self.fn, PLASMA_REL)
-        elif row is not None:
-            row[:] = [i for i in row if i != name]
-            layer = "skill_keep.extras[%s] in %s" % (self.fn, PLASMA_REL)
         else:
-            self.proj["skills_keep"] = [n for n in self.proj["skills_keep"] if n != name]
-            layer = "skills_keep in %s" % self.project_rel()
-        if name in (self.kept() or ()):
-            self.via_set(name)
+            layer = self.relist([i for i in self.listed() if i != name])
+        if name in (self.kept() or ()):  # a common skill that a set of the own list brings too needs the opt-out beside the set
+            self.via_set(name, "plasma config %s --off skill:%s" % (self.name, name) if common else None)
         self.record("off", "skill", name, layer, note=self.still_on(name))
 
     def skill_on(self, name):
@@ -440,12 +441,7 @@ class Plan:
                 del opt[self.fn]
             layer = "skill_keep.common_opt_out[%s] in %s" % (self.fn, PLASMA_REL)
         if name not in (self.kept() or ()):
-            if self.row() is not None:
-                self.row().append(name)
-                layer = "skill_keep.extras[%s] in %s" % (self.fn, PLASMA_REL)
-            else:
-                self.proj["skills_keep"] = list(self.proj.get("skills_keep") or []) + [name]
-                layer = "skills_keep in %s" % self.project_rel()
+            layer = self.relist(self.listed() + [name])
         self.record("on", "skill", name, layer, note=self.still_on(name))
 
     def registry(self):
@@ -915,12 +911,12 @@ def sections(name, profile):
         out.append(("sets", [("set:" + s, s, s in carried) for s in sets]))
         return out
     team, note = lib.shared_fields(p.proj) if "shared" in p.proj else ({}, None)
-    row, on = p.row() or [], p.kept()
+    row, on = p.listed(), p.kept()
     if team and "skills_keep" in team:  # the team's list is the whole list, and apply() refuses a change of it
         row, note = team["skills_keep"], "%s lists them: change them there" % p.proj["shared"]
         on = None if "*" in row else set(skills.expand_keep(team)["skills_keep"])
     carried = [i[1:] for i in row if i.startswith("@")]
-    origin = origins(name, skills.layered(p.proj, p.fn), p.sk())
+    origin = origins(name, skills.expand_keep(skills.layered(p.proj, p.fn)), p.sk())
     out = _skill_rows(p, on, carried, lambda n: "%s  (%s)" % (n, ",".join(origin[n])) if n in origin else n)
     if note:
         out[0] = ("%s (%s)" % (out[0][0], note), out[0][1])

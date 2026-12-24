@@ -1119,11 +1119,54 @@ def case_u_origins(w):
     write_json(team, {"plugins": ["both"]})
 
 
+# ---- own: a set in the project's own skills_keep --------------------------------------------------------------------------
+
+def own_world(keep, common=()):
+    """A World whose project `plain` (no extras row) keeps `keep`, with `common` added to the common skills; synced."""
+    w = World()
+    write_json(os.path.join(w.stack, "config", "projects", "plain.claude.json"), dict(w.proj("plain"), skills_keep=keep))
+    if common:
+        doc = w.doc()
+        doc["skill_keep"]["common_skills"] += common
+        write_json(os.path.join(w.stack, "config", "plasma.json"), doc)
+    code, out, err = w.plasma_cmd(["sync", "plain", "--apply"])
+    assert code == 0, (out, err)
+    return w
+
+
+def case_own():
+    """Seen failing: "FAIL own: a skill that a set of the own list keeps on is refused (common []) -- (0, 'plasma config plain: nothing to
+    change (skill:toy-a already off)..."; "FAIL own: --on of a skill the set keeps on changes nothing -- (0, 'plasma config plain: 1
+    change(s)..."; "FAIL own: the screen ticks the set and its skills -- {'set:TOYSET': [False, 'TOYSET'], 'skill:toy-a': [False, 'toy-a']}"."""
+    for common in ([], ["toy-a"]):  # a set's skill that is a common one too: the printed commands opt it out as well
+        w = own_world(["@TOYSET", "toy-d"], common)
+        before = w.tree()
+        code, out, err = w.plasma_cmd(["config", "plain", "--off", "skill:toy-a", "--apply"])
+        check("own: a skill that a set of the own list keeps on is refused (common %s)" % common,
+              code == 2 and "'TOYSET'" in err and w.tree() == before, (code, out, err))
+        cmds = [l.strip() for l in err.splitlines() if l.strip().startswith("plasma config ")]
+        check("own: two commands that work are printed (common %s)" % common, len(cmds) == 2, err)
+        for cmd in cmds[1:]:
+            code, out, err = w.plasma_cmd(shlex.split(cmd)[1:] + ["--apply"])
+            kept = w.kept("plain")
+            check("own: `%s` takes the skill off and leaves the others" % cmd, code == 0 and "toy-a" not in kept and {"toy-b", "toy-d"} <= set(kept),
+                  (code, out, err, kept))
+    w = own_world(["@TOYSET", "toy-d"])
+    before = w.tree()
+    code, out, err = w.plasma_cmd(["config", "plain", "--on", "skill:toy-a", "--apply"])
+    check("own: --on of a skill the set keeps on changes nothing", code == 0 and "already kept" in out and w.tree() == before, (code, out, err))
+    rows = {r[0]: [r[2], r[1]] for _, section in screen_of(w, "plain") for r in section if r[0] in ("set:TOYSET", "skill:toy-a")}
+    check("own: the screen ticks the set and its skills", rows == {"set:TOYSET": [True, "TOYSET"], "skill:toy-a": [True, "toy-a  (set:TOYSET)"]}, rows)
+    code, out, err = w.plasma_cmd(["list", "plain", "--json"])
+    card = json.loads(out)
+    check("own: plasma list names the set", card["sets"] == ["TOYSET"] and card["origins"]["toy-a"] == ["set:TOYSET"], card)
+
+
 def main():
     w = World()
     for fn in (case_a, case_c, case_j, case_r):
         attempt(fn, w)
-    for fn in (case_differing, case_b, case_f, case_g, case_i, case_gone, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t, case_u):
+    for fn in (case_differing, case_b, case_f, case_g, case_own, case_i, case_gone, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t, case_u):
         attempt(fn)
     sandbox.cleanup()
     if failures:
