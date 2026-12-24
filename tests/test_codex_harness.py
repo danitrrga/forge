@@ -775,7 +775,7 @@ check("leftovers, codex on: no line", leftovers() == [], leftovers())
 world(codex=False, harness=True)
 r = leftovers()
 check("leftovers, codex off and plasma's still there: FAIL naming the file and no value",
-      level(r) == "FAIL" and "config.toml" in r.detail and "plasma.rules" in r.detail and (not S1 or "skills" in r.detail) and "toy-secret" not in r.detail, r)
+      level(r) == "FAIL" and "config.toml" in r.detail and "plasma sync --apply --all" in r.detail and "by hand" not in r.detail and "plasma.rules" in r.detail and (not S1 or "skills" in r.detail) and "toy-secret" not in r.detail, r)
 before = open(cfg_path, "rb").read()
 code, out, proj = generate("off-after-on", apply=False, prepare=prep, env=ENV, secrets=SECRETS)
 check("codex off, dry-run: the lines say what would go, nothing is written",
@@ -815,6 +815,49 @@ if CAN_SYMLINK:
     world(integrations={"codex": False, "agy": False})
     code, out, proj = generate("shared-links", prepare=prep)
     check("codex off, agy off: the links go", links_of(proj) == [], out)
+
+# 13d. What a sync leaves alone keeps its record, so the next sync still says it and the row fails until a person takes it out by hand.
+# Red before, for the table and the .bak, whichever switch went off first: "two syncs keep the record and the second still says it --
+# claims 0" and "the row fails, by hand and not by a sync, with no value -- ('PASS', 'codex is off, and nothing plasma wrote for it is left".
+def own_table(project):
+    path = os.path.join(project, ".codex", "config.toml")
+    seed(path, toml_text(project).replace("[shell_environment_policy.set]\n", '[shell_environment_policy.set]\nMY_OWN = "own-value"\n'))
+    return "[shell_environment_policy] left alone", lambda: seed(path, 'model = "m"\n')
+
+
+def broken_bak(project):
+    seed(bak_of(project), "[broken\ntoy-secret-value-old")
+    return ".bak left alone", lambda: os.remove(bak_of(project))
+
+
+def leftovers_line():
+    """The row's level, and its text with the fix registered beside it, as the doctor prints them."""
+    r = leftovers()
+    return level(r), "%s -- %s" % (r.detail, [fix for n, _, fix in adapters.get("codex").doctor_rows() if n == "codex leftovers"][0])
+
+
+for spoil in (own_table, broken_bak):
+    for first, off in (("codex", {"codex": False, "harness": True}), ("codex_harness", {"codex": True, "harness": False})):
+        name = "left-%s-%s" % (spoil.__name__, first)
+        world(harness=True)
+        code, out, proj = generate(name, prepare=prep, env=ENV, secrets=SECRETS)
+        config = os.path.join(proj, ".codex", "config.toml")
+        said, take_out_by_hand = spoil(proj)
+        world(**off)
+        generate(name, prepare=prep, env=ENV, secrets=SECRETS)
+        world(codex=False, harness=True)
+        code, out, proj = generate(name, prepare=prep, env=ENV, secrets=SECRETS)
+        check("%s: two syncs keep the record and the second still says it" % name,
+              len(owned.previous(config, part="codex")[0]) == 1 and any(said in l for l in mcp_line(out)),
+              "claims %d\n%s" % (len(owned.previous(config, part="codex")[0]), out))
+        lvl, line = leftovers_line()
+        check("%s: the row fails, by hand and not by a sync, with no value" % name,
+              lvl == "FAIL" and said in line and "by hand" in line and "sync --apply" not in line
+              and "toy-secret" not in line and "own-value" not in line, (lvl, line))
+        take_out_by_hand()
+        generate(name, prepare=prep, env=ENV, secrets=SECRETS)
+        check("%s: once taken out by hand, the next sync drops the record and the row passes" % name,
+              owned.previous(config, part="codex")[0] == [] and leftovers_line()[0] == "PASS", leftovers_line())
 
 failed = bool(failures)
 for f in failures:

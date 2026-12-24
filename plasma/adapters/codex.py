@@ -333,7 +333,8 @@ def skill_gaps_row():
 
 def leftovers_row():
     """The `codex leftovers` doctor row, only while Codex is off: a FAIL with the lines of a dry-run that would still take something of
-    plasma's out. A link of plasma's shape that nothing says plasma made is named in the PASS and left alone."""
+    plasma's out, or that leave it alone: a sync mends the first, a person the second. A link of plasma's shape that nothing says plasma
+    made is named in the PASS and left alone."""
     from plasma import hooks, lib, skills
     if lib.on("codex"):
         return []
@@ -355,8 +356,12 @@ def leftovers_row():
         if not lines and not lib.on("agy") and skills.recorded_agents_links(prof)[0]:
             unknown.append(name)
     if found:
+        fixes = ["plasma sync --apply --all takes out what it would change"] if any("would " in line for line in found) else []
+        if any(mark in line for line in found for mark in ("left alone", "NOT changed", "is unreadable")):
+            fixes.append("no sync takes out what is left alone or cannot be read: look at it and take it out by hand")
         return lib.Result("FAIL", "codex leftovers", "codex is off and something plasma wrote for it is still there: "
-                          + "; ".join(line.strip() for line in found[:3]) + (" (and %d more)" % (len(found) - 3) if found[3:] else ""))
+                          + "; ".join(line.strip() for line in found[:3]) + (" (and %d more)" % (len(found) - 3) if found[3:] else "")
+                          + " -- " + "; ".join(fixes))
     return lib.Result("PASS", "codex leftovers", "codex is off, and nothing plasma wrote for it is left in %s and %d project(s)%s" % (
         lib.short(hooks.CODEX_HOOKS), looked,
         "; skill links in .agents/skills that no record says plasma made, left alone: " + ", ".join(unknown) if unknown else ""))
@@ -367,7 +372,7 @@ def doctor_rows():
     return [
         ("codex hooks", cli.codex_hooks_row, "plasma sync --apply --all brings ~/.codex/hooks.json in line with codex_harness "
          "(plasma's rows in with it true, out with it false); a file that does not parse is Codex's own to repair"),
-        ("codex leftovers", leftovers_row, "plasma sync --apply --all takes it out"),
+        ("codex leftovers", leftovers_row, ""),
         ("codex trust", trust_row, ""),
         ("codex skill gaps", skill_gaps_row, ""),
     ]
