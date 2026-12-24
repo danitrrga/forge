@@ -585,7 +585,7 @@ mise() { case "$*" in *gitleaks*) command mise "$@" ;; esac; }
         step("a token typed while resolving a merge, %s" % where, which, merged({"a.txt": "main\n"}, typed), 1, "leaks found: 2")
         step("control: a merge that brings the base's old token, %s" % where, which, no_noise, 0, "no leaks found")
     # gitleaks exits 0 when its git fails, so the step has to look: here git cannot write the objects it redoes the merge with.
-    unwritable = "GIT_OBJECT_DIRECTORY=%s GIT_ALTERNATE_OBJECT_DIRECTORIES=$PWD/.git/objects command mise" % os.path.join(bin_dir, "docker").replace("\\", "/")
+    unwritable = "GIT_OBJECT_DIRECTORY=%s GIT_ALTERNATE_OBJECT_DIRECTORIES=$GIT_DIR/objects command mise" % os.path.join(bin_dir, "docker").replace("\\", "/")
     for where, which, old, new in (
             ("the kit's ci.yml", new_commits, '/repo/.git"', '/repo/.git:ro"'),
             ("plasma's own ci.yml", own_new_commits, '/repo/.git"', '/repo/.git:ro"'),
@@ -595,9 +595,14 @@ mise() { case "$*" in *gitleaks*) command mise "$@" ;; esac; }
     for label, w, want, needle in (
             ("control: a clean PR", world({}, {"a.txt": "hello\n"}), 0, "no leaks found"),
             ("control: a PR that commits a token", world({}, {"settings.txt": secret}), 1, "leaks found: 1"),
-            ("control: the base allowlists secret.txt", world({".gitleaks.toml": allow}, {"secret.txt": secret}), 0, "no leaks found")):
+            ("control: the base allowlists the token", world({".gitleaks.toml": allow.replace("paths = ['secret.txt']", "regexes = ['ghp_']")},
+                                                             {"secret.txt": secret}), 0, "no leaks found")):
         for where, which in (("the kit's ci.yml", new_commits), ("githooks/ci-local", local)):
             step("%s, %s" % (label, where), which, w, want, needle)
+    # An allowlist by path holds for the file; ci-local reads the text without its path too.
+    by_path = world({".gitleaks.toml": allow}, {"secret.txt": secret})
+    step("control: the base allowlists secret.txt, the kit's ci.yml", new_commits, by_path, 0, "no leaks found")
+    step("the base allowlists secret.txt, githooks/ci-local", local, by_path, 1, "leaks found: 1")
     d, base, shas = world({}, {"a.txt": "hello\n"})
     step("a base that is no commit, githooks/ci-local", local, (d, "nowhere", shas), 1, "nowhere is not a commit")
     for where, which in (("the kit's ci.yml", new_commits), ("plasma's own ci.yml", own_new_commits)):

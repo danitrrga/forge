@@ -1505,6 +1505,42 @@ def docs_secrets_cases():
         ENV["PATH"] = path
 
 
+def ci_local_cases(name, root, wt, good, token, commit):
+    """githooks/ci-local reads the commits after its base as the push to the docs branch does. Its other steps start nothing here."""
+    script = os.path.join(root, "githooks", "ci-local").replace("\\", "/")
+
+    def scan(what, code_wanted, *needles):
+        code, out = run(["sh", "-c", 'python3() { :; }; mise() { case "$*" in *gitleaks*) shift 4; gitleaks "$@" ;; esac; }; . "$0"', script, good], wt)
+        want(name("ci-local, " + what + " = exit"), code, code_wanted)
+        has(name("ci-local, " + what), out, *needles)
+        lacks(name("ci-local, " + what), out, token)
+        git_out(wt, "reset", "-q", "--hard", good)
+
+    def message(text):
+        git_out(wt, "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "--allow-empty", "-m", "docs: x", "-m", text)
+
+    commit(wt, "notes/c.md", "clean\n")
+    message("clean")
+    scan("clean commits (control)", 0, "commits in range: 2", "no leaks found", "ci-local: all checks passed")
+    message("key " + token)
+    scan("a token in a commit message", 1, "leaks found: 1", "in commit ", "ci-local: FAILED")
+    commit(wt, "package-lock.json", "# key %s\n" % token)
+    scan("a token in package-lock.json", 1, "leaks found: 1", "in commit ")
+    git_out(root, "config", "color.diff", "always")
+    commit(wt, "notes/c.md", "key %s\n" % token)
+    scan("a token, colors always on", 1, "leaks found: 1")
+    git_out(root, "config", "--unset", "color.diff")
+    commit(wt, "notes/c.md", "key %s\n" % token)
+    shown = head(wt)
+    git_out(wt, "replace", shown, git_out(wt, "commit-tree", good + "^{tree}", "-p", good, "-m", "docs: x"))
+    scan("a replaced commit", 1, "leaks found: 1", "in commit " + shown)
+    git_out(wt, "replace", "-d", shown)
+    sides = [git_out(wt, "commit-tree", good + "^{tree}", "-p", good, "-m", "docs: " + side) for side in ("one", "two")]
+    octopus = git_out(wt, "commit-tree", good + "^{tree}", "-p", good, "-p", sides[0], "-p", sides[1], "-m", "docs: three")
+    git_out(wt, "reset", "-q", "--hard", octopus)
+    scan("a merge of three", 1, "ci-local: refused: commit %s merges more than two" % octopus)
+
+
 def _docs_secrets(kind, tools, token):
     root = toy("docs-secrets")
     remote = os.path.join(TMP, "docs-secrets-%d.git" % _n[0])
@@ -1619,6 +1655,7 @@ def _docs_secrets(kind, tools, token):
         push("a grep that cannot " + what, 1, "pre-push: refused: " + needle)
     write(root, "githooks/pre-push", hook.encode(), 0o755)
     git_out(wt, "reset", "-q", "--hard", good)
+    ci_local_cases(name, root, wt, good, token, commit)
     # git shows no patch of what a merge of three adds itself
     write(wt, "notes/o.md", "key %s\n" % token)
     git_out(wt, "add", "notes/o.md")
