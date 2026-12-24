@@ -652,7 +652,7 @@ def add(a, gh=None):  # noqa: C901
     if os.path.lexists(project_file):
         return no(1, "%s is already registered (config/projects/%s)" % (name, key))
     for other, prof in sorted(lib.projects().items()):
-        if not make and prof.get("project_path") and os.path.realpath(os.path.expanduser(prof["project_path"])) == target:
+        if not make and prof.get("project_path") and sysutil.same(prof["project_path"], target):
             return no(1, "%s is already registered as the project %s (config/projects/%s.claude.json)" % (a.target, other, other))
     from plasma import cli
     project = json.loads(cli.example_text("project.claude.json"))

@@ -327,6 +327,13 @@ def a_adopt(w):
           "exit %d, project file %s: %s" % (code, doc, tail(out)))
     check("adopt keeps the folder", open(os.path.join(d, "README.md"), encoding="utf-8").read() == "myapp, mine\n", "README.md changed")
     check("adopt a second time", w.plasma("project", "add", d, "--apply")[0] == 1, "a registered folder was added again")
+    # The same folder in another spelling: another case on macOS, the device prefix on Windows (whose realpath gives the case of the disk).
+    # On Linux another case is another folder. Red (seen on Windows): "adopt a folder registered in another spelling -- exit 0".
+    if sys.platform in ("win32", "darwin"):
+        path = os.path.join(w.stack, "config", "projects", "myapp.claude.json")
+        write_json(path, dict(doc, project_path="\\\\?\\" + os.path.realpath(d) if sysutil.WINDOWS else os.path.realpath(d).upper()))
+        code, out = w.plasma("project", "add", d, "--name", "again")
+        check("adopt a folder registered in another spelling", code == 1 and "already registered as the project myapp" in out, "exit %d: %s" % (code, tail(out)))
 
 
 def a_team(w):
