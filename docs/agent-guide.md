@@ -381,8 +381,8 @@ Fix: `plasma sync --apply --all` brings the file in line; a file that does not p
 
 ### doctor: codex leftovers
 Only while Codex is off: what plasma wrote for it is gone from `~/.codex/hooks.json`, from `~/.codex/skills` and from each project's `.codex/` and `.agents/skills` (these links stay while Antigravity is on, which reads them too). A FAIL names what is still there.
-Fix: `plasma sync --apply --all`, and `plasma skills --apply` for the links in `~/.codex/skills`. What the line calls left alone (an environment table that no longer has plasma's shape, a `.bak` plasma cannot judge) no sync takes out, and it may hold
-secrets: look at it, take it out by hand, and sync again. A `.codex/config.toml` that plasma has no record of writing is not looked at, and a skill link with no record is named and left alone: `plasma uninstall --integration codex --apply` takes those links out.
+Fix: `plasma sync --apply --all`, and `plasma skills --apply` for the links in `~/.codex/skills`. What the line calls left alone (an environment table that no longer has plasma's shape, the table of a server that left the registry, a `.bak` plasma cannot judge) no sync takes out, and it may hold
+secrets: look at it, take it out by hand, and sync again. While something is left alone, a table with a registry server's name in that file is still taken out at each sync. A `.codex/config.toml` that plasma has no record of writing is not looked at, and a skill link with no record is named and left alone: `plasma uninstall --integration codex --apply` takes those links out.
 
 ### doctor: codex trust
 With Codex and `codex_harness` on, every managed project is `trust_level = "trusted"` in `~/.codex/config.toml`. A WARN when that file does not exist yet; a FAIL when it marks a project untrusted or omits one. Fix: open the project

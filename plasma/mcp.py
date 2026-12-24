@@ -744,6 +744,16 @@ def drop_codex_servers(text, names):
     return new, ours, None
 
 
+def _left_registry(path, text, registry):
+    """The servers of `text`, a .codex/config.toml the record says plasma wrote, that are in no registry and have their name in quotes, as plasma
+    writes it: plasma's from before they left the registry, or a person's of the same shape. The record holds no name, so they are only named."""
+    servers = tomllib.loads(text).get("mcp_servers")
+    if not isinstance(servers, dict) or not owned.previous(path, part="codex")[0]:
+        return []
+    lines = {line.strip() for line in text.splitlines()}
+    return [n for n in servers if n not in registry and "[mcp_servers.%s]" % toml_str(n) in lines]
+
+
 POLICY = "shell_environment_policy"
 
 
@@ -845,7 +855,7 @@ def drop_codex_project_mcp(ctx, prof, registry, errors):
     Claude-style from plasma, so plasma takes out of <project>/.codex/config.toml what it wrote there: the
     `[mcp_servers.<name>]` tables (and their `.env` tables) whose name is a registry server, and the
     [shell_environment_policy] table (with its `.set`) when it has the shape plasma writes for this project
-    (drop_codex_policy); one of another shape stays and the line says so. Any other table, key and comment
+    (drop_codex_policy); one of another shape stays and the line says so, and so does a server that left the registry (_left_registry). Any other table, key and comment
     stays, and so does the file itself: plasma keeps no record of who created it, and Codex may have written
     to it since. The once-ever `.bak` that lib.write_text kept of its first replaced content holds the old
     values (resolved secrets among them), so it goes too when it is plasma's (_bak_verdict), and the edit is
@@ -862,7 +872,7 @@ def drop_codex_project_mcp(ctx, prof, registry, errors):
     short = lib.short(path)
     head = "   codex mcp -> %s (%s off: no MCP server written" % (short, "codex_harness" if lib.on("codex") else "codex")
     names = _codex_env_names(prof)
-    parts, written, pwhy = [], None, None
+    parts, written, pwhy, unknown = [], None, None, []
     if os.path.lexists(path):
         # Same as the writer: a link anywhere in the path would send the rewrite wherever it points.
         where = os.path.realpath(path)
@@ -883,12 +893,16 @@ def drop_codex_project_mcp(ctx, prof, registry, errors):
             written = new
         if pwhy:
             parts.append("[%s] left alone, %s" % (POLICY, pwhy))
+        unknown = _left_registry(path, new, registry)
+        if unknown:
+            parts.append("%s left alone, no such server in the registry: plasma's from before, or yours (then write the name without quotes)"
+                         % ", ".join("[mcp_servers.%s]" % toml_str(n) for n in unknown))
     state, why = _bak_verdict(ppath, path, registry)
     if state == "unsure":
         parts.append(".bak left alone, %s" % why)
     if written is not None and ctx.apply:
         lib.write_text(path, written, mode=0o600, backup=False)  # before the .bak goes: a failed write keeps both
-    clean = ctx.apply and not pwhy and state != "unsure"
+    clean = ctx.apply and not pwhy and not unknown and state != "unsure"
     if state == "plasma":
         removed = "would be removed"
         if ctx.apply:
