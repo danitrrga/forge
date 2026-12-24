@@ -782,8 +782,11 @@ for i, (sub, apply) in enumerate(((".agents", True), (".agents", False), (os.pat
              read(gi) if os.path.exists(gi) else None))
 
 # 20. settings.local.json is generator-owned: a project that stops trimming (skills_keep and
-# plugins_keep removed) loses the skillOverrides and enabledPlugins it was given, as it already
-# lost env, while what a session approved stays. Red before: a bare project's
+# plugins_keep removed) loses the skillOverrides it was given, as it already lost env, while what a
+# session approved stays. The enabledPlugins map stays too: no record claims it, so it is the
+# person's (a plugin installed for this one project). A map that a record claims whole goes
+# (tests/test_owned_settings_keys.py, 5). Red while the first sync took the unclaimed one out:
+# "a bare project over a trimmed settings.local.json: exit 0, keys ['env', 'permissions']". Red before: a bare project's
 # stale keys all stayed, "keys ['enabledPlugins', 'env', 'permissions', 'skillOverrides']" with
 # no overrides line, because it returned before reading the file; with an env of its own, env
 # was replaced and "keys ['enabledPlugins', 'env', 'permissions', 'skillOverrides']" still; one
@@ -799,10 +802,10 @@ STALE = {"skillOverrides": {"gsd-x": "off"}, "enabledPlugins": {"p@x": False}, "
 # settings.local.json: exit 0, keys ['env', 'permissions'], overrides lines [... perms allow 1, env 2)]" against the old "env removed".
 COMMON_ENV = {"TOY_ENV": "1", "MCPORTER_CONFIG": os.path.join(HOME, ".config", "mcporter", "mcporter.json")}
 for label, prof, keys, said in (
-        ("a bare project", {}, ["env", "permissions"], "enabledPlugins and skillOverrides removed, perms allow 1, env 2"),
-        ("a project with env", {"env": {"K": "v"}}, ["env", "permissions"], "enabledPlugins and skillOverrides removed, perms allow 1, env 3"),
-        ("a project trimming skills only", {"skills_keep": []}, ["env", "permissions", "skillOverrides"],
-         "plugins untrimmed, skills off 0, kept-global 1, enabledPlugins removed, perms allow 1, env 2")):
+        ("a bare project", {}, ["enabledPlugins", "env", "permissions"], "skillOverrides removed, perms allow 1, env 2"),
+        ("a project with env", {"env": {"K": "v"}}, ["enabledPlugins", "env", "permissions"], "skillOverrides removed, perms allow 1, env 3"),
+        ("a project trimming skills only", {"skills_keep": []}, ["enabledPlugins", "env", "permissions", "skillOverrides"],
+         "plugins unchanged, skills off 0, kept-global 1, perms allow 1, env 2")):
     reset_home()
     name = "untrim-" + label.split()[-1]
     d = os.path.join(TOY, name, "projects", "a")
@@ -814,7 +817,7 @@ for label, prof, keys, said in (
     # 3.6 U2c: every project but plasma's own also gets the `deny` rules on plasma, so a bare project is no longer left alone and
     # its permissions are the stale allow plus that one key (the run said "perms allow 1" where it said nothing before).
     perms = doc["permissions"]
-    check(code == 0 and sorted(doc) == keys and perms.get("allow") == STALE["permissions"]["allow"] and sorted(perms) == ["allow", "deny"]
+    check(code == 0 and sorted(doc) == keys and doc["enabledPlugins"] == STALE["enabledPlugins"] and perms.get("allow") == STALE["permissions"]["allow"] and sorted(perms) == ["allow", "deny"]
           and doc.get("env") == dict(COMMON_ENV, **prof.get("env", {})) and len(line) == 1 and said in line[0],
           "%s over a trimmed settings.local.json: exit %r, keys %r, overrides lines %r" % (label, code, sorted(doc), line))
     code, out, _ = case(name + "-again", {"a": dict(prof, project_path=d)})
