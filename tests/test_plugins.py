@@ -921,6 +921,15 @@ try:
         code = plugins.move_pin("pinned2", True)
     check("a pinned plugin switched to --edit keeps its clone link on update",
           code == 0 and os.path.realpath(link2) == os.path.realpath(mine) and "left alone" in out.getvalue(), (code, out.getvalue(), os.path.realpath(link2)))
+    # The same while the clone is not there (renamed, on a drive that is not mounted): the link is still the person's.
+    # Seen failing: "FAIL an --edit link whose folder is not there stays on update -- (0, 'plugin pinned2: ddddddd -> c0ffeec (owner/pinned2); ...".
+    os.rename(mine, mine + "-away")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = plugins.move_pin("pinned2", True)
+    os.rename(mine + "-away", mine)
+    check("an --edit link whose folder is not there stays on update",
+          code == 0 and os.path.realpath(link2) == os.path.realpath(mine) and "left alone" in out.getvalue(), (code, out.getvalue(), os.path.realpath(link2)))
     run_cli("plugin", "remove", "pinned2")
 
     # a pin that mise installed before plasma unpacked them itself (its link names mise's <installs>/http-<name>/<commit>) is no --edit link:

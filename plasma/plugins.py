@@ -1368,7 +1368,7 @@ def newest(name):
     repository, None), the second None when the pin is already there; (that commit, None, why) when the newest one could not be read; and
     (None, None, what it is) for a folder or an `--edit` link of the person's own, pinned or not, which an update leaves alone."""
     entry, link = pins().get(name), folder(name)
-    if entry is None or (os.path.isdir(link) and not _pin_link(link, name)):  # a pin is kept after `add --edit`
+    if entry is None or (os.path.lexists(link) and not _pin_link(link, name)):  # a pin is kept after `add --edit`
         return None, None, ("linked to %s (plasma plugin add --edit)" % lib.short(os.path.realpath(link)) if os.path.islink(link) else
                             "plugins/%s is a folder of its own" % name)
     code, out, err = _run(["git", "ls-remote", "https://github.com/%s.git" % entry["repo"], "HEAD"], CALL_TIMEOUT, env=lib.git_env(GIT_TERMINAL_PROMPT="0"))
