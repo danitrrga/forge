@@ -2932,7 +2932,7 @@ def build_parser():
     t.set_defaults(fn=run.cmd)
     t = sub.add_parser("shim", help="print a shell function `claude`: `claude @NAME` starts that profile of this project, any other claude is the real one",
                        formatter_class=RAW, epilog=examples("plasma shim --shell fish > ~/.config/fish/conf.d/plasma-claude.fish",
-                                                            "plasma shim --shell bash >> ~/.bashrc",
+                                                            "plasma shim --shell bash >> ~/.bashrc    # on macOS ~/.bash_profile",
                                                             "plasma shim --shell zsh >> ~/.zshrc",
                                                             "plasma shim --check @marketing    # the probe the function calls"))
     which = t.add_mutually_exclusive_group()
