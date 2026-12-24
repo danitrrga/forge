@@ -344,6 +344,9 @@ def leftovers_row():
         found = [] if lib.NOT_ARMED in line else [line]
     except lib.Unreadable as e:
         found = ["%s is unreadable (%s)" % (lib.short(e.path), e.reason)]
+    links = [] if os.path.islink(skill_dir()) else skills.stack_skill_links(skill_dir())
+    if links:
+        found.append("%d link(s) into the stack's skills/ in %s: %s" % (len(links), lib.short(skill_dir()), ", ".join(links)))
     doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"), quiet=True)
     registry = doc.get("servers") if isinstance(doc, dict) else None
     looked, unknown = 0, []
@@ -357,13 +360,15 @@ def leftovers_row():
             unknown.append(name)
     if found:
         fixes = ["plasma sync --apply --all takes out what it would change"] if any("would " in line for line in found) else []
+        if links:
+            fixes.append("plasma skills --apply takes out the links in %s" % lib.short(skill_dir()))
         if any(mark in line for line in found for mark in ("left alone", "NOT changed", "is unreadable")):
             fixes.append("no sync takes out what is left alone or cannot be read: look at it and take it out by hand")
         return lib.Result("FAIL", "codex leftovers", "codex is off and something plasma wrote for it is still there: "
                           + "; ".join(line.strip() for line in found[:3]) + (" (and %d more)" % (len(found) - 3) if found[3:] else "")
                           + " -- " + "; ".join(fixes))
-    return lib.Result("PASS", "codex leftovers", "codex is off, and nothing plasma wrote for it is left in %s and %d project(s)%s" % (
-        lib.short(hooks.CODEX_HOOKS), looked,
+    return lib.Result("PASS", "codex leftovers", "codex is off, and nothing plasma wrote for it is left in %s, %s and %d project(s)%s" % (
+        lib.short(hooks.CODEX_HOOKS), lib.short(skill_dir()), looked,
         "; skill links in .agents/skills that no record says plasma made, left alone: " + ", ".join(unknown) if unknown else ""))
 
 

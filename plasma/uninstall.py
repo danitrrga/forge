@@ -424,10 +424,9 @@ def _by_construction(run, scope):
     n = 0
     plasma_skills = os.path.realpath(os.path.join(lib.STACK, "skills"))
     for agent, d in SKILL_DIRS.items():
-        if not scope.has("whole", agent) or not os.path.isdir(d):
+        if not scope.has("whole", agent):
             continue
-        links = [os.path.join(d, x) for x in sorted(os.listdir(d))]
-        links = [p for p in links if os.path.islink(p) and _inside(os.path.realpath(p), plasma_skills)]
+        links = [os.path.join(d, x) for x in skills.stack_skill_links(d)]
         for p in links:
             run.delete(p)
         if links:
@@ -642,6 +641,33 @@ def main(a):
     return rc
 
 
+def _unreached(run, scope, chosen):
+    """The claims of `chosen` that are files of a project's folder that is not there, each folder named on a '!' line: the folder may be a link that
+    is gone, with the files still where it led, so "already gone" is not known and the claims stay on record. Only for a project NAME: a whole
+    uninstall ends the record anyway."""
+    out = []
+    for pp in scope.ppaths if scope.project else ():
+        here = [] if os.path.isdir(pp) else [(f, c) for f, c in chosen if _inside(f, pp)]
+        if here:
+            run.fail("%s is not there: what plasma wrote in it stays on record (%d claim(s)). If it was a link, make it again and run this again"
+                     % (lib.short(pp), len(here)))
+            out += here
+    return out
+
+
+def _others_servers(run, scope, claims):
+    """Say which servers of this project's folder stay because the record holds them as another project's, the one synced last there."""
+    mine = {os.path.normcase(k): k for pp in (scope.ppaths if scope.project else ()) for k in (mcp.written_key(pp), mcp.project_key(pp))}
+    doc, left = lib.read_json(CLAUDE_JSON, quiet=True) or {} if mine else {}, {}
+    for c in (claims or {}).get(CLAUDE_JSON, []):
+        key = os.path.normcase(c.get("part", "").removeprefix("mcp:"))
+        if key in mine and c["owner"] and c["owner"] not in scope.owners and owned.unchanged(CLAUDE_JSON, c, doc):
+            left.setdefault((mine[key], c["owner"]), set()).add(c["at"][-1])
+    for (key, owner), names in left.items():
+        run.say("   servers left under %s: %s (on record as %s's: with no project file naming this folder, `plasma uninstall %s` takes them out)"
+                % (key, ", ".join(sorted(names)), owner, owner))
+
+
 def _uninstall(run, scope, claims, had_state):
     if claims is None:
         run.say("== claims == NOT RUN, NOT ARMED: no ownership record (%s); only what plasma makes by construction"
@@ -652,12 +678,14 @@ def _uninstall(run, scope, claims, had_state):
         chosen = scope.select(claims)
     deferred = [(f, c) for f, c in chosen
                 if scope.whole and f == USER_SETTINGS and c["kind"] == "hook" and _session_start(c["at"][-1])]
-    handled = _claims(run, [x for x in chosen if x not in deferred])
+    unreached = _unreached(run, scope, chosen)
+    handled = _claims(run, [x for x in chosen if x not in deferred and x not in unreached])
     doc = lib.read_json(CLAUDE_JSON, quiet=True) or {} if scope.kept else {}
     for k in scope.kept:
         left = sorted(c["at"][-1] for c in claims[CLAUDE_JSON] if c.get("part") == "mcp:" + k and owned.unchanged(CLAUDE_JSON, c, doc))
         if left:
             run.say("   servers left under %s: %s (another project is there now)" % (k, ", ".join(left)))
+    _others_servers(run, scope, claims)
     for d, names in scope.shared.items():
         run.say("   %s is left as it is: it is the folder of %s too" % (lib.short(d), ", ".join(names)))
     run.say("== made by construction ==")
@@ -699,15 +727,19 @@ def _uninstall(run, scope, claims, had_state):
         for b in held:
             run.say("   " + lib.short(b))
     run.say("looked at %d claim(s) and %d item(s) plasma made by construction" % (len(chosen), items))
-    if claims is None and not items:
-        if scope.shared:  # nothing of its own to look at: the line above says whose the folder is
-            return 1 if run.failed else 0
-        if not (scope.whole and not run.failed):
+    servers = [] if scope.integration else _unrecorded_servers(scope, claims)
+    if claims is None and not items and not scope.shared:  # shared: nothing of its own to look at, the line above says whose the folder is
+        if not scope.whole or run.failed:
             run.say("FAIL: looked at zero: no ownership record and nothing plasma made by construction")
-            return 1
-        run.say("nothing left of plasma on this machine: no ownership record, no state directory, nothing made by construction")
+            run.failed = True
+        elif not servers:
+            run.say("nothing left of plasma on this machine: no ownership record, no state directory, nothing made by construction")
+    found = servers + (_leftovers() if scope.whole else [])
+    if found:
+        run.say("Left in place (plasma never removes these; each with its command, run by hand%s):" % IN_SHELL)
+        for where, what, cmd in found:
+            run.say("   %s  %s: %s" % (where, what, cmd))
     if scope.whole:
-        _leftovers(run)
         run.say("To delete the plasma checkout itself (never run by plasma)%s: %s" % (IN_SHELL, _remove_command(lib.ROOT)))
     return 1 if run.failed else 0
 
@@ -742,8 +774,24 @@ def _user_path():
         return ""
 
 
-def _leftovers(run):
-    """What plasma made once and an uninstall does not remove, each with its own command (never run by plasma): what install.sh or install.ps1
+def _unrecorded_servers(scope, claims):
+    """_leftovers' rows for the servers in a project's entry of ~/.claude.json that have the name of a registry server and are on no record (it went
+    with a ~/.plasma deleted by hand): plasma's or the person's own, so named, never removed. Only the name: the definition can hold a secret."""
+    registry = (lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"), quiet=True) or {}).get("servers") or {}
+    entries = (lib.read_json(CLAUDE_JSON, quiet=True) or {}).get("projects") or {}
+    known = {tuple(c["at"]) for c in (claims or {}).get(CLAUDE_JSON, [])}
+    out = []
+    for pp in scope.ppaths:
+        for key in dict.fromkeys((mcp.project_key(pp), mcp.written_key(pp))):
+            for name in sorted((entries.get(key) or {}).get("mcpServers") or {}):
+                if name in registry and ("projects", key, "mcpServers", name) not in known:
+                    out.append(("server %s of %s in ~/.claude.json" % (name, lib.short(pp)), "it has the name of a server of your registry and is not on plasma's "
+                                "record, so it may be your own; it can hold an old secret", "in that folder, claude mcp remove -s local %s" % name))
+    return out
+
+
+def _leftovers():
+    """[(where, what, command)] of what plasma made once and an uninstall does not remove, each with its own command (never run by plasma): what install.sh or install.ps1
     made in ~/.local/bin and on PATH, the marketplaces of the plugins, the toolchain files, the person's own data. Only what is there is named."""
     home = lib.HOME
     found = []
@@ -776,13 +824,14 @@ def _leftovers(run):
                        (os.path.join(home, ".default-python-packages"), "mise's default python packages (check it before removing: it may hold your own)")):
         if os.path.lexists(path):
             found.append((lib.short(path), what, _remove_command(path)))
-    installs = os.path.join(home, ".local", "share", "mise", "installs")
+    share = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local") if sysutil.WINDOWS else os.path.join(home, ".local", "share")
+    installs = os.path.join(share, "mise", "installs")
     try:
         names = sorted(os.listdir(installs))
     except OSError:  # not there, or not to be read
         names = []
     for path in (os.path.join(installs, n) for n in names if n.startswith("http-")):
-        found.append((lib.short(path), "a plugin's install by mise", _remove_command(path)))
+        found.append((lib.short(path), "a mise `http:` install: a plugin's from an older plasma, or your own", _remove_command(path)))
     for path, what in ((plugins_dir, "the plugins you added"),
                        (os.path.join(lib.MACHINE, "credentials"), "your credentials"),
                        (os.path.join(lib.MACHINE, "data"), "your data"),
@@ -790,7 +839,4 @@ def _leftovers(run):
                        (lib.STACK, "your stack: config and skills (a git repository of your own, perhaps)")):
         if os.path.lexists(path):
             found.append((lib.short(path), what, _remove_command(path)))
-    if found:
-        run.say("Left in place (plasma never removes these; each with its command, run by hand%s):" % IN_SHELL)
-        for where, what, cmd in found:
-            run.say("   %s  %s: %s" % (where, what, cmd))
+    return found

@@ -723,6 +723,9 @@ def project_error(prof):
             return "memory.url cannot be read as an address"
         if parsed.username is not None or parsed.password is not None:
             return "memory.url must not carry a username or password -- put the credential in memory.token (${NAME})"
+        if "?" in mem["url"] or "#" in mem["url"]:
+            return ("memory.url must not carry a query (?) or a fragment (#): plasma adds /health to it -- a credential goes in memory.token "
+                    "(${NAME})")
         if not parsed.hostname or parsed.scheme != "https" and not (parsed.scheme == "http" and _this_computer(parsed.hostname)):
             return "memory.url is not an https:// address (http:// is only for this computer: localhost, 127.0.0.0/8 or ::1)"
         if "token" in mem and not SECRET_REF.match(mem["token"]):

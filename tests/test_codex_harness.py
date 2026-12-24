@@ -789,6 +789,14 @@ check("codex off, apply: plasma's link goes, the person's stays", links_of(proj)
 check("codex off, apply: the rules file goes", not os.path.exists(os.path.join(proj, ".codex", "rules", "plasma.rules")), out)
 r = leftovers()
 check("leftovers, after the sync: PASS, and says how many projects it looked at", level(r) == "PASS" and "1 project" in r.detail, r)
+if CAN_SYMLINK:  # the user's own Codex skills folder. Red before: "leftovers: a link into skills/ is named, with its command -- PASS".
+    mirror = os.path.join(lib.CODEX_HOME, "skills")
+    os.makedirs(mirror, exist_ok=True)
+    os.symlink(os.path.join(lib.STACK, "skills", "toy-common"), os.path.join(mirror, "toy-common"), target_is_directory=True)
+    r = leftovers()
+    check("leftovers: a link into skills/ is named, with its command -- %s" % level(r),
+          level(r) == "FAIL" and "toy-common" in r.detail and "plasma skills --apply" in r.detail and "plasma sync" not in r.detail, r)
+    os.unlink(os.path.join(mirror, "toy-common"))
 seed(cfg_path, '[mcp_servers.toy-a]\ncommand = "a person\'s now"\n')
 before = open(cfg_path, "rb").read()
 code, out, proj = generate("off-after-on", prepare=prep, env=ENV, secrets=SECRETS)
@@ -858,6 +866,30 @@ for spoil in (own_table, broken_bak):
         generate(name, prepare=prep, env=ENV, secrets=SECRETS)
         check("%s: once taken out by hand, the next sync drops the record and the row passes" % name,
               owned.previous(config, part="codex")[0] == [] and leftovers_line()[0] == "PASS", leftovers_line())
+
+# 13e. A server plasma wrote and that left the registry since: the record does not hold its name, but plasma writes the name in quotes. Its table is
+# named and left alone, the record stays and the row fails until a person takes it out; a table with a bare name is the person's.
+# Red before: "a server gone from the registry: named, left alone and still on record -- claims 0" and "the row names the table -- PASS".
+REGISTRY["servers"]["toy-gone"] = {"command": "node", "args": ["g.js"], "env": {"TOY_K": "toy-secret-value-old"}}
+world(harness=True)
+code, out, proj = generate("left-registry", prepare=prep, servers=("toy-a", "toy-gone"))
+config = os.path.join(proj, ".codex", "config.toml")
+seed(config, toml_text(proj) + '\n[mcp_servers.mine]\ncommand = "mine"\n')
+del REGISTRY["servers"]["toy-gone"]
+world(codex=False, harness=True)
+for _ in range(2):
+    code, out, proj = generate("left-registry", prepare=prep)
+said = [l for l in mcp_line(out) if "toy-gone" in l and "left alone" in l]
+n = len(owned.previous(config, part="codex")[0])
+check("a server gone from the registry: named, left alone and still on record -- claims %d" % n,
+      n == 1 and len(said) == 1 and "mine" not in said[0] and "toy-secret" not in out and sorted(toml_of(proj)["mcp_servers"]) == ["mine", "toy-gone"], out)
+lvl, line = leftovers_line()
+check("a server gone from the registry: the row names the table -- %s" % lvl,
+      lvl == "FAIL" and "toy-gone" in line and "by hand" in line and "sync --apply" not in line and "toy-secret" not in line, line)
+seed(config, '[mcp_servers.mine]\ncommand = "mine"\n')
+generate("left-registry", prepare=prep)
+check("a server gone from the registry: once taken out by hand, the row passes",
+      owned.previous(config, part="codex")[0] == [] and leftovers_line()[0] == "PASS", leftovers_line())
 
 failed = bool(failures)
 for f in failures:

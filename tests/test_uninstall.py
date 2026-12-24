@@ -572,13 +572,21 @@ def resynced():
 
 
 # The link is gone since the last sync: the record still says where the servers are. Red with the keys read from the folders as they
-# are now: "unlinked: uninstall app --apply took the servers out -- ['toy-py']".
+# are now: "unlinked: uninstall app --apply took the servers out -- ['toy-py']". Its files cannot be reached by the link: they stay on record,
+# the run says so and ends with exit 1, and once the link is back they go. Red with their claims dropped as already gone: "unlinked: the
+# files stay on record, a line says why and the exit is 1 -- exit 0 [] 0 claim(s)" and "unlinked: with the link back, its settings go -- exit 0 True".
 resynced()
 os.rmdir(w.app) if os.name == "nt" else os.unlink(w.app)
 code, out = w.plasma("uninstall", "app", "--apply")
 left = sorted((load(w.cj)["projects"].get(key) or {}).get("mcpServers") or {})
-check("unlinked: uninstall app --apply took the servers out -- %s" % left, code == 0 and left == [], sandbox.tail(out, 4))
+check("unlinked: uninstall app --apply took the servers out -- %s" % left, left == [], sandbox.tail(out, 4))
+named = [l for l in out.splitlines() if l.startswith("  ! ") and lib.short(w.app) in l and "is not there" in l]
+kept = [f for f in load(w.registry)["claims"] if f.startswith(w.app + os.sep)]
+check("unlinked: the files stay on record, a line says why and the exit is 1 -- exit %d %s %d claim(s)" % (code, named, len(kept)),
+      code == 1 and len(named) == 1 and os.path.join(w.app, ".claude", "settings.local.json") in kept, out)
 _winapi.CreateJunction(moved, w.app) if os.name == "nt" else os.symlink(moved, w.app)
+code, out = w.plasma("uninstall", "app", "--apply")
+check("unlinked: with the link back, its settings go -- exit %d %s" % (code, os.path.exists(w.slp)), code == 0 and not os.path.exists(w.slp), out)
 
 # Another project is in that folder: the servers under its key are its own. Red with the shared key taken: "shared: uninstall app
 # --apply left the other project's servers -- []".
@@ -715,6 +723,10 @@ code, out = w.plasma("uninstall", "app", "--apply")
 now = contents(w, real)
 check("shared folder, control: with other gone, uninstall app takes the settings -- exit %d %s" % (code, now.get(SETTINGS)),
       code == 0 and SETTINGS not in now, out)  # the servers are on record as other's, whose sync wrote them last
+# Red before: "shared folder: a line says whose the servers left are -- []".
+named = [l for l in out.splitlines() if "servers left under" in l]
+check("shared folder: a line says whose the servers left are -- %s" % named,
+      now["servers"] and len(named) == 1 and "toy-py" in named[0] and "on record as other's" in named[0], out)
 
 # A project that is gone was in two folders: the one a live project has now stays whole, the other is cleaned.
 # Red on 9e5c0a2: "gone project: the folder a live project has now is left whole -- exit 0 ['.agents\\skills\\x', '.claude\\AGENT-SYSTEM.md',
@@ -1280,6 +1292,51 @@ d = World("dryrun", sync=False)
 write_json(d.cj, {"numStartups": 3, "mcpServers": {"mine": {"type": "stdio", "command": "echo"}}, "projects": {}})
 code, out = d.plasma("sync", "--all")
 check("dry-run: no copy written", not os.path.exists(os.path.join(d.machine, "credentials", "user-scope-mcp-servers.json")), out)
+
+# A folder of a mise `http:` install may be a person's own tool, and on Windows mise keeps them under %LOCALAPPDATA%. Red before:
+# "a mise http: install is named as maybe one's own -- []" on Windows, and with "a plugin's install by mise" elsewhere.
+u = World("mise-http", sync=False)
+os.makedirs(os.path.join(u.home, *(("AppData", "Local") if os.name == "nt" else (".local", "share")), "mise", "installs", "http-toytool"))
+code, out = u.plasma("uninstall")
+named = [l for l in out.splitlines() if "http-toytool" in l]
+check("a mise http: install is named as maybe one's own -- %s" % named, len(named) == 1 and "or your own" in named[0], out)
+
+# ~/.plasma deleted by hand and the record with it: a server of the stack's registry in a project's entry of ~/.claude.json is on no record, so
+# it stays, and the list of what stays names it with its command, never its value. Red before: "lost record: the server that stays is named
+# with its command -- []".
+w = shared_world("lost-record")
+reg_file = os.path.join(w.stack, "config", "mcp-registry.json")
+reg = load(reg_file)
+reg["servers"]["toy-sec"] = {"command": sys.executable, "args": ["-c", "pass"], "env": {"TOKEN": "${TOY_TOKEN}"}}
+write_json(reg_file, reg)
+store = os.path.join(w.machine, "credentials", "secrets.json")
+write_json(store, {"TOY_TOKEN": "fake-old-value"})
+project(w, "app", servers=["toy-py", "toy-sec"])
+sync(w, "lost record")
+code, out = w.plasma("uninstall")
+check("lost record: with the record there, nothing is named (control)", code == 0 and "claude mcp remove" not in out, sandbox.tail(out, 8))
+project(w, "app", frozen=True)
+shutil.rmtree(w.machine)
+write_json(store, {})
+doc = load(w.cj)
+doc["projects"][w.app.replace("\\", "/")]["mcpServers"]["mine"] = {"command": "x"}
+write_json(w.cj, doc)
+# An integration's uninstall is not about the projects' servers, so it names none. Red before: "FAIL lost record: --integration names no
+# project's server -- ... server toy-py of ... claude mcp remove -s local toy-py".
+w.set_integration("codex", False)
+code, out = w.plasma("uninstall", "--integration", "codex")
+check("lost record: --integration names no project's server", "looked at" in out and "claude mcp remove" not in out, out)
+# The last two find nothing else of plasma, and name the servers all the same. Red before: "FAIL lost record: the server that stays is named
+# with its command -- []" for the project, and "FAIL lost record: with a server named, it is not said that nothing is left".
+for args in (["uninstall", "app"], ["uninstall", "--apply"], ["uninstall", "app"], ["uninstall"]):
+    code, out = w.plasma(*args)
+    named = [l for l in out.splitlines() if "claude mcp remove -s local" in l]
+    check("lost record: the server that stays is named with its command -- %s" % named,
+          [l.split("remove -s local ")[1] for l in named] == ["toy-py", "toy-sec"] and all(lib.short(w.app) in l for l in named), out)
+    check("lost record: no value and no server of another name is printed", "fake-old-value" not in out and "mine" not in out, out)
+    check("lost record: with a server named, it is not said that nothing is left", "nothing left of plasma" not in out, out)
+check("lost record: what is not on record is not removed",
+      sorted(load(w.cj)["projects"][w.app.replace("\\", "/")]["mcpServers"]) == ["mine", "toy-py", "toy-sec"])
 
 print("%d checks, %d failed" % (n_checks[0], len(failures)))
 sandbox.cleanup(bool(failures))

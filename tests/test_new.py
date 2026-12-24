@@ -457,6 +457,18 @@ def a_team_member(w):
     check("a member without the team's plugin: the plugin is missing, with the command", "plugin notyet" in missing and "plasma plugin add" in missing, missing)
 
 
+def a_claude_plugin(w):
+    """Listing a plugin that Claude Code loads turns it on, so the project file does not write down the plugins and skills the member has that day.
+    Red (seen): "a plugin Claude Code loads: no list of the day" -- project file {..., 'plugins_keep': ['mine@market'], ...}, --team too."""
+    write(os.path.join(w.plugin, "plasma-plugin.json"), json.dumps({"ignore": True, "harness": ["claude"]}) + "\n")
+    write_json(os.path.join(w.home, ".claude", "settings.json"), {"enabledPlugins": {"mine@market": True}})
+    d = w.existing()
+    code, out = w.plasma("project", "add", d, "--team", "--plugin", "toyplug", "--apply")
+    doc = w.project_file() or {}
+    check("a plugin Claude Code loads: no list of the day", doc.get("project") and not {"plugins_keep", "skills_keep"} & set(doc),
+          "project file %s: %s" % (doc, tail(out)))
+
+
 def a_setup_env(w):
     """A plugin's `env` names the secret its setup command needs; it comes from credentials/secrets.json, not from the caller's shell.
     Red (seen): "setup gets the secret of the store" failed, env.log held 'unset' -- run_command passed git_env() alone.
@@ -752,7 +764,7 @@ def a_setup_failures(w):
 def main():
     for label, fn in (("the old command", a_old_command), ("plan", a_plan), ("make", a_make), ("adopt", a_adopt), ("team", a_team), ("team member", a_team_member),
                       ("docs branch", a_docs_branch), ("docs branch, no guard", a_docs_branch_no_guard), ("docs branch, shared", a_docs_branch_shared),
-                      ("docs branch, no team", a_docs_branch_alone),
+                      ("docs branch, no team", a_docs_branch_alone), ("a plugin Claude Code loads", a_claude_plugin),
                       ("setup env", a_setup_env), ("setup failures", a_setup_failures), ("no guard", a_no_guard), ("a kit file of their own", a_own_kit_file), ("the kit of a Node.js folder", a_kit_variant), ("command guard", a_command_guard),
                       ("command guard, team", a_command_guard_team), ("command guard, shared", a_command_guard_shared),
                       ("no command guard", a_no_command_guard), ("no guard keeps the guard", a_no_guard_keeps_command_guard), ("a refused guard", a_refused),

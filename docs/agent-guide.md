@@ -10,18 +10,21 @@ The installed copy is `~/.plasma/engine/docs/agent-guide.md`. `README.md` is the
 
 | Folder | Holds | Written by |
 |---|---|---|
-| `~/.plasma/engine` | the engine: this repository's checkout (`bin/plasma`, `plasma/`, `hooks/`, `scripts/`, `examples/`) | `git pull` (`plasma update plasma --apply`) |
+| `~/.plasma/engine` | the engine: this repository's checkout (`bin/plasma`, `plasma/`, `hooks/`, `scripts/`, `examples/`) | `plasma update` (`git fetch`, then each changed file is replaced whole) |
 | `~/stack` | the person's setup: `config/` (`plasma.json`, `projects/NAME.claude.json`, `mcp-registry.json`, `AGENT-SYSTEM.md`, `toolchain.json`) and `skills/` | the person and their agent, with file tools; a git repository of their own when they keep one (the path is fixed: to keep it elsewhere, make `~/stack` a symbolic link to that folder) |
 | `~/.plasma` | the machine: `credentials/secrets.json`, `data/`, `logs/`, `state/`, `plugins/` | plasma's commands |
 
 A plugin (apex, a design plugin) is a repository of its own that `plasma plugin add OWNER/REPO` pins in `config/toolchain.json`; plasma downloads
 and unpacks it itself into `~/.plasma/data/plugins/NAME/COMMIT` (no mise, so Windows' Smart App Control has no unsigned program to block)
 and links `~/.plasma/plugins/NAME` to it. A plugin's `plasma-plugin.json` declares what it brings, from the keys in `plasma/plugins.py` `KEYS`: `skills`,
-`scripts`, `instructions`, `harness`, `permissions_file`, `ignore`, `settings`, `setup`, `guide`, `worktrees`, `env`, `catalogue` and `gate`.
+`scripts`, `instructions`, `harness`, `permissions_file`, `ignore`, `settings`, `setup`, `guide`, `worktrees`, `env`, `catalogue`, `busy` and `gate`.
+`busy` is how `plasma update` learns that work is running: a list whose first word is a Python file of the plugin (`["scripts/runs.py", "--open"]`), run in the
+folder of every project on this machine that lists the plugin, a frozen one too. It prints one line for each open run, with how to carry it on or drop it, and
+nothing when there is none, and exits 0. Another exit code, or 30 seconds without an end, is no answer.
 plasma names no plugin in its code: every doctor row below that concerns plugins is written for any of them.
 
 The engine writes only from the installed checkout (`lib.may_write()`): a linked git worktree, a plain copy and a toy HOME write nothing,
-or only their own toy world. That is why a change to the engine is made in a worktree and reaches the machine by a merge and a pull.
+or only their own toy world. That is why a change to the engine is made in a worktree and reaches the machine by a merge and `plasma update`.
 
 ## 2. Data flow and write safety
 
@@ -83,7 +86,7 @@ file of the project is written and two windows run two profiles. `plasma new @NA
 the one a session runs, `plasma run @NAME "PROMPT"` runs one headless.
 
 A project's `memory` backend is claude-mem-lite (`claude-mem-lite` in `plugins_keep`) or Hindsight (a `memory` field: `{"backend": "hindsight", "url",
-"bank", "token": "${NAME}"?}`; `url` is an `https://` address, or `http://` for a server on this machine: `localhost`, 127.0.0.0/8 or `::1`). With Hindsight, plasma writes the server, the two
+"bank", "token": "${NAME}"?}`; `url` is an `https://` address, or `http://` for a server on this machine: `localhost`, 127.0.0.0/8 or `::1`, with no `?` or `#`). With Hindsight, plasma writes the server, the two
 session hooks and the connection env only on a machine where the client is staged at `~/.hindsight/coding-agents/dist/`; elsewhere it writes none and
 the doctor says `NOT RUN, NOT ARMED` (see `### doctor: memory`). A project has one backend or none; the doctor names one that has none until it is in `config/memory-known-empty.json`.
 
@@ -134,7 +137,7 @@ nothing uses it, it is not locked and GitHub says a pull request from its exact 
 `plasma guard [NAME | --all] [--apply]` sets up the pull-request guard in each repository whose project file says `default_branch_protected`: auto-merge on, a ruleset with a
 pull-request rule, the review gate's caller workflow (a PR) and, on a public repository, the Actions policy that allows `pull_request_target`. A dry-run without `--apply`;
 `--apply` writes to GitHub and needs a NAME or `--all`. It takes two runs: merge the pull request the first one opens, and once the gate has posted on a later pull request run the command again,
-which makes `Review gate` a required check. It exits 1 and names the policy when one of the owner's Actions policies blocks the gate. It exits 1, changes nothing and names the pull request when an open one from `plasma/pr-guard` goes into another branch than the default one. The `pr guard` doctor row says when it is owed.
+which makes `Review gate` a required check. It exits 1 and names the policy when one of the owner's Actions policies blocks the gate. A project file with a mistake is named on a `!` line and the exit is 1; without a NAME the other projects are still looked at. It exits 1, changes nothing and names the pull request when an open one from `plasma/pr-guard` goes into another branch than the default one. The `pr guard` doctor row says when it is owed.
 
 The ruleset accepts the status `Review gate` only from the GitHub Actions app, once the gate was seen posting there (a workflow of the pull request itself can still post that status); the way back is to set
 the check's source to "any source" in the repository's ruleset settings, and, since the next `--apply` binds it again, to revert the binding in `plasma/guard.py` too.
@@ -155,7 +158,7 @@ runs in the plugin's own repository, so a group argument is refused.
 
 ### plasma plugin
 `plasma plugin add OWNER/REPO[@COMMIT]`, `add NAME --edit PATH`, `list`, `remove NAME` and `update NAME [--apply]` manage plasma plugins (section 4). `add` pins the repository in `config/toolchain.json` and
-downloads and unpacks it itself (no mise), then makes its `bin/` commands reachable as `plasma skills --apply` does; `update` moves the pin (a dry-run without `--apply`). Windows needs Developer Mode, since a plugin's skills are linked.
+downloads and unpacks it itself (no mise), then makes its `bin/` commands reachable as `plasma skills --apply` does; `update` is `plasma update NAME` (a dry-run without `--apply`). Windows needs Developer Mode, since a plugin's skills are linked.
 
 ### plasma toolchain
 `plasma toolchain [--fix]` checks the third-party tools that `config/toolchain.json` pins (mise installs the tools, plasma itself the plugin pins, pip the libraries; mise's `plasma.toml` and the pip file are needed only when
@@ -193,21 +196,52 @@ is the probe the function asks. Nothing is installed: the person writes the outp
 `plasma lock [--apply]` records the versions of what mise does not install (plugins, outside skills, MCP packages) in `config/plasma.lock.json`. With nothing to record it writes the file with empty sections.
 
 ### plasma update
-`plasma update [NAME... | --all] [--apply]` shows what each `track: latest` entry of `config/toolchain.json` would move to; NAME may also be a plugin or `plasma` (the engine: `git pull --ff-only` of a clone under `~/.plasma`), and `--all` covers the entries, the plugins, the engine and the stack (`~/stack`, pulled the same way when it is a git repository);
-`--apply` needs a NAME or `--all`, writes the file, then runs `plasma toolchain --fix`, `plasma skills --apply` (when an archive changed) and `plasma lock --apply`, stopping at the first failure. `--check [--md]`
-prints the pins and the lock as they are, asking upstream nothing.
+`plasma update` moves the engine, the plugins, the stack and the tools to their newest version, writes the setup and checks it. It goes back by itself when the new version is broken.
+
+| Form | Does |
+|---|---|
+| `plasma update` (the same: `--apply`, `--apply --all`) | the whole update |
+| `plasma update --dry-run` (the same: `--all` alone) | shows what would move and writes nothing |
+| `plasma update NAME...` | shows what these would move to: an entry of `config/toolchain.json`, a plugin, or `plasma` (the engine) |
+| `plasma update NAME... --apply` | moves only these, not the stack. A plugin or the engine asks about open runs first; the setup is then written and checked by `plasma update` |
+| `plasma update --check [--md]` | prints the pins and the lock as they are, asking upstream nothing |
+
+`--dry-run` with `--apply` is refused. A `frozen` entry never moves.
+
+**Before anything moves** it names what is a folder of the person's own and so stays (an engine that is not a clone under `~/.plasma`, a plugin linked with `--edit`), and asks each plugin through its
+`busy` key (section 1). An open run stops the update: finish or drop it as its line says. A plugin that does not answer stops it too, with the project and the command's own error: repair
+that, or run `plasma plugin add OWNER/REPO` with the pin's own repository, which moves a pinned plugin without asking. A project whose file cannot be read stops it as well, since its plugins cannot be asked: the message names the file to repair. No option goes on without an answer. A plugin without the key is
+named as not asked and stops nothing; apex is asked only once its own version has the key, so until then see to its open runs yourself.
+
+**The new version is broken** when `plasma skills --apply` or `plasma sync --apply --all` fails and did not before, when `plasma doctor` ends without its `SUMMARY:` line, or when a row it printed
+before has more FAILs than before. An old problem does not count. A row that is new, `toolchain` and `pr guard` are reported with their fix and undo nothing; so is a tool that does not install, which keeps its new pin. An engine whose command guard fails
+its trial does not move, and what had moved goes back. The same happens when the stack stops half way because a program holds one of its files. Going back returns the engine, the plugins and the stack to the old version, and the FAIL lines that caused it are printed. When a held file keeps the engine from going
+back, the command prints what finishes it.
+
+**Exit codes.** 0: the setup is written and as good as before, also when nothing was new or the stack stayed where it is. 1: a run is open, a plugin did not answer, a project's file cannot be read, the update went back, or a tool needs the person.
+
+**The stack** moves when it is a git repository with an upstream. The update writes pins into `config/toolchain.json` and `config/plasma.lock.json`, never commits them, and names at the end the files to commit
+and push. Pins left uncommitted do not block the next update; any other edit in the way does, and so do local commits: the stack stays as it is and the command prints what to type. For local commits:
+
+```sh
+git -C ~/stack pull --rebase
+git -C ~/stack push
+```
+
+When the rebase stops at `config/toolchain.json` or `config/plasma.lock.json` and the person's commits changed only pins there, take the incoming version: the next update works the pins out again. A stop at anything
+else is the person's to settle, or to leave with `git -C ~/stack rebase --abort`.
 
 ### plasma session-start
 `plasma session-start` is the SessionStart hook: it syncs only the project the session opened in, reports only what changed or failed and always exits 0.
 
 ### plasma lint
 `plasma lint (--staged | --all | --range A..B | --message FILE | --issue FILE) [--root DIR] [--docs]` scans for personal data that must not be published: home paths, addresses, private IP ranges, tailnet names,
-private-key headers, files over 1 MiB, fonts and unpinned images. `--all` is every engine file, `--range` the commits of a push (messages too), `--root` another repository's. The git hooks
+private-key headers, access tokens (GitHub, Anthropic, OpenAI, AWS, Slack; the finding names the kind and the line, never the value), files over 1 MiB, fonts and unpinned images. `--all` is every engine file, `--range` the commits of a push (messages too), `--root` another repository's. The git hooks
 in `githooks/` run it on every commit, message and push. `--docs` is the docs branch's mode: a bare date is not flagged (the text there records decisions by date) and every other pattern is;
 the hooks pick it for the branch `apex-docs` (a push to that ref, a commit on that branch), so a date in an engine commit is still refused.
 A push to `apex-docs`, which no pull request and so no CI reads first, is also scanned for secrets by `githooks/pre-push`: gitleaks 8.30.1 (through `mise`, else a `gitleaks` on PATH) over every commit the remote lacks (its files, and its message, file names and added lines as text; in a line of more than 100 kB a secret can be missed),
 with its default rules or the `.gitleaks.toml` of plasma's checkout, never a file of the pushed branch. A finding refuses the push, also when a later commit takes the secret out: rewrite the commit that added it, which the refusal names. A merge of more than two branches at once is refused. With no gitleaks to run
-the push is refused too: install gitleaks or `mise`. A false positive gets an `[[allowlists]]` entry in plasma's `.gitleaks.toml`, by `regexes` or `stopwords`: one by `paths` or `commits` holds for the files, not for the text.
+the push is refused too: install gitleaks or `mise`. A false positive gets an `[[allowlists]]` entry in plasma's `.gitleaks.toml`, by `regexes` or `stopwords`: one by `paths` or `commits` holds for the files, not for the text. The lint refuses the token kinds it knows whatever `.gitleaks.toml` says.
 `--issue FILE` reads the text of an issue before it is published: the title on the first line of FILE, then the body. Lines that start with `#` are read (they are headings there) and a
 bare date is not flagged. Exit 0 is clean, 1 a hit, and 2 a text that was not checked, never a pass: no private list (`NOT RUN, NOT ARMED`), a file that is empty or one that is not UTF-8.
 
@@ -249,9 +283,9 @@ Profiles, projects, hooks, `plasma.json` and credentials are never taken, and th
 ### plasma uninstall
 `plasma uninstall [NAME | --integration N] [--apply]` lists, then takes out, what plasma wrote: each value of the ownership record that is still unchanged, then what is plasma's by construction (skill links,
 the plugins' commands in `~/.local/bin`, a project's `.agents/skills` links, the guard hook entries, the copies of `AGENT-SYSTEM.md`), then plasma's SessionStart row and last the record. A value that was edited stays and is named on a `!` line.
-`--integration N` takes out one integration's share once it is off; `NAME` one frozen project's, its servers under a folder it was in before included. A folder another project file resolves to, frozen or not, is left whole and named on a line, and the user-scope files
+`--integration N` takes out one integration's share once it is off; `NAME` one frozen project's, its servers under a folder it was in before included. When its folder is not there (a link that is gone), what plasma wrote in it stays on record and the exit is 1: make the link again and run it again. Servers on record as another project's stay and are named. A folder another project file resolves to, frozen or not, is left whole and named on a line, and the user-scope files
 stay when the project's folder is the home or above it; while a project file cannot be read, `NAME` is refused: repair that file first. The checkout stays, and so do the
-install script's files in `~/.local/bin` and its PATH entry, the plugins' marketplace entries in Claude Code, the credentials, the data and the stack: the command prints how to remove each one (on Windows for PowerShell) and never runs it.
+install script's files in `~/.local/bin` and its PATH entry, the plugins' marketplace entries in Claude Code, a project's server that has a registry name and is not on the record, the credentials, the data and the stack: the command prints how to remove each one (on Windows for PowerShell) and never runs it.
 
 ## 8. Setup recipes
 
@@ -282,7 +316,8 @@ with `shared` pointing at that file and the team's fields come from the reposito
 
 **Work on the engine from a clone.** `plasma plugin add NAME --edit PATH` links a plugin you are editing. For the engine itself work in a git worktree: only the installed checkout writes.
 
-**Update.** `plasma update --all --apply` (the engine, the stack, the plugins and the pins), then `plasma skills --apply`, `plasma sync --apply --all` and `plasma doctor`.
+**Update.** `plasma update --dry-run` to look, then `plasma update`; exit 1 says what to do (section `plasma update`). Commit and push the files of the stack it names. The first update from a version
+older than this command still runs the old code: `plasma update --apply --all`, `plasma skills --apply`, `plasma sync --apply --all` and `plasma doctor`, once.
 
 ## 9. Doctor rows
 
@@ -313,7 +348,7 @@ skill, or delete it if it was meant to be the global one. Frozen projects are sk
 
 ### doctor: project roots
 A FAIL when a project with skills of its own sits inside another project's git repository: Claude Code applies the outer project's settings there too, and an outer "off" beats the inner "on", so the nested
-project's own skills never show. Fix: `git init` in the nested project's folder and ignore it from the outer repository, one repository per project.
+project's own skills never show. Fix: `git init` in the nested project's folder and ignore it from the outer repository, one repository per project. By name, a frozen project is a SKIP.
 
 ### doctor: frozen drift
 For each frozen project, the keys of `settings.local.json` that differ from what plasma would write if it were not frozen. A WARN names them: Claude Code rewrites that file itself (approvals, permissions), so
@@ -343,12 +378,12 @@ Fix for a missing plugin: `claude plugin marketplace add DietrichGebert/ponytail
 
 ### doctor: memory
 `scripts/sync/memory_doctor.py`: memory is the one subsystem that fails silently, so each project is checked on its own backend. One backend per project at most (`memory-backend` FAILs for two). Once one project has a memory,
-the row is a WARN naming the projects that have none; `NAME/memory-backend` in `config/memory-known-empty.json` silences it for one. claude-mem-lite: its store directory exists and is writable, rows were written, no session is stuck `active`, the plugin is enabled and installed.
+the row is a WARN naming the projects that have none; `{"known": {"NAME/memory-backend": {"why": "...", "since": "..."}}}` in `config/memory-known-empty.json` silences it for one (a name outside `known` is a FAIL). claude-mem-lite: its store directory exists and is writable, rows were written, no session is stuck `active`, the plugin is enabled and installed.
 **Hindsight** (a `memory` field naming it), with the client staged at `~/.hindsight/coding-agents/dist/claude-hook.js`: `hindsight-hooks`, the two rows `claude-hook.js` (UserPromptSubmit) and `claude-stop-hook.js` (Stop) are in the
 project's `settings.local.json` by exact command (fix: `plasma sync --apply NAME`); `hindsight-node`, `node` is on PATH (the rows run it); `hindsight-server`, one `GET <url>/health` answers within five seconds (a stopped
 server is a FAIL naming the URL). The check never writes a memory. **With no client staged** the project's line is `NOT RUN, NOT ARMED: the client is not staged on this machine, so nothing was looked at -- run
 `npx @vectorize-io/hindsight-coding-agents install claude-code`...`: another machine runs that Hindsight. After that command, describe the server `hindsight` in `config/mcp-registry.json`;
-the next `plasma sync` takes out, on a `!` line, the one the installer registers for every project, which is intended. The row is neither a PASS nor a FAIL. Codex checks (`codex-trust`, `codex-untrusted`) run while Codex is on. The row runs on Windows too.
+the next `plasma sync` takes out the one the installer registers for every project (its line says `moved the user-scope MCP servers ...`), which is intended. The row is neither a PASS nor a FAIL. Codex checks (`codex-trust`, `codex-untrusted`) run while Codex is on. The row runs on Windows too.
 
 ### doctor: toolchain
 `config/toolchain.json`'s tools (mise; a plugin pin is plasma's own download), npm and pip libraries and files are installed at their pinned
@@ -384,9 +419,9 @@ By `codex_harness` in `config/plasma.json`: false (the default), `~/.codex/hooks
 Fix: `plasma sync --apply --all` brings the file in line; a file that does not parse is Codex's own to repair. A SKIP while Codex is off.
 
 ### doctor: codex leftovers
-Only while Codex is off: what plasma wrote for it is gone from `~/.codex/hooks.json` and from each project's `.codex/` and `.agents/skills` (these links stay while Antigravity is on, which reads them too). A FAIL names what is still there.
-Fix: `plasma sync --apply --all`. What the line calls left alone (an environment table that no longer has plasma's shape, a `.bak` plasma cannot judge) no sync takes out, and it may hold
-secrets: look at it, take it out by hand, and sync again. A `.codex/config.toml` that plasma has no record of writing is not looked at, and a skill link with no record is named and left alone: `plasma uninstall --integration codex --apply` takes those links out.
+Only while Codex is off: what plasma wrote for it is gone from `~/.codex/hooks.json`, from `~/.codex/skills` and from each project's `.codex/` and `.agents/skills` (these links stay while Antigravity is on, which reads them too). A FAIL names what is still there.
+Fix: `plasma sync --apply --all`, and `plasma skills --apply` for the links in `~/.codex/skills`. What the line calls left alone (an environment table that no longer has plasma's shape, the table of a server that left the registry, a `.bak` plasma cannot judge) no sync takes out, and it may hold
+secrets: look at it, take it out by hand, and sync again. While something is left alone, a table with a registry server's name in that file is still taken out at each sync. A `.codex/config.toml` that plasma has no record of writing is not looked at, and a skill link with no record is named and left alone: `plasma uninstall --integration codex --apply` takes those links out.
 
 ### doctor: codex trust
 With Codex and `codex_harness` on, every managed project is `trust_level = "trusted"` in `~/.codex/config.toml`. A WARN when that file does not exist yet; a FAIL when it marks a project untrusted or omits one. Fix: open the project

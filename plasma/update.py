@@ -12,17 +12,16 @@ leaves it (`frozen`, the why says why). What "latest" means depends on the entry
   pip library   the newest release on PyPI, only when it has a wheel for the python minor the manifest pins
                 (a library that would not install leaves a new python with none: .apex/durable/toolchain-design.md section 5)
 
-A NAME that is a plugin (`plasma plugin list`) or `plasma` (the engine, plugin zero) is not an entry of the manifest: a plugin's `http:` pin moves
-to its repository's newest commit and is installed and relinked as at `plasma plugin add` (plugins.move_pin; `plasma plugin update NAME` is
-this same command), a plugin linked with `--edit` is left alone, the engine moves by `git pull --ff-only` when it is a clone under ~/.plasma, and
-then the stack: `git pull --ff-only` in ~/stack when it is a git repository. `--all` covers the entries, the plugins, the engine and the stack.
-The pip libraries pin Linux wheels, so off Linux they are a SKIP. The pull steps and the pin moves run on every OS.
-
-`plasma update --check [--md]` asks upstream nothing: it prints the pins of the manifest and the lock as they are, for release
-notes (lockfile.cmd_versions; it was `plasma versions`). A dry-run prints one line per entry and writes nothing. --apply writes config/toolchain.json and then runs what makes
-the machine match it, stopping at the first step that fails and saying what to run from there:
+Plain `plasma update` (`--apply` and `--all --apply` say the same) moves everything, writes the setup and checks it, and goes back when the new
+version is worse (`everything`). NAME alone, `--all` alone and `--dry-run` look, print one line per entry and write nothing. `NAME --apply` moves that
+entry, plugin (`plasma plugin update NAME` is the same) or `plasma`, the engine, and writes no setup. For entries it writes config/toolchain.json and then
+runs what makes the machine match it, stopping at the first step that fails and saying what to run from there:
 `plasma toolchain --fix`, the install of each changed pip library (--fix never upgrades one that is present),
 `plasma skills --apply` when an archive changed, `plasma lock --apply`.
+The pip libraries pin Linux wheels, so off Linux they are a SKIP. The swaps and the pin moves run on every OS.
+
+`plasma update --check [--md]` asks upstream nothing: it prints the pins of the manifest and the lock as they are, for release
+notes (lockfile.cmd_versions; it was `plasma versions`).
 """
 import argparse
 import concurrent.futures
@@ -39,7 +38,7 @@ import tarfile
 import urllib.parse
 import urllib.request
 
-from plasma import lib, lockfile, plugins, skillpins, sysutil, toolchain
+from plasma import lib, lockfile, plugins, skillpins, swap, sysutil, toolchain
 
 LATEST_TIMEOUT, FETCH_TIMEOUT, MAX_BYTES, WORKERS = 120, 60, 256 * 1024 * 1024, 6
 VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]*$")
@@ -49,6 +48,10 @@ PYPI = "https://pypi.org/pypi/%s/json"
 NEWER = "held: pin %s is newer than upstream's latest %s"  # never a downgrade; an archive's commit has no order, so it has none of this
 ARCH = platform.machine()
 ENGINE = "plasma"  # plugin zero: the engine answers to this name beside the plugins
+PINS, LOCK = "config/toolchain.json", "config/plasma.lock.json"  # the two files of the stack that this command writes
+CHECK = (("skills", "--apply"), ("sync", "--apply", "--all"), ("doctor",))  # what writes the setup and looks at it
+ROW = re.compile(r"^(PASS|WARN|SKIP|FAIL)  (.{22}).*", re.M)  # a line of lib.report, whose name column is 22 wide
+APART = ("toolchain", "pr guard")  # rows that do not judge a new version: the tools move on their own, and GitHub answers for the other
 
 
 class Row:
@@ -329,7 +332,7 @@ def with_python(version):
     python3 (toolchain.python_exe asks mise first): plain `python3`, which pip and the check then ask, is the python that
     `plasma toolchain --fix` just installed and not the one this process started with. Yields why not (the directory
     could not be found) or None; no version: nothing changes."""
-    if not version:
+    if not version or sysutil.WINDOWS:  # on Windows python_exe asks no PATH, and mise's python there has no bin/python3
         yield None
         return
     code, out, err = toolchain.tool_run(["mise", "where", "python@" + version], toolchain.LIST_TIMEOUT, cwd=lib.HOME)
@@ -377,50 +380,125 @@ def step_lock():
     return lockfile.cmd_lock(argparse.Namespace(apply=True))
 
 
-def checkout_pull(label, path, apply):
-    """The lines of a git checkout moved by `git pull --ff-only`; the exit code. A pull that cannot fast-forward (a local commit, or an edit
-    the incoming change would overwrite, or no upstream) changes nothing and says what to run."""
-    env = lib.git_env(GIT_TERMINAL_PROMPT="0")
-    git = lambda *argv: plugins._run(["git", "-C", path] + list(argv), LATEST_TIMEOUT, env)  # noqa: E731
-    code, head, err = git("rev-parse", "HEAD")
-    if code != 0:
-        print("! %s: `git rev-parse HEAD` in %s failed (%s)" % (label, lib.short(path), err))
+def follow(label, repo, found, apply, move):
+    """The lines of a checkout that goes to the commit `found` (swap.newest) by `move(old, new)`; the exit code."""
+    old, new, why = found
+    if new and apply:
+        why = move(old, new)
+    if why:
+        print("! %s: %s" % (label, why))
         return 1
-    if not apply:
-        print("%s: %s is a git repository; --apply runs `git pull --ff-only` there" % (label, lib.short(path)))
-        return 0
-    code, _, err = git("pull", "--ff-only")
-    if code != 0:
-        print("! %s: %s cannot be fast-forwarded (a local commit, an edit in the way or no upstream: %s); nothing changed. Run `git -C %s status`, "
-              "commit or set aside what is there, then `git -C %s pull --rebase`" % (label, lib.short(path), err, path, path))
-        return 1
-    code, new, err = git("rev-parse", "HEAD")
-    if code != 0 or new.strip() == head.strip():
+    if not new:
         print("%s: up to date" % label)
-        return 0
-    _, log, _ = git("log", "--format=%h %s", "%s..%s" % (head.strip(), new.strip()))
-    came = log.strip().splitlines()
-    print("%s: pulled %d commit(s)" % (label, len(came)))
-    for l in came[:10]:
-        print("  " + l)
+    elif not apply:
+        print("%s: %s -> %s, would move; pass --apply" % (label, old[:7], new[:7]))
+    else:
+        came = swap._git(repo, "log", "--format=%h %s", "%s..%s" % (old, new)).splitlines()
+        print("%s: %s -> %s, %d commit(s)" % (label, old[:7], new[:7], len(came)))
+        for l in came[:10]:
+            print("  " + l)
     return 0
 
 
-def engine_step(apply):
-    """The engine is plugin zero: a git clone under ~/.plasma moves by git; any other checkout is the developer's own."""
+def engine_here():
+    """Whether the engine, plugin zero, is the clone under ~/.plasma that an update moves; a line says so when it is the developer's own checkout."""
     inside = sysutil.is_inside(lib.ROOT, lib.MACHINE) and not sysutil.same(lib.ROOT, lib.MACHINE)
-    if not (inside and os.path.exists(os.path.join(lib.ROOT, ".git"))):
-        print("engine: %s is not a git clone under ~/.plasma, left alone (update it with git where it lives)" % lib.short(lib.ROOT))
-        return 0
-    return checkout_pull("engine", lib.ROOT, apply)
+    if inside and os.path.exists(os.path.join(lib.ROOT, ".git")):
+        return True
+    print("engine: %s is not a git clone under ~/.plasma, left alone (update it with git where it lives)" % lib.short(lib.ROOT))
+    return False
 
 
-def stack_step(apply):
-    """The stack, ~/stack: `git pull --ff-only` when it is a git repository, so a second machine keeps up with it."""
-    if not os.path.exists(os.path.join(lib.STACK, ".git")):
-        print("stack: %s is not a git repository, so the stack is not tracked: nothing to pull" % lib.short(lib.STACK))
-        return 0
-    return checkout_pull("stack", lib.STACK, apply)
+def engine_step(apply, found=None):
+    return follow("engine", lib.ROOT, found or swap.newest(lib.ROOT, fetch=apply), apply, lambda old, new: swap.move(lib.ROOT, old, new, swap.guard_trial))
+
+
+def by_hand(manifest):
+    """What a person writes in config/toolchain.json: all of it but the version and the checksum of an entry this command may move."""
+    doc = json.loads(manifest)
+    for e in doc.get("tools", []) + doc.get("pip", []):
+        if e.get("track", "latest") != "frozen":
+            e["version"] = None
+            if "checksum" in e.get("options", {}):
+                e["options"]["checksum"] = None
+    return doc
+
+
+def only_ours(rel, base, data):
+    """Whether `data` differs from the file `rel` of the commit `base` only in what this command writes there."""
+    if rel == LOCK:
+        return True
+    try:
+        return by_hand(data) == by_hand(swap._git(lib.STACK, "show", "%s:%s" % (base, rel)))
+    except (swap.Refused, ValueError, TypeError, AttributeError):  # not in that commit, or not a manifest: a person's
+        return False
+
+
+def content(path):
+    if os.path.isfile(path):
+        with open(path, "rb") as fh:
+            return fh.read()
+
+
+def put_back(path, data):
+    """`path` holds `data` again, with the mode it has, or is gone when that is None. Not by lib.write_text, which refuses while settings.json
+    cannot be read."""
+    path = os.path.realpath(path)
+    if data is None and os.path.exists(path):
+        swap._patient(os.unlink, path)
+    elif data != content(path):
+        tmp, there = "%s.tmp.%d" % (path, os.getpid()), os.path.exists(path)
+        try:
+            with open(lib._create(tmp, None if sysutil.WINDOWS and there and not sysutil.is_private(path) else 0o600), "wb") as fh:
+                fh.write(data)
+            if there:
+                shutil.copymode(path, tmp)
+            swap._patient(os.replace, tmp, path)
+        finally:
+            lib._remove(tmp)
+
+
+def move_stack(old, new):
+    """swap.move for the stack. Of the two files this command writes, one that holds no change of the person's takes the incoming version
+    first, so it is not in the way; when the stack does not move after all, its content comes back."""
+    aside, why = {}, "interrupted"
+    try:
+        for rel in swap._git(lib.STACK, "diff", "--name-only", old, new, "--", PINS, LOCK).splitlines():
+            path = os.path.join(lib.STACK, rel)
+            if os.path.isfile(path) and not os.path.islink(path) and only_ours(rel, old, content(path)):
+                aside[rel] = content(path)
+        if aside:
+            swap._git(lib.STACK, "restore", "--worktree", "--source=" + new, "--", *aside)
+        why = swap.move(lib.STACK, old, new)
+    except swap.Refused as e:
+        why = str(e)
+    finally:
+        if why:
+            for rel, data in aside.items():
+                put_back(os.path.join(lib.STACK, rel), data)
+    return why and '%s. To keep an edit of yours: `git -C "%s" commit -am "my changes"`, and run this again' % (why, lib.STACK)
+
+
+def stack_found(fetch):
+    """swap.newest of the stack, ~/stack; None, and a line that says so, when it is not a git repository."""
+    if os.path.exists(os.path.join(lib.STACK, ".git")):
+        return swap.newest(lib.STACK, fetch)
+    print("stack: %s is not a git repository, so the stack is not tracked: nothing to pull" % lib.short(lib.STACK))
+
+
+def stack_step(apply, found):
+    """A second machine keeps up with the stack by it. One that cannot follow stays as it is and is no failure: the exit code is 0 always."""
+    if found and follow("stack", lib.STACK, found, apply, move_stack):
+        git = '    git -C "%s" ' % lib.STACK
+        try:
+            ahead = swap._git(lib.STACK, "rev-list", "@{u}..HEAD")  # none: the branch can follow, and something else stopped it
+        except swap.Refused:
+            print("  a branch gets its upstream with:\n%spush -u origin HEAD" % git)
+            return 0
+        if ahead:
+            print("  your commits go on top of the incoming ones with:\n%spull --rebase\n%spush" % (git, git))
+            print("  when that stops at %s or %s and your commits changed only pins there, take the incoming version: the next update works them out again" % (PINS, LOCK))
+    return 0
 
 
 def plugin_names():
@@ -433,18 +511,11 @@ def plugin_names():
 
 
 def plugin_part(names, apply):
-    """The plugins and engine of `names` (all of them when None), then the stack: one line or more each. The exit code."""
-    known = plugin_names()
-    asked = [n for n in (names if names is not None else [ENGINE] + known)]
-    if apply:
-        ok, refusal = lib.may_write()
-        if not ok:
-            print(refusal)
-            return 1
+    """The plugins and the engine of `names`: one line or more each. The exit code."""
     code = 0
-    for n in asked:
-        code |= engine_step(apply) if n == ENGINE else plugins.move_pin(n, apply)
-    return code | stack_step(apply)
+    for n in names:
+        code |= (engine_step(apply) if engine_here() else 0) if n == ENGINE else plugins.move_pin(n, apply)
+    return code
 
 
 def plugin_cmd(a):
@@ -452,34 +523,262 @@ def plugin_cmd(a):
     if a.target not in plugin_names() + [ENGINE]:
         print("! plasma plugin update %s: no plugin of that name (known: %s)" % (a.target, ", ".join([ENGINE] + plugin_names())))
         return 1
-    return cmd(argparse.Namespace(names=[a.target], all=False, apply=a.apply, check=False, md=False))
+    return cmd(argparse.Namespace(names=[a.target], all=False, apply=a.apply, dry_run=False, check=False, md=False))
+
+
+def add_command(entry):
+    """What pins the plugin of `entry` at its repository's newest commit, and asks its running version nothing."""
+    name = "" if entry["repo"].split("/")[1].lower() == entry["plugin"] else " --name " + entry["plugin"]
+    key = "" if entry["key_var"] == plugins.DEFAULT_KEY else " --key-var " + entry["key_var"]
+    return "`plasma plugin add %s%s%s`" % (entry["repo"], name, key)
+
+
+def runs_open(again=False):
+    """Whether an update has to stay away: a plugin says that a run is open in a project, or gave no answer. Each one is named, and the
+    plugins that have no way to say it, unless this is asked `again`."""
+    running, unanswered, not_asked = plugins.busy()
+    pins = plugins.pins()
+    for plugin, why in [] if again else not_asked:
+        print("plugin %s: not asked whether a run is open (%s)" % (plugin, why))
+    for project, plugin, line in running:
+        print("! %s: a run of plugin %s is open: %s" % (project, plugin, line))
+    for project, plugin, why in unanswered:
+        if plugin is None:
+            print("! %s: its plugins cannot be asked whether a run is open; repair %s" % (project, why))
+        else:
+            print("! %s: plugin %s did not answer whether a run is open: %s%s" % (
+                project, plugin, why, "\n    %s installs its newest version" % add_command(pins[plugin]) if plugin in pins else ""))
+    if running or unanswered:
+        print("nothing was updated; run this again when %s" % ("no run is open" if running else "every plugin answers"))
+    return bool(running or unanswered)
+
+
+def child(*args, capture=False):
+    """`plasma ARGS` of the version that is on disk now."""
+    sys.stdout.flush()
+    return lib.run([os.path.join("bin", "plasma"), *args], capture=capture, env=lib.git_env())
+
+
+def check():
+    """The version on disk writes the setup and looks at it: {name: its FAIL lines} for each command of CHECK and each row `doctor` printed."""
+    seen = {}
+    for args in CHECK:
+        command, why = "plasma " + " ".join(args), None
+        print("  " + command)
+        r = child(*args, capture=True)
+        if args[0] != "doctor":
+            why = "failed (exit %s)" % r.returncode if r.returncode else None
+        elif not re.search("^SUMMARY: ", r.stdout, re.M):
+            why = "ended without its SUMMARY line"
+        seen[command] = ["`%s` %s" % (command, why)] if why else []
+        if why:
+            print(r.stdout + r.stderr)
+    for m in ROW.finditer(r.stdout):
+        seen.setdefault(m[2].strip(), []).extend([m[0]] if m[1] == "FAIL" else [])
+    return seen
+
+
+def worse(before, now):
+    """(the lines that say the version on disk is broken, the other new problems) of two `check`s."""
+    broken, other = [], []
+    for name, fails in now.items():
+        known = before.get(name, [])
+        if len(fails) > len(known) or fails and name == "plasma doctor":
+            (broken if name in before and name not in APART else other).extend([l for l in fails if l not in known] or fails)
+    return broken, other
+
+
+class Kept:
+    """What going back needs, taken once the old version has written the setup."""
+
+    def __init__(self):
+        self.settings = os.path.join(lib.HOME, ".claude", "settings.json")
+        self.files = {p: content(p) for p in [self.settings] + [os.path.join(lib.STACK, rel) for rel in (PINS, LOCK)]}
+        self.links = {n: os.path.realpath(plugins.folder(n)) for n in plugin_names() if os.path.islink(plugins.folder(n))}
+        self.repos = []  # (its folder, old, new, its move), the last one the first to go back
+
+
+def go_back(kept, before):
+    """Everything as it was, then the old version writes the setup and looks at it. The exit code, 1."""
+    stuck, engine_left = [], None
+
+    def tried(do, *args):
+        try:
+            why = do(*args)
+        except (OSError, swap.Refused) as e:
+            why = str(e)
+        if why:
+            stuck.append(why)
+        return why
+
+    def back(repo, old, new, move):
+        """Why `repo` is not at `old`, or None. HEAD alone does not say it: a move that stopped half way leaves it there and files of `new`
+        beside it. The two files that this command writes are put back below."""
+        if swap._git(repo, "rev-parse", "HEAD").strip() != old or set(swap.left(repo, old, new)) - {PINS, LOCK}:
+            why = move(new, old)
+            return why and "%s is not back: %s" % ("the engine" if repo == lib.ROOT else "the stack", why)
+
+    if not lib.may_write()[0]:
+        tried(put_back, kept.settings, kept.files[kept.settings])
+    for repo in reversed(kept.repos):
+        if tried(back, *repo) and repo[0] == lib.ROOT:
+            engine_left = repo[1]
+    for path in list(kept.files)[1:]:
+        tried(put_back, path, kept.files[path])
+    for n in plugin_names():
+        link = plugins.folder(n)
+        if n in kept.links and kept.links[n] != os.path.realpath(link):
+            tried(plugins._link, n, kept.links[n])
+        elif n not in kept.links and plugins._pin_link(link, n):
+            tried(lib.unlink, link)
+    if engine_left:
+        print("! %s\nClose what holds it, then type (the first drops every edit of yours in that folder):" % "\n".join(stuck))
+        print('    git -C "%s" reset --hard %s\n    plasma update' % (lib.ROOT, engine_left))
+        return 1
+    print("\n== the setup with the old version ==")
+    stuck += worse(before, check())[0]
+    child("toolchain", "--fix")
+    print("\n! not everything is as it was:\n%s" % "\n".join(stuck) if stuck else "\nthe old version is back, and works as before")
+    return 1
+
+
+def everything():
+    """Plain `plasma update`; the exit code. 0: the setup is written and as good as before. 1: a run is open or there was no answer, the engine
+    cannot follow, the new version went back, or a tool or the setup needs the person."""
+    here, found, pins = engine_here(), {n: plugins.newest(n) for n in plugin_names()}, plugins.pins()
+    for n, (old, _, why) in found.items():
+        if old is None:
+            print("plugin %s: %s, left alone; %s pins it" % (n, why, add_command(pins[n]) if n in pins else "`plasma plugin add OWNER/REPO`"))
+    if runs_open():
+        return 1
+    engine = swap.newest(lib.ROOT, fetch=True) if here else None
+    if engine and not engine[1] and engine_step(True, engine):
+        return 1
+    stack = stack_found(True)
+    if stack and not stack[1]:
+        stack_step(True, stack)
+    for n, (old, _, why) in found.items():
+        if old and why:
+            print("! plugin %s: %s; it stays at %s" % (n, why, old[:7]))
+    # None for a frozen pin: the incoming stack may release it, and only then is its remote asked.
+    follows = {n: None if pins[n].get("track") == "frozen" else new or old for n, (old, new, why) in found.items() if old and not why}
+    # A pin that came with the stack, or was never installed: the folder is not the install of its pin.
+    stale = [n for n in follows if not sysutil.same(plugins.pin_installed(pins[n]) or "", plugins.folder(n))]
+    moving = bool(engine and engine[1] or stack and stack[1] or stale or [n for n in follows if found[n][1]])
+    before, kept = {}, None
+    if moving:
+        print("\n== the setup with the version you have ==")
+        before = check()
+        if runs_open(again=True):
+            return 1
+        kept = Kept()
+        print("\n== moving ==")
+    else:
+        print("nothing to move; the setup is written and checked all the same")
+    try:
+        if moving:
+            if stack and stack[1]:
+                kept.repos.append((lib.STACK, stack[0], stack[1], move_stack))
+                had = swap.left(lib.STACK, *stack[:2])
+                stack_step(True, stack)  # one that stays is named, and the rest moves
+                if swap._git(lib.STACK, "rev-parse", "HEAD").strip() != stack[1] and set(swap.left(lib.STACK, *stack[:2])) - {PINS, LOCK, *had}:
+                    raise swap.Refused("the stack stopped half way, with files of both versions")
+            for n, sha in follows.items():
+                if sha is None:
+                    old, new, why = plugins.newest(n)
+                    if old and why:  # as before the move: no answer keeps the pin and undoes nothing
+                        print("! plugin %s: %s; it stays at %s" % (n, why, old[:7]))
+                    sha = new or old
+                if plugins.move_pin(n, True, sha):
+                    raise swap.Refused("plugin %s did not move" % n)
+            if engine and engine[1]:  # the last one: from here on this program runs only git, what it already loaded and children
+                kept.repos.append((lib.ROOT, engine[0], engine[1], lambda old, new: swap.move(lib.ROOT, old, new)))
+                if engine_step(True, engine):
+                    raise swap.Refused("the engine did not move")
+            print("\n== the setup with the new version ==")
+        tidy = not child("toolchain", "--fix").returncode  # the pins that came with the stack
+        now = check()
+        broken, problems = worse(before, now)
+        if broken:
+            raise swap.Refused("\n".join(broken))
+    except BaseException as e:  # Ctrl+C too
+        if not moving:
+            raise
+        print("\n! this update goes back, because of:\n%s" % (e if isinstance(e, swap.Refused) else "%s: %s" % (type(e).__name__, e)))
+        return go_back(kept, before)
+
+    doc = toolchain.entries()[0] if os.path.exists(toolchain.MANIFEST) else None
+    entries = [label for label, _, e in select(doc, [])[0] if e.get("track", "latest") != "frozen"] if doc else []
+    if entries:
+        print("\n== the tools ==")
+        tidy = not child("update", *entries, "--apply").returncode and tidy
+    if problems:
+        print("problems that undo nothing:\n" + "\n".join(problems))
+    mine = [l[3:] for l in swap._git(lib.STACK, "status", "--porcelain", "-uall", "--", PINS, LOCK).splitlines()] if stack else []
+    if mine:
+        print("the pins of your stack changed; commit and push them:")
+        print("\n".join('    git -C "%s" %s' % (lib.STACK, c) for c in ("add -- " + " ".join(mine), 'commit -m "plasma update" -- ' + " ".join(mine), "push")))
+    if not tidy:
+        print("! a tool needs you: its line above says why, and `plasma update` tries again")
+    print("a session that is open gets all of this when you restart it")
+    return 0 if tidy and not any(now["plasma " + " ".join(c)] for c in CHECK) else 1
+
+
+def alone(work):
+    """work(), unless another update is running. Not lib.lock: the programs an update starts take that one."""
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(sysutil.lock(lib.machine_dir("state", "update.lock"), 0))
+        except TimeoutError:
+            print("! plasma update: another update is running; run this again when it has ended")
+            return 1
+        return work()
 
 
 def cmd(a):
-    """plasma update [NAME... | --all] [--apply] | --check [--md]: see the module docstring. Exit 1 when an entry could not be asked, a
-    NAME is unknown, an --apply names no scope, or a step failed."""
+    """plasma update [NAME...] [--apply | --dry-run] | --check [--md]: see the module docstring. Exit 1 also when an entry could not be asked, a
+    NAME is unknown or a step failed."""
     names = list(a.names or [])
-    scoped = [n for n in names if n == ENGINE or n in plugin_names()] if not (a.check or a.md) else []
-    if scoped and a.all:
-        print("! plasma update: NAME... and --all together: give one or the other")
-        return 1
-    if not scoped and not (a.all and not a.check and not a.md):
-        return toolchain_part(a, names)
-    rest = [n for n in names if n not in scoped]
-    code = toolchain_part(a, rest) if rest or a.all else 0
-    return code | plugin_part(scoped or None, a.apply)
-
-
-def toolchain_part(a, names):
-    """The entries of config/toolchain.json of `names` (all with --all), and --check: what `cmd` did before plugins."""
-    if a.md and not a.check:
-        print("! plasma update --md: only with --check")
-        return 1
-    if a.check:
+    if a.check or a.md:
+        if a.md and not a.check:
+            print("! plasma update --md: only with --check")
+            return 1
         if names or a.all or a.apply:
             print("! plasma update --check: it takes no NAME, --all or --apply (it prints what is pinned and locked now)")
             return 1
         return lockfile.cmd_versions(a)
+    if a.dry_run and a.apply or names and a.all:
+        print("! plasma update: %s" % ("--dry-run and --apply: give one or the other" if a.dry_run and a.apply else
+                                       "NAME... and --all together: give one or the other"))
+        return 1
+    look = a.dry_run or not a.apply and (names or a.all)
+    ok, refusal = (True, "") if look else lib.may_write()
+    if not ok:
+        print(refusal)
+        return 1
+    if not names and not look:
+        return alone(everything)
+    if not names:
+        code = stack_step(False, stack_found(False)) | toolchain_part(a, []) | plugin_part(plugin_names() + [ENGINE], False)
+        print("nothing written; `plasma update` does all of it")
+        return code
+    scoped = [n for n in names if n == ENGINE or n in plugin_names()]
+    rest = [n for n in names if n not in scoped]
+
+    def named():
+        if scoped and a.apply and runs_open():
+            return 1
+        return (toolchain_part(a, rest) if rest else 0) | plugin_part(scoped, a.apply)
+
+    if not (scoped and a.apply):  # names of entries take no lock: everything() starts this very command while it holds it
+        return named()
+    code = alone(named)
+    print("`plasma update` writes the setup and checks it")
+    return code
+
+
+def toolchain_part(a, names):
+    """The entries of config/toolchain.json of `names`, every one when there is none."""
     if not os.path.exists(toolchain.MANIFEST):
         print(lib.NOT_ARMED + "no config/toolchain.json, so nothing is pinned to update (examples/toolchain.json is the template)")
         return 0
@@ -488,17 +787,6 @@ def toolchain_part(a, names):
     if why or why2:
         print("! %s" % (why or why2))
         return 1
-    if names and a.all:
-        print("! plasma update: NAME... and --all together: give one or the other")
-        return 1
-    if a.apply and not (names or a.all):
-        print("! plasma update --apply: name the entries to update, or pass --all (a dry-run with no name lists every entry)")
-        return 1
-    if a.apply:
-        ok, refusal = lib.may_write()
-        if not ok:
-            print(refusal)
-            return 1
     chosen, unknown = select(doc, names)
     if unknown:
         print("! plasma update: unknown %s (known: %s)" % (", ".join(unknown), ", ".join(l for l, _, _ in select(doc, [])[0])))
@@ -510,8 +798,8 @@ def toolchain_part(a, names):
     count = lambda s: sum(r.status == s for r in rows)  # noqa: E731
     print("%d to update, %d up to date, %d skipped, %d could not be asked" % (len(updates), count("same"), count("skip"), len(errors)))
     if not a.apply:
-        if updates:
-            print("nothing written; pass --apply with NAME... or --all to write config/toolchain.json and install them")
+        if updates and names:
+            print("nothing written; pass --apply to write config/toolchain.json and install them")
         return 1 if errors else 0
     if not updates:
         return 1 if errors else 0

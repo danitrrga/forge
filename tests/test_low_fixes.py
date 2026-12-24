@@ -79,12 +79,12 @@ LEFT = ("import argparse, os, sys; sys.path.insert(0, sys.argv[1])\nfrom plasma 
         "os.listdir = listdir\nrun = uninstall.Run(False)\n")
 
 
-def leftovers(user_path="", unreadable="", call="uninstall._leftovers(run)"):
+def leftovers(user_path="", unreadable="", call="uninstall.main(argparse.Namespace(integration=None, project=None, apply=False))"):
     r = subprocess.run([sys.executable, "-c", LEFT + call, engine, user_path, unreadable], cwd=engine, env=env, capture_output=True, text=True, timeout=120)
     return (r.stdout + r.stderr).splitlines()
 
 
-installs = os.path.join(HOME, ".local", "share", "mise", "installs")
+installs = os.path.join(HOME, *(("AppData", "Local") if WINDOWS else (".local", "share")), "mise", "installs")
 for sub in ("python", "node"):
     os.makedirs(os.path.join(installs, sub))
 lines = leftovers()
@@ -93,7 +93,7 @@ http = os.path.join(installs, "http-toy-plugin")
 os.makedirs(http)
 lines = leftovers()
 check("471 control: an http-* entry is named, with the command that removes it and no pattern",
-      any("a plugin's install by mise" in l and l.endswith("%s %s" % (REMOVE, "'%s'" % http if WINDOWS else http)) for l in lines), lines)
+      any("a mise `http:` install" in l and l.endswith("%s %s" % (REMOVE, "'%s'" % http if WINDOWS else http)) for l in lines), lines)
 # Red before: "FAIL a folder that cannot be read does not end the list -- [... \"PermissionError: [Errno 13] denied: '...installs'\"]".
 lines = leftovers(unreadable=installs)
 check("a folder that cannot be read does not end the list", any("your stack" in l for l in lines) and not any("Error" in l for l in lines), lines)
@@ -102,7 +102,8 @@ check("a folder that cannot be read does not end the list", any("your stack" in 
 # stack: ...: rm -rf C:\\...\\home\\stack']", a line that fails in PowerShell and does nothing in Git Bash.
 line = next((l for l in lines if "your stack" in l), "")
 check("a folder's command is this system's", line.endswith("%s %s" % (REMOVE, "'%s'" % stack if WINDOWS else stack)), lines)
-check("the list says PowerShell on Windows only", ("PowerShell" in lines[0]) == WINDOWS, lines[0])
+head = next((l for l in lines if l.startswith("Left in place")), "")
+check("the list says PowerShell on Windows only", head and ("PowerShell" in head) == WINDOWS, lines)
 
 # The command removes the folder it names and no other, run in the shell it is for. Red before, in PowerShell: "FAIL the command for 'box[ab]' removes
 # that folder alone -- (True, False)" (it removed boxa), and for the quotes "(True, True)" (PowerShell ends the text at each of them).
