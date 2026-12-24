@@ -514,7 +514,7 @@ def _ruleset_steps(repo, gh, base, default, eng, steps, notes):
 
 
 def _catalogue(repo, gh, base, default, eng):
-    """The catalogue the repository should have, as a dict: its own or the provider's default, plus the tracked protected paths no tag holds at
+    """The catalogue the repository should have, as a dict: its own or the provider's default, plus the protected paths no tag holds at
     critical, plus owner_merges medium for a production branch (a stricter one is kept). A catalogue the provider rejects is a GuardError."""
     provider = eng.provider()
     tags, globs = _catalogue_code(provider)
@@ -532,13 +532,17 @@ def _build_catalogue(repo, gh, base, default, provider, tags, globs):
         with open(provider.path("catalogue"), encoding="utf-8") as f:
             cat = json.load(f)
     cat = tags.validate(cat, "the catalogue of %s" % repo.slug)
+    held = {g for t in cat["tags"].values() if t["floor"] == "critical" for g in t["paths"]}
     new = set()
     for path, prof in repo.checkouts:
         prefix = _git(path, "rev-parse", "--show-prefix")[1]  # the project's folder in its repository: the catalogue's paths start at the root
         rc, listing = _git(path, "ls-files", "-z", "--full-name")  # -z: without it git quotes a name that is not plain ASCII
         tracked = [p for p in listing.split("\0") if p] if rc == 0 else []
-        new |= {g for g in (prefix + g for g in (prof.get("protected_paths") or []) if isinstance(g, str))
-                if any(tags.rank(tags.classify([p], cat)["severity"]) < tags.rank("critical") for p in tracked if globs.matches(p, g, nocase=True))}
+        for g in (prefix + g for g in (prof.get("protected_paths") or []) if isinstance(g, str)):
+            files = [p for p in tracked if globs.matches(p, g, nocase=True)]
+            # with no file yet it is written too: what comes later is protected from its first file
+            if g not in held and (not files or any(tags.rank(tags.classify([p], cat)["severity"]) < tags.rank("critical") for p in files)):
+                new.add(g)
         if default in ((prof.get("production") or {}).get("branches") or []) and tags.rank(tags.owner_merges(cat)) > tags.rank("medium"):
             cat["owner_merges"] = "medium"  # only tightened: a stricter threshold (low) is the repository's own
     if new:
