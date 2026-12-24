@@ -31,9 +31,12 @@ Red of the group `script` on the finished script with one thing changed:
   a launcher written anew         FAIL the launchers after the move, and as the installers write them for the clean clone: that differ = ['plasma'], want []
   the person's launcher replaced  FAIL a launcher of the person's own, after the step = {'plasma.cmd.before-two-copies': b'echo mine\\n', ...},
                                   want {'plasma.cmd': b'echo mine\\n'}
+  the guard not tried first       FAIL a clean clone whose guard does not import: files that changed = ['.claude/settings.json', ...], want []
+                                  FAIL the undo to a folder whose guard does not import: files that changed = ['.claude/settings.json', ...], want []
   the steps asked under the lock  FAIL something else in the clean clone's place: files that changed = ['.plasma/state/update.lock'], want []
 """
 import concurrent.futures
+import contextlib
 import json
 import os
 import re
@@ -378,24 +381,37 @@ def ready():
     return m
 
 
+def untouched(m, label, args, names, code, not_there=(), **at):
+    """The script says `names`, and changes no file of the home."""
+    before = whole(HOME)
+    out = two_copies(m, *args, code=code, **at)
+    print(out)
+    want(label + ": files that changed", changed(before, whole(HOME)), [])
+    missing = [n for n in names if n not in out]
+    want(label + ": not said" + ("\n" + out[-3000:] if missing else ""), missing, [])
+    want(label + ": said", [n for n in not_there if n in out], [])
+
+
+@contextlib.contextmanager
+def broken_guard(root):
+    """The command guard of `root` half edited, as an import that fails."""
+    path = os.path.join(root, "hooks", SCRIPTS[0])
+    with open(path, encoding="utf-8", newline="") as fh:
+        text = fh.read()
+    put(path, "import half_edited\n" + text)
+    yield
+    put(path, text)
+
+
 def script_look():
     m = ready()
 
-    def untouched(label, args, names, code, not_there=(), **at):
-        before = whole(HOME)
-        out = two_copies(m, *args, code=code, **at)
-        print(out)
-        want(label + ": files that changed", changed(before, whole(HOME)), [])
-        missing = [n for n in names if n not in out]
-        want(label + ": not said" + ("\n" + out[-3000:] if missing else ""), missing, [])
-        want(label + ": said", [n for n in not_there if n in out], [])
-
-    untouched("looking only", (), ["frozen-app", "`plasma plugin add o/toy`", 'git -C "%s" status' % lib.STACK, "push", "restart", "--apply",
+    untouched(m, "looking only", (), ["frozen-app", "`plasma plugin add o/toy`", 'git -C "%s" status' % lib.STACK, "push", "restart", "--apply",
                                    "plugin quiet: not asked"], 0, ["plugin add o/quiet", "left alone"])
-    untouched("looking at the undo", ("--undo",), ["--apply"], 0)
+    untouched(m, "looking at the undo", ("--undo",), ["--apply"], 0)
     put(os.path.join(TMP, "runs.txt"), "RUN-7 since noon\n")
     for args in (("--apply",), ("--undo", "--apply")):
-        untouched("an open run, " + " ".join(args), args, ["app", "toy", "RUN-7 since noon"], 1)
+        untouched(m, "an open run, " + " ".join(args), args, ["app", "toy", "RUN-7 since noon"], 1)
     os.unlink(os.path.join(TMP, "runs.txt"))
 
     # A launcher that starts neither folder is the person's, and so is one that is not there.
@@ -405,7 +421,7 @@ def script_look():
     path = os.path.join(HOME, ".local", "bin", LAUNCHERS[0])
     put(path, "echo mine\n")
     for args in ((), ("--undo",)):
-        untouched("a launcher of the person's own" + " ".join(("",) + args), args, ["%s, left alone" % lib.short(os.path.join(HOME, ".local", "bin", n)) for n in LAUNCHERS], 0)
+        untouched(m, "a launcher of the person's own" + " ".join(("",) + args), args, ["%s, left alone" % lib.short(os.path.join(HOME, ".local", "bin", n)) for n in LAUNCHERS], 0)
     m.run("the launcher step", [sys.executable, "-c", STEP, os.path.join(m.own, SCRIPT), "5"])
     want("a launcher of the person's own, after the step", launchers(), {LAUNCHERS[0]: b"echo mine\n"})
     os.unlink(path)
@@ -414,22 +430,24 @@ def script_look():
 
     # What stops a later step is said before the first one, which alone could be done.
     put(os.path.join(m.clean, "note.txt"), "mine\n")
-    untouched("something else in the clean clone's place", ("--apply",), ["move it away"], 1)
+    untouched(m, "something else in the clean clone's place", ("--apply",), ["move it away"], 1)
     sandbox.rmtree(m.clean)
     sandbox.git(TMP, "clone", "-q", m.bare, m.clean)
-    untouched("the clean clone itself", ("--apply",), ["is the clean clone"], 1, root=m.clean)
+    untouched(m, "the clean clone itself", ("--apply",), ["is the clean clone"], 1, root=m.clean)
+    with broken_guard(m.clean):
+        untouched(m, "a clean clone whose guard does not import", ("--apply",), [SCRIPTS[0], "half_edited"], 1)
     os.unlink(os.path.join(m.clean, SCRIPT))
-    untouched("a clean clone without the script", ("--apply",), ["pull"], 1)
+    untouched(m, "a clean clone without the script", ("--apply",), ["pull"], 1)
     sandbox.rmtree(m.clean)
     worktree, third = os.path.join(TMP, "worktree"), os.path.join(TMP, "third")
     sandbox.git(m.own, "worktree", "add", "-q", "--detach", worktree)
-    untouched("a linked worktree", ("--apply",), ["linked worktree"], 1, root=worktree)
+    untouched(m, "a linked worktree", ("--apply",), ["linked worktree"], 1, root=worktree)
     sandbox.git(TMP, "clone", "-q", m.bare, third)
     m.installed(m.own, third)
-    untouched("a machine that runs a third folder", ("--apply",), [third], 1)
-    untouched("a folder outside the home folder", ("--apply",), ["outside your home folder"], 1, root=third)
+    untouched(m, "a machine that runs a third folder", ("--apply",), [third], 1)
+    untouched(m, "a folder outside the home folder", ("--apply",), ["outside your home folder"], 1, root=third)
     put(m.settings, "{}\n")
-    untouched("a machine that runs no folder yet", ("--apply",), ["sync --apply --all"], 1)
+    untouched(m, "a machine that runs no folder yet", ("--apply",), ["sync --apply --all"], 1)
 
 
 def script_stops():
@@ -485,6 +503,8 @@ def script_move():
     two_copies(m, "--apply")
     want("a second run on a finished move: files that changed", changed(moved, whole(HOME, records)), [])
 
+    with broken_guard(m.own):
+        untouched(m, "the undo to a folder whose guard does not import", ("--undo", "--apply"), [SCRIPTS[0], "half_edited"], 1)
     two_copies(m, "--undo", "--apply")
     m.guarded("the undo", m.own)
     want("after the undo, `plasma` through the launcher runs", runs(m), OWN)

@@ -78,12 +78,20 @@ def origin(repo):
     return url, (guard.slug_of(repo) or url).lower()
 
 
+def check_guard(root):
+    """Every project's command guard is about to be the one of `root`, and one that does not start lets every call through."""
+    why = swap.guard_trial(root)
+    if why:
+        raise Refused("%s cannot take over, since every project would run its hooks: %s" % (lib.short(root), why))
+
+
 def check_clean():
     """The clean clone can take over, and give back: the undo starts its copy of this script."""
     if not os.path.isdir(os.path.join(CLEAN, ".git")) or origin(CLEAN)[1] != origin(lib.ROOT)[1]:
         raise Refused("%s is there and is not a clone of this folder's `origin`: move it away and run this again" % CLEAN)
     if not all(os.path.isfile(os.path.join(CLEAN, p)) for p in (BIN, HERE)):
         raise Refused('the clean clone is a version without %s: merge it, type `git -C "%s" pull`, and run this again' % (HERE.replace("\\", "/"), CLEAN))
+    check_guard(CLEAN)
 
 
 def clean_clone():
@@ -173,6 +181,7 @@ def launcher(old, new):
 def row_back():
     if not runs(CLEAN):
         return "this machine does not run the clean clone", None
+    check_guard(lib.ROOT)
     # By the clean clone's own copy of this script: it is the installed one, and Plasma's writers refuse any other.
     return "make this folder the one this machine runs (the session-start row of %s)" % lib.short(hooks.USER_SETTINGS), lambda: child(CLEAN, HERE, "--point", lib.ROOT)
 
