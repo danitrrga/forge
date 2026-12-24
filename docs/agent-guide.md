@@ -83,7 +83,7 @@ file of the project is written and two windows run two profiles. `plasma new @NA
 the one a session runs, `plasma run @NAME "PROMPT"` runs one headless.
 
 A project's `memory` backend is claude-mem-lite (`claude-mem-lite` in `plugins_keep`) or Hindsight (a `memory` field: `{"backend": "hindsight", "url",
-"bank", "token": "${NAME}"?}`; a loopback `url` is a server on this machine, another is a remote one). With Hindsight, plasma writes the server, the two
+"bank", "token": "${NAME}"?}`; `url` is an `https://` address, or `http://` for a server on this machine: `localhost`, 127.0.0.0/8 or `::1`). With Hindsight, plasma writes the server, the two
 session hooks and the connection env only on a machine where the client is staged at `~/.hindsight/coding-agents/dist/`; elsewhere it writes none and
 the doctor says `NOT RUN, NOT ARMED` (see `### doctor: memory`). A project has one backend or none; the doctor names one that has none until it is in `config/memory-known-empty.json`.
 
@@ -132,7 +132,7 @@ nothing uses it, it is not locked and GitHub says a pull request from its exact 
 `plasma guard [NAME | --all] [--apply]` sets up the pull-request guard in each repository whose project file says `default_branch_protected`: auto-merge on, a ruleset with a
 pull-request rule, the review gate's caller workflow (a PR) and, on a public repository, the Actions policy that allows `pull_request_target`. A dry-run without `--apply`;
 `--apply` writes to GitHub and needs a NAME or `--all`. It takes two runs: merge the pull request the first one opens, and once the gate has posted on a later pull request run the command again,
-which makes `Review gate` a required check. It exits 1 and names the policy when one of the owner's Actions policies blocks the gate. The `pr guard` doctor row says when it is owed.
+which makes `Review gate` a required check. It exits 1 and names the policy when one of the owner's Actions policies blocks the gate. It exits 1, changes nothing and names the pull request when an open one from `plasma/pr-guard` goes into another branch than the default one. The `pr guard` doctor row says when it is owed.
 
 The ruleset accepts the status `Review gate` only from the GitHub Actions app, once the gate was seen posting there (a workflow of the pull request itself can still post that status); the way back is to set
 the check's source to "any source" in the repository's ruleset settings, and, since the next `--apply` binds it again, to revert the binding in `plasma/guard.py` too.
@@ -172,7 +172,7 @@ folder's project offers (`@`) or one profile with its difference from the defaul
 ### plasma config
 `plasma config [NAME] [@PROFILE] --on|--off TYPE:NAME ... [--apply|--yes] [--json]` changes a project's skills (`skill:`), groups (`set:`), servers (`server:`) and options (`option:ui`,
 `command_guard`, `enableAllProjectMcpServers`) each in the layer that owns it, in one all-or-nothing write. Without a terminal it is a dry-run unless `--apply`. `--names` lists
-every value the flags take.
+every value the flags take. `--off` takes a listed name out also when its skill, group or server is gone.
 
 ### plasma switch
 `plasma switch @NAME` inside a session that `plasma start @A` started restarts claude with profile NAME and resumes the conversation; in any other session it opens a new terminal
@@ -432,12 +432,12 @@ and an entry pointing at a plugin linked outside the workspace (apex takes only 
 
 ### doctor: pr guard
 Every guarded repository (`default_branch_protected`) has auto-merge on, a ruleset with a pull-request rule and `Review gate` accepted only from GitHub Actions (or from another app, if the owner chose one), the review gate's caller on the default branch with one pin, a catalogue holding the protected paths, and, if public, the Actions
-policy that allows `pull_request_target`. A FAIL names what is missing and the command: `plasma guard NAME --apply`, or `merge pull request N` while the guard's own pull request waits for you.
+policy that allows `pull_request_target`. A FAIL names what is missing and the command: `plasma guard NAME --apply`, or `review and merge pull request N` while the guard's own pull request waits for you.
 A FAIL that `Review gate` is accepted from any source comes without the command while the gate was not seen posting: open a pull request on which it posts first. A SKIP when no repository asks, no installed plugin brings the review gate, or `gh`, its login or the network is missing.
 
 ### doctor: profiles
 For every project that declares `profiles`: each offered profile resolves, is not empty and has session files that can be built, and a `claude` that runs is on PATH, at a version that takes profile instructions. A FAIL names `project/profile` and the
-cause, or gives the official install command. A SKIP when no project declares profiles. A project whose folder is not on this machine is left out and named in the detail. It runs on Windows too.
+cause, or gives the official install command. A SKIP when no project offers a profile. A project whose folder is not on this machine is left out and named in the detail. It runs on Windows too.
 
 ### doctor: doctor_extra
 The `doctor_extra` rows of `config/plasma.json`: `[name, argv, fix]`, each a Python script with its arguments (`python3` before it may be written or left out) that exits 0 when healthy, shown as a row of its own (the last line of its output, and its fix when it fails). A row that is not that shape is a FAIL,

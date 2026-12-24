@@ -5,6 +5,7 @@ import contextlib
 import copy
 import functools
 import importlib.util
+import ipaddress
 import json
 import math
 import os
@@ -564,6 +565,14 @@ def _repos_error(repos):
     return None
 
 
+def _this_computer(host):
+    """Whether `host` of a URL is this computer's own address: `localhost`, 127.0.0.0/8 or `::1`."""
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:  # a name
+        return False
+
+
 def shared_fields(prof):
     """(the SHARED_FIELDS that the file named by the project's `shared` field sets, None), or (None, why not): the path leaves the
     checkout, the file is missing, is not a JSON object, sets a field outside SHARED_FIELDS, or sets one the project file sets too (one
@@ -708,11 +717,14 @@ def project_error(prof):
             return why
         if mem["backend"] != "hindsight":
             return 'memory.backend is not "hindsight" (claude-mem-lite is `plugins_keep`, not a `memory` field)'
-        parsed = urllib.parse.urlsplit(mem["url"])
+        try:
+            parsed = urllib.parse.urlsplit(mem["url"])
+        except ValueError:  # no message here repeats the address: it may hold a secret, and so may this error
+            return "memory.url cannot be read as an address"
         if parsed.username is not None or parsed.password is not None:
             return "memory.url must not carry a username or password -- put the credential in memory.token (${NAME})"
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            return "memory.url %r is not an http:// or https:// address" % mem["url"]
+        if not parsed.hostname or parsed.scheme != "https" and not (parsed.scheme == "http" and _this_computer(parsed.hostname)):
+            return "memory.url is not an https:// address (http:// is only for this computer: localhost, 127.0.0.0/8 or ::1)"
         if "token" in mem and not SECRET_REF.match(mem["token"]):
             return "memory.token is not the name of a secret in the form ${NAME}"
     # The Dockerfile lives in config/factory-images/<project>/ of plasma: a name inside it, never a way out.

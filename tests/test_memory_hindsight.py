@@ -211,6 +211,7 @@ BAD = (("no url", {"backend": "hindsight", "bank": "b"}, "memory.url"),
        ("a url that is not http", {"backend": "hindsight", "url": "ftp://x", "bank": "b"}, "memory.url"),
        ("a url with credentials", {"backend": "hindsight", "url": "https://user:pass@hindsight.example.org", "bank": "b"}, "memory.token"),
        ("a url with a username", {"backend": "hindsight", "url": "https://user@hindsight.example.org", "bank": "b"}, "memory.token"),
+       ("a url that cannot be parsed", {"backend": "hindsight", "url": "http://[::1", "bank": "b"}, "memory.url"),
        ("not an object", "hindsight", "memory"))
 w = world(os.path.join(tmp, "e"), None)
 for label, field, key in BAD:
@@ -225,6 +226,22 @@ want("non-http url with credentials: refused without echoing the password",
 project_file(w, {"backend": "hindsight", "url": port_url, "bank": "b", "token": "${HS_TOKEN}"})  # the control: the same file, valid, is accepted
 code, out = sync(w, only="--all")
 want("control: the valid field is no project error", [l for l in out if "nothing written for this project" in l], [])
+
+# --- http:// is for an address of this computer, any other is https://. Seen failing: "memory.url http://192.0.2.10:9077 is refused, saying
+# https:// -- got None, want True" (and the four hosts beside it); "http://[::1" raised ValueError: Invalid IPv6 URL out of every sync.
+def url_error(url):
+    return lib.project_error({"project": "hs", "memory": {"backend": "hindsight", "url": url, "bank": "b"}})
+
+
+for url in ("http://localhost:9077", "http://LOCALHOST", "http://127.0.0.1:9077", "http://127.8.9.10", "http://[::1]:9077", "https://hindsight.example.org"):
+    want("memory.url %s is accepted" % url, url_error(url), None)
+for url in ("http://hindsight.example.org", "http://192.0.2.10:9077", "http://[2001:db8::1]", "http://127.0.0.1.example.org", "http://localhost.example.org"):
+    why = url_error(url)
+    want("memory.url %s is refused, saying https://" % url, why and "memory.url" in why and "https://" in why and "localhost" in why, True)
+# The refusal does not repeat the address, which may hold a secret. Seen failing: "the refusal of http://hindsight.example.org/?key=toy-key
+# leaves the address out -- got True, want False".
+for url in ("http://hindsight.example.org/?key=toy-key", "ftp:user:toy-key@hindsight.example.org"):
+    want("the refusal of %s leaves the address out" % url, "toy-key" in url_error(url), False)
 
 # --- missing `node` on Linux (windows=False) refuses derive_hindsight too (no hooks written without the server)
 empty_path = os.path.join(tmp, "no-node")
