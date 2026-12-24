@@ -38,12 +38,30 @@ PUBLIC_ASSETS = {
     "docs/assets/banner.png": "61823a789e9234f6f914ca36adfce9d46101eac6e60cf154687df614aa666baf",
     "docs/assets/fig-bench.png": "9c4dfecd2307dfd37f2bd87f08fef07368f5cc9f2c58b23ad520853d239a93e5",
     "docs/assets/fig-bench-dark.png": "0c6552f887efd95af7b32aaa976ee805337eef27c9d1dc271a053fa51da0bee5",
+    # The website: its own logo, its icons, the picture of a shared link, and the Geist fonts (their licence stands beside them).
+    "apps/webpage/public/favicon.png": "a752b453fb474d2d947f672e0eb2d173ef8599022e2315f95828f7b93ef7d793",
+    "apps/webpage/public/logo-small.webp": "c56b4ac5fd2dd202f5629834ff0af5d67fb55ddd6bf47e3784bf23cb1714a56e",
+    "apps/webpage/public/share.jpg": "f716b134e1379519f30080ad249d0e171531d081d91d5d780eba58f2140daba6",
+    "apps/webpage/public/touch-icon.png": "a676cd25f826043238d4ba26b3c2ccca1ff972cfccc95b9ff51af93ef2f514c9",
+    "apps/webpage/src/design-system/fonts/geist-latin-wght-normal.woff2": "19f9c92546aa300c312235e3125af1b81394d8db9a4bc4a425cd5b641d2d54e1",
+    "apps/webpage/src/design-system/fonts/geist-mono-latin-wght-normal.woff2": "684ad5b531f81d43c1e8c7038262d5db7cdc1f68006e04d6c7769efa8d33c8cc",
 }
 # Where dates are data (a skill-bench task's calendar, its leap day, the upload times of a lockfile, apex's documents, whose dates record its
 # decisions as the docs branch's mode allows): in these files a private pattern that matches a bare ISO date is not applied. Every other
 # private pattern still is. `.apex/` is for a repository that keeps them on its default branch and runs these hooks (`lint --root`): plasma's
 # own are on the branch apex-docs, which the hooks lint with `--docs`.
 DATED_DATA = ("benchmarks/skill-bench/tasks/", "repo-kit/skeleton/python-uv/uv.lock", ".apex/")
+# The website (apps/webpage). Its written pages show made-up computers: in them only, these two home folders, each followed by a
+# path, and the clone address of the made-up owner `you` are no hit of the public rules. One page prints two sample dates. Its
+# lockfile holds a digest for each package, random text that a private word can turn up in: a digest looked at is pinned by its
+# own sha256, since written here it would be a hit.
+SITE_DOCS = "apps/webpage/src/content/docs/"
+SITE_SAMPLE_RE = re.compile(r"C:[/\\]Users[/\\](?:ada|you)(?=[/\\])|(?<![\w.+%/-])git@github\.com(?=:you/)")
+SITE_DATES_PAGE = SITE_DOCS + "plasma/commands.md"
+SITE_DATE_RE = re.compile(r"(?<!\d)2026-01-(?:01|31)(?!\d)")
+SITE_LOCK = "apps/webpage/pnpm-lock.yaml"
+SITE_DIGESTS = {"b3da2e21fcc5bd5e29f104d1d5095d887a836a26b523617fbea3f6c09b485bc2"}
+LOCK_DIGEST_RE = re.compile(r"integrity: (sha512-[A-Za-z0-9+/]{86}==)")
 SAMPLE_DATE = "-".join(("2000", "01", "31"))  # joined, so this line holds no date
 # The one home name that is documentation, not a person.
 HOME_OK = {"user"}
@@ -219,9 +237,13 @@ def scan(path, data, deny, docs=False):
             line, found = pat.subn(" ", line)
             if found:
                 out.append((n, kind, "(the value is not shown)"))
-        for rule, text in public_hits(line):
+        for rule, text in public_hits(SITE_SAMPLE_RE.sub(" ", line) if path.startswith(SITE_DOCS) else line):
             out.append((n, rule, text))
         checked = ALLOW_RE.sub(" ", line) if private else line
+        if path == SITE_DATES_PAGE:
+            checked = SITE_DATE_RE.sub(" ", checked)
+        if path == SITE_LOCK:
+            checked = LOCK_DIGEST_RE.sub(lambda m: " " if hashlib.sha256(m[1].encode()).hexdigest() in SITE_DIGESTS else m[0], checked)
         for _, pat in private or ():
             m = pat.search(checked)
             if m:  # one private hit per line is enough to name it
