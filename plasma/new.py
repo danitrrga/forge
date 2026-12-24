@@ -682,8 +682,9 @@ def add(a, gh=None):  # noqa: C901
     listed = list(fields.get("plugins") or [])
     keeps = [n for n in listed if (plugins.load(n)[0] or {}).get("ignore")]
     variant = kit_variant(target, a.template, make)
+    asks = listed and not {"protected_paths", "checks_quick"} <= fields.keys()  # the two values the handover is about: a team's file may have both
     try:
-        handoff = handoff_text(name, target, a.template, fields.get("checks", []), shared or a.team) if listed else None
+        handoff = handoff_text(name, target, a.template, fields.get("checks", []), shared or a.team) if asks else None
     except ValueError as e:
         return no(2, "nothing written, %s" % e)
     if a.apply:

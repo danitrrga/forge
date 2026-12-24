@@ -458,9 +458,12 @@ def a_command_guard_team(w):
 
 
 def a_command_guard_shared(w):
-    """A checkout that already holds the shared file: the member's project file gets command_guard all the same."""
+    """A checkout that already holds the shared file: the member's project file gets command_guard all the same, and with both values of the
+    handover in the team's file there is no handover. Red (seen): "joining a team that set both values: no handover -- : paste this into
+    claude, started in ...". Control: a_team, whose shared file has neither, prints one."""
     d = w.existing()
-    write_json(os.path.join(d, ".claude", "plasma-project.json"), {"team": True, "default_branch_protected": True})
+    write_json(os.path.join(d, ".claude", "plasma-project.json"), {"team": True, "default_branch_protected": True, "plugins": ["toyplug"],
+                                                                   "protected_paths": ["README.md"], "checks_quick": ["git status"]})
     sandbox.git(d, "add", "-A")
     sandbox.git(d, "commit", "-q", "-m", "shared")
     code, out = w.plasma("project", "add", d, "--apply")
@@ -468,6 +471,8 @@ def a_command_guard_shared(w):
     check("command_guard shared checkout: project file", doc.get("command_guard") is True, "exit %d, project file %s: %s" % (code, doc, tail(out)))
     found, want = guard_hooks(w, d)
     check("command_guard shared checkout: the guard entry", found == [want], "found %s, want %s" % (found, want))
+    check("joining a team that set both values: no handover", "open a session in the folder" in out and "== handover" not in out,
+          tail(out.partition("== handover")[2][:400] or out))
 
 
 def a_no_command_guard(w):
