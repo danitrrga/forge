@@ -199,7 +199,7 @@ that git is the only real rollback is for. The fix filters hooks within the grou
 
 ## `memory-one-backend`, and the `--hook` budget
 
-Each project has exactly one backend: `hindsight-coding-agents` in `servers`, or `claude-mem-lite@sdsrss` in `plugins_keep`. FAIL on none or
-two. A project declared without memory on purpose is listed in `config/memory-known-empty.json` as `<project>/memory-backend`. NOT RUN in a
+Each project has exactly one backend: `hindsight-coding-agents` in `servers`, or `claude-mem-lite@sdsrss` in `plugins_keep`. FAIL on
+two, a warning on none. A project declared without memory on purpose is listed in `config/memory-known-empty.json` as `<project>/memory-backend`. NOT RUN in a
 checkout that uses no memory at all. Its control record is the docstring of `scripts/sync/test_memory_doctor.py` (eight mutations seen red,
 listed there). The MemPalace rows that used to sit beside it, and their control record, are in `docs/archive/memory-health-gate-mempalace.md` (in the data history).
