@@ -48,7 +48,7 @@ import sys
 import tempfile
 import traceback
 
-from plasma import adapters, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
+from plasma import adapters, completion, configure, launch, lib, lockfile, memory, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
 from plasma import world as worlds
 from plasma import new as new_cmd
 
@@ -1170,6 +1170,25 @@ def codex_hooks_row():
     return lib.Result("PASS", "codex hooks", "%d entr%s in %s, none is plasma's" % (len(entries), "y" if len(entries) == 1 else "ies", where))
 
 
+def memory_row(only=None):
+    """The `memory` row (just project `only`, when given): scripts/sync/memory_doctor.py's last line. A FAIL when it exits non-zero; a WARN
+    naming the projects without a memory and each other warning; a SKIP when it looked at no memory."""
+    args = ["--project", only] if only else []
+    r = lib.run(["scripts/sync/memory_doctor.py"] + args, capture=True)
+    out = (r.stdout or r.stderr).strip().splitlines() or [""]
+    last, more = out[-1].strip(), " -- details: " + memory.doctor_command(*args, "--verbose")
+    if r.returncode:
+        return lib.Result("FAIL", "memory", last + more)
+    if last.startswith(NOT_ARMED):
+        return lib.Result("SKIP", "memory", last)
+    warned = [l[len("WARN  "):] for l in out if l.startswith("WARN  ")]
+    if not warned:
+        return lib.Result("PASS", "memory", last)
+    bare = [l.split("/memory-backend: ")[0] for l in warned if "/memory-backend: " in l]
+    said = ["no memory backend, so nothing is remembered there (fine if you want none; the details say how to silence this): " + ", ".join(bare)] if bare else []
+    return lib.Result("WARN", "memory", "; ".join(said + [l for l in warned if "/memory-backend: " not in l]) + more)
+
+
 def secret_deny_row():
     """The `secret deny` row: every rule of hooks.SECRET_DENY is in permissions.deny of the user-scope
     settings.json (the harness's own refusal of the secret stores, which no hook can stand in for). FAIL naming each
@@ -1912,7 +1931,8 @@ CHECKS = [
     ("command guard", command_guard_smoke, "plasma sync --apply NAME; if the entry is there, hooks/guard_tool_use.py itself does not refuse"),
     ("worktree guard", worktree_guard_smoke, "plasma sync --apply NAME; if the entry is there, hooks/worktree_guard.py itself does not refuse"),
     ("ponytail", ponytail_row, "the project's hooks run hooks/ponytail_subagent.py once under SubagentStart and once under UserPromptSubmit (and once under SessionStart for the reviewer workers of `apex wave run`); a probe that fails names Ponytail's install (claude plugin marketplace add DietrichGebert/ponytail, then claude plugin install ponytail@ponytail)"),
-    ("memory", ["scripts/sync/memory_doctor.py"], "python3 scripts/sync/memory_doctor.py --verbose"),
+    # Its failures and warnings carry their own fix, so the row's is empty.
+    ("memory", memory_row, ""),
     ("toolchain", toolchain.row, "plasma toolchain --fix (writes mise's plasma.toml, installs what is missing; a pip version that differs is only reported)"),
     ("owned", owned_row, "plasma sync --apply --all rewrites the record from what plasma writes (an entry changed by hand is left alone, or repaired when its row still exists)"),
     # Its failures carry their own fix, so the row's is empty.
