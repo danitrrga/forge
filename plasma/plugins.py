@@ -10,7 +10,7 @@ the plugin's repository and lands in the settings of every project that lists it
 refused whole, never trimmed.
 
 The other keys: `harness` (the systems it is loaded in: `claude` makes the folder a directory marketplace, registered once on the
-machine and turned on as `<name>@<name>` where the project trims plugins), `permissions_file` (a file of the plugin in the schema of
+machine and turned on as `<name>@<name>` in each project that lists it), `permissions_file` (a file of the plugin in the schema of
 permission_errors), `ignore` and `settings` (true: plasma writes `.claude/<name>.json` from a fixed context,
 and the managed ignore block that keeps it out of git status), `setup` (commands `plasma project add` runs with `<PROJECT>` the project's
 name) and `guide` (the plugin's agent guide, a path in the plugin) and `gate` (a plugin that provides the review gate every guarded repository calls:

@@ -425,8 +425,8 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     into the file. For a claude project carrying `plugins_keep` and/or `skills_keep`, that is:
       * enabledPlugins -- the full map (kept=True, rest=False) while `plugins_keep` is non-empty, and
         for a project with `plugins_keep` [] that lists a Claude Code plugin, which is untrimmed: the user scope's map as it is, the
-        plugin on. Without `plugins_keep` only the row of each listed plugin: Claude Code merges the map by key across its
-        settings files, so every other plugin stays as the person has it.
+        plugin on. Without `plugins_keep` the map is the person's: plasma takes it out only when its record claims it whole, and writes
+        only the row of each listed plugin (Claude Code merges the map by key across its settings files).
       * skillOverrides -- every user-global standalone skill, and every project skill of an
         ancestor or nested project in the same git repository (neighbour_skills), set to
         "off", EXCEPT the project's own .claude/skills/ names AND any in `skills_keep` (an
@@ -448,8 +448,8 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
         hooks/worktree_guard.py, its group behind the matcher of every writing tool (GUARDS).
       * plans -- the Plans of plasma/plugins.py (each plugin the project lists that Claude Code loads: `.plugin`, `.name`, `.source`
         and `.worktrees`): the plugin is switched on in enabledPlugins and its marketplace declared under extraKnownMarketplaces, each
-        an owned claim of its own, so delisting the plugin takes out the marketplace key (an edited one stays and is named) while
-        the whole enabledPlugins map goes by declaration as ever. A plan with `worktrees` sets worktree.baseRef to "head", also
+        an owned claim of its own, so delisting the plugin takes out its marketplace key and, without `plugins_keep`, its row (an edited
+        one stays and is named). A plan with `worktrees` sets worktree.baseRef to "head", also
         an owned claim: without it a worktree starts from origin's default branch, not from the checkout's HEAD, and the
         plugin's wave refuses to run.
     Returns a Settings; the `NOT written` line when the file is a link elsewhere and secrets would go into it; or None if
@@ -514,16 +514,16 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     removed = []
     untrimmed_fw = bool(plans) and not keep  # untrimmed, as it is without a plugin, plus the plugins it lists
     whole = any(c["at"] == ["enabledPlugins"] for c in prev)  # the last run wrote the map whole, so all of it is plasma's
-    if keep is None and (plans or (prev and not whole)):  # the person's map: plasma owns the rows of the listed plugins and no other
+    if keep is None and plans:
         if whole:
             sl.pop("enabledPlugins", None)
         have = sl.get("enabledPlugins")
-        if plans and (have is None or isinstance(have, dict)):
+        if have is None or isinstance(have, dict):
             for pl in plans:
                 sl.setdefault("enabledPlugins", {})[pl.plugin] = True
                 written.append(("key", ["enabledPlugins", pl.plugin], True, None))
             pl_summary = "plugin %s on, the others as they were" % ", ".join(pl.plugin for pl in plans)
-        elif plans and errors is not None:
+        elif errors is not None:
             errors.append("%s: enabledPlugins is not an object, left alone" % lib.short(slp))
     elif keep or untrimmed_fw:
         if untrimmed_fw:  # listing a plugin never turns another off
@@ -540,7 +540,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
             written.append(("key", ["enabledPlugins", pl.plugin], True, None))
         pl_summary = "plugins %d/%d on%s" % (sum(1 for v in enabled.values() if v), len(enabled),
                                              " (the user scope's, untrimmed, and %s)" % ", ".join(pl.plugin for pl in plans) if untrimmed_fw else "")
-    elif sl.pop("enabledPlugins", None) is not None:
+    elif (whole or keep is not None) and sl.pop("enabledPlugins", None) is not None:
         # Written whole only while `plugins_keep` asks for it, like env: left behind, the map from
         # the last trimmed run keeps every plugin it switched off, off.
         removed.append("enabledPlugins")
@@ -749,8 +749,9 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     now = _claims(claim_prof, written)  # again, now that the .mcp.json keys are written too
     # A key plasma wrote and the project stopped declaring may stay in the file (the .mcp.json keys and the
     # permissions keys are never taken out), so its claim is carried forward while the file still holds exactly
-    # what plasma wrote; an edited or removed one is the user's and drops out.
-    now += [c for c in owned.stale(prev, now) if c["kind"] == "key" and owned.unchanged(slp, c, sl)]
+    # what plasma wrote; an edited or removed one is the user's and drops out. The claim of the whole enabledPlugins map ends here:
+    # the map it was for is gone, and one that happens to equal it holds the rows of the listed plugins alone.
+    now += [c for c in owned.stale(prev, now) if c["kind"] == "key" and c["at"] != ["enabledPlugins"] and owned.unchanged(slp, c, sl)]
     skill_summary = ("%s, skills %s, kept-global %s%s"
                      % (pl_summary, "left as they were" if none_known else "off %d" % len(overrides), "ALL (*)" if all_skills else len(skills_keep),
                         ", not on this machine: %s" % " ".join(elsewhere) if elsewhere else "")

@@ -383,6 +383,36 @@ make_world(world, fjson, {"toyapp": dict(no_keep, plugins=["apex"])})
 run_head(cfg, ["toyapp"], fjson)
 check("plugins_keep taken out: only the listed plugin's row is left", settings_of(project).get("enabledPlugins") == {"apex@apex": True},
       settings_of(project).get("enabledPlugins"))
+# The map that plasma wrote whole under `plugins_keep: []` equals the listed plugin's row alone, so its claim must end with plugins_keep: carried on,
+# it took out what the person turned on since. Red: "FAIL plugins_keep [] taken out: a row the person adds later stays -- {'apex@apex': True}".
+project = make_project(os.path.join(TOY, "toyproj-keep-empty"))
+make_world(world, fjson, {"toyapp": dict(no_keep, project_path=project, plugins=["apex"], plugins_keep=[])})
+run_head(cfg, ["toyapp"], fjson)
+check("control: the map written whole is the listed plugin's row alone", settings_of(project).get("enabledPlugins") == {"apex@apex": True},
+      settings_of(project).get("enabledPlugins"))
+make_world(world, fjson, {"toyapp": dict(no_keep, project_path=project, plugins=["apex"])})
+run_head(cfg, ["toyapp"], fjson)
+doc = settings_of(project)
+doc["enabledPlugins"]["mine@mk"] = True
+with open(os.path.join(project, ".claude", "settings.local.json"), "w") as fh:
+    json.dump(doc, fh)
+run_head(cfg, ["toyapp"], fjson)
+check("plugins_keep [] taken out: a row the person adds later stays", settings_of(project).get("enabledPlugins") == {"apex@apex": True, "mine@mk": True},
+      settings_of(project).get("enabledPlugins"))
+# Whatever the project lists, the first sync leaves the person's map. Red: "FAIL no plugins_keep, first sync, a plugin that is not installed:
+# the person's map stays -- (0, None)", and the same for the two others.
+os.makedirs(os.path.join(lib.MACHINE, "plugins", "plain"))
+with open(os.path.join(lib.MACHINE, "plugins", "plain", "plasma-plugin.json"), "w") as fh:
+    json.dump({}, fh)
+for i, (label, names) in enumerate((("a plugin that is not installed", ["ghost"]), ("a plugin that Claude Code does not load", ["plain"]), ("no plugin", []))):
+    project = make_project(os.path.join(TOY, "toyproj-mine-%d" % i))
+    os.makedirs(os.path.join(project, ".claude"))
+    with open(os.path.join(project, ".claude", "settings.local.json"), "w") as fh:
+        json.dump({"enabledPlugins": MINE}, fh)
+    make_world(world, fjson, {"toyapp": dict(no_keep, project_path=project, plugins=names)})
+    code, out = run_head(cfg, ["toyapp"], fjson)
+    check("no plugins_keep, first sync, %s: the person's map stays" % label, code == 0 and settings_of(project).get("enabledPlugins") == MINE,
+          (code, settings_of(project).get("enabledPlugins")))
 
 # ---------------------------------------------------------------------------------------------------------- 4b. a listed plugin that cannot be read
 # Red while the sync said nothing: "FAIL refused: exit 1 and one `!` line with the reason -- (0, [])", "FAIL refused: what the earlier sync wrote
