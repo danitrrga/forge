@@ -67,13 +67,17 @@ env = sandbox.bare_env(HOME, TOY)
 
 
 
+WINDOWS = os.name == "nt"
+REMOVE = "Remove-Item -Recurse -Force" if WINDOWS else "rm -rf"
+
 # 471: the leftovers an uninstall names, asked in the toy engine copy: the plugin installs of mise only when an http-* entry is in that folder.
 LEFT = ("import sys; sys.path.insert(0, sys.argv[1])\nfrom plasma import uninstall\n"
+        "uninstall._user_path = lambda: sys.argv[2]\n"
         "class R:\n    def say(self, t):\n        print(t)\nuninstall._leftovers(R())\n")
 
 
-def leftovers():
-    r = subprocess.run([sys.executable, "-c", LEFT, engine], cwd=engine, env=env, capture_output=True, text=True, timeout=120)
+def leftovers(user_path=""):
+    r = subprocess.run([sys.executable, "-c", LEFT, engine, user_path], cwd=engine, env=env, capture_output=True, text=True, timeout=120)
     return (r.stdout + r.stderr).splitlines()
 
 
@@ -85,7 +89,46 @@ check("471: a mise/installs folder without http-* is not named", lines and not a
 os.makedirs(os.path.join(installs, "http-toy-plugin"))
 lines = leftovers()
 check("471 control: with an http-* entry the plugin installs are named, with the command that removes them",
-      any("plugin installs under `http-*`" in l and "rm -rf" in l and "http-*" in l for l in lines), lines)
+      any("plugin installs under `http-*`" in l and REMOVE in l and "http-*" in l for l in lines), lines)
+
+# Each printed command runs where the person stands. Red before, on Windows: "FAIL a folder's command is this system's -- ['   ~\\stack  your
+# stack: ...: rm -rf C:\\...\\home\\stack']", a line that fails in PowerShell and does nothing in Git Bash.
+line = next((l for l in lines if "your stack" in l), "")
+check("a folder's command is this system's", line.endswith("%s %s" % (REMOVE, "'%s'" % stack if WINDOWS else stack)), lines)
+check("the list says PowerShell on Windows only", ("PowerShell" in lines[0]) == WINDOWS, lines[0])
+
+# What install.ps1 made in ~/.local/bin, told from a person's own file of the name; and the marketplace entries of plugin folders.
+# Red before: "FAIL install.ps1's two commands are named -- []", "FAIL the user PATH entry is named -- [...]", "FAIL the marketplace of a plugin
+# folder is named with its command, another is not -- [...]".
+bin_home = os.path.join(HOME, ".local", "bin")
+os.makedirs(bin_home, exist_ok=True)
+
+
+def commands_named(cmd_text, sh_text):
+    for name, text in (("plasma.cmd", cmd_text), ("plasma", sh_text)):
+        with open(os.path.join(bin_home, name), "w", encoding="utf-8") as fh:
+            fh.write(text)
+    return sorted(os.path.basename(l.split()[0].replace("\\", "/")) for l in leftovers() if "install.ps1" in l and REMOVE.split()[0] in l)
+
+
+if WINDOWS:
+    named = commands_named('@"%~dp0..\\..\\.plasma\\engine\\bin\\plasma.cmd" %*\n', "#!/bin/sh\n# plasma for Git Bash, written by install.ps1: x\n")
+    check("install.ps1's two commands are named", named == ["plasma", "plasma.cmd"], named)
+    named = commands_named("@echo mine\n", "#!/bin/sh\necho mine\n")
+    check("a person's own files of those names are not (control)", named == [], named)
+    lines = leftovers("C:\\Windows;" + bin_home.upper() + "\\")
+    check("the user PATH entry is named", any("user PATH" in l for l in lines), lines)
+    lines = leftovers("C:\\Windows")
+    check("a user PATH without the folder is not (control)", not any("user PATH" in l for l in lines), lines)
+registry = os.path.join(HOME, ".claude", "plugins", "known_marketplaces.json")
+os.makedirs(os.path.dirname(registry), exist_ok=True)
+with open(registry, "w", encoding="utf-8") as fh:
+    json.dump({"toy": {"source": {"source": "directory", "path": os.path.join(HOME, ".plasma", "plugins", "toy")}},
+               "theirs": {"source": {"source": "directory", "path": os.path.join(HOME, "theirs")}},
+               "online": {"source": {"source": "github", "repo": "o/r"}}}, fh)
+lines = [l for l in leftovers() if "marketplace" in l]
+check("the marketplace of a plugin folder is named with its command, another is not",
+      len(lines) == 1 and lines[0].endswith("claude plugin marketplace remove toy"), lines)
 
 # The PATH block of install.sh: every shell file that holds it is named, and one that does not is not.
 BLOCK = '\n# plasma: ~/.local/bin on PATH (install.sh)\nexport PATH="$HOME/.local/bin:$PATH"\n'

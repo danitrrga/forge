@@ -7,7 +7,7 @@ it, and a settings.local.json or ~/.codex/hooks.json left as {} is deleted, neve
 ~/.claude/settings.json); one edited since is the user's, stays, and is named on a '  ! ' line. No value is
 restored: a key plasma set falls back to Claude Code's default. The rest is plasma's by construction and needs
 no claim: the links in ~/.claude/skills and $CODEX_HOME/skills that resolve into <plasma>/skills/ (never their
-target), a project's .agents/skills links (skills.is_plasma_agents_link: own-skill links, extras into
+target), the commands of a plugin's bin/ in ~/.local/bin (plugins._ours), a project's .agents/skills links (skills.is_plasma_agents_link: own-skill links, extras into
 <plasma>/skills/ and a listed plugin's skills, <plugins home>/<plugin>/skills/<name>), the guard entries of a settings.local.json
 (skills._runs_plasma_guard), the copy of AGENT-SYSTEM.md and the pointer block sync_system_doc.py writes,
 ~/.cache/plasma/, this checkout's SessionStart row when the record does not hold it, and last the state
@@ -33,9 +33,10 @@ Left in place and said: a .bak older than the record, a project's `.codex/` and 
 import collections
 import json
 import os
+import shlex
 import shutil
 
-from plasma import adapters, gitblock, hooks, lib, mcp, owned, skills, sysutil, system_doc
+from plasma import adapters, gitblock, hooks, lib, marketplace, mcp, owned, plugins, skills, sysutil, system_doc
 
 USER_SETTINGS = os.path.join(lib.HOME, ".claude", "settings.json")
 CLAUDE_JSON = os.path.join(lib.HOME, ".claude.json")
@@ -447,6 +448,14 @@ def _by_construction(run, scope):
         n += 1
         run.delete(CACHE, tree=True)
         run.say("   %s -> %s" % (lib.short(CACHE), run.verb("remove")))
+    d = plugins.bin_home()
+    if scope.whole and os.path.isdir(d):
+        links = [p for p in (os.path.join(d, x) for x in sorted(os.listdir(d))) if plugins._ours(p)]
+        for p in links:
+            run.delete(p)
+        if links:
+            run.say("   %s -> %s %d command(s) plasma linked for a plugin" % (lib.short(d), run.verb("remove"), len(links)))
+        n += len(links)
     return n
 
 
@@ -693,48 +702,82 @@ def _uninstall(run, scope, claims, had_state):
         run.say("nothing left of plasma on this machine: no ownership record, no state directory, nothing made by construction")
     if scope.whole:
         _leftovers(run)
-        run.say("To delete the plasma checkout itself (never run by plasma): rm -rf %s" % lib.ROOT)
+        run.say("To delete the plasma checkout itself (never run by plasma)%s: %s" % (IN_SHELL, _remove_command(lib.ROOT)))
     return 1 if run.failed else 0
 
 
+IN_SHELL = ", in PowerShell" if sysutil.WINDOWS else ""
+
+
+def _remove_command(path, inside=None):
+    """The command that deletes `path`, or what matches the pattern `inside` in it, for the shell IN_SHELL names: on Windows `rm -rf C:\\...` fails
+    in PowerShell and does nothing in Git Bash."""
+    if sysutil.WINDOWS:
+        return "Remove-Item -Recurse -Force '%s'" % (os.path.join(path, inside) if inside else path).replace("'", "''")
+    return "rm -rf %s%s" % (shlex.quote(path), "/" + inside if inside else "")
+
+
+def _holds(path, text):
+    """Whether the file `path` can be read and holds `text`."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return text in fh.read()
+    except OSError:
+        return False
+
+
+def _user_path():
+    """The user PATH Windows keeps for this account, "" when there is none."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            return os.path.expandvars(str(winreg.QueryValueEx(key, "Path")[0]))
+    except OSError:
+        return ""
+
+
 def _leftovers(run):
-    """What plasma made once and an uninstall does not remove, each with its own command (never run by plasma): the link install.sh made, its PATH
-    block, the toolchain files, the person's own data. Only what is there is named."""
+    """What plasma made once and an uninstall does not remove, each with its own command (never run by plasma): what install.sh or install.ps1
+    made in ~/.local/bin and on PATH, the marketplaces of the plugins, the toolchain files, the person's own data. Only what is there is named."""
     home = lib.HOME
     found = []
-    link = os.path.join(home, ".local", "bin", "plasma")
+    bin_home = plugins.bin_home()
+    link = os.path.join(bin_home, "plasma")
     if os.path.islink(link):
-        found.append((lib.short(link), "install.sh's link to the engine (it dangles once the checkout is gone)", "rm %s" % link))
+        found.append((lib.short(link), "install.sh's link to the engine (it dangles once the checkout is gone)", _remove_command(link)))
+    if sysutil.WINDOWS:
+        for name, mark, what in (("plasma.cmd", r".plasma\engine\bin\plasma.cmd", "cmd and PowerShell"),
+                                 ("plasma", "# plasma for Git Bash, written by install.ps1", "Git Bash")):
+            if _holds(os.path.join(bin_home, name), mark):
+                found.append((lib.short(os.path.join(bin_home, name)), "install.ps1's `plasma` for %s" % what, _remove_command(os.path.join(bin_home, name))))
+        if any(d and os.path.normcase(os.path.normpath(d)) == os.path.normcase(bin_home) for d in _user_path().split(";")):
+            found.append(("your user PATH", "holds %s, which install.ps1 adds (other tools use that folder too)" % lib.short(bin_home),
+                          "take it out in Windows Settings, \"Edit environment variables for your account\""))
     for name in (".profile", ".bashrc", ".zshrc"):
         rc = os.path.join(home, name)
-        try:
-            with open(rc, encoding="utf-8", errors="replace") as fh:
-                has_block = "plasma: ~/.local/bin on PATH" in fh.read()
-        except OSError:
-            continue
-        if has_block:
+        if _holds(rc, "plasma: ~/.local/bin on PATH"):
             found.append((lib.short(rc), "install.sh's PATH block (two lines headed `# plasma: ~/.local/bin on PATH`)", "edit it and delete those two lines"))
+    plugins_dir = os.path.join(lib.MACHINE, "plugins")
+    known = lib.read_json(os.path.join(home, ".claude", "plugins", "known_marketplaces.json"), quiet=True)
+    for name in sorted(known) if isinstance(known, dict) else ():
+        folder = marketplace.registry_path(name)
+        if folder and sysutil.same(os.path.dirname(folder), plugins_dir):
+            found.append(("marketplace %s" % name, "Claude Code's entry for the plugin folder %s" % lib.short(folder), "claude plugin marketplace remove %s" % name))
     for path, what in ((os.path.join(home, ".config", "mise", "conf.d", "plasma.toml"), "the toolchain plasma.toml of mise (`plasma toolchain --fix` wrote it)"),
                        (os.path.join(home, ".default-python-packages"), "mise's default python packages (check it before removing: it may hold your own)")):
         if os.path.lexists(path):
-            found.append((lib.short(path), what, "rm %s" % path))
-    plugins_dir = os.path.join(lib.MACHINE, "plugins")
-    for path, what in ((os.path.join(home, ".local", "share", "mise", "installs"), "plugin installs under `http-*` (mise)"),
-                       (plugins_dir, "the plugins you added"),
+            found.append((lib.short(path), what, _remove_command(path)))
+    installs = os.path.join(home, ".local", "share", "mise", "installs")
+    if os.path.isdir(installs) and any(n.startswith("http-") for n in os.listdir(installs)):
+        found.append((lib.short(installs), "plugin installs under `http-*` (mise)", _remove_command(installs, "http-*")))
+    for path, what in ((plugins_dir, "the plugins you added"),
                        (os.path.join(lib.MACHINE, "credentials"), "your credentials"),
                        (os.path.join(lib.MACHINE, "data"), "your data"),
                        (os.path.join(lib.MACHINE, "logs"), "logs"),
                        (lib.STACK, "your stack: config and skills (a git repository of your own, perhaps)")):
-        if "http-" in what:  # named only when an http-* entry is in the folder
-            try:
-                present = any(n.startswith("http-") for n in os.listdir(path))
-            except OSError:
-                present = False
-        else:
-            present = os.path.lexists(path)
-        if present:
-            found.append((lib.short(path), what, "rm -rf %s" % path if "http-" not in what else "rm -rf %s/http-*" % path))
+        if os.path.lexists(path):
+            found.append((lib.short(path), what, _remove_command(path)))
     if found:
-        run.say("Left in place (plasma never removes these; each with its command, run by hand):")
+        run.say("Left in place (plasma never removes these; each with its command, run by hand%s):" % IN_SHELL)
         for where, what, cmd in found:
             run.say("   %s  %s: %s" % (where, what, cmd))
