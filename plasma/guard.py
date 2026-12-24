@@ -2,8 +2,9 @@
 
 A repository is guarded when its plasma settings say `default_branch_protected: true`: a project's file in config/projects (whatever plugins
 it lists, or none), or a plugin's committed `.claude/plasma-project.json` when the plugin folder is its own git repository with a
-github.com origin. Each is keyed by `owner/repo` (two projects on one origin are one repository) and acted on only where the owner is
-admin. Everything goes through the GitHub API, so no working tree is touched, and only from the installed checkout (lib.may_write).
+github.com origin. Each is keyed by `owner/repo` (two projects on one origin are one repository, whose catalogue takes the protected paths
+and production branches of both) and acted on only where the owner is admin. Everything goes through the GitHub API, so no working tree is
+touched, and only from the installed checkout (lib.may_write).
 
 Stage 1: `allow_auto_merge`, the branch ruleset (the active `~DEFAULT_BRANCH` one with a `pull_request` rule, updated in place and
 keeping its checks, or one built here) with the admin bypass in `pull_request` mode, and a PR on `plasma/pr-guard` carrying the caller
@@ -235,8 +236,9 @@ class Engine:
 
 
 class Repo:
-    def __init__(self, slug, name, path, prof):
-        self.slug, self.names, self.path, self.prof = slug, [name], path, prof
+    def __init__(self, slug):
+        self.slug, self.names = slug, []
+        self.checkouts = []  # (path, settings) of each project of `names`; a plugin folder has no settings here
         self.guard_pr = None  # the number of the guard's open pull request: 0 when `plan` saw every pull request and none is it, None when it cannot say
 
     @property
@@ -263,7 +265,8 @@ def _plugin_flag(folder):
 
 def find(projects, plugins_root, gh, only=None):
     """Every guarded repository once, as a Found: `repos` (admin), `looked` (every distinct repository asked of GitHub), `skipped`
-    (looked at, not acted on: the owner is not admin there), `unreadable` (GitHub would not show it: a failure, never a SKIP) and `not_looked` (a folder not on this machine, or no github.com origin)."""
+    (looked at, not acted on: the owner is not admin there), `unreadable` (GitHub would not show it: a failure, never a SKIP) and `not_looked` (a folder not on this machine, or no github.com origin).
+    `only` keeps the repository of that name, with every other project on it."""
     found = Found()
     candidates = []  # (name, path, project or None)
     for name, p in sorted(projects.items()):
@@ -277,23 +280,22 @@ def find(projects, plugins_root, gh, only=None):
         folder = os.path.join(plugins_root, n)
         if _plugin_flag(folder):
             candidates.append((n, folder, None))
+    candidates.sort(key=lambda c: c[0] != only)  # the name asked for is the first of its repository, the one the messages use
     by_slug = {}
     for name, path, p in candidates:
-        if only and name != only:
-            continue
-        if not path or not os.path.isdir(path):
-            found.not_looked.append("%s (not on this machine)" % name)
-            continue
-        slug = slug_of(path)
+        here = path and os.path.isdir(path)
+        slug = slug_of(path) if here else None
         if slug is None:
-            found.not_looked.append("%s (no github.com origin)" % name)
+            if only in (None, name):
+                found.not_looked.append("%s (%s)" % (name, "no github.com origin" if here else "not on this machine"))
             continue
-        key = slug.lower()  # GitHub ignores the case of a name, and a clone's URL may have any
-        if key in by_slug:
-            by_slug[key].names.append(name)
-            continue
-        by_slug[key] = Repo(slug, name, path, p)
+        r = by_slug.setdefault(slug.lower(), Repo(slug))  # GitHub ignores the case of a name, and a clone's URL may have any
+        r.names.append(name)
+        if p:
+            r.checkouts.append((path, p))
     for r in by_slug.values():
+        if only and only not in r.names:
+            continue
         slug = r.slug
         found.looked.append(slug)
         try:
@@ -528,17 +530,17 @@ def _build_catalogue(repo, gh, base, default, provider, tags, globs):
         with open(provider.path("catalogue"), encoding="utf-8") as f:
             cat = json.load(f)
     cat = tags.validate(cat, "the catalogue of %s" % repo.slug)
-    prof = repo.prof
-    if prof:
-        rc, listing = _git(repo.path, "ls-files")
+    new = set()
+    for path, prof in repo.checkouts:
+        rc, listing = _git(path, "ls-files")
         tracked = listing.splitlines() if rc == 0 else []
-        new = [g for g in (prof.get("protected_paths") or []) if isinstance(g, str)
-               if any(tags.rank(tags.classify([p], cat)["severity"]) < tags.rank("critical") for p in tracked if globs.matches(p, g, nocase=True))]
-        if new:
-            cat["tags"][PROTECTED_TAG] = {"floor": "critical", "paths": sorted(set(cat["tags"].get(PROTECTED_TAG, {}).get("paths", [])) | set(new)),
-                                          "description": "the project's protected_paths, which the gate cannot read from plasma's private project file"}
+        new |= {g for g in (prof.get("protected_paths") or []) if isinstance(g, str)
+                if any(tags.rank(tags.classify([p], cat)["severity"]) < tags.rank("critical") for p in tracked if globs.matches(p, g, nocase=True))}
         if default in ((prof.get("production") or {}).get("branches") or []) and tags.rank(tags.owner_merges(cat)) > tags.rank("medium"):
             cat["owner_merges"] = "medium"  # only tightened: a stricter threshold (low) is the repository's own
+    if new:
+        cat["tags"][PROTECTED_TAG] = {"floor": "critical", "paths": sorted(set(cat["tags"].get(PROTECTED_TAG, {}).get("paths", [])) | new),
+                                      "description": "the project's protected_paths, which the gate cannot read from plasma's private project file"}
     return tags.validate(cat, "the catalogue of %s" % repo.slug)
 
 

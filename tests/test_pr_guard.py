@@ -622,6 +622,35 @@ def case_pr():
             print("NOT RUN, NOT ARMED: %s is not on PATH or does not run, so the rendered caller was not checked with it" % tool)
 
 
+def case_shared_repository():
+    """Two projects on one repository: the catalogue takes the protected paths and the production branches of both, each project's paths
+    looked for in its own checkout, whichever of the two is named, and the doctor's row asks for the same.
+    Red (seen): "plasma guard (all): the protected paths are ['one/**'], want ['one/**', 'two/**']", "plasma guard (all): owner_merges None, want
+    medium", the same for the name a, "plasma guard b: the protected paths are ['two/**']" and the row's PASS for a catalogue without two/**.
+    Control: only-two/**, a path of project a that only the checkout of b holds, is in no catalogue."""
+    top, _, _ = toy()
+    url = "https://github.com/o/a.git"
+    projects = {"a": prof(project_repo(top, "a", url, {"one/x.md": "x\n"}), protected_paths=["one/**", "only-two/**"]),
+                "b": prof(project_repo(top, "b", url, {"two/x.md": "x\n", "only-two/x.md": "x\n"}), protected_paths=["two/**"],
+                          production={"branches": ["main"], "commands": []})}
+    for name in (None, "a", "b"):
+        hub = Hub()
+        r = hub.add("o/a")
+        code, out = run(top, hub, projects, apply=True, name=name)
+        what = "plasma guard %s" % (name or "(all)")
+        cat = json.loads(read_branch(r, ".github/tags.json") or "{}")
+        paths = (cat.get("tags", {}).get(guard.PROTECTED_TAG) or {}).get("paths")
+        check(paths == ["one/**", "two/**"], "%s: the protected paths are %s, want ['one/**', 'two/**']: %s" % (what, paths, out))
+        check(cat.get("owner_merges") == "medium", "%s: owner_merges %s, want medium" % (what, cat.get("owner_merges")))
+        check(len(r["prs"]) == 1 and out.count("o/a (") == 1, "%s: the repository was not handled once: %s" % (what, out))
+    r["files"]["main"].update(r["files"][guard.BRANCH])
+    cat["tags"][guard.PROTECTED_TAG]["paths"] = ["one/**"]
+    r["files"]["main"][".github/tags.json"] = json.dumps(cat)
+    for name in (None, "a", "b"):
+        res = row(top, hub, projects, name)
+        check(res.level == "FAIL" and "lacks the protected paths two/**" in res.detail, "the row of %s: want a FAIL naming two/**, got %s %s" % (name, res.level, res.detail))
+
+
 # ------------------------------------------------------------------------------------------------------------------ pin, writes, sync
 
 def imports(home, rel, seen):
@@ -1315,7 +1344,7 @@ def case_catalogue_path():
     check(ctl.stdout.strip() == "imported", "control: a module beside the package is not importable once its folder is on sys.path: %s" % ctl.stderr[-200:])
 
 
-for case in (case_find, case_stages, case_pr, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
+for case in (case_find, case_stages, case_pr, case_shared_repository, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where
