@@ -383,10 +383,11 @@ def _rule(rs, kind):
 def gate_seen(repo, gh, base):
     """Whether a `Review gate` status by github-actions[bot] that ran (success or pending, never error or failure) is on the head of one
     of the newest PRs, open or closed: a gate that crashed proves nothing, and requiring it would freeze the repository. Notes the guard's
-    own open PR in `repo.guard_pr` on the way."""
+    own open PR into the default branch in `repo.guard_pr` on the way."""
     prs = gh("GET", "%s/pulls?state=all&sort=created&direction=desc&per_page=%d" % (base, NEWEST))
     own = "%s:%s" % (repo.slug.split("/")[0].lower(), BRANCH)
-    repo.guard_pr = next((pr["number"] for pr in prs if pr["state"] == "open" and (pr["head"].get("label") or "").lower() == own),
+    repo.guard_pr = next((pr["number"] for pr in prs if pr["state"] == "open" and (pr["head"].get("label") or "").lower() == own
+                          and pr["base"]["ref"] == repo.default),
                          0 if len(prs) < NEWEST else None)  # a full list may leave an older one out
     for pr in prs:
         for s in gh("GET", "%s/commits/%s/statuses?per_page=30" % (base, pr["head"]["sha"])):

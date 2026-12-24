@@ -1388,7 +1388,7 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
                 owed = _guard_pr_problems(guard, r, ask, eng)
                 problems += owed
                 if r.guard_pr and not steps:  # nothing is left for plasma guard to do before that merge
-                    fix = "merge pull request %d" % r.guard_pr
+                    fix = "review and merge pull request %d" % r.guard_pr
                 elif owed and r.guard_pr is None:  # nobody looked for an open one
                     fix += " (a guard pull request that is already open has to be merged first)"
             # an owner's policy that blocks the gate, or a gate not seen posting yet: the note carries its own fix, which plasma guard cannot do

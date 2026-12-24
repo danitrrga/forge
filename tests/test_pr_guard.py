@@ -979,7 +979,8 @@ def case_row_open_guard_pr():
     """While the guard's own pull request waits for its merge, `plasma guard` changes nothing, so the row's fix is the merge.
     Red (seen): "an open guard PR: want fix: merge pull request 103, got ... -- fix: plasma guard a --apply", and the same with the owner
     compared as the clone's URL spells it.
-    Controls: the PR closed unmerged, the same branch name in a fork, and a setting `plasma guard` still has to change: each names `plasma guard`,
+    Controls: the PR closed unmerged, the same branch name in a fork, a PR of the branch into another branch than the default one (red, seen:
+    "control: a guard PR into another branch: got ... -- fix: merge pull request 103"), and a setting `plasma guard` still has to change: each names `plasma guard`,
     and none says that an open guard PR comes first, since the row looked. Red (seen): "control: a guard PR closed unmerged: got ... -- fix:
     plasma guard a --apply (a guard pull request that is already open has to be merged first)"."""
     top, _, _ = toy()
@@ -989,12 +990,13 @@ def case_row_open_guard_pr():
     pr = r["prs"][0]
     calls = len(hub.calls)
     res = row(top, hub, projects)
-    check(res.level == "FAIL" and "-- fix: merge pull request %d" % pr["number"] in res.detail and "plasma guard" not in res.detail,
-          "an open guard PR: want fix: merge pull request %d, got %s" % (pr["number"], res.detail))
+    check(res.level == "FAIL" and "-- fix: review and merge pull request %d" % pr["number"] in res.detail and "plasma guard" not in res.detail,
+          "an open guard PR: want fix: review and merge pull request %d, got %s" % (pr["number"], res.detail))
     lists = [p for _, p, _ in hub.calls[calls:] if "/pulls" in p]
     check(len(lists) == 1, "the row asked GitHub for pull requests %d times, want the one list the gate status needs: %s" % (len(lists), lists))
     for what, change, undo in (("closed unmerged", lambda: pr.update(state="closed"), lambda: pr.update(state="open")),
                                ("of a fork", lambda: pr["head"].update(label="other:" + guard.BRANCH), lambda: pr["head"].update(label="O:" + guard.BRANCH)),
+                               ("into another branch", lambda: pr["base"].update(ref="release"), lambda: pr["base"].update(ref="main")),
                                ("with auto-merge off", lambda: r.update(allow_auto_merge=False), lambda: r.update(allow_auto_merge=True))):
         change()
         res = row(top, hub, projects)
