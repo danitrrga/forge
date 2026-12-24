@@ -218,10 +218,11 @@ before has more FAILs than before. An old problem does not count. A row that is 
 its trial does not move, and what had moved goes back. The same happens when the stack stops half way because a program holds one of its files. Going back returns the engine, the plugins and the stack to the old version, and the FAIL lines that caused it are printed. When a held file keeps the engine from going
 back, the command prints what finishes it.
 
-**Exit codes.** 0: the setup is written and as good as before, also when nothing was new or the stack stayed where it is. 1: a run is open, a plugin did not answer, a project's file cannot be read, the update went back, or a tool needs the person.
+**Exit codes.** 0: the setup is written and as good as before, also when nothing was new or the stack stayed where it is. 1: a run is open, a plugin did not answer, a project's file cannot be read, the update went back, a tool needs the person,
+or `plasma skills --apply` or `plasma sync --apply --all` failed before the update and fails the same way after it: the update stays, and a line at the end names the command to repair and run again.
 
-**The stack** moves when it is a git repository with an upstream. The update writes pins into `config/toolchain.json` and `config/plasma.lock.json`, never commits them, and names at the end the files to commit
-and push. Pins left uncommitted do not block the next update; any other edit in the way does, and so do local commits: the stack stays as it is and the command prints what to type. For local commits:
+**The stack** moves when it is a git repository with an upstream. The update writes pins into `config/toolchain.json` and `config/plasma.lock.json`, and the online skills they bring into their folders in `skills/`,
+never commits them, and names at the end the files and skill folders to commit and push. Pins left uncommitted do not block the next update; any other edit in the way does, and so do local commits: the stack stays as it is and the command prints what to type. For local commits:
 
 ```sh
 git -C ~/stack pull --rebase
@@ -315,6 +316,45 @@ with `shared` pointing at that file and the team's fields come from the reposito
 **Add a skill.** A folder in `skills/` with a `SKILL.md`, then `plasma skills --apply`; a project loads it when its `skills_keep` names it.
 
 **Work on the engine from a clone.** `plasma plugin add NAME --edit PATH` links a plugin you are editing. For the engine itself work in a git worktree: only the installed checkout writes.
+
+**Two copies, for a person who builds plasma.** A machine that runs plasma from the folder it is built in gets no new engine from `plasma update`, which moves only a clone under `~/.plasma`. The script
+`scripts/maintenance/two_copies.py` moves the machine to a clean clone in `~/.plasma/engine` and leaves the building folder and what is in it as they are. A person who only uses plasma has that clone already and
+needs none of this. Run it in the building folder's main checkout (a linked worktree is refused), on Windows with `python`:
+
+```sh
+python3 scripts/maintenance/two_copies.py                  # look: tells what would change, writes nothing
+python3 scripts/maintenance/two_copies.py --apply          # move
+python3 scripts/maintenance/two_copies.py --undo           # look at the way back
+python3 scripts/maintenance/two_copies.py --undo --apply   # go back
+```
+
+1. **Before.** Finish or drop open runs: one stops the script, and so does a plugin that does not answer. A plugin it names as not asked is the person's to check. For apex, until its own version answers, run
+   `apex wave list` in the folder of each project that uses it: a line that says `active` is an open run, also when its process is `dead`. The clone comes from the folder's `origin`, so work that is not merged there
+   is not in it.
+2. **The move.** In the stack it writes a `project_path` that starts with `<ROOT>` as `~/...`, so a building folder outside the home folder stops it. It then clones (a clone that is there already is brought up to date with
+   `git pull --ff-only`, and what git refuses stops it), sets the clone's git hooks and writes down there which folder the machine came from (`plasma.from`), points the SessionStart row of
+   `~/.claude/settings.json` at the clone, lets the clone run `plasma skills --apply` and `plasma sync --apply --all`, and changes the folder that `plasma` in `~/.local/bin` starts. A command guard that does
+   not work in the folder that takes over stops the move, and the undo, while the machine still runs the other one.
+3. **After.** Do what its last lines name: frozen projects (nothing is written there, so they go on running the building folder's guard, which other sessions may now edit: keep that folder on a clean commit, or take the freeze off), each plugin linked from inside the building folder with the
+   `plasma plugin add OWNER/REPO` that pins it, the project files of the stack to commit and push (`git -C ~/stack status` shows them), and a launcher it left
+   alone, because it is not there or not in the form the script knows (an absolute path, say): when it starts the building folder, point it at `~/.plasma/engine` by hand. Restart open sessions. `plasma doctor` checks the result.
+4. **What it does not list.** In a project whose `AGENTS.md` git tracks, the block that names plasma's folder can have changed: `git status` shows it, and it is committed there. A timer or scheduled task for
+   `plasma prune` still names the building folder, where `--apply` is now refused and removes nothing: point it at `~/.plasma/engine/bin/plasma`.
+
+**When it stops half way** the machine works from one of the two folders, guards included. Repair what the message names, then type the same command again to finish, or the `--undo --apply` line to go back; steps already
+done are skipped. The undo points the SessionStart row at the building folder, lets that folder write the setup and changes the launcher back to it. It works only from the folder in `plasma.from`; a building folder that was moved
+or renamed since gets the line to type. It leaves the clone and the `~/...` paths in the stack, which are right
+either way. The two things of step 4 are the person's again.
+
+**When the clone's copy of the script cannot run**, the undo stops at its first step, which needs it. In a terminal of their own the person moves `~/.plasma/engine` away and types `python bin/plasma sync --apply --all` in the
+building folder, which the machine runs from then on; the `--undo --apply` line then changes the launcher back.
+
+**The building folder after the move:**
+
+- It no longer writes the machine: `--apply`, `plasma plugin add` and `plasma init` are refused there, as in a worktree. Dry-runs work and show its own paths as changes, and `plasma doctor` run from it FAILs the guard
+  rows; type `plasma doctor`, which is the clean copy's.
+- Tests, worktrees, commits and its git hooks work as before. A change reaches the machine by a merge and then `plasma update`.
+- The command guard protects the clean copy as plasma's own and no longer the building folder: shell writes into it pass, its `hooks/` included, and sessions of other projects may edit it.
 
 **Update.** `plasma update --dry-run` to look, then `plasma update`; exit 1 says what to do (section `plasma update`). Commit and push the files of the stack it names. The first update from a version
 older than this command still runs the old code: `plasma update --apply --all`, `plasma skills --apply`, `plasma sync --apply --all` and `plasma doctor`, once.

@@ -134,8 +134,25 @@ def plan(e):
         for rel, data in tree.items():
             want[os.path.join(top, rel)] = data
             modes[os.path.join(top, rel)] = stat.S_IMODE(os.stat(os.path.join(beside, rel)).st_mode)
+    odd = sorted(t for t in tops(want) if not NAME.fullmatch(t) or t in (".", "..")) if "group" in e else []
+    if odd:
+        return None, None, "the suite holds a name that no skill can have: %s" % ", ".join(map(repr, odd))
     want["NOTICE.md"] = render_notice(e, e["tool"]["version"], licence)
     return want, modes, None
+
+
+def tops(want):
+    """What a suite's pin puts in its group's folder: the group's other skills are the owner's."""
+    return {rel.split(os.sep)[0] for rel in want}
+
+
+def paths():
+    """What the pins put in the stack, relative to it: the folder of each skill, and of a suite's group only the pin's own."""
+    out = []
+    for e in entries()[0]:
+        dest = "skills/" + e.get("group", e["name"])
+        out += ["%s/%s" % (dest, top) for top in sorted(tops(plan(e)[0] or ()))] if "group" in e else [dest]
+    return out
 
 
 def write(dest, want, have, modes):
@@ -174,9 +191,8 @@ def main(argv):
             continue
         dest = os.path.join(lib.STACK, "skills", *e.get("group", e["name"]).split("/"))
         have = read_tree(dest) if os.path.isdir(dest) else {}
-        if "group" in e:  # the pin's own folders only: the group's other skills are the owner's
-            tops = {rel.split(os.sep)[0] for rel in want}
-            have = {rel: data for rel, data in have.items() if rel.split(os.sep)[0] in tops}
+        if "group" in e:
+            have = {rel: data for rel, data in have.items() if rel.split(os.sep)[0] in tops(want)}
         diff = [("would change" if not apply else "changed", sorted(r for r in want if r in have and have[r] != want[r])),
                 ("missing", sorted(want.keys() - have.keys())), ("extra", sorted(have.keys() - want.keys()))]
         if not have:

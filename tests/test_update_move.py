@@ -59,6 +59,7 @@ import io
 import itertools
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -78,7 +79,7 @@ sandbox.set_home(HOME)
 os.environ.update(sandbox.GIT_ENV)
 os.environ.pop("CLAUDE_PROJECT_DIR", None)
 sys.path.insert(0, sandbox.PLASMA)
-from plasma import cli, lib, plugins, swap, sysutil, update  # noqa: E402
+from plasma import cli, lib, plugins, skillpins, swap, sysutil, update  # noqa: E402
 
 sandbox.assert_toy_homes(lib, HOME)
 swap.PATIENCE = 0.3
@@ -774,6 +775,8 @@ if a == ["latest", "node"]:
     print("2.0.0")
 elif a == ["ls", "--json"]:
     print(json.dumps({"node": [{"version": v, "installed": True, "active": v == have[-1]} for v in have]}))
+elif a == ["where", "http:skills@" + "a" * 40]:
+    print(os.path.join(os.path.dirname(state), "archive"))
 elif a[:1] == ["install"] and a[1:] == ["node@2.0.0"]:
     with open(state, "w") as fh:
         json.dump(have + ["2.0.0"], fh)
@@ -986,6 +989,48 @@ def everything_moves(m, old, news):
     want("a link on an older install: (exit code, plugin)", (code, m.heads()["plugin"]), (0, PLUGIN_NEW))
 
 
+def online_skills(m, old, news):
+    """The folders that the pins brought are named to commit, whole, and nothing of the person's beside them.
+
+    Seen failing while the list was the two files: "online skills: named to commit, by each of the two commands = [['config/toolchain.json'],
+    ['config/toolchain.json']], want [['config/toolchain.json', 'skills/moved', 'skills/suite/NOTICE.md', ...], ...]".
+    And while a suite's folder names were taken as they are: "a suite with a folder that is not named like a skill: (exit code, named, something
+    of it written, to commit) = (0, False, True, ['skills/odd/NOTICE.md', 'skills/odd/a;b']), want (1, True, False, [])".
+    And while `.` passed for one: "a suite with a folder that is the group's own: (exit code, named, something of it written, to commit) =
+    (0, False, True, ['skills/odd/.', 'skills/odd/NOTICE.md', 'skills/odd/alpha', 'skills/odd/same']), want (1, True, False, [])"."""
+    for rel in ("skills/alpha/SKILL.md", "skills/same/SKILL.md", "tools/run.py", "LICENSE"):
+        put(os.path.join(TMP, "update-bin", "archive"), rel, "new\n")
+    skill = {"source": "http:skills", "repo": "https://example.test/skills", "license_file": "LICENSE", "why": "toy"}
+    pins = json.dumps(dict(json.loads(m.pins), skills=[dict(skill, name=n, path="skills/" + n) for n in ("moved", "still", "ignored")]
+                           + [dict(skill, name="a-suite", group="suite", path="skills", **{"with": ["tools"]})]), indent=2) + "\n"
+    m.case(stack={PINS: pins, ".gitignore": "/skills/ignored/\n", **{"skills/%s/SKILL.md" % n: "old\n" for n in (
+        "moved", "still", "mine", "suite/alpha", "suite/same", "suite/tools", "suite/mine")}, "skills/moved/gone.md": "old\n", "skills/suite/NOTICE.md": "old\n"})
+    sandbox.git(lib.STACK, "pull", "-q")
+    # What the step of the tools leaves when it moved the archive, and edits of the person's own.
+    put(lib.STACK, PINS, pins.replace('"1.0.0"', '"2.0.0"', 1))
+    os.unlink(os.path.join(lib.STACK, "skills", "moved", "gone.md"))
+    for rel in ("moved/SKILL.md", "moved/new/deep.md", "ignored/SKILL.md", "suite/alpha/SKILL.md", "suite/tools/run.py", "suite/NOTICE.md",
+                "mine/SKILL.md", "mine/new.md", "suite/mine/SKILL.md", "suite/new-of-mine/SKILL.md"):
+        put(lib.STACK, "skills/" + rel, "new\n")
+    code, out = m.run("update")
+    named = [l.split(" -- ")[1].split() for l in out.splitlines() if l.startswith("    git ") and " -- " in l]
+    mine = [PINS, "skills/moved", "skills/suite/NOTICE.md", "skills/suite/alpha", "skills/suite/tools"]
+    want("online skills: exit code", code, 0)
+    want("online skills: named to commit, by each of the two commands", named, [mine, mine])
+    for command in [l.strip() for l in out.splitlines() if l.startswith("    git ")][:2]:
+        sandbox.git(lib.STACK, *shlex.split(command)[3:])
+    left = [l[3:] for l in sandbox.git(lib.STACK, "status", "--porcelain", "-uall").splitlines()]
+    want("online skills: what the two commands leave", left, ["skills/mine/SKILL.md", "skills/suite/mine/SKILL.md", "skills/mine/new.md",
+                                                             "skills/suite/new-of-mine/SKILL.md"])
+
+    put(os.path.join(TMP, "update-bin", "archive"), "odd/a;b/SKILL.md", "new\n")
+    for label, name, held in (("not named like a skill", "a;b", {"path": "odd"}), ("the group's own", ".", {"path": "skills", "with": ["."]})):
+        put(lib.STACK, PINS, json.dumps(dict(json.loads(pins), skills=[dict(skill, name="odd-suite", group="odd", **held)])))
+        code, out = said_by(skillpins.main, ["--apply"], ROOT=m.engine)
+        want("a suite with a folder that is %s: (exit code, named, something of it written, to commit)" % label,
+             (code, repr(name) in out, os.path.exists(os.path.join(lib.STACK, "skills", "odd")), skillpins.paths()), (1, True, False, []))
+
+
 def went_back(m, label, old, before, code, out, *names):
     """The command ended with 1, every file of the home is as it was, the old version looked at it last, and the reason is said."""
     want(label + ": engine HEAD", head(m.engine), old["engine"])
@@ -1092,6 +1137,15 @@ def only_reported(m, old, news):
         code, out = m.run("update")
         want("%s fails: (exit code, versions, what to run)" % step, (code, m.heads(), "a tool needs you" in out), (1, dict(m.new, plugin=PLUGIN_NEW), True))
 
+    # A command that writes the setup failed before and fails the same way: the update stays, and the end says why it exits 1.
+    # Seen failing: "skills failed before too: (exit code, versions, lines that say so) = (1, <new>, 0), want (1, <new>, 1)".
+    for step, command in (("skills", "`plasma skills --apply`"), ("sync", "`plasma sync --apply --all`")):
+        m.case(None, **news)
+        put(m.engine, "behaviour.json", engine_files("old", fails={step: "since long"})["behaviour.json"])
+        code, out = m.run("update")
+        said = [l for l in out.splitlines() if l.startswith("! %s failed before this update too" % command)]
+        want("%s failed before too: (exit code, versions, lines that say so)" % step, (code, m.heads(), len(said)), (1, dict(m.new, plugin=PLUGIN_NEW), 1))
+
     # Folders of the person's own are said first and stay; a stack with their edit in the way stays, and the rest moves.
     # A file that already is as the incoming one was not left there by this move. Seen failing with every such file counted: "an edit in the
     # stack's way: (exit code, versions) = (1, <old>), want (0, <the stack old, the rest new>)".
@@ -1111,6 +1165,14 @@ def only_reported(m, old, news):
     want("a plugin of the person's own: (exit code, where it leads)", (code, os.path.realpath(m.link)), (0, os.path.realpath(own)))
     first = next((l for l in out.splitlines() if "toy" in l), "")
     want("a plugin of the person's own: not said first", [s for s in ("left alone", "`plasma plugin add o/toy`") if s not in first], [])
+
+    m.case(None, **news)
+    mine = os.path.join(TMP, "own engine")
+    shutil.copytree(m.engine, mine)
+    sandbox.installed_settings(HOME, mine)
+    code, out = m.run("update", ROOT=mine)
+    want("an engine that is the person's own folder: (exit code, engine HEAD)", (code, head(mine)), (0, old["engine"]))
+    want("an engine that is the person's own folder: the first lines name the script", "scripts/maintenance/two_copies.py" in "".join(out.splitlines()[:2]), True)
 
     # A pin the person froze stays at its commit while the rest moves, the manifest holds only their edit, and its line says why it stays.
     # Seen failing where `track` was not read: "a frozen plugin: (exit code, versions, the manifest is theirs) = (0, <all new>, False), want
@@ -1149,6 +1211,26 @@ def asked_once(m, old, news):
         m.answers = 1
         code, out = m.run("update")
         want("a remote that answers once, %s: (exit code, versions)" % label, (code, m.heads()), (0, dict(m.new, plugin=at)))
+
+
+def renamed(m, old, news):
+    """The incoming stack names another repository for the plugin, which does not have the newest commit of the one before.
+    Seen failing with the commit of the repository before: "a pin whose repository changed: (exit code, versions) = (1, <old>), want (0, <new>)"."""
+    m.case(engine_files("new"), {PINS: m.pins.replace("o/toy", "o/renamed")}, {})
+    newest = "e" * 40
+    m.archives[newest] = dict(TOY, **{"which.txt": newest})
+
+    def remote(argv, timeout, env=None):
+        return 0, (newest if "o/renamed" in argv[2] else PLUGIN_NEW) + "\tHEAD\n", ""
+
+    def archive(url, token):
+        if "o/renamed" in url and PLUGIN_NEW in url:
+            raise plugins.FetchError("o/renamed has no commit " + PLUGIN_NEW)
+        return Machine.archive(m, url, token)
+
+    with patched(m, "remote", remote), patched(m, "archive", archive):
+        code, out = m.run("update")
+    want("a pin whose repository changed: (exit code, versions)", (code, m.heads()), (0, dict(m.new, plugin=newest)))
 
 
 def interrupted(m, old, news):
@@ -1226,6 +1308,25 @@ def stops_half_way(m, old, news):
             want(label + ": (exit code, HEAD, file, said to be back)",
                  (code, m.heads(), update.content(stack[0]), "old version is back" in out), (1, old, b"new\n", False))
             want(label + ": said", "the stack is not back: " in out, True)
+
+
+def already_there(m, old, news):
+    """A file of the person's that already was as the incoming one is there after going back, whether its repository had moved or not.
+    Seen failing while going back took such a file for its own: "a stack that never moved: not said in ... ['the old version is back, ...']",
+    "a stack that moved: files that changed = ['stack/skills/a/zz.txt'], want []" and "an engine that never moved: the last programs = [...]"."""
+    theirs = {"note.txt": "new\n", "skills/a/zz.txt": "new\n"}
+    engine = dict(engine_files("new", fails={"sync": "no sync"}), **{"skills/a/zz.txt": "new\n"})
+    for label, repo, in_the_way in (("a stack that never moved", lib.STACK, "note.txt"), ("a stack that moved", lib.STACK, None),
+                                    ("an engine that never moved", m.engine, "a.txt"), ("an engine that moved", m.engine, None)):
+        m.case(engine, theirs, {})
+        put(repo, "skills/a/zz.txt", "new\n")
+        if in_the_way:
+            put(repo, in_the_way, "mine\n")
+        if in_the_way == "note.txt":
+            put(HOME, ".claude/setup.txt", "old mine\n")
+        before = whole(HOME)
+        code, out = m.run("update")
+        went_back(m, label, old, before, code, out)
 
 
 def held_engine(m, old, news):
@@ -1314,9 +1415,9 @@ def real_group():
 
 
 GROUPS = {"swap": swap_group, "trial": trial_group, "stack": stack_group, "update": update_group, "real": real_group}
-PARTS = {"update:moves": everything_moves, "update:broken": broken_versions, "update:broken-too": lambda *a: broken_versions(*a, half=1),
-         "update:stays-away": stays_away, "update:reported": only_reported, "update:asked-once": asked_once,
-         "update:interrupted": interrupted, "update:half-way": stops_half_way}
+PARTS = {"update:moves": everything_moves, "update:skills": online_skills, "update:broken": broken_versions, "update:broken-too": lambda *a: broken_versions(*a, half=1),
+         "update:stays-away": stays_away, "update:reported": only_reported, "update:asked-once": asked_once, "update:renamed": renamed,
+         "update:interrupted": interrupted, "update:half-way": stops_half_way, "update:already-there": already_there}
 
 
 def main(argv):

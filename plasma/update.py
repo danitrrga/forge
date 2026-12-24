@@ -48,7 +48,7 @@ PYPI = "https://pypi.org/pypi/%s/json"
 NEWER = "held: pin %s is newer than upstream's latest %s"  # never a downgrade; an archive's commit has no order, so it has none of this
 ARCH = platform.machine()
 ENGINE = "plasma"  # plugin zero: the engine answers to this name beside the plugins
-PINS, LOCK = "config/toolchain.json", "config/plasma.lock.json"  # the two files of the stack that this command writes
+PINS, LOCK = "config/toolchain.json", "config/plasma.lock.json"  # the two files of the stack that this command writes itself
 CHECK = (("skills", "--apply"), ("sync", "--apply", "--all"), ("doctor",))  # what writes the setup and looks at it
 ROW = re.compile(r"^(PASS|WARN|SKIP|FAIL)  (.{22}).*", re.M)  # a line of lib.report, whose name column is 22 wide
 APART = ("toolchain", "pr guard")  # rows that do not judge a new version: the tools move on their own, and GitHub answers for the other
@@ -405,7 +405,8 @@ def engine_here():
     inside = sysutil.is_inside(lib.ROOT, lib.MACHINE) and not sysutil.same(lib.ROOT, lib.MACHINE)
     if inside and os.path.exists(os.path.join(lib.ROOT, ".git")):
         return True
-    print("engine: %s is not a git clone under ~/.plasma, left alone (update it with git where it lives)" % lib.short(lib.ROOT))
+    print("engine: %s is not a git clone under ~/.plasma, left alone (update it with git where it lives; its scripts/maintenance/two_copies.py gives "
+          "this machine a clean clone that this command moves)" % lib.short(lib.ROOT))
     return False
 
 
@@ -539,7 +540,7 @@ def runs_open(again=False):
     running, unanswered, not_asked = plugins.busy()
     pins = plugins.pins()
     for plugin, why in [] if again else not_asked:
-        print("plugin %s: not asked whether a run is open (%s)" % (plugin, why))
+        print("plugin %s: not asked whether a run is open (%s); look for its open work yourself" % (plugin, why))
     for project, plugin, line in running:
         print("! %s: a run of plugin %s is open: %s" % (project, plugin, line))
     for project, plugin, why in unanswered:
@@ -595,7 +596,7 @@ class Kept:
         self.settings = os.path.join(lib.HOME, ".claude", "settings.json")
         self.files = {p: content(p) for p in [self.settings] + [os.path.join(lib.STACK, rel) for rel in (PINS, LOCK)]}
         self.links = {n: os.path.realpath(plugins.folder(n)) for n in plugin_names() if os.path.islink(plugins.folder(n))}
-        self.repos = []  # (its folder, old, new, its move), the last one the first to go back
+        self.repos = []  # (its folder, old, new, its move, the files that already were as in new), the last one the first to go back
 
 
 def go_back(kept, before):
@@ -611,11 +612,13 @@ def go_back(kept, before):
             stuck.append(why)
         return why
 
-    def back(repo, old, new, move):
+    def back(repo, old, new, move, had):
         """Why `repo` is not at `old`, or None. HEAD alone does not say it: a move that stopped half way leaves it there and files of `new`
         beside it. The two files that this command writes are put back below."""
-        if swap._git(repo, "rev-parse", "HEAD").strip() != old or set(swap.left(repo, old, new)) - {PINS, LOCK}:
+        if swap._git(repo, "rev-parse", "HEAD").strip() != old or set(swap.left(repo, old, new)) - {PINS, LOCK, *had}:
             why = move(new, old)
+            if not why and had:
+                swap._git(repo, "restore", "--worktree", "--source=" + new, "--", *had, GIT_LITERAL_PATHSPECS="1")
             return why and "%s is not back: %s" % ("the engine" if repo == lib.ROOT else "the stack", why)
 
     if not lib.may_write()[0]:
@@ -660,7 +663,8 @@ def everything():
     for n, (old, _, why) in found.items():
         if old and why:
             print("! plugin %s: %s; it stays at %s" % (n, why, old[:7]))
-    # None for a frozen pin: the incoming stack may release it, and only then is its remote asked.
+    # None for a frozen pin: the incoming stack may release it, and only then is its remote asked. It may also name another repository,
+    # which does not have the commit read here.
     follows = {n: None if pins[n].get("track") == "frozen" else new or old for n, (old, new, why) in found.items() if old and not why}
     # A pin that came with the stack, or was never installed: the folder is not the install of its pin.
     stale = [n for n in follows if not sysutil.same(plugins.pin_installed(pins[n]) or "", plugins.folder(n))]
@@ -678,13 +682,13 @@ def everything():
     try:
         if moving:
             if stack and stack[1]:
-                kept.repos.append((lib.STACK, stack[0], stack[1], move_stack))
                 had = swap.left(lib.STACK, *stack[:2])
+                kept.repos.append((lib.STACK, stack[0], stack[1], move_stack, had))
                 stack_step(True, stack)  # one that stays is named, and the rest moves
                 if swap._git(lib.STACK, "rev-parse", "HEAD").strip() != stack[1] and set(swap.left(lib.STACK, *stack[:2])) - {PINS, LOCK, *had}:
                     raise swap.Refused("the stack stopped half way, with files of both versions")
             for n, sha in follows.items():
-                if sha is None:
+                if sha is None or plugins.pins().get(n, pins[n])["repo"] != pins[n]["repo"]:
                     old, new, why = plugins.newest(n)
                     if old and why:  # as before the move: no answer keeps the pin and undoes nothing
                         print("! plugin %s: %s; it stays at %s" % (n, why, old[:7]))
@@ -692,7 +696,7 @@ def everything():
                 if plugins.move_pin(n, True, sha):
                     raise swap.Refused("plugin %s did not move" % n)
             if engine and engine[1]:  # the last one: from here on this program runs only git, what it already loaded and children
-                kept.repos.append((lib.ROOT, engine[0], engine[1], lambda old, new: swap.move(lib.ROOT, old, new)))
+                kept.repos.append((lib.ROOT, engine[0], engine[1], lambda old, new: swap.move(lib.ROOT, old, new), swap.left(lib.ROOT, *engine[:2])))
                 if engine_step(True, engine):
                     raise swap.Refused("the engine did not move")
             print("\n== the setup with the new version ==")
@@ -714,14 +718,18 @@ def everything():
         tidy = not child("update", *entries, "--apply").returncode and tidy
     if problems:
         print("problems that undo nothing:\n" + "\n".join(problems))
-    mine = [l[3:] for l in swap._git(lib.STACK, "status", "--porcelain", "-uall", "--", PINS, LOCK).splitlines()] if stack else []
+    mine = [p for p in (PINS, LOCK, *skillpins.paths()) if swap._git(lib.STACK, "status", "--porcelain", "-uall", "--", p)] if stack else []
     if mine:
-        print("the pins of your stack changed; commit and push them:")
+        print("the pins of your stack changed, and the online skills they brought; commit and push them:")
         print("\n".join('    git -C "%s" %s' % (lib.STACK, c) for c in ("add -- " + " ".join(mine), 'commit -m "plasma update" -- ' + " ".join(mine), "push")))
     if not tidy:
         print("! a tool needs you: its line above says why, and `plasma update` tries again")
+    failed = [c for c in ("plasma " + " ".join(args) for args in CHECK) if now[c]]
+    for c in failed:
+        if before.get(c):
+            print("! `%s` failed before this update too, so the update stays: repair what it printed above, and run it again" % c)
     print("a session that is open gets all of this when you restart it")
-    return 0 if tidy and not any(now["plasma " + " ".join(c)] for c in CHECK) else 1
+    return 0 if tidy and not failed else 1
 
 
 def alone(work):
