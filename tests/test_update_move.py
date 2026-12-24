@@ -1092,6 +1092,15 @@ def only_reported(m, old, news):
         code, out = m.run("update")
         want("%s fails: (exit code, versions, what to run)" % step, (code, m.heads(), "a tool needs you" in out), (1, dict(m.new, plugin=PLUGIN_NEW), True))
 
+    # A command that writes the setup failed before and fails the same way: the update stays, and the end says why it exits 1.
+    # Seen failing: "skills failed before too: (exit code, versions, lines that say so) = (1, <new>, 0), want (1, <new>, 1)".
+    for step, command in (("skills", "`plasma skills --apply`"), ("sync", "`plasma sync --apply --all`")):
+        m.case(None, **news)
+        put(m.engine, "behaviour.json", engine_files("old", fails={step: "since long"})["behaviour.json"])
+        code, out = m.run("update")
+        said = [l for l in out.splitlines() if l.startswith("! %s failed before this update too" % command)]
+        want("%s failed before too: (exit code, versions, lines that say so)" % step, (code, m.heads(), len(said)), (1, dict(m.new, plugin=PLUGIN_NEW), 1))
+
     # Folders of the person's own are said first and stay; a stack with their edit in the way stays, and the rest moves.
     # A file that already is as the incoming one was not left there by this move. Seen failing with every such file counted: "an edit in the
     # stack's way: (exit code, versions) = (1, <old>), want (0, <the stack old, the rest new>)".
@@ -1157,6 +1166,26 @@ def asked_once(m, old, news):
         m.answers = 1
         code, out = m.run("update")
         want("a remote that answers once, %s: (exit code, versions)" % label, (code, m.heads()), (0, dict(m.new, plugin=at)))
+
+
+def renamed(m, old, news):
+    """The incoming stack names another repository for the plugin, which does not have the newest commit of the one before.
+    Seen failing with the commit of the repository before: "a pin whose repository changed: (exit code, versions) = (1, <old>), want (0, <new>)"."""
+    m.case(engine_files("new"), {PINS: m.pins.replace("o/toy", "o/renamed")}, {})
+    newest = "e" * 40
+    m.archives[newest] = dict(TOY, **{"which.txt": newest})
+
+    def remote(argv, timeout, env=None):
+        return 0, (newest if "o/renamed" in argv[2] else PLUGIN_NEW) + "\tHEAD\n", ""
+
+    def archive(url, token):
+        if "o/renamed" in url and PLUGIN_NEW in url:
+            raise plugins.FetchError("o/renamed has no commit " + PLUGIN_NEW)
+        return Machine.archive(m, url, token)
+
+    with patched(m, "remote", remote), patched(m, "archive", archive):
+        code, out = m.run("update")
+    want("a pin whose repository changed: (exit code, versions)", (code, m.heads()), (0, dict(m.new, plugin=newest)))
 
 
 def interrupted(m, old, news):
@@ -1234,6 +1263,25 @@ def stops_half_way(m, old, news):
             want(label + ": (exit code, HEAD, file, said to be back)",
                  (code, m.heads(), update.content(stack[0]), "old version is back" in out), (1, old, b"new\n", False))
             want(label + ": said", "the stack is not back: " in out, True)
+
+
+def already_there(m, old, news):
+    """A file of the person's that already was as the incoming one is there after going back, whether its repository had moved or not.
+    Seen failing while going back took such a file for its own: "a stack that never moved: not said in ... ['the old version is back, ...']",
+    "a stack that moved: files that changed = ['stack/skills/a/zz.txt'], want []" and "an engine that never moved: the last programs = [...]"."""
+    theirs = {"note.txt": "new\n", "skills/a/zz.txt": "new\n"}
+    engine = dict(engine_files("new", fails={"sync": "no sync"}), **{"skills/a/zz.txt": "new\n"})
+    for label, repo, in_the_way in (("a stack that never moved", lib.STACK, "note.txt"), ("a stack that moved", lib.STACK, None),
+                                    ("an engine that never moved", m.engine, "a.txt"), ("an engine that moved", m.engine, None)):
+        m.case(engine, theirs, {})
+        put(repo, "skills/a/zz.txt", "new\n")
+        if in_the_way:
+            put(repo, in_the_way, "mine\n")
+        if in_the_way == "note.txt":
+            put(HOME, ".claude/setup.txt", "old mine\n")
+        before = whole(HOME)
+        code, out = m.run("update")
+        went_back(m, label, old, before, code, out)
 
 
 def held_engine(m, old, news):
@@ -1323,8 +1371,8 @@ def real_group():
 
 GROUPS = {"swap": swap_group, "trial": trial_group, "stack": stack_group, "update": update_group, "real": real_group}
 PARTS = {"update:moves": everything_moves, "update:broken": broken_versions, "update:broken-too": lambda *a: broken_versions(*a, half=1),
-         "update:stays-away": stays_away, "update:reported": only_reported, "update:asked-once": asked_once,
-         "update:interrupted": interrupted, "update:half-way": stops_half_way}
+         "update:stays-away": stays_away, "update:reported": only_reported, "update:asked-once": asked_once, "update:renamed": renamed,
+         "update:interrupted": interrupted, "update:half-way": stops_half_way, "update:already-there": already_there}
 
 
 def main(argv):

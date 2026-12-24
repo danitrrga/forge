@@ -218,7 +218,8 @@ before has more FAILs than before. An old problem does not count. A row that is 
 its trial does not move, and what had moved goes back. The same happens when the stack stops half way because a program holds one of its files. Going back returns the engine, the plugins and the stack to the old version, and the FAIL lines that caused it are printed. When a held file keeps the engine from going
 back, the command prints what finishes it.
 
-**Exit codes.** 0: the setup is written and as good as before, also when nothing was new or the stack stayed where it is. 1: a run is open, a plugin did not answer, a project's file cannot be read, the update went back, or a tool needs the person.
+**Exit codes.** 0: the setup is written and as good as before, also when nothing was new or the stack stayed where it is. 1: a run is open, a plugin did not answer, a project's file cannot be read, the update went back, a tool needs the person,
+or `plasma skills --apply` or `plasma sync --apply --all` failed before the update and fails the same way after it: the update stays, and a line at the end names the command to repair and run again.
 
 **The stack** moves when it is a git repository with an upstream. The update writes pins into `config/toolchain.json` and `config/plasma.lock.json`, never commits them, and names at the end the files to commit
 and push. Pins left uncommitted do not block the next update; any other edit in the way does, and so do local commits: the stack stays as it is and the command prints what to type. For local commits:
@@ -331,14 +332,16 @@ python3 scripts/maintenance/two_copies.py --undo --apply   # go back
    `apex wave list` in the folder of each project that uses it: a line that says `active` is an open run, also when its process is `dead`. The clone comes from the folder's `origin`, so work that is not merged there
    is not in it.
 2. **The move.** In the stack it writes a `project_path` that starts with `<ROOT>` as `~/...`, so a building folder outside the home folder stops it. It then clones, sets the clone's git hooks, points the
-   SessionStart row of `~/.claude/settings.json` at the clone, lets the clone run `plasma skills --apply` and `plasma sync --apply --all`, and puts the clone's `plasma` launcher into `~/.local/bin`, the old one kept beside it.
+   SessionStart row of `~/.claude/settings.json` at the clone, lets the clone run `plasma skills --apply` and `plasma sync --apply --all`, and changes the folder that `plasma` in `~/.local/bin` starts.
+   A launcher that starts neither copy, or is not there, is left alone and named.
 3. **After.** Do what its last lines name: frozen projects (nothing is written there, so they go on running the building folder's guard: keep that folder), each plugin linked from inside the building folder with the
-   `plasma plugin add OWNER/REPO` that pins it, and the stack's files to commit and push. Restart open sessions. `plasma doctor` checks the result.
+   `plasma plugin add OWNER/REPO` that pins it, the project files of the stack to commit and push (`git -C ~/stack status` shows them), and a launcher it left
+   alone. Restart open sessions. `plasma doctor` checks the result.
 4. **What it does not list.** In a project whose `AGENTS.md` git tracks, the block that names plasma's folder can have changed: `git status` shows it, and it is committed there. A timer or scheduled task for
    `plasma prune` still names the building folder, where `--apply` is now refused and removes nothing: point it at `~/.plasma/engine/bin/plasma`.
 
 **When it stops half way** the machine works from one of the two folders, guards included. Repair what the message names, then type the same command again to finish, or the `--undo --apply` line to go back; steps already
-done are skipped. The undo points the SessionStart row at the building folder, lets that folder write the setup and puts the old launcher back. It leaves the clone and the `~/...` paths in the stack, which are right
+done are skipped. The undo points the SessionStart row at the building folder, lets that folder write the setup and changes the launcher back to it. It leaves the clone and the `~/...` paths in the stack, which are right
 either way. The two things of step 4 are the person's again.
 
 **The building folder after the move:**

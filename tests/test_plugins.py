@@ -1028,6 +1028,13 @@ try:
         code = plugins.move_pin("held", True)
     check("a frozen pin stays at its commit on update, which is installed",
           (code, plugins.pins()["held"]["version"], os.path.basename(os.path.realpath(held))) == (0, old, old), (code, out.getvalue()))
+    # `plugin add` takes the hold off, and says so with the reason that was written there; the next one has none to take off.
+    # Seen failing: "FAIL plugin add on a frozen pin says that the hold is gone, and why it was there -- (0, 'plugins/held -> ...".
+    code, out = run_cli("plugin", "add", "owner/held")
+    check("plugin add on a frozen pin says that the hold is gone, and why it was there",
+          (code, plugins.pins()["held"].get("track"), out.count("no longer frozen"), out.count("held for a reason")) == (0, None, 1, 1), (code, out))
+    code, out = run_cli("plugin", "add", "owner/held")
+    check("plugin add on a pin that is not frozen says nothing of a hold", code == 0 and "frozen" not in out, (code, out))
     run_cli("plugin", "remove", "held")
 
     # a pin that mise installed before plasma unpacked them itself (its link names mise's <installs>/http-<name>/<commit>) is no --edit link:

@@ -28,6 +28,9 @@ Red of the group `script` on the finished script with one thing changed:
   the row after the writing       FAIL after step 3, the clean clone may write = False, want True
   the undo's row written by the   FAIL two_copies.py --undo --apply: exit code ... "refusing to write <home>/.claude/settings.json, a real store of
   person's folder                 this account: <home>/plasma is not the checkout this machine runs (<home>/.plasma/engine)" = 1, want 0
+  a launcher written anew         FAIL the launchers after the move, and as the installers write them for the clean clone: that differ = ['plasma'], want []
+  the person's launcher replaced  FAIL a launcher of the person's own, after the step = {'plasma.cmd.before-two-copies': b'echo mine\\n', ...},
+                                  want {'plasma.cmd': b'echo mine\\n'}
   the steps asked under the lock  FAIL something else in the clean clone's place: files that changed = ['.plasma/state/update.lock'], want []
 """
 import concurrent.futures
@@ -185,10 +188,11 @@ class Machine:
 
     def launcher(self, root):
         """`plasma` of ~/.local/bin starts the engine at `root`, as the installers write it."""
-        path = os.path.join(HOME, ".local", "bin", "plasma.cmd" if WINDOWS else "plasma")
+        path, rel = os.path.join(HOME, ".local", "bin", "plasma"), os.path.relpath(root, HOME)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         if WINDOWS:
-            put(path, '@"%s" %%*\r\n' % os.path.join(root, "bin", "plasma.cmd"))
+            put(path + ".cmd", '@"%%~dp0..\\..\\%s\\bin\\plasma.cmd" %%*\r\n' % rel)
+            put(path, '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nexec python -P "$here/../../%s/bin/plasma" "$@"\n' % rel.replace("\\", "/"))
         else:
             if os.path.lexists(path):
                 os.unlink(path)
@@ -332,6 +336,7 @@ STEP = "import runpy, sys; line, do = runpy.run_path(sys.argv[1])['STEPS'][int(s
 MAY_WRITE = "import sys; sys.path.insert(0, sys.argv[1]); from plasma import lib; print(lib.may_write()[0])"
 ROW = 3  # the step that points the session-start row at the clean clone
 OWN, CLEAN = "the person's folder", "the clean clone"
+LAUNCHERS = ("plasma.cmd", "plasma") if WINDOWS else ("plasma",)
 
 
 def two_copies(m, *args, root=None, code=0):
@@ -385,17 +390,36 @@ def script_look():
         want(label + ": not said" + ("\n" + out[-3000:] if missing else ""), missing, [])
         want(label + ": said", [n for n in not_there if n in out], [])
 
-    untouched("looking only", (), ["frozen-app", "`plasma plugin add o/toy`", "config/projects/plasma.claude.json", "config/projects/tool.claude.json",
-                                   "push", "restart", "--apply", "plugin quiet: not asked"], 0, ["plugin add o/quiet", "app.claude.json"])
+    untouched("looking only", (), ["frozen-app", "`plasma plugin add o/toy`", 'git -C "%s" status' % lib.STACK, "push", "restart", "--apply",
+                                   "plugin quiet: not asked"], 0, ["plugin add o/quiet", "left alone"])
     untouched("looking at the undo", ("--undo",), ["--apply"], 0)
     put(os.path.join(TMP, "runs.txt"), "RUN-7 since noon\n")
     for args in (("--apply",), ("--undo", "--apply")):
         untouched("an open run, " + " ".join(args), args, ["app", "toy", "RUN-7 since noon"], 1)
     os.unlink(os.path.join(TMP, "runs.txt"))
 
+    # A launcher that starts neither folder is the person's, and so is one that is not there.
+    ours = launchers()
+    for name in ours:
+        os.unlink(os.path.join(HOME, ".local", "bin", name))
+    path = os.path.join(HOME, ".local", "bin", LAUNCHERS[0])
+    put(path, "echo mine\n")
+    for args in ((), ("--undo",)):
+        untouched("a launcher of the person's own" + " ".join(("",) + args), args, ["%s, left alone" % lib.short(os.path.join(HOME, ".local", "bin", n)) for n in LAUNCHERS], 0)
+    m.run("the launcher step", [sys.executable, "-c", STEP, os.path.join(m.own, SCRIPT), "5"])
+    want("a launcher of the person's own, after the step", launchers(), {LAUNCHERS[0]: b"echo mine\n"})
+    os.unlink(path)
+    m.launcher(m.own)
+    want("the launchers of the toy home", launchers(), ours)
+
     # What stops a later step is said before the first one, which alone could be done.
     put(os.path.join(m.clean, "note.txt"), "mine\n")
     untouched("something else in the clean clone's place", ("--apply",), ["move it away"], 1)
+    sandbox.rmtree(m.clean)
+    sandbox.git(TMP, "clone", "-q", m.bare, m.clean)
+    untouched("the clean clone itself", ("--apply",), ["is the clean clone"], 1, root=m.clean)
+    os.unlink(os.path.join(m.clean, SCRIPT))
+    untouched("a clean clone without the script", ("--apply",), ["pull"], 1)
     sandbox.rmtree(m.clean)
     worktree, third = os.path.join(TMP, "worktree"), os.path.join(TMP, "third")
     sandbox.git(m.own, "worktree", "add", "-q", "--detach", worktree)
@@ -404,6 +428,8 @@ def script_look():
     m.installed(m.own, third)
     untouched("a machine that runs a third folder", ("--apply",), [third], 1)
     untouched("a folder outside the home folder", ("--apply",), ["outside your home folder"], 1, root=third)
+    put(m.settings, "{}\n")
+    untouched("a machine that runs no folder yet", ("--apply",), ["sync --apply --all"], 1)
 
 
 def script_stops():
@@ -448,6 +474,9 @@ def script_move():
     want("the paths in the stack", [load(os.path.join(os.path.dirname(m.frozen), n + ".claude.json"))["project_path"] for n in ROOTED],
          ["~/plasma", "~/plasma/plugins/tool"])
     want("the clean clone's git hooks", sandbox.git(m.clean, "config", "--local", "core.hooksPath").strip(), m.clean.replace("\\", "/") + "/githooks")
+    moved = launchers()
+    m.launcher(m.clean)
+    want("the launchers after the move, and as the installers write them for the clean clone: that differ", changed(moved, launchers()), [])
     if WINDOWS:
         m.run("the launcher of Git Bash", [shutil.which("sh", path=m.env["PATH"]), os.path.join(HOME, ".local", "bin", "plasma"), "--version"])
 
