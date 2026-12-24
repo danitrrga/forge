@@ -77,7 +77,8 @@ only rollback: a `.bak` file is written once, ever.
 
 What plasma denies an agent to write has layers that do not cover the same calls. The `Edit` deny rules are native to Claude Code and
 cover the built-in file tools only. K4 in `hooks/guard_tool_use.py` is the word-matching extra layer for Bash, on while a project's
-`command_guard` is true: the default for new projects, and `--no-command-guard` opts out. It does not run or parse a language
+`command_guard` is true: the default for new projects, and `--no-command-guard` opts out. Antigravity runs K4 in every folder while
+`integrations.agy` is true, and a Codex session has no guard: plasma never writes it for Codex. K4 does not run or parse a language
 (`KNOWN_GAPS` in `hooks/test_guard_tool_use.py` lists what gets past it), so full shell containment needs an OS sandbox, which Claude
 Code runs on Linux and macOS and not on native Windows. A session of the plasma project writes `~/stack` and `~/.plasma` with the file tools
 only: K4 refuses `>`, `cp`, `mv` and `git restore` into them, and plasma's own commands do the writes a setup needs. The reference is

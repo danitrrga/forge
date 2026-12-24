@@ -1120,6 +1120,34 @@ def only_reported(m, old, news):
     want("an engine that is the person's own folder: (exit code, engine HEAD)", (code, head(mine)), (0, old["engine"]))
     want("an engine that is the person's own folder: the first lines name the script", "scripts/maintenance/two_copies.py" in "".join(out.splitlines()[:2]), True)
 
+    # A pin the person froze stays at its commit while the rest moves, the manifest holds only their edit, and its line says why it stays.
+    # Seen failing where `track` was not read: "a frozen plugin: (exit code, versions, the manifest is theirs) = (0, <all new>, False), want
+    # (0, <the plugin old, the rest new>, True)"; and "a frozen plugin: its line = ['plugin toy: up to date at ccccccc'], want [...]".
+    m.case(engine_files("new"), **news)
+    tools = json.loads(m.pins)
+    tools["tools"][-1].update(track="frozen", why="held for a reason")
+    put(lib.STACK, PINS, json.dumps(tools, indent=2) + "\n")
+    code, out = m.run("update")
+    with open(os.path.join(lib.STACK, PINS)) as fh:
+        kept = json.load(fh) == tools
+    want("a frozen plugin: (exit code, versions, the manifest is theirs)", (code, m.heads(), kept), (0, dict(m.new, plugin=PLUGIN_OLD), True))
+    want("a frozen plugin: its line", [l for l in out.splitlines() if l.startswith("plugin toy")], ["plugin toy: stays at ccccccc, frozen: held for a reason"])
+
+    # The incoming stack releases the pin this machine has frozen: it goes to the newest commit, never back to the one it had here.
+    # Seen failing with the frozen commit taken as the newest: "a pin released at a newer commit: (exit code, versions, pins to commit) =
+    # (0, {..., 'plugin': 'cccc...'}, True), want (0, {..., 'plugin': 'dddd...'}, False)"; and with a remote that cannot be read taken as a failed move: "a pin released while its remote is
+    # silent: (...) = (1, <old>, False), want (0, <new>, False)".
+    released = dict(tools, tools=tools["tools"][:-1])
+    for label, at, answers in (("at a newer commit", PLUGIN_NEW, 99), ("where it was", PLUGIN_OLD, 99), ("while its remote is silent", PLUGIN_NEW, 0)):
+        m.case(engine_files("new"), {PINS: json.dumps(tools, indent=2) + "\n"}, {})
+        sandbox.git(lib.STACK, "pull", "-q", "--ff-only")
+        pin = plugins.pin_entry("toy", "o/toy", at)
+        m.new["stack"] = add(m.seed("stack"), {PINS: json.dumps(dict(released, tools=released["tools"] + [pin]), indent=2) + "\n"}, "released " + label)
+        m.answers = answers
+        code, out = m.run("update")
+        want("a pin released %s: (exit code, versions, pins to commit)" % label, (code, m.heads(), "the pins of your stack changed" in out),
+             (0, dict(m.new, plugin=PLUGIN_NEW), at != PLUGIN_NEW))
+
 
 def asked_once(m, old, news):
     """The plugin's remote answers once and then no more: nothing is asked twice, whether the plugin moves or not.

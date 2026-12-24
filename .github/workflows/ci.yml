@@ -20,11 +20,11 @@ on:
   push:
     branches: [master]
 
-# A new push cancels the previous run of the same PR. Pushes to the default branch queue
-# instead: the secrets scan there covers only the commits each push adds, so a cancelled run
-# would leave its commits unscanned for good.
+# A new push cancels the previous run of the same PR. Each push to the default branch
+# has a group of its own, so every one runs to its end: the secrets scan there covers only the
+# commits each push adds, so a cancelled run would leave its commits unscanned for good.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

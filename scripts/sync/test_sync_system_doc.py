@@ -434,6 +434,12 @@ def main():
             rc, out = run(t, "--apply")
             if rc or "0 change(s) applied." not in out:
                 failures.append("%s: a second --apply is not a no-op: exit %d, %s" % (case, rc, tail(out)))
+            # While plasma refuses the plugin's file its paragraph stays, as what the sync wrote does. Red before: "plugin: the plugin's file is
+            # refused: its paragraph is gone, ~ toy  update-pointer:AGENTS.md".
+            write(os.path.join(t, "home", ".plasma", "plugins", "toy", "plasma-plugin.json"), json.dumps({"instructions": PLUGIN_TEXT, "surprise": 1}))
+            rc, out = run(t, "--apply")
+            if (text(os.path.join(projects(t), "toy", "AGENTS.md")) or "") != got:
+                failures.append("%s: the plugin's file is refused: its paragraph is gone, %s" % (case, tail(out)))
 
     # A project's own `verdict_command` is the whole verdict paragraph: it names that command and no plasma path, and needs nothing from
     # this checkout. Red on the paragraph that still said "use it, not plasma's `design.py verdict`".

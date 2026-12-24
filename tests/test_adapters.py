@@ -124,6 +124,10 @@ def py(engine, env, code):
 def main():
     with open(TOY_SRC, encoding="utf-8") as fh:
         toy = fh.read()
+    # Red before: "the support table is what the adapters say -- (1, '! adapter agy (plasma/adapters/agy.py) lacks CAPABILITIES, ...')":
+    # the script read the registry before plasma.lib, which agy.py imports, and the import went round in a circle.
+    r = subprocess.run([sys.executable, os.path.join(sandbox.PLASMA, "scripts", "dev", "support_table.py"), "--check"], capture_output=True, text=True)
+    check("the support table is what the adapters say", r.returncode == 0, (r.returncode, r.stdout + r.stderr))
     top = sandbox.mkdtemp("adapters-test-")
     engine, env, paths = world(os.path.join(top, "w"), toy)
     home = env["HOME"]

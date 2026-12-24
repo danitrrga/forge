@@ -131,7 +131,7 @@ source in a `referent:` line.
   security reviewer; the gate is GitHub CI when it can answer and the project's `checks` here when not, and a check CI cannot run goes in `checks_quick`); the project's state under `.apex/`; the stage table;
   the `premortem` and `execute` skills that carry a work item from the close of the discuss to the close of the phase; and Plasma's
   plugin step (`plasma plugin add`, the project's `plugins` list) that installs and configures all of it.
-- **Memory:** a project's `memory` backend is claude-mem-lite (a plugin in its `plugins_keep`) or Hindsight (a `memory` field holding its server's URL and bank,
+- **Memory:** a project's `memory` backend is claude-mem-lite (a plugin in its `plugins_keep`) or Hindsight (a `memory` field holding its server's `https://` URL and bank,
   wired by Plasma where Hindsight's client is staged); the doctor's `memory` row checks whichever the project has.
 - **Retired:** MemPalace, a memory store that was tried and removed.
 - **Planned, not built:** the factory's unattended runner and the weekly improvement.
@@ -254,7 +254,8 @@ mkdir -p ~/stack/skills/hello && printf -- '---\nname: hello\ndescription: Say h
 plasma skills --apply                   # links skills/hello into ~/.claude/skills
 ```
 
-A server is one entry in `config/mcp-registry.json` (a secret as `${NAME}`, its value in `credentials/secrets.json`), listed in the
+A server is one entry in `config/mcp-registry.json` (a secret as `${NAME}`, also inside a longer value such as
+`Bearer ${NAME}`, its value in `credentials/secrets.json`), listed in the
 `servers` of a project's file `config/projects/NAME.claude.json`; then `plasma sync --apply NAME` writes it for that
 project, and `plasma doctor NAME` checks it.
 
@@ -386,8 +387,8 @@ You edit the sources. Every run rewrites the outputs, so a hand edit there is lo
 
 A project file, `config/projects/<name>.claude.json`, holds the project's path, the MCP servers it gets from
 `config/mcp-registry.json`, the skills and plugins it keeps, permissions, env and hooks. The accepted fields
-and their types are `PROJECT_FIELDS` in `plasma/lib.py`, and `plasma sync` names a field of the wrong type
-instead of guessing.
+and their types are `PROJECT_FIELDS` in `plasma/lib.py`, and `plasma sync` names a field of the wrong type,
+or one it does not know, instead of guessing.
 
 `plasma sync` writes the per-project keys in `~/.claude.json`, each project's `.claude/settings.local.json`,
 the hook rows in `~/.claude/settings.json` (merged, never replaced) and, with Codex on, `~/.codex/` and each
@@ -404,7 +405,7 @@ your own row: put it in `user_hooks` in `config/plasma.json`, with its script un
 Next to Orca: Plasma takes out only the hook rows and servers it wrote, matched by exact command, so Orca's own hook
 rows and the servers it launches stay, and `plasma doctor` does not flag them. The user-scope `mcpServers` of
 `~/.claude.json` is cleared on every run by design (a server there reaches every project): the first sync names the
-servers and keeps a copy of them in `~/.plasma/credentials/user-scope-mcp-servers.json` (mode 600, never removed by an uninstall), so add the
+servers and keeps a copy of them in `~/.plasma/credentials/user-scope-mcp-servers.json` (mode 600, never removed by an uninstall; another server under a name kept there goes beside it as `name-2`), so add the
 ones you want to `config/mcp-registry.json` and list them in a project. Each project's servers are rewritten from its project file: do not use Orca's "Move to Orca" on a server Plasma manages, since the next sync
 puts it back.
 
@@ -579,14 +580,16 @@ schtasks /create /tn "plasma prune" /sc hourly /tr "python <checkout>\bin\plasma
 
 `plasma uninstall` lists what it would take out; `plasma uninstall --apply` takes it out. It removes what Plasma
 wrote and nothing else: each value its ownership record (`~/.plasma/state/owned.json`) says Plasma wrote and
-that is still unchanged, then what is Plasma's by construction (the skill links into the checkout, a project's
-`.agents/skills` links, the guard hook entries, the copy of `AGENT-SYSTEM.md`, the pointer block in `CLAUDE.md`,
+that is still unchanged, then what is Plasma's by construction (the skill links into the checkout, the commands of
+your plugins in `~/.local/bin`, a project's `.agents/skills` links, the guard hook entries, the copy of `AGENT-SYSTEM.md`, the pointer block in `CLAUDE.md`,
 `~/.cache/plasma`), then Plasma's SessionStart row and last the record
 itself. A value you edited stays and is named on a `!` line; a setting Plasma removed falls back to Claude Code's
 default, nothing earlier is restored. Your own hooks, permission rules and `.gitignore` lines stay.
 
 It leaves, and says so: any `.bak`
-older than the record, the `~/.claude.json.bak` that holds your user-scope servers from before Plasma, and the checkout, whose deletion command it prints and never runs.
+older than the record, the `~/.claude.json.bak` that holds your user-scope servers from before Plasma, what the install script put in
+`~/.local/bin` and on PATH, the plugins' marketplace entries in Claude Code, your credentials, data and stack, and the checkout. Each has the command
+that removes it beside it (on Windows for PowerShell), which Plasma never runs.
 `--integration N` takes out one integration's share once it is off in `config/plasma.json`; a project NAME (`plasma uninstall NAME`) one
 project's, once it is frozen or its file deleted.
 

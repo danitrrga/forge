@@ -3,7 +3,7 @@
 project that declares `profiles`, every offered profile resolves, is not empty and has session files that can be built
 (launch.session_files: the --settings and --mcp-config documents, which write nothing); a secret a profile's server or env
 names that the store lacks is a FAIL naming the profile and the secret's NAME, never its value; the row says how many projects
-and profiles it looked at, and is a SKIP, NOT RUN, NOT ARMED when no project declares profiles. `claude` off PATH is a FAIL only
+and profiles it looked at, and is a SKIP, NOT RUN, NOT ARMED when no project offers one. `claude` off PATH is a FAIL only
 when a project declares profiles.
 
 The world is test_profiles' (an engine copy, a toy HOME, tests/sandbox.py) with its own projects:
@@ -24,8 +24,8 @@ Cases (the brief's six, numbered as it numbers them, then the PATH):
     without `profiles` is the same SKIP in a world where another project has them
   4 a profile that resolves to nothing: FAIL naming it
   5 a missing secret: FAIL naming the profile and the secret, the planted values in no output
-  6 projects with `profiles` and zero profiles looked at: FAIL (a project with `offered: {}`; and a copy of the engine whose loop is
-    emptied)
+  6 a project with `offered: {}` is the SKIP of a project without `profiles`; a project that offers profiles and zero looked at: FAIL (a
+    copy of the engine whose loop is emptied)
   7 claude off PATH: FAIL naming the fix with a project that declares profiles, no word of it when none does
 and the row writes nothing.
 
@@ -46,7 +46,7 @@ first message of the case each one broke:
   5  the store's text appended to the message of a ProfileError -> "FAIL 5: no planted secret value in any output (child,
      aggregate) -- planted value in output" (4 FAIL)
   6  the `if not looked` test dropped -> "FAIL 6: offered {} is a FAIL (child, aggregate) -- got PASS 'looked at 1 project(s)
-     (noof), 0 profile(s): each resolves, ...'" (5 FAIL)
+     (noof), 0 profile(s): each resolves, ...'" (5 FAIL; `offered: {}` was a FAIL then)
   7  the claude lookup replaced by a constant -> "FAIL 7: claude off PATH is a FAIL naming the fix -- got PASS 'looked at 1 project(s)
      (good), 2 profile(s): ...; claude is at /x/claude'" (2 FAIL)
 """
@@ -268,12 +268,13 @@ def main():
               lvl == "PASS" and "no folder on this machine: skillbad" in det and "skillbad/" not in det.split("no folder")[0],
               "got %s %r" % (lvl, det))
 
-        # 6: profiles declared, zero looked at.
+        # 6: a `profiles` field that offers none is the SKIP of a project without the field. Seen failing: "FAIL 6: offered {} is a SKIP
+        # (child, project) -- got FAIL 'looked at 1 project(s) (noof), 0 profile(s): a check that saw no profile is not a pass ...'".
         e = world(["noof"])
         for label, only, whole in (("child, aggregate", None, False), ("plasma doctor", None, True),
                                    ("child, project", "noof", False), ("plasma doctor noof", "noof", True)):
             lvl, det, out = row(e, only, whole)
-            check("6: offered {} is a FAIL (%s)" % label, lvl == "FAIL" and "0 profile(s)" in det, "got %s %r" % (lvl, det))
+            check("6: offered {} is a SKIP (%s)" % label, lvl == "SKIP" and NOT_ARMED in det, "got %s %r" % (lvl, det))
         anchor = '        for profile in prof["profiles"]["offered"]:  # the profiles looked at\n'
         f = world(["good"], mutate=("plasma/profiles.py", anchor, "        for profile in []:  # the profiles looked at\n"))
         lvl, det, out = row(f, None, False)
