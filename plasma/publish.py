@@ -232,10 +232,14 @@ def scan(path, data, deny, docs=False):
     return list(dict.fromkeys(out))
 
 
-def git(args, check=True, binary=False, root=None, input=None):
-    """git in `root`, else in this checkout, reading the objects themselves and not what a replace ref shows for them."""
+def git(args, check=True, binary=False, root=None, input=None, index=False):
+    """git in `root`, whatever repository the environment names, else in this checkout or the one a hook's environment names. It reads the
+    objects themselves and not what a replace ref shows for them."""
+    env = lib.git_env() if root else dict(os.environ)
+    if root and index and "GIT_INDEX_FILE" in os.environ:
+        env["GIT_INDEX_FILE"] = os.environ["GIT_INDEX_FILE"]
     r = subprocess.run(["git", "-C", root or lib.ROOT] + args, capture_output=True, text=not binary, input=input,
-                       env=dict(os.environ, GIT_NO_REPLACE_OBJECTS="1"))
+                       env=dict(env, GIT_NO_REPLACE_OBJECTS="1"))
     if check and r.returncode:
         err = r.stderr if not binary else r.stderr.decode("utf-8", "replace")
         raise CheckError("git %s: %s" % (" ".join(args[:3]), err.strip()))
@@ -267,8 +271,9 @@ def engine_files(root=None):
 
 
 def source_staged(root=None):
+    # index: `git commit PATH` hands its hook a temporary one that holds PATH alone, and pre-commit names the root
     return [("", p, ("blob", sha)) for _, sha, p in raw_entries(git(["diff", "--cached", "--raw", "-z", "--no-renames",
-                                                                      "--diff-filter=ACMR"], root=root))], 0
+                                                                      "--diff-filter=ACMR"], root=root, index=True))], 0
 
 
 def source_all(root=None):

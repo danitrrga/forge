@@ -889,6 +889,37 @@ def root_cases():
     has("--root, a missing directory with --message", out, "plasma lint: --root")
 
 
+def root_env_cases():
+    """`lint --root DIR` reads DIR whatever repository the environment names, and its staged files from the index git hands a hook: `git commit
+    PATH` commits from a temporary one. Without --root the variables of a hook hold.
+    Controls: with the whole environment kept, "--root --range with another GIT_DIR = exit = 2, want 1"; with GIT_INDEX_FILE dropped too,
+    "a commit of one path, the other staged = (exit, moved) = (1, False), want (0, True)"."""
+    root, other = toy("root-env"), toy("root-env-other")
+    write(root, "a.txt", "path " + HOME_DIR + "alice/x\n")
+    commit_files(root, "one", "a.txt")
+    write(other, "b.txt", "clean\n")
+    commit_files(other, "two", "b.txt")
+    env = dict(ENV, GIT_DIR=os.path.join(other, ".git"), GIT_WORK_TREE=other)
+    script = [sys.executable, os.path.join(root, "bin", "plasma"), "lint"]
+    for mode in (("--range", "0" * 40 + ".." + head(root)), ("--all",)):
+        code, out = run(script + ["--root", root] + list(mode), other, env)
+        want("--root %s with another GIT_DIR = exit" % mode[0], code, 1)
+        has("--root %s with another GIT_DIR" % mode[0], out, "a.txt:1 [home path]")
+    code, out = run(script + ["--range", "0" * 40 + ".." + head(other)], other, env)
+    want("--range without --root, the repository of GIT_DIR = exit", code, 0)
+    has("--range without --root, the repository of GIT_DIR", out, "PASS lint", "1 commit(s)")
+    # the hook: what is staged and not committed is not read, and what is committed is
+    git_out(root, "config", "core.hooksPath", "githooks")
+    write(root, "staged.txt", "path " + HOME_DIR + "bob/x\n")
+    write(root, "named.txt", "clean\n")
+    git_out(root, "add", "staged.txt", "named.txt")
+    for label, name, moves in (("a commit of one path, the other staged", "named.txt", True), ("a commit of the other path", "staged.txt", False)):
+        before = head(root)
+        code, out = g(root, "commit", "-q", "-m", "x", name)
+        want(label + " = (exit, moved)", (code, head(root) != before), (0 if moves else 1, moves))
+        has(label, out, "PASS lint: 1 file(s) checked" if moves else "staged.txt:1 [home path]")
+
+
 # --- 6. the hooks, only in toy repositories
 def hook_cases():
     real = os.path.join(PLASMA, "githooks")
@@ -1841,6 +1872,7 @@ def main():
     merge_range_cases()
     issue_cases()
     root_cases()
+    root_env_cases()
     hook_cases()
     posix_scan_cases()
     push_scope_cases()
