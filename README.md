@@ -293,8 +293,8 @@ plasma doctor
 ```
 
 **If you build Plasma** and your machine runs the folder you build it in, `plasma update` leaves that engine where it is. A script moves the
-machine to a clean copy in `~/.plasma/engine`, which the update keeps new, and your folder stays for building. Run it from your folder
-(on Windows `python`); without `--apply` it only tells what it would do:
+machine to a clean copy in `~/.plasma/engine`, which the update keeps new, and your folder stays for building. A clean copy that is there
+already is brought up to date. Run it from your folder (on Windows `python`); without `--apply` it only tells what it would do:
 
 ```sh
 python3 scripts/maintenance/two_copies.py

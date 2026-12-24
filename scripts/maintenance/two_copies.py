@@ -6,10 +6,11 @@ their own folder, which stays theirs to build in. Run it from that folder:
     python scripts/maintenance/two_copies.py --apply            does it
     python scripts/maintenance/two_copies.py --undo [--apply]   the machine runs the person's folder again
 
-Which folder the machine runs is what the session-start row of ~/.claude/settings.json says; nothing else is kept about it. Each step is done
-only when it is not done yet, and a stop after any of them leaves a machine that works from one of the two folders: the same command finishes
-it, and --undo goes back. A step that cannot be done is found before the first one. The undo leaves the clean clone where it is, and the
-paths in the stack, which name the same folders in both states.
+Which folder the machine runs is what the session-start row of ~/.claude/settings.json says. The clean clone's git configuration says which
+folder the machine was moved from (`plasma.from`), the only one it goes back to. Each step is done only when it is not done yet, and a stop after
+any of them leaves a machine that works from one of the two folders: the same command finishes it, and --undo goes back. A step that cannot
+be done is found before the first one. The undo leaves the clean clone where it is, and the paths in the stack, which name the same folders
+in both states.
 
 Exit 0 done, or looked; 1 refused, a run is open, or a step failed."""
 import os, sys
@@ -41,6 +42,23 @@ def runs(root):
     """Whether this machine runs the checkout `root`."""
     installed = lib.installed_root()
     return installed is not None and sysutil.same(installed, root)
+
+
+def told(key):
+    """What the clean clone's own git configuration says for `key`, or None."""
+    try:
+        return swap._git(CLEAN, "config", "--local", key).rstrip("\n")
+    except Refused:
+        return None
+
+
+def not_from(folder):
+    """Why the machine, which runs the clean clone, does not go back to `folder`, or None."""
+    came = told("plasma.from")
+    if came and os.path.isabs(folder) and sysutil.same(came, folder) and os.path.isfile(os.path.join(folder, BIN)):
+        return None
+    return ('%s is not the folder this machine was moved from (%s). If you build Plasma in it, type `git -C "%s" config plasma.from "%s"` and run this again'
+            % (folder, came or "the clean clone does not say which", CLEAN, folder))
 
 
 def child(root, *args):
@@ -78,32 +96,47 @@ def origin(repo):
     return url, (guard.slug_of(repo) or url).lower()
 
 
+def check_guard(root):
+    """Every project's command guard is about to be the one of `root`, and one that does not start lets every call through."""
+    why = swap.guard_trial(root)
+    if why:
+        raise Refused("%s cannot take over, since every project would run its hooks: %s" % (lib.short(root), why))
+
+
 def check_clean():
     """The clean clone can take over, and give back: the undo starts its copy of this script."""
     if not os.path.isdir(os.path.join(CLEAN, ".git")) or origin(CLEAN)[1] != origin(lib.ROOT)[1]:
         raise Refused("%s is there and is not a clone of this folder's `origin`: move it away and run this again" % CLEAN)
     if not all(os.path.isfile(os.path.join(CLEAN, p)) for p in (BIN, HERE)):
         raise Refused('the clean clone is a version without %s: merge it, type `git -C "%s" pull`, and run this again' % (HERE.replace("\\", "/"), CLEAN))
+    check_guard(CLEAN)
 
 
 def clean_clone():
+    if runs(CLEAN):
+        return "the clean clone is in %s" % lib.short(CLEAN), None
     if os.path.lexists(CLEAN):
         check_clean()
-        return "the clean clone is in %s" % lib.short(CLEAN), None
-    url = origin(lib.ROOT)[0]
+        line, args = "bring the clean clone in %s up to date (`git pull --ff-only`)", ["-C", CLEAN, "pull", "-q", "--ff-only"]
+    else:
+        line, args = "clone the `origin` of this folder into %s", ["-C", lib.ROOT, "clone", "-q", "--", origin(lib.ROOT)[0], CLEAN]
 
     def do():
-        if subprocess.run(["git", "-C", lib.ROOT, "clone", "-q", "--", url, CLEAN], env=lib.git_env()).returncode:
-            raise Refused("git did not clone the `origin` of %s" % lib.ROOT)
+        if subprocess.run(["git", *args], env=lib.git_env()).returncode:
+            raise Refused("git did not %s; its words are above" % line % lib.short(CLEAN))
         check_clean()
-    return "clone the `origin` of this folder into %s" % lib.short(CLEAN), do
+    return line % lib.short(CLEAN), do
 
 
-def git_hooks():
-    folder = os.path.join(CLEAN, "githooks").replace("\\", "/")
-    if os.path.isdir(CLEAN) and lib._git_out(CLEAN, "config", "--local", "core.hooksPath") == folder:
-        return "the clean clone has its git hooks", None
-    return "set the git hooks of the clean clone", lambda: swap._git(CLEAN, "config", "core.hooksPath", folder)
+def clone_config():
+    keys = {"core.hooksPath": os.path.join(CLEAN, "githooks").replace("\\", "/"), "plasma.from": lib.ROOT}
+    if all(told(k) == v for k, v in keys.items()):
+        return "the clean clone has its git hooks, and says which folder the machine came from", None
+
+    def do():
+        for k, v in keys.items():
+            swap._git(CLEAN, "config", k, v)
+    return "set the git hooks of the clean clone, and write down there which folder the machine came from", do
 
 
 def point(root):
@@ -173,11 +206,12 @@ def launcher(old, new):
 def row_back():
     if not runs(CLEAN):
         return "this machine does not run the clean clone", None
+    check_guard(lib.ROOT)
     # By the clean clone's own copy of this script: it is the installed one, and Plasma's writers refuse any other.
     return "make this folder the one this machine runs (the session-start row of %s)" % lib.short(hooks.USER_SETTINGS), lambda: child(CLEAN, HERE, "--point", lib.ROOT)
 
 
-STEPS = [stack_paths, clean_clone, git_hooks, session_row, lambda: setup_of(CLEAN), lambda: launcher(lib.ROOT, CLEAN)]
+STEPS = [stack_paths, clean_clone, clone_config, session_row, lambda: setup_of(CLEAN), lambda: launcher(lib.ROOT, CLEAN)]
 UNDO = [row_back, lambda: setup_of(lib.ROOT), lambda: launcher(CLEAN, lib.ROOT)]
 
 
@@ -192,7 +226,7 @@ def refusal():
         return "%s is outside your home folder, so your stack cannot name it as ~/...; move it below %s" % (lib.ROOT, lib.HOME)
     if lib.installed_root() is None:
         return "this machine runs Plasma from no folder yet: type `python bin/plasma sync --apply --all` here first"
-    return None if runs(CLEAN) else lib.may_write()[1]
+    return not_from(lib.ROOT) if runs(CLEAN) else lib.may_write()[1]
 
 
 def left_to_you(undo):
@@ -201,7 +235,8 @@ def left_to_you(undo):
     if not undo:
         frozen = sorted(n for n, p in lib.projects().items() if p.get("frozen"))
         if frozen:
-            out.append("frozen projects, which Plasma does not write, go on running the guard of %s: %s" % (lib.short(lib.ROOT), ", ".join(frozen)))
+            out.append("frozen projects, which Plasma does not write, go on running the guard of %s, which other sessions may now edit; keep it on a "
+                       "clean commit, or take the freeze off: %s" % (lib.short(lib.ROOT), ", ".join(frozen)))
         for name in update.plugin_names():
             real = os.path.realpath(plugins.folder(name))
             if sysutil.is_inside(real, lib.ROOT):
@@ -211,8 +246,20 @@ def left_to_you(undo):
                 out.append("plugin %s still runs from %s: %s installs its newest version" % (name, lib.short(real), command))
         if os.path.exists(os.path.join(lib.STACK, ".git")):
             out.append('commit and push the project files of your stack that changed: `git -C "%s" status` shows them' % lib.STACK)
-    out += ["%s, left alone: it is not there, or starts neither copy" % lib.short(p) for p in LAUNCHERS if not starts(p, lib.ROOT) and not starts(p, CLEAN)]
+    old, new = (CLEAN, lib.ROOT) if undo else (lib.ROOT, CLEAN)
+    out += ["%s, left alone: it is not there, or not in the form this script knows; if it starts %s, point it at %s by hand"
+            % tuple(map(lib.short, (p, old, new))) for p in LAUNCHERS if not starts(p, old) and not starts(p, new)]
     return out + ["restart the sessions that are open"]
+
+
+def after_a_stop(steps, n):
+    """What the person types when the step `n` of `steps` failed."""
+    if steps is STEPS:
+        return "The steps before this one are done, and Plasma works. The same command goes on from here; --undo --apply goes back."
+    if n > 1:
+        return "The steps before this one are done, and Plasma works. The same command goes on from here."
+    return ("Nothing changed, and Plasma works. If the clean clone's copy of this script cannot run, move %s away, type "
+            "`python bin/plasma sync --apply --all` here, and then the same command again." % lib.short(CLEAN))
 
 
 def go(steps, apply):
@@ -224,7 +271,7 @@ def go(steps, apply):
             try:
                 do()
             except (Refused, OSError, ValueError) as e:
-                print("! %s\nThe steps before this one are done, and Plasma works. The same command goes on from here; --undo --apply goes back." % e)
+                print("! %s\n%s" % (e, after_a_stop(steps, n)))
                 return 1
     return 0
 
@@ -238,6 +285,9 @@ def main(argv):
     try:
         if a.point:
             lib.require_write()
+            why = not_from(a.point)
+            if why:
+                raise Refused(why)
             point(a.point)
             return 0
         why = refusal()
