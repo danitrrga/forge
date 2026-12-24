@@ -87,6 +87,48 @@ second, refused_second = one.claude_projects([prof])
 want("claude_projects: a caller's edit does not reach the next caller", ("edited-by-a-step" in second[prof]["skills_keep"], "x" in refused_second), (False, False))
 want("claude_projects: the next caller still reads the file's list", second[prof]["skills_keep"], loaded)
 
+# A name of skills_keep that nothing here answers to: `!` with the closest name when it looks like a typo or is a group, a word in the summary when it
+# may be a skill of another machine; with no name that resolves the skill switches stay. Seen failing, `errors` empty and every skill off:
+#   an unknown group = ([], {'copy': 'off', 'defuddle': 'off', 'openseo-a': 'off', 'research': 'off', 'solo': 'off'}), want ...
+def switches(keep, before=None):
+    pp = os.path.join(top, "proj")
+    slp = os.path.join(pp, ".claude", "settings.local.json")
+    put(slp, json.dumps({"skillOverrides": before} if before is not None else {}))
+    errors = []
+    built = skills.settings_document({"project_path": pp, "skills_keep": keep}, {}, errors)
+    return errors, built.doc.get("skillOverrides"), built.summary
+
+
+skills.global_skills.cache_clear()
+errors, off, _ = switches(["solo", "@wev", "reserch"])
+want("a wrong group and a typo beside a good name: one line with the closest names",
+     (len(errors), "'@wev' (did you mean '@web'?)" in errors[0] if errors else "", "'reserch' (did you mean 'research'?)" in errors[0] if errors else ""), (1, True, True))
+want("... and the good name holds", sorted(off), ["copy", "defuddle", "openseo-a", "research"])
+errors, off, _ = switches(["@wev"], {"copy": "off"})
+want("an unknown group alone: said, and the switches stay", (len(errors), off), (1, {"copy": "off"}))
+errors, off, _ = switches(["@wev"])
+want("an unknown group alone, no switches yet: none is written", (len(errors), off), (1, None))
+errors, off, summary = switches(["solo", "zzz-elsewhere"])
+want("a name like nothing here is a word in the summary, not a failure", (errors, "zzz-elsewhere" in summary), ([], True))
+want("control: names that resolve say nothing", switches(["solo", "copy"])[0], [])
+
+
+# The same through the real merge: the common skill `solo` joins the project's own list when it is read, and is no name the person wrote for it.
+# Seen failing: "a wrong group beside a common skill: said, and the switches stay = (1, {'copy': 'off', 'defuddle': 'off', 'openseo-a': 'off',
+# 'research': 'off'}), want (1, {'copy': 'off'})".
+def read_switches(keep):
+    pp = os.path.join(top, "proj")
+    put(os.path.join(pp, ".claude", "settings.local.json"), json.dumps({"skillOverrides": {"copy": "off"}}))
+    put(prof, json.dumps({"skills_keep": keep, "project_path": pp}))
+    errors = []
+    return errors, skills.settings_document(lib.projects()["app"], {}, errors).doc.get("skillOverrides")
+
+
+errors, off = read_switches(["@wev"])
+want("a wrong group beside a common skill: said, and the switches stay", (len(errors), off), (1, {"copy": "off"}))
+errors, off = read_switches(["@wev", "solo"])
+want("control: the person wrote the common skill too, so the list holds", (len(errors), sorted(off)), (1, ["copy", "defuddle", "openseo-a", "research"]))
+
 # the walker: leaves flat by their own name, groups by folder path, nested ones too
 if not hasattr(skills, "leaves"):
     failures.append("skills.leaves: the shared walker does not exist")
@@ -108,6 +150,28 @@ if not hasattr(cli, "skills_row"):
 else:
     res = cli.skills_row()
     want("skills row on a clean tree", (res.level, "5 skill(s) in 3 group(s)" in res.detail), ("PASS", True))
+    # A skill with no link, and a real folder in the link's place: FAILs naming the skill and the command, or the folder. Seen failing:
+    # "skills row, a skill with no link = ('PASS', False), want ('FAIL', True)" and "skills row, a folder in the way = ('PASS', False), want ('FAIL', True)".
+    link = os.path.join(mirror, "copy")
+    os.unlink(link)
+    res = cli.skills_row()
+    want("skills row, a skill with no link", (res.level, "copy" in res.detail and "plasma skills --apply" in res.detail), ("FAIL", True))
+    os.makedirs(link)
+    res = cli.skills_row()
+    want("skills row, a folder in the way", (res.level, lib.short(link) in res.detail and "move" in res.detail), ("FAIL", True))
+    os.rmdir(link)
+    sandbox.link(os.path.join(SK, "marketing", "copy"), link)
+    want("skills row with the link back", cli.skills_row().level, "PASS")
+    # ~/.claude/skills itself a link: relink_skills.py leaves it alone, so no link in it was looked at, and the row says so.
+    # Seen failing: "skills row, the folder of links is a link = ('PASS', False), want ('PASS', True)".
+    real = mirror + "-real"
+    os.rename(mirror, real)
+    sandbox.link(real, mirror)
+    res = cli.skills_row()
+    want("skills row, the folder of links is a link", (res.level, "links in it were not looked at" in res.detail), ("PASS", True))
+    os.unlink(mirror)
+    os.rename(real, mirror)
+    want("control: a real folder of links is looked at", "not looked at" in cli.skills_row().detail, False)
     skill("other", "defuddle")
     res = cli.skills_row()
     want("skills row with a second defuddle", (res.level, os.path.join("web", "defuddle") in res.detail, os.path.join("other", "defuddle") in res.detail),

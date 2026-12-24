@@ -14,7 +14,8 @@ The rules, each one on the words of a command (one shlex tokenizer, no model of 
   K3  a git-hook bypass, and every `git config` call that is not a plain read (the config is shared by every worktree);
   K4  a shell write to the guard's wiring or the git hooks, or into the engine checkout, ~/stack or ~/.plasma, judged by write
       intent (a `>` redirect or a write verb);
-  K5  a keyring dump to stdout.
+  K5  a stored credential printed to stdout: a keyring entry, a login token (`gh auth token`) or an MCP server's
+      environment (`claude mcp get`); KEYRING lists the commands.
 
 This is an EXTRA layer that steers agents, not the boundary. The credential stores have real boundaries elsewhere:
 Claude Code's native deny rules for the file tools (plasma/hooks.py SECRET_DENY) and, on Linux, a sandbox that hides
@@ -874,17 +875,48 @@ def written(st, harness):
             or next((t for t in targets if not t.startswith("-") and plasma_refusal(t)), None))
 
 
-# ------------------------------------------------------------------ K5: keyring printed to stdout
-KEYRING = {"secret-tool": ("search", "lookup"), "pass": ("show",), "security": ("find-generic-password",),
-           "keyctl": ("print",), "kwallet-query": None}
+# ------------------------------------------------------------------ K5: a stored credential printed to stdout
+# Per program, the commands whose documented purpose is to print a stored credential ("": any of its commands), and the `mcp`
+# commands that print a server's environment in clear, where plasma writes resolved secrets.
+KEYRING = {"secret-tool": ("search", "lookup"), "pass": ("show",), "security": ("find-generic-password", "find-internet-password"),
+           "keyctl": ("print",), "kwallet-query": ("",),
+           "gh": ("auth token", "auth status --show-token", "auth git-credential get", "config get oauth_token"),
+           "glab": ("auth status --show-token",),
+           "git": ("credential fill", "credential-* get"), "git-credential": ("fill",), "git-credential-*": ("get",),
+           "gcloud": ("auth print-access-token", "auth print-identity-token", "auth application-default print-access-token"),
+           "claude": ("mcp get",), "codex": ("mcp get --json", "mcp list --json")}
+# Git runs whatever credential helper is installed, as its subcommand or as a program: `credential-*` in the table is any of them.
+HELPER = re.compile(r"^(git-)?credential-.+")
+# `-t`, alone or in a cluster, is `--show-token`; what follows an `h` or an `f` is that option's value.
+SHOW_TOKEN = re.compile(r"^-[^-hf]*t", re.I)
+KEYRING_TEXT = ("this would print a stored credential (a keyring entry, a login token or an MCP server's environment) into the "
+                "transcript, and no path check can catch it. Instead, to see whether a login works, run `gh auth status`; gh, git and "
+                "gcloud use their login by themselves, so no command needs the token. `claude mcp list` shows whether a server works. "
+                "A value that another program must read goes straight into a file (secret-tool lookup ... > \"$T\"), and never to stdout.")
+
+
+def runs(args, command):
+    """Whether the words after a program are `command`: its words in order, any option and the value it may take between them,
+    and its flag, when it has one, anywhere."""
+    words, dashes, flag = command.partition("--")
+    if flag and not any(a.lower().startswith(dashes + flag) or (flag == "show-token" and SHOW_TOKEN.match(a)) for a in args):
+        return False
+    want, value = words.split(), False
+    for a in args:
+        if want and HELPER.sub(r"\1credential-*", a.lower()) == want[0]:
+            want, value = want[1:], False
+        elif a.startswith("-"):
+            value = "=" not in a
+        elif value:
+            value = False
+        else:
+            break
+    return not want
 
 
 def keyring_dump(st):
-    at = st.find(set(KEYRING))
-    if at is None:
-        return False
-    subs = KEYRING[program(st.words[at])]
-    if subs is not None and (at + 1 >= len(st.words) or st.words[at + 1].lower() not in subs):
+    if not any(runs(st.words[i + 1:], c) for i, w in enumerate(st.words)
+               for c in KEYRING.get(HELPER.sub(r"\1credential-*", program(w)), ())):
         return False
     # Its stdout to a file is how a secret reaches a rotation tool; `2>` is not stdout, and /dev/ or /proc/ is no file.
     return not any(op in (">", ">>", ">|", "&>", "&>>") and fd in (None, "1") and target
@@ -949,6 +981,11 @@ def coarse_refusal(cmd, secrets, harness):
         return "windows_shell", ("this command runs under cmd or PowerShell, which the guard does not parse, and it "
                                  "changes git config, which every worktree shares. Instead, read a value with `git "
                                  "config --get KEY` from Claude Code's Bash tool, or ask the user to change it.")
+    # K5 on each command of the flat text: a `=` or `,` ends a word (`$x=gh auth token`, `-ArgumentList auth,token`). Read again
+    # with only the assignment in front cut off, for an option's value that holds a `=` (`$x=git -c a.b=c credential fill`).
+    if any(keyring_dump(Stage(re.findall(r"[<>]+|[^\s,<>]+", t))) for c in re.split(r"[;&|(){}\n]+", flat(cmd))
+           for t in (c.replace("=", " "), re.sub(r"^[^-]*=", "", c))):
+        return "keyring_dump_blocked", KEYRING_TEXT
     why = None
     m = COARSE_SHELL.search(text)
     if m:
@@ -1030,12 +1067,9 @@ def shell_refusal(cmd, secrets, harness):
         reason = hook_bypass(st)
         if reason:
             return "hook_bypass", reason + heredoc
-    for st in stages:
+    for st in stages + extra:
         if keyring_dump(st):
-            return "keyring_dump_blocked", (
-                "this would print a credential from the system keyring into the transcript. The keyring is not a "
-                "file, so no path check can catch it. Instead, redirect it straight into a file the rotation tool "
-                "reads (secret-tool lookup ... > \"$T\"), and never into stdout.")
+            return "keyring_dump_blocked", KEYRING_TEXT + heredoc
     if windows_shells():
         for st in stages + extra:
             words = [t for _, _, t in st.redirects if t] + [w for i, w in enumerate(st.words) if i not in st.messages]

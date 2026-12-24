@@ -278,10 +278,12 @@ def main():
     # The project's own lists now carry the common layer at load (computed, never written), so the default holds TOY_ENV=1 and MCPORTER_CONFIG
     # too: the profile differs by its own TOY_ENV, and MCPORTER_CONFIG is in both.
     # The definition's env wins over the common layer's (TOY_ENV is in both). Red on 720a93d: the want of case b above, "TOY_ENV": "1".
+    # The project's settings.local.json still counts in the session, so TOY stays and only the value the definition replaces goes. Seen failing:
+    # "FAIL b: the difference with the default -- {... 'env': {'added': ['TOY_B=1', 'TOY_ENV=from-def'], 'removed': ['TOY=1', 'TOY_ENV=1']}}".
     check("b: the difference with the default", got and masked(got["differs_from_default"]) == {
         "skills_keep": {"added": ["toy-b", "toy-c"], "removed": []}, "plugins_keep": {"added": ["toy-plugin@x"], "removed": ["p-only-default@m"]},
         "servers": {"added": ["toy-echo"], "removed": []}, "permissions": {"added": ["allow:Read"], "removed": []},
-        "env": {"added": ["TOY_B=1", "TOY_ENV=from-def"], "removed": ["TOY=1", "TOY_ENV=1"]}}, got and got["differs_from_default"])
+        "env": {"added": ["TOY_B=1", "TOY_ENV=from-def"], "removed": ["TOY_ENV=1"], "stays": ["TOY=1"]}}, got and got["differs_from_default"])
 
     # b: instructions (review of PR 419). Joined lines; a `~/` that starts a word (after a space, a comma, `*`) is the home, one inside
     # a word or `~user/` is not; they are a field of the difference with the default; the default's JSON has the key too.
@@ -401,7 +403,7 @@ def main():
     code, out, err = w.plasma_cmd(["list", "@toy-b"], cwd=w.pp("multi"))
     check("g: the card is printed", code == 0 and all(x in out for x in (
         "profile toy-b of project multi", "toy B", "red", "toy-a, toy-b, toy-c, toy-common", "p-def@m, toy-plugin@x", "toy-echo",
-        "differs from the default", "skills_keep", "+toy-b +toy-c", "-TOY=1")), (code, out, err))
+        "differs from the default", "skills_keep", "+toy-b +toy-c", "-TOY_ENV=1", "settings.local.json applies too: TOY=1")), (code, out, err))
     code, js, err = lists_of(w, "toy-b")
     code, text, err = w.plasma_cmd(["list", "@toy-b"], cwd=w.pp("multi"))
     strings = [x for k in ("skills_keep", "plugins_keep", "servers") for x in js[k]] + [js["description"], js["color"]] if js else []

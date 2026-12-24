@@ -209,7 +209,7 @@ bare date is not flagged. Exit 0 is clean, 1 a hit, and 2 a text that was not ch
 a project file for the engine's checkout, an empty registry, `config/AGENT-SYSTEM.md`, an empty `skills/`; `--from REPO` clones a repository there as the stack, refused when `~/stack` holds anything) and
 `~/.plasma` (`credentials/secrets.json`, mode 600). When the stack holds `config/toolchain.json`, it names the tools and libraries this system gets and runs `plasma toolchain --fix` (it downloads: several minutes,
 with nothing printed until it ends). Then it runs `plasma skills --apply`, `plasma sync --apply --all` and `plasma doctor`. A step that fails does not stop the others; init then exits 1 and names the failed steps.
-To finish after a failed toolchain step, fix what it says and run `plasma toolchain --fix`, then `plasma skills --apply`: a second `plasma init` refuses, and a second `install.sh` only runs the doctor.
+To finish after a failed toolchain step, fix what it says and run `plasma toolchain --fix`, then `plasma skills --apply`: a second `plasma init` refuses, and a second `install.sh` or `install.ps1` only runs the doctor.
 On a machine that is already initialised it refuses (exit 1, `already initialised -- run plasma doctor`), except when the `git hooks` row FAILs: it then sets `core.hooksPath` and nothing else (exit 0).
 
 ### plasma new
@@ -254,7 +254,7 @@ The PATH line goes into `~/.zshrc` alone; a person with another shell adds it by
 they fail and the command guard refuses every command. The macOS part of `README.md` has the details and the line for other shells.
 
 **The pinned tools in a person's own terminals** (Linux and macOS). plasma does not activate mise in the shell. A person who wants the tools there adds `eval "$(~/.local/bin/mise activate zsh)"` at the end of `~/.zshrc`
-(bash: `eval "$(~/.local/bin/mise activate bash)"` in `~/.bashrc`; `mise` in place of the path when they had their own mise). The cost: mise then picks versions by folder, so in a project that pins a Python older than
+(bash: `eval "$(~/.local/bin/mise activate bash)"` in `~/.bashrc` on Linux, `~/.bash_profile` on macOS; `mise` in place of the path when they had their own mise). The cost: mise then picks versions by folder, so in a project that pins a Python older than
 3.11.4 the hooks of a Claude Code started there run on that Python: they do not work, and the command guard can refuse every command.
 
 **A second machine with the same stack.** A project whose folder is elsewhere there needs a link at its `project_path` (the `projects here` row prints the command); plasma writes its MCP servers under
@@ -292,11 +292,12 @@ A FAIL is an empty `skills_keep`, a project file that cannot be read, or a `skil
 `skills_keep` or that row, or install the skill (`plasma skills --apply`).
 
 ### doctor: skills
-The skills of `skills/` with their group folders. A FAIL names two folders that hold a skill of one name, since only one can be linked. A SKIP means there is no skill yet (the stack's own data). Fix:
-rename or delete one of the two folders: a skill's name is its folder's, wherever the group puts it.
+The skills of `skills/` with their group folders. A FAIL names two folders that hold a skill of one name, since only one can be linked (rename or delete one: a skill's name is its folder's,
+wherever the group puts it), a skill with no link in `~/.claude/skills` (run `plasma skills --apply`), or a real folder in the link's place (move it away, then run `plasma skills --apply`). A SKIP
+means there is no skill yet (the stack's own data).
 
 ### doctor: skill names
-A project skill (`<project>/.claude/skills/NAME`) named like a global one is a WARN `project:skill`: the project's copy hides the global one. A FAIL means no project could be read at all. Fix: rename the project
+A project skill (`<project>/.claude/skills/NAME`) named like a global one is a WARN `project:skill`: Claude Code runs the global one, not the project's. A FAIL means no project could be read at all. Fix: rename the project
 skill, or delete it if it was meant to be the global one. Frozen projects are skipped.
 
 ### doctor: project roots
