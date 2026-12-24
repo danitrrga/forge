@@ -10,18 +10,21 @@ The installed copy is `~/.plasma/engine/docs/agent-guide.md`. `README.md` is the
 
 | Folder | Holds | Written by |
 |---|---|---|
-| `~/.plasma/engine` | the engine: this repository's checkout (`bin/plasma`, `plasma/`, `hooks/`, `scripts/`, `examples/`) | `git pull` (`plasma update plasma --apply`) |
+| `~/.plasma/engine` | the engine: this repository's checkout (`bin/plasma`, `plasma/`, `hooks/`, `scripts/`, `examples/`) | `plasma update` (`git fetch`, then each changed file is replaced whole) |
 | `~/stack` | the person's setup: `config/` (`plasma.json`, `projects/NAME.claude.json`, `mcp-registry.json`, `AGENT-SYSTEM.md`, `toolchain.json`) and `skills/` | the person and their agent, with file tools; a git repository of their own when they keep one (the path is fixed: to keep it elsewhere, make `~/stack` a symbolic link to that folder) |
 | `~/.plasma` | the machine: `credentials/secrets.json`, `data/`, `logs/`, `state/`, `plugins/` | plasma's commands |
 
 A plugin (apex, a design plugin) is a repository of its own that `plasma plugin add OWNER/REPO` pins in `config/toolchain.json`; plasma downloads
 and unpacks it itself into `~/.plasma/data/plugins/NAME/COMMIT` (no mise, so Windows' Smart App Control has no unsigned program to block)
 and links `~/.plasma/plugins/NAME` to it. A plugin's `plasma-plugin.json` declares what it brings, from the keys in `plasma/plugins.py` `KEYS`: `skills`,
-`scripts`, `instructions`, `harness`, `permissions_file`, `ignore`, `settings`, `setup`, `guide`, `worktrees`, `env`, `catalogue` and `gate`.
+`scripts`, `instructions`, `harness`, `permissions_file`, `ignore`, `settings`, `setup`, `guide`, `worktrees`, `env`, `catalogue`, `busy` and `gate`.
+`busy` is how `plasma update` learns that work is running: a list whose first word is a Python file of the plugin (`["scripts/runs.py", "--open"]`), run in the
+folder of every project on this machine that lists the plugin, a frozen one too. It prints one line for each open run, with how to carry it on or drop it, and
+nothing when there is none, and exits 0. Another exit code, or 30 seconds without an end, is no answer.
 plasma names no plugin in its code: every doctor row below that concerns plugins is written for any of them.
 
 The engine writes only from the installed checkout (`lib.may_write()`): a linked git worktree, a plain copy and a toy HOME write nothing,
-or only their own toy world. That is why a change to the engine is made in a worktree and reaches the machine by a merge and a pull.
+or only their own toy world. That is why a change to the engine is made in a worktree and reaches the machine by a merge and `plasma update`.
 
 ## 2. Data flow and write safety
 
@@ -155,7 +158,7 @@ runs in the plugin's own repository, so a group argument is refused.
 
 ### plasma plugin
 `plasma plugin add OWNER/REPO[@COMMIT]`, `add NAME --edit PATH`, `list`, `remove NAME` and `update NAME [--apply]` manage plasma plugins (section 4). `add` pins the repository in `config/toolchain.json` and
-downloads and unpacks it itself (no mise), then makes its `bin/` commands reachable as `plasma skills --apply` does; `update` moves the pin (a dry-run without `--apply`). Windows needs Developer Mode, since a plugin's skills are linked.
+downloads and unpacks it itself (no mise), then makes its `bin/` commands reachable as `plasma skills --apply` does; `update` is `plasma update NAME` (a dry-run without `--apply`). Windows needs Developer Mode, since a plugin's skills are linked.
 
 ### plasma toolchain
 `plasma toolchain [--fix]` checks the third-party tools that `config/toolchain.json` pins (mise installs the tools, plasma itself the plugin pins, pip the libraries; mise's `plasma.toml` and the pip file are needed only when
@@ -193,9 +196,40 @@ is the probe the function asks. Nothing is installed: the person writes the outp
 `plasma lock [--apply]` records the versions of what mise does not install (plugins, outside skills, MCP packages) in `config/plasma.lock.json`. With nothing to record it writes the file with empty sections.
 
 ### plasma update
-`plasma update [NAME... | --all] [--apply]` shows what each `track: latest` entry of `config/toolchain.json` would move to; NAME may also be a plugin or `plasma` (the engine: `git pull --ff-only` of a clone under `~/.plasma`), and `--all` covers the entries, the plugins, the engine and the stack (`~/stack`, pulled the same way when it is a git repository);
-`--apply` needs a NAME or `--all`, writes the file, then runs `plasma toolchain --fix`, `plasma skills --apply` (when an archive changed) and `plasma lock --apply`, stopping at the first failure. `--check [--md]`
-prints the pins and the lock as they are, asking upstream nothing.
+`plasma update` moves the engine, the plugins, the stack and the tools to their newest version, writes the setup and checks it. It goes back by itself when the new version is broken.
+
+| Form | Does |
+|---|---|
+| `plasma update` (the same: `--apply`, `--apply --all`) | the whole update |
+| `plasma update --dry-run` (the same: `--all` alone) | shows what would move and writes nothing |
+| `plasma update NAME...` | shows what these would move to: an entry of `config/toolchain.json`, a plugin, or `plasma` (the engine) |
+| `plasma update NAME... --apply` | moves only these, not the stack. A plugin or the engine asks about open runs first; the setup is then written and checked by `plasma update` |
+| `plasma update --check [--md]` | prints the pins and the lock as they are, asking upstream nothing |
+
+`--dry-run` with `--apply` is refused. A `frozen` entry never moves.
+
+**Before anything moves** it names what is a folder of the person's own and so stays (an engine that is not a clone under `~/.plasma`, a plugin linked with `--edit`), and asks each plugin through its
+`busy` key (section 1). An open run stops the update: finish or drop it as its line says. A plugin that does not answer stops it too, with the project and the command's own error: repair
+that, or run `plasma plugin add OWNER/REPO` with the pin's own repository, which moves a pinned plugin without asking. A project whose file cannot be read stops it as well, since its plugins cannot be asked: the message names the file to repair. No option goes on without an answer. A plugin without the key is
+named as not asked and stops nothing; apex is asked only once its own version has the key, so until then see to its open runs yourself.
+
+**The new version is broken** when `plasma skills --apply` or `plasma sync --apply --all` fails and did not before, when `plasma doctor` ends without its `SUMMARY:` line, or when a row it printed
+before has more FAILs than before. An old problem does not count. A row that is new, `toolchain` and `pr guard` are reported with their fix and undo nothing; so is a tool that does not install, which keeps its new pin. An engine whose command guard fails
+its trial does not move, and what had moved goes back. The same happens when the stack stops half way because a program holds one of its files. Going back returns the engine, the plugins and the stack to the old version, and the FAIL lines that caused it are printed. When a held file keeps the engine from going
+back, the command prints what finishes it.
+
+**Exit codes.** 0: the setup is written and as good as before, also when nothing was new or the stack stayed where it is. 1: a run is open, a plugin did not answer, a project's file cannot be read, the update went back, or a tool needs the person.
+
+**The stack** moves when it is a git repository with an upstream. The update writes pins into `config/toolchain.json` and `config/plasma.lock.json`, never commits them, and names at the end the files to commit
+and push. Pins left uncommitted do not block the next update; any other edit in the way does, and so do local commits: the stack stays as it is and the command prints what to type. For local commits:
+
+```sh
+git -C ~/stack pull --rebase
+git -C ~/stack push
+```
+
+When the rebase stops at `config/toolchain.json` or `config/plasma.lock.json` and the person's commits changed only pins there, take the incoming version: the next update works the pins out again. A stop at anything
+else is the person's to settle, or to leave with `git -C ~/stack rebase --abort`.
 
 ### plasma session-start
 `plasma session-start` is the SessionStart hook: it syncs only the project the session opened in, reports only what changed or failed and always exits 0.
@@ -282,7 +316,8 @@ with `shared` pointing at that file and the team's fields come from the reposito
 
 **Work on the engine from a clone.** `plasma plugin add NAME --edit PATH` links a plugin you are editing. For the engine itself work in a git worktree: only the installed checkout writes.
 
-**Update.** `plasma update --all --apply` (the engine, the stack, the plugins and the pins), then `plasma skills --apply`, `plasma sync --apply --all` and `plasma doctor`.
+**Update.** `plasma update --dry-run` to look, then `plasma update`; exit 1 says what to do (section `plasma update`). Commit and push the files of the stack it names. The first update from a version
+older than this command still runs the old code: `plasma update --apply --all`, `plasma skills --apply`, `plasma sync --apply --all` and `plasma doctor`, once.
 
 ## 9. Doctor rows
 
