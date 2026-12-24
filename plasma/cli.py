@@ -2594,7 +2594,11 @@ def init_write(integrations):
     merged.update(integrations or {})
     plasma_json["integrations"].update(merged)
     plasma_json["codex_harness"] = bool(plasma_json["integrations"].get("codex"))
+    lost = not os.path.lexists(lib.SETTINGS) and lib.projects(raw=True)
     put(lib.SETTINGS, lib.dumps(plasma_json) + "\n")
+    if lost:
+        print("note   your stack holds %d project(s) but had no config/plasma.json, so this is the starter one: if you still have the old file, "
+              "put it back, then run plasma sync --apply --all" % len(lost))
     project = json.loads(example_text("project.claude.json"))
     project.update(project="plasma", project_path=lib.portable(lib.ROOT), writes_tracked_files=False)
     put(os.path.join(lib.PROJECTS, "plasma.claude.json"), lib.dumps(project) + "\n")

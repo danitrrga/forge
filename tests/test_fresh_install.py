@@ -914,6 +914,22 @@ def kept_world():
     want("init writes no config/AGENT-SYSTEM.md over a docs/AGENT-SYSTEM.md", os.path.exists(w.stack("config", "AGENT-SYSTEM.md")), False)
 
 
+def projects_only_world():
+    """A stack with project files and no config/plasma.json: init writes the starter one, says so, keeps the project file and runs its steps.
+    Red before, with nothing written: "exit 1: ... | ! config/plasma.json missing -- run bin/plasma init" (the command that was just run)."""
+    w = World("projects-only")
+    os.makedirs(w.stack("config", "projects"))
+    mine = w.stack("config", "projects", "demo.claude.json")
+    write_json(mine, {"project": "demo", "project_path": w.demo, "servers": [], "writes_tracked_files": False})
+    before = open(mine).read()
+    code, out = w.plasma(*INIT)
+    check("init with project files and no plasma.json exits 0, all steps run", code == 0 and init_steps(out) == ["skills", "sync", "doctor"],
+          "exit %d: %s" % (code, tail(out)))
+    check("init says the plasma.json is a new one, and what to do with an older one", "wrote  %s" % os.path.normpath(os.path.relpath(
+        w.stack("config", "plasma.json"), w.home)) in out and "had no config/plasma.json" in out, tail(out, 30))
+    want("init keeps the project file", open(mine).read(), before)
+
+
 def other_checkout_world():
     """A machine whose SessionStart hook names another checkout: init and add refuse to write from this one."""
     w = World("other")
@@ -968,7 +984,7 @@ def preflight_cases():
 
 
 def main():
-    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, from_world, init_help_cases, pinned_world, gitdir_world, kept_world, other_checkout_world):
+    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, from_world, init_help_cases, pinned_world, gitdir_world, kept_world, projects_only_world, other_checkout_world):
         try:
             part()
         except Exception as e:  # a part that cannot run is a failure of its own, and the others still run
