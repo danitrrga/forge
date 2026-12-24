@@ -1197,11 +1197,22 @@ def case_own_named():
             check("own: `%s` takes the skill off" % cmd, code == 0 and skill not in left, (code, out, err, left))
 
 
+def case_own_shared():
+    """The own list of a project whose shared file cannot be read here still explains its skills. Seen failing: "FAIL own: with no
+    checkout to read the shared file in, the own list is the origin -- (0, '... "toy-d": ["unsynced"]..."."""
+    w = World()
+    write_json(os.path.join(w.stack, "config", "projects", "plain.claude.json"), dict(w.proj("plain"), shared="team.json"))
+    shutil.move(w.pp("plain"), w.pp("plain") + "-elsewhere")
+    code, out, err = w.plasma_cmd(["list", "plain", "--json"])
+    check("own: with no checkout to read the shared file in, the own list is the origin",
+          code == 0 and json.loads(out)["origins"] == {"toy-common": ["common", "project"], "toy-d": ["project"]}, (code, out, err))
+
+
 def main():
     w = World()
     for fn in (case_a, case_c, case_j, case_r):
         attempt(fn, w)
-    for fn in (case_differing, case_b, case_f, case_g, case_own, case_own_on, case_own_named, case_i, case_gone, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t, case_u):
+    for fn in (case_differing, case_b, case_f, case_g, case_own, case_own_on, case_own_named, case_own_shared, case_i, case_gone, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t, case_u):
         attempt(fn)
     sandbox.cleanup()
     if failures:

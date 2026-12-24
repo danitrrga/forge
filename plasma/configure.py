@@ -110,13 +110,13 @@ def installed_skills():
     return set(skills.skill_dirs(os.path.join(lib.HOME, ".claude", "skills")))
 
 
-def origins(name, prof, sk, brought=None):
-    """{skill: sorted layers it comes from} for each skill the project file keeps, and each of `brought` (Plan.from_plugins): `common`,
+def origins(name, prof, sk, written, brought=None):
+    """{skill: sorted layers it comes from} for each skill the project file keeps, and each of `brought` (Plan.from_plugins); `written` is Plan.written's: `common`,
     `extras` (named in the row), `project` (named in the file's own list, for a project with no row), `set:NAME` (through a set of either),
     `plugin:NAME` (a plugin it lists brings it); `unsynced` when no layer explains it."""
     fn, extras, sets = name + ".claude.json", sk.get("extras") or {}, _groups()
     labels = {}
-    for item in extras[fn] if fn in extras else prof.get("_skills_written") or []:  # skills.layered keeps the file's own list there
+    for item in written:
         for n in skills.expand_groups([item], sets):
             labels.setdefault(n, set()).add("set:" + item[1:] if item.startswith("@") else "extras" if fn in extras else "project")
     if fn not in (sk.get("common_exclude") or []):
@@ -147,7 +147,8 @@ def card(name, prof, full=False):
         out["skills"] = ["*"] if every else list(keep)
         if not every:
             # `prof` has the plugins' skills in its list already: the file tells the two apart.
-            out["origins"] = origins(name, skills.expand_keep(skills.merged(p.proj, fn)[0]), sk, p.from_plugins())
+            file = skills.expand_keep(skills.merged(p.proj, fn)[0])
+            out["origins"] = origins(name, file, sk, p.written(file), p.from_plugins())
         plugins = prof.get("plugins_keep")
         out["plugins"] = ["*"] if plugins is None else list(plugins)
         out["sets"] = [i[1:] for i in p.listed() if i.startswith("@")]
@@ -292,6 +293,10 @@ class Plan:
         """The list a person wrote for this project, where `@NAME` is a set: its extras row, else the file's own skills_keep."""
         row = self.row()
         return (self.proj.get("skills_keep") or []) if row is None else row
+
+    def written(self, prof):
+        """listed(), or the list of the shared file when it has one: skills.layered keeps it in `prof` where it could read that file."""
+        return self.listed() if self.row() is not None else prof.get("_skills_written") or self.listed()
 
     def relist(self, names):
         """Write `names` where listed() read them; the layer's name."""
@@ -920,7 +925,8 @@ def sections(name, profile):
         row, note = team["skills_keep"], "%s lists them: change them there" % p.proj["shared"]
         on = None if "*" in row else set(skills.expand_keep(team)["skills_keep"])
     carried = [i[1:] for i in row if i.startswith("@")]
-    origin = origins(name, skills.expand_keep(skills.layered(p.proj, p.fn)), p.sk())
+    file = skills.expand_keep(skills.layered(p.proj, p.fn))
+    origin = origins(name, file, p.sk(), p.written(file))
     out = _skill_rows(p, on, carried, lambda n: "%s  (%s)" % (n, ",".join(origin[n])) if n in origin else n)
     if note:
         out[0] = ("%s (%s)" % (out[0][0], note), out[0][1])
