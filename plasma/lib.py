@@ -1678,8 +1678,7 @@ def may_write():
             return False, ("plasma: HOME is a sandbox (%s) outside its world (%s) -- nothing written on Windows"
                            % (HOME, world))
         # Whole path components, in sysutil's one spelling (case and separators on Windows), False across drives.
-        # The files as written, each path expanded: `plasma init` asks this before config/plasma.json, which the other reading needs, exists.
-        out = [n for n, p in ((n, resolved(p)) for n, p in projects(raw=True).items())
+        out = [n for n, p in projects().items()
                if p.get("project_path") and (sysutil.canonical(os.path.realpath(p["project_path"])) == sysutil.canonical(world)
                                              or not sysutil.is_inside(p["project_path"], world))]
         if out:

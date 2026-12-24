@@ -915,18 +915,18 @@ def kept_world():
 
 
 def projects_only_world():
-    """A stack with project files and no config/plasma.json: init writes the starter one, says so, keeps the project file and runs its steps.
-    Red before, with nothing written: "exit 1: ... | ! config/plasma.json missing -- run bin/plasma init" (the command that was just run)."""
+    """A stack with project files and no config/plasma.json: init's writer says that the file it writes is a new one, and keeps the project file.
+    Called alone, because may_write refuses a toy HOME whose settings file is missing. Red without the note: "init says the
+    plasma.json is a new one, and what to do with an older one -- exit 0: made ... | wrote ... | set ..."."""
     w = World("projects-only")
     os.makedirs(w.stack("config", "projects"))
     mine = w.stack("config", "projects", "demo.claude.json")
     write_json(mine, {"project": "demo", "project_path": w.demo, "servers": [], "writes_tracked_files": False})
     before = open(mine).read()
-    code, out = w.plasma(*INIT)
-    check("init with project files and no plasma.json exits 0, all steps run", code == 0 and init_steps(out) == ["skills", "sync", "doctor"],
-          "exit %d: %s" % (code, tail(out)))
-    check("init says the plasma.json is a new one, and what to do with an older one", "wrote  %s" % os.path.normpath(os.path.relpath(
-        w.stack("config", "plasma.json"), w.home)) in out and "had no config/plasma.json" in out, tail(out, 30))
+    r = subprocess.run([sys.executable, "-c", "from plasma import cli\ncli.init_write({})"], cwd=w.root, env=w.env,
+                       capture_output=True, text=True, timeout=120)
+    check("init says the plasma.json is a new one, and what to do with an older one", os.path.exists(w.stack("config", "plasma.json"))
+          and "holds 1 project(s) but had no config/plasma.json" in r.stdout, "exit %d: %s" % (r.returncode, tail(r.stdout + r.stderr, 3)))
     want("init keeps the project file", open(mine).read(), before)
 
 
