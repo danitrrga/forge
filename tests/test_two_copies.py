@@ -11,6 +11,13 @@ Red while `sync` knew only the entries of its own checkout:
   FAIL guard entries of hooked-app after the clean clone wrote = 2, want 1
   FAIL doctor's guard row of hooked-app after the clean clone wrote ... holds 2 guard entries ... = ['FAIL'], want ['PASS']
   FAIL a checkout that exists: entries = 2, want 1
+Red of the group `entries` on the finished skills._wrote_guard with one thing changed:
+  a match by the script's name    FAIL a project's own copy: still there = False, want True
+  the program compared too        FAIL written by another Python: entries = 2, want 1
+  no question about bin/plasma    FAIL a folder that is not Plasma's: still there = False, want True
+  no question about a full path   FAIL a relative path: still there = False, want True
+  the quotes not compared         FAIL a variable that the shell fills in: still there = False, want True   (not on Windows)
+  the early return blind to them  FAIL a checkout that exists, the guard turned off since: entries = [<the other checkout's>], want []
 """
 import json
 import os
@@ -258,7 +265,8 @@ def entries_group():
                          ("a relative path", entry(words("other"))),
                          ("a folder that is not Plasma's", entry(words(theirs))),
                          ("another script", entry(words(other, "my_" + SCRIPTS[0]))),
-                         ("the form of the other system", entry(words(other), windows=not WINDOWS))):
+                         ("the form of the other system", entry(words(other), windows=not WINDOWS)),
+                         *([] if WINDOWS else [("a variable that the shell fills in", entry(words("/opt/$ENGINE")))])):
         for state, fields in (("", {"command_guard": True}), (", the guard off", {})):
             there_now, found = write(label + state, there, **fields)
             want("%s%s: still there" % (label, state), there_now in found, True)

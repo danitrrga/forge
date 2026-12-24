@@ -138,6 +138,7 @@ jobs:
   #   tests/test_install_scripts.py: install.ps1 on Windows, install.sh on both (its macOS run on macOS, its Linux run through Git Bash on
   #   Windows) in a toy HOME; the mise version and SHA-256 values of both scripts are the ones in this file.
   #   tests/test_update_move.py: a checkout moved to a new version and back with real git; a file held open is a Windows case.
+  #   tests/test_two_copies.py: the machine moved from a person's own folder to a clean clone and back, with links on Windows too.
   #   plasma itself (part 4): plasma.lib imports and `bin/plasma --help` runs; secret files private by ACL; deny rules in the form Claude
   #   honours; the account's own profile written on Windows as elsewhere; Linux-only doctor rows SKIP; the node row; Developer Mode; Orca's
   #   rows kept; sysutil.
@@ -215,7 +216,8 @@ jobs:
           for t in tests/test_lib_portable.py tests/test_private_files.py tests/test_deny_paths.py tests/test_secret_deny.py \
                    tests/test_write_refusal.py tests/test_doctor_platform.py tests/test_hooks_node.py tests/test_devmode.py \
                    tests/test_orca_coexist.py tests/test_sysutil.py tests/test_adapters.py tests/test_hook_identity.py \
-                   tests/test_adapter_claude.py tests/test_install_scripts.py tests/test_update_move.py; do
+                   tests/test_adapter_claude.py tests/test_install_scripts.py tests/test_update_move.py \
+                   tests/test_two_copies.py; do
             echo "== $t"
             python "$t" || rc=1
           done
