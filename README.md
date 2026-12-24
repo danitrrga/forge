@@ -246,7 +246,7 @@ in [`docs/agent-guide.md`](docs/agent-guide.md).
 ### Your first skill and server
 
 A skill is a folder in your stack's `skills/` (`~/stack/skills/`) with a `SKILL.md`; Plasma links it where Claude Code finds it. Run this in
-your own terminal: the command guard refuses a shell command that writes into `~/stack` or `~/.plasma` in every managed project, so an agent
+your own terminal: in a Claude Code project with `command_guard` on, the guard refuses a shell command that writes into `~/stack` or `~/.plasma`, so an agent
 writes the file with its Write tool instead (from a session of the Plasma project) and runs only `plasma skills --apply`:
 
 ```sh
@@ -385,7 +385,7 @@ installed another way.
 
 | Integration | What it adds | What it needs | Default |
 |---|---|---|---|
-| `codex` | `~/.codex/skills`, each project's `.codex/config.toml` and `.agents/skills` links (the project's own skills, its extras and the skills of each plugin it lists, a name of your own winning one a plugin holds; a link of exactly the shape `~/.plasma/plugins/<plugin>/skills/<its name>` is Plasma's by its shape, even if you made it by hand; `.agents/skills` is shared by Codex and Antigravity, so a plugin whose `harness` names either is seen by both), so Codex sees the same skills; with `codex_harness` true in `config/plasma.json` also its hook rows in `~/.codex/hooks.json` and each project's MCP servers in `.codex/config.toml`, with it false (the default, Codex as a reviewer) neither, and Plasma takes out only what it wrote | `codex` on PATH | off; `init` offers it when `codex` is found |
+| `codex` | `~/.codex/skills`, each project's `.codex/config.toml` and `.agents/skills` links (the project's own skills, its extras and the skills of each plugin it lists, a name of your own winning one a plugin holds; a link of exactly the shape `~/.plasma/plugins/<plugin>/skills/<its name>` is Plasma's by its shape, even if you made it by hand; `.agents/skills` is shared by Codex and Antigravity, so a plugin whose `harness` names either is seen by both), so Codex sees the same skills; with `codex_harness` true in `config/plasma.json` also its hook rows in `~/.codex/hooks.json` (the command guard is not one of them) and each project's MCP servers in `.codex/config.toml`, with it false (the default, Codex as a reviewer) neither, and Plasma takes out only what it wrote | `codex` on PATH | off; `init` offers it when `codex` is found |
 | `consent` | one user-scope `PreToolUse` hook row (`hooks/guard_tool_use.py --consent`, `onFailure: block`) that makes a push to a production branch, a command, or an MCP tool that acts on production wait for a yes in a window of its own; production is each project's `production` field and the rules are in `config/gateway.json` | Omarchy and `gum` for the built-in adapter, `python3` | off. Roll back: set `integrations.consent` to `false` and run `plasma sync --apply --all`, which removes the row even when `config/gateway.json` is broken |
 
 ## Bring your own skills
@@ -445,10 +445,12 @@ Secrets are kept from an agent by two layers:
 
 - **The harness's native deny rules are the primary control.** Plasma writes them for the file tools
   (`SECRET_DENY` in `plasma/hooks.py`); the harness itself refuses the read, whatever the agent typed.
-- **The guard is a second, weaker layer** (`hooks/guard_tool_use.py`, a `PreToolUse` hook for Claude Code, Codex
-  and agy). It reads the words of a command or the path of a file tool and refuses a credential store, a git-hook
-  bypass, a write to the harness's own files, a command that prints a stored credential (a keyring entry, a
-  login token as `gh auth token` does, or a server's environment as `claude mcp get` does) and a Plasma command that switches a
+- **The guard is a second, weaker layer** (`hooks/guard_tool_use.py`, a `PreToolUse` hook). It runs in Claude Code, in each
+  project whose `command_guard` is true, and in Antigravity (agy), in every folder, while `integrations.agy` is true. **A Codex session has
+  no guard**: Plasma never writes it for Codex. With `codex_harness` true a Codex session has only the rules of `.codex/rules/plasma.rules`,
+  which forbid common shell reads of the secret stores; with it false it has neither layer. The guard reads the
+  words of a command or the path of a file tool and refuses a credential store, a git-hook bypass, a write to the harness's own files, a command that prints a
+  stored credential (a keyring entry, a login token as `gh auth token` does, or a server's environment as `claude mcp get` does) and a Plasma command that switches a
   guard off (`plasma config --off option:command_guard` and `plasma uninstall`, with `--apply`): a person runs those two in
   their own terminal. A call it cannot read, or a crash, is refused.
 
@@ -457,13 +459,13 @@ is the word-matching extra layer for Bash, on while a project's `command_guard` 
 `--no-command-guard` of `plasma project add` opts out. A session of the Plasma project writes `~/stack` and `~/.plasma` with the file tools only: K4 refuses a
 shell write into them, and Plasma's own commands (`plasma init`, `plasma sync`, `plasma plugin add`) do the writes a setup needs.
 
-The two layers overlap only for Claude Code's file tools. For a shell command (a read in Bash or PowerShell), for
-every Codex and agy call, and for the Windows stores that have no deny rule yet (the GitHub CLI's and Vercel's under
+The two layers overlap only for the file tools of Claude Code and Antigravity. For a shell command they run (a read in Bash or
+PowerShell), and for the Windows stores that have no deny rule yet (the GitHub CLI's and Vercel's under
 `%APPDATA%`), the guard is the only layer.
 
 On Windows the shell is Bash (Git for Windows). The guard refuses another shell started from any tool, Claude's Bash
 included (`powershell`, `pwsh`, `cmd`, `wsl`, `%COMSPEC%`), and Claude Code's PowerShell tool outright; the Claude
-adapter renders the native deny rule for that tool in every managed project, so there it has two layers. A command that Codex or agy runs, which goes to cmd or PowerShell there, is judged by coarse rules on its whole
+adapter renders the native deny rule for that tool in every managed project, so there it has two layers. A command that agy runs, which goes to cmd or PowerShell there, is judged by coarse rules on its whole
 text: it is refused when it names a protected path or store anywhere, prints a stored credential, starts another shell (`cmd /c`, `powershell`,
 `pwsh`, `-EncodedCommand`) or carries a hook-bypass word (`--no-verify`, `core.hooksPath`, `HUSKY=0`).
 On Windows any 8.3-shaped word (`CLAUDE~1`, `MCP~1.JSO`) is refused, git revisions included (write `HEAD~~` or a hash): it opens a protected file
