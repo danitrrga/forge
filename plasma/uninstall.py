@@ -727,14 +727,14 @@ def _uninstall(run, scope, claims, had_state):
         for b in held:
             run.say("   " + lib.short(b))
     run.say("looked at %d claim(s) and %d item(s) plasma made by construction" % (len(chosen), items))
-    if claims is None and not items:
-        if scope.shared:  # nothing of its own to look at: the line above says whose the folder is
-            return 1 if run.failed else 0
-        if not (scope.whole and not run.failed):
+    servers = [] if scope.integration else _unrecorded_servers(scope, claims)
+    if claims is None and not items and not scope.shared:  # shared: nothing of its own to look at, the line above says whose the folder is
+        if not scope.whole or run.failed:
             run.say("FAIL: looked at zero: no ownership record and nothing plasma made by construction")
-            return 1
-        run.say("nothing left of plasma on this machine: no ownership record, no state directory, nothing made by construction")
-    found = _unrecorded_servers(scope, claims) + (_leftovers() if scope.whole else [])
+            run.failed = True
+        elif not servers:
+            run.say("nothing left of plasma on this machine: no ownership record, no state directory, nothing made by construction")
+    found = servers + (_leftovers() if scope.whole else [])
     if found:
         run.say("Left in place (plasma never removes these; each with its command, run by hand%s):" % IN_SHELL)
         for where, what, cmd in found:

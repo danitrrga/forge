@@ -1321,12 +1321,20 @@ write_json(store, {})
 doc = load(w.cj)
 doc["projects"][w.app.replace("\\", "/")]["mcpServers"]["mine"] = {"command": "x"}
 write_json(w.cj, doc)
-for args in (["uninstall", "app"], ["uninstall", "--apply"]):
+# An integration's uninstall is not about the projects' servers, so it names none. Red before: "FAIL lost record: --integration names no
+# project's server -- ... server toy-py of ... claude mcp remove -s local toy-py".
+w.set_integration("codex", False)
+code, out = w.plasma("uninstall", "--integration", "codex")
+check("lost record: --integration names no project's server", "looked at" in out and "claude mcp remove" not in out, out)
+# The last two find nothing else of plasma, and name the servers all the same. Red before: "FAIL lost record: the server that stays is named
+# with its command -- []" for the project, and "FAIL lost record: with a server named, it is not said that nothing is left".
+for args in (["uninstall", "app"], ["uninstall", "--apply"], ["uninstall", "app"], ["uninstall"]):
     code, out = w.plasma(*args)
     named = [l for l in out.splitlines() if "claude mcp remove -s local" in l]
     check("lost record: the server that stays is named with its command -- %s" % named,
           [l.split("remove -s local ")[1] for l in named] == ["toy-py", "toy-sec"] and all(lib.short(w.app) in l for l in named), out)
     check("lost record: no value and no server of another name is printed", "fake-old-value" not in out and "mine" not in out, out)
+    check("lost record: with a server named, it is not said that nothing is left", "nothing left of plasma" not in out, out)
 check("lost record: what is not on record is not removed",
       sorted(load(w.cj)["projects"][w.app.replace("\\", "/")]["mcpServers"]) == ["mine", "toy-py", "toy-sec"])
 
