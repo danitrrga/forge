@@ -440,16 +440,21 @@ def content(path):
 
 
 def put_back(path, data):
-    """`path` holds `data` again, or is gone when that is None. Not by lib's writers: they refuse while settings.json cannot be read."""
+    """`path` holds `data` again, with the mode it has, or is gone when that is None. Not by lib.write_text, which refuses while settings.json
+    cannot be read."""
     path = os.path.realpath(path)
     if data is None and os.path.exists(path):
         swap._patient(os.unlink, path)
     elif data != content(path):
-        with open(path + ".plasma-update", "wb", opener=lambda p, flags: os.open(p, flags, 0o600)) as fh:  # settings.json can hold a secret
-            fh.write(data)
-        if os.path.exists(path):
-            shutil.copymode(path, path + ".plasma-update")
-        swap._patient(os.replace, path + ".plasma-update", path)
+        tmp, there = "%s.tmp.%d" % (path, os.getpid()), os.path.exists(path)
+        try:
+            with open(lib._create(tmp, None if sysutil.WINDOWS and there and not sysutil.is_private(path) else 0o600), "wb") as fh:
+                fh.write(data)
+            if there:
+                shutil.copymode(path, tmp)
+            swap._patient(os.replace, tmp, path)
+        finally:
+            lib._remove(tmp)
 
 
 def move_stack(old, new):

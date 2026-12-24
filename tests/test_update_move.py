@@ -609,7 +609,25 @@ def stack_step(apply):
     return update.stack_step(apply, update.stack_found(apply))
 
 
+def put_back_cases():
+    """update.put_back leaves a file as lib.write_text with mode "keep" leaves it: the bytes, the mode, nothing beside it.
+    Seen failing: "put_back, 0600: (bytes, mode kept, beside it) = (b'old', False, ['f.json']), want (b'old', True, ['f.json'])"."""
+    for mode in (0o600, 0o644):
+        label, folder = "put_back, %04o" % mode, os.path.join(TMP, "put back %o" % mode)
+        path = os.path.join(folder, "f.json")
+        put(folder, "f.json", "new")
+        lib.chmod(path, mode)
+        update.put_back(path, b"old")
+        want(label + ": (bytes, mode kept, beside it)", (update.content(path), lib.mode_is(path, mode), os.listdir(folder)), (b"old", True, ["f.json"]))
+        with patched(os, "replace", lambda *a: 1 / 0), contextlib.suppress(ZeroDivisionError):
+            update.put_back(path, b"other")
+        want(label + ", stopped: (bytes, beside it)", (update.content(path), os.listdir(folder)), (b"old", ["f.json"]))
+        update.put_back(path, None)
+        want(label + ": gone", os.listdir(folder), [])
+
+
 def stack_group():
+    put_back_cases()
     worlds = stack_worlds()
     for label, mine in GIVES_WAY.items():
         stack, old, new = worlds[label]
