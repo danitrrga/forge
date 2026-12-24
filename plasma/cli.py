@@ -1942,6 +1942,12 @@ def orca_leftovers_row():
     return lib.Result("PASS", name, "looked at %d worktree(s) and %d hidden row(s), none to remove" % (len(rows), len(setups)))
 
 
+def toolchain_row():
+    row = toolchain.row()
+    return row if row.level != "FAIL" else row._replace(detail=row.detail + " -- plasma toolchain --fix (writes mise's plasma.toml, installs "
+                                                        "what is missing; a pip version that differs is only reported)")
+
+
 CHECKS = [
     ("skill refs", skill_refs_row, "fix the project's skills_keep, or install the skill on this machine if it is meant to be here"),
     ("skills", skills_row, None),  # each problem carries its own fix
@@ -1956,7 +1962,7 @@ CHECKS = [
     ("ponytail", ponytail_row, "the project's hooks run hooks/ponytail_subagent.py once under SubagentStart and once under UserPromptSubmit (and once under SessionStart for the reviewer workers of `apex wave run`); a probe that fails names Ponytail's install (claude plugin marketplace add DietrichGebert/ponytail, then claude plugin install ponytail@ponytail)"),
     # Its failures and warnings carry their own fix, so the row's is empty.
     ("memory", memory_row, ""),
-    ("toolchain", toolchain.row, "plasma toolchain --fix (writes mise's plasma.toml, installs what is missing; a pip version that differs is only reported)"),
+    ("toolchain", toolchain_row, ""),  # only a failure is --fix's to repair; a warning's detail says what to do
     ("owned", owned_row, "plasma sync --apply --all rewrites the record from what plasma writes (an entry changed by hand is left alone, or repaired when its row still exists)"),
     # Its failures carry their own fix, so the row's is empty.
     ("integrations", integrations_row, ""),

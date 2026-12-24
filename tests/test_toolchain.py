@@ -706,7 +706,7 @@ def check_cases(tmp):
     code, lines = w.run("toolchain")
     want("pip at another version = (exit, level)", (code, levels(lines)["pip:PyYAML"]), (0, "WARN"))
     want("pip at another version: the detail", line_of(lines, "pip:PyYAML").endswith(
-        "present at 7.0, pinned 6.0.3; left as it is"), True)
+        "present at 7.0, pinned 6.0.3; left as it is, `python3 -m pip install PyYAML==6.0.3` installs the pin"), True)
     code, lines = w.run("toolchain", "--fix")
     want("--fix over a pip package at another version = (exit, installs)", (code, w.installs()), (0, []))
 
@@ -864,8 +864,7 @@ def row_cases(tmp):
         return World(os.path.join(tmp, "r%d" % n[0]), *a, **k)
 
     fix = " -- plasma toolchain --fix (writes mise's plasma.toml, installs what is missing; a pip version that differs is only reported)"
-    want("the row is registered", [(c, f) for n_, c, f in cli.CHECKS if n_ == "toolchain"],
-         [(getattr(toolchain, "row", None), fix[4:])])
+    want("the row is registered", [f for n_, _, f in cli.CHECKS if n_ == "toolchain"], [""])  # only a FAIL carries `fix`
 
     pointer = " | doc: docs/agent-guide.md#doctor-toolchain"  # 14.5/T3: every FAIL ends with the pointer to its guide section
 
@@ -881,14 +880,15 @@ def row_cases(tmp):
          (1, ["FAIL toolchain 2 failing: npm:pnpm, pip:PyYAML (checked 3 tool(s), 2 pip package(s), 2 file(s))" + fix + pointer], []))
     w = world(DOC, ALL_TOOLS, {"PyYAML": "7.0", "google-api-python-client": "2.200.0"})
     want("row, a pip version that differs = (exit, lines, installs)", doctor(w),
-         (0, ["WARN toolchain 1 present at another version, left as it is: pip:PyYAML "
-              "(checked 3 tool(s), 2 pip package(s), 2 file(s))" + fix], []))
+         # Red before: "... left as it is: pip:PyYAML (checked ...) -- plasma toolchain --fix (...)", which leaves the library as it is.
+         (0, ["WARN toolchain 1 at another version: pip:PyYAML present at 7.0, pinned 6.0.3; left as it is, "
+              "`python3 -m pip install PyYAML==6.0.3` installs the pin (checked 3 tool(s), 2 pip package(s), 2 file(s))"], []))
     w = world(DOC, ALL_TOOLS, {"PyYAML": "7.0"}, files="stale")
     code, lines, installs = doctor(w)
     want("row, failing and differing = (exit, installs)", (code, installs), (1, []))
     want("row, failing and differing: the failing lead, the differing follow", lines[0].startswith(
         "FAIL toolchain 3 failing: pip:google-api-python-client, file:mise, file:pip (checked 3 tool(s), 2 pip package(s), "
-        "2 file(s)); also at another version: pip:PyYAML"), True)
+        "2 file(s)); also at another version: pip:PyYAML present at 7.0, pinned 6.0.3; left as it is, `python3 -m pip install PyYAML==6.0.3`"), True)
     w = world([1], ALL_TOOLS, ALL_PIP)
     code, lines, installs = doctor(w)
     want("row, a list that is not one = (exit, level, installs)", (code, [l[:4] for l in lines], installs), (1, ["FAIL"], []))

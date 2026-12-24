@@ -332,7 +332,8 @@ def check():
         elif got == pin:
             results.append(lib.Result("PASS", label, got))
         else:
-            results.append(lib.Result("WARN", label, "present at %s, pinned %s; left as it is" % (got, pin)))
+            results.append(lib.Result("WARN", label, "present at %s, pinned %s; left as it is, `%s -m pip install %s==%s` installs the pin"
+                                      % (got, pin, '"%s"' % py if " " in py else py, name, pin)))
     for label, path, text, needed in (("file:mise", mise_file(), render_mise(tools), bool(tools)),
                                       ("file:pip", pip_file(), render_pips(doc["pip"]), bool(doc["pip"]))):
         state = file_state(path, text)
@@ -431,12 +432,12 @@ def row():
                                                                ", %d off by their `when`: %s" % (len(off), ", ".join(off)) if off else "")
     failing = [r.name for r in results if r.level == "FAIL"]
     lost = [r.name for r in results if r.level == "WARN" and NOT_ON_PATH in r.detail]
-    other = [r.name for r in results if r.level == "WARN" and r.name not in lost]
-    warned = (["%d present at another version, left as it is: %s" % (len(other), ", ".join(other))] if other else []) + (
+    other = ["%s %s" % (r.name, r.detail) for r in results if r.level == "WARN" and r.name not in lost]
+    warned = (["%d at another version: %s" % (len(other), "; ".join(other))] if other else []) + (
         ["%d with a server's program that %s (`plasma toolchain` names it): %s" % (len(lost), NOT_ON_PATH, ", ".join(lost))] if lost else [])
     if failing:
         return lib.Result("FAIL", "toolchain", "%d failing: %s (checked %s)%s" % (
-            len(failing), ", ".join(failing), checked, "; also at another version: " + ", ".join(other) if other else ""))
+            len(failing), ", ".join(failing), checked, "; also at another version: " + "; ".join(other) if other else ""))
     if warned:
         return lib.Result("WARN", "toolchain", "%s (checked %s)" % ("; ".join(warned), checked))
     return lib.Result("PASS", "toolchain", "checked %s, all present at their pin" % checked)
