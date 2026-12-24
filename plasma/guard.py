@@ -534,8 +534,8 @@ def _build_catalogue(repo, gh, base, default, provider, tags, globs):
     new = set()
     for path, prof in repo.checkouts:
         prefix = _git(path, "rev-parse", "--show-prefix")[1]  # the project's folder in its repository: the catalogue's paths start at the root
-        rc, listing = _git(path, "ls-files", "--full-name")
-        tracked = listing.splitlines() if rc == 0 else []
+        rc, listing = _git(path, "ls-files", "-z", "--full-name")  # -z: without it git quotes a name that is not plain ASCII
+        tracked = [p for p in listing.split("\0") if p] if rc == 0 else []
         new |= {g for g in (prefix + g for g in (prof.get("protected_paths") or []) if isinstance(g, str))
                 if any(tags.rank(tags.classify([p], cat)["severity"]) < tags.rank("critical") for p in tracked if globs.matches(p, g, nocase=True))}
         if default in ((prof.get("production") or {}).get("branches") or []) and tags.rank(tags.owner_merges(cat)) > tags.rank("medium"):

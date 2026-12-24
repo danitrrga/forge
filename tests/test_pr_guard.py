@@ -668,6 +668,19 @@ def case_nested_project():
     check(sev == "critical", "apps/web/deploy/run.sh classifies %s, want critical" % sev)
 
 
+def case_accented_folder():
+    """A protected path in a folder whose name is not plain ASCII, which git quotes in a plain listing, is in the catalogue.
+    Red (seen): "an accented folder: the protected paths are None, want ['c\u00f3digo/**']"."""
+    top, _, _ = toy()
+    hub = Hub()
+    r = hub.add("o/a")
+    p = project_repo(top, "a", "https://github.com/o/a.git", {"c\u00f3digo/run.sh": "x\n"})
+    code, out = run(top, hub, {"a": prof(p, protected_paths=["c\u00f3digo/**"])}, apply=True)
+    cat = json.loads(read_branch(r, ".github/tags.json") or "{}")
+    paths = (cat.get("tags", {}).get(guard.PROTECTED_TAG) or {}).get("paths")
+    check(paths == ["c\u00f3digo/**"], "an accented folder: the protected paths are %s, want ['c\u00f3digo/**']: %s" % (paths, out))
+
+
 def case_guard_branch_in_use():
     """An open pull request from the guard's branch into another branch than the default one: plasma guard names it, exits 1 and writes
     nothing, so the branch is not reset under it.
@@ -1384,7 +1397,7 @@ def case_catalogue_path():
     check(ctl.stdout.strip() == "imported", "control: a module beside the package is not importable once its folder is on sys.path: %s" % ctl.stderr[-200:])
 
 
-for case in (case_find, case_stages, case_pr, case_shared_repository, case_nested_project, case_guard_branch_in_use, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
+for case in (case_find, case_stages, case_pr, case_shared_repository, case_nested_project, case_accented_folder, case_guard_branch_in_use, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where
