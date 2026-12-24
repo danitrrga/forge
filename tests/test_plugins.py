@@ -1054,10 +1054,10 @@ try:
     check("#494 a failed install removes the pin it wrote", "http:secretplug" not in left, (left, out))
     check("#494 a private repository without the key: the message names the key, the secrets file and --edit",
           "GITHUB_TOKEN" in out and "secrets.json" in out and "--edit" in out, out)
-    # PR 504 review: on a machine with no toolchain.json a failed add leaves no file, so the doctor row is SKIP, not "lists 0 entries".
-    # Seen failing at the PR head: the file existed as {"tools": [], "pip": []} and toolchain.row() was FAIL.
+    # PR 504 review: on a machine with no toolchain.json a failed add leaves no file behind, and the doctor row is SKIP.
+    # Seen failing at the PR head: the file existed as {"tools": [], "pip": []}.
     # The last removal above took the file: it held nothing else. Seen failing: "FAIL plugin remove: the last pin takes toolchain.json with it --
-    # {'tools': [], 'pip': []}", which plasma doctor FAILs as "lists 0 entries".
+    # {'tools': [], 'pip': []}".
     check("plugin remove: the last pin takes toolchain.json with it", not os.path.exists(toolchain.MANIFEST), lib.read_json(toolchain.MANIFEST, quiet=True))
     write(toolchain.MANIFEST, json.dumps({"_doc": "mine", "tools": [plugins.pin_entry("solo", "owner/solo", SHA)], "pip": []}))
     code, out = run_cli("plugin", "remove", "solo")
