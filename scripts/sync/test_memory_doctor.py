@@ -266,6 +266,14 @@ def doctor_row_cases(failures, cases):
         script = os.path.join(WORLD, "scripts", "sync", "memory_doctor.py").replace("\\", "/")
         expect("the row's command names the script by its full path", script in got[1].replace("\\", "/") and "--verbose" in got[1], got)
         expect("doctor NAME of the project that has one is no WARN", row("toy")[0] == "PASS", row("toy"))
+        # The only memory a Hindsight one whose client is not on this machine: the row still names the project without one, and says what it did
+        # not look at. Red before: "beside a Hindsight project with no client here: ['SKIP', 'NOT RUN, NOT ARMED: the Hindsight client is not staged ...".
+        os.makedirs(os.path.join(home, "toy"))
+        write(os.path.join(projects, "toy.claude.json"), json.dumps({"project": "toy", "project_path": "~/toy", "plugins_keep": [],
+              "memory": {"backend": "hindsight", "url": "http://127.0.0.1:1", "bank": "toy"}}))
+        got = row()
+        expect("beside a Hindsight project with no client here", got[0] == "WARN" and ": bare; " in got[1] and "NOT RUN, NOT ARMED" in got[1], got)
+        expect("that Hindsight project alone is a SKIP (control)", row("toy")[0] == "SKIP", row("toy"))
         write(os.path.join(projects, "broken.claude.json"), "{")
         got = row()
         expect("a FAIL names the same command", got[0] == "FAIL" and script in got[1].replace("\\", "/"), got)

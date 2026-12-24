@@ -1174,21 +1174,19 @@ def codex_hooks_row():
 
 def memory_row(only=None):
     """The `memory` row (just project `only`, when given): scripts/sync/memory_doctor.py's last line. A FAIL when it exits non-zero; a WARN
-    naming the projects without a memory and each other warning; a SKIP when it looked at no memory."""
+    naming the projects without a memory and each other warning, and that it looked at no memory when it did not; a SKIP when that is all."""
     args = ["--project", only] if only else []
     r = lib.run(["scripts/sync/memory_doctor.py"] + args, capture=True)
     out = (r.stdout or r.stderr).strip().splitlines() or [""]
     last, more = out[-1].strip(), " -- details: " + memory.doctor_command(*args, "--verbose")
     if r.returncode:
         return lib.Result("FAIL", "memory", last + more)
-    if last.startswith(NOT_ARMED):
-        return lib.Result("SKIP", "memory", last)
-    warned = [l[len("WARN  "):] for l in out if l.startswith("WARN  ")]
+    warned, unlooked = [l[len("WARN  "):] for l in out if l.startswith("WARN  ")], last.startswith(NOT_ARMED)
     if not warned:
-        return lib.Result("PASS", "memory", last)
+        return lib.Result("SKIP" if unlooked else "PASS", "memory", last)
     bare = [l.split("/memory-backend: ")[0] for l in warned if "/memory-backend: " in l]
     said = ["no memory backend, so nothing is remembered there (fine if you want none; the details say how to silence this): " + ", ".join(bare)] if bare else []
-    return lib.Result("WARN", "memory", "; ".join(said + [l for l in warned if "/memory-backend: " not in l]) + more)
+    return lib.Result("WARN", "memory", "; ".join(said + [l for l in warned if "/memory-backend: " not in l] + [last] * unlooked) + more)
 
 
 def secret_deny_row():
