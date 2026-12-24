@@ -199,6 +199,9 @@ prints the pins and the lock as they are, asking upstream nothing.
 private-key headers, files over 1 MiB, fonts and unpinned images. `--all` is every engine file, `--range` the commits of a push (messages too), `--root` another repository's. The git hooks
 in `githooks/` run it on every commit, message and push. `--docs` is the docs branch's mode: a bare date is not flagged (the text there records decisions by date) and every other pattern is;
 the hooks pick it for the branch `apex-docs` (a push to that ref, a commit on that branch), so a date in an engine commit is still refused.
+A push to `apex-docs`, which no pull request and so no CI reads first, is also scanned for secrets by `githooks/pre-push`: gitleaks 8.30.1 (through `mise`, else a `gitleaks` on PATH) over every commit the remote lacks,
+with its default rules or the `.gitleaks.toml` of plasma's checkout, never a file of the pushed branch. A finding refuses the push, also when a later commit takes the secret out: rewrite the commit that added it. With no gitleaks to run
+the push is refused too: install gitleaks or `mise`. A false positive gets an `[[allowlists]]` entry in plasma's `.gitleaks.toml`.
 `--issue FILE` reads the text of an issue before it is published: the title on the first line of FILE, then the body. Lines that start with `#` are read (they are headings there) and a
 bare date is not flagged. Exit 0 is clean, 1 a hit, and 2 a text that was not checked, never a pass: no private list (`NOT RUN, NOT ARMED`), a file that is empty or one that is not UTF-8.
 
@@ -472,7 +475,7 @@ start, and SessionStart cannot repair itself. Fix: `plasma sync --apply --all` r
 
 ### doctor: git hooks
 `core.hooksPath` of plasma's own checkout is the absolute path of its `githooks/` (in a linked worktree, the main checkout's, where the shared config lives). A FAIL names the cause: unset, relative (the old `githooks`, which git reads
-from the folder a hook runs in, so a worktree of a branch with no `githooks/`, such as the `.apex/` worktree of `apex-docs`, ran no personal-data check at all), or another folder. Fix: run `plasma init`: on a machine that is already initialised it sets that one path and nothing else (exit 0) when this row FAILs, and with the path right it is the refusal `already initialised`.
+from the folder a hook runs in, so a worktree of a branch with no `githooks/`, such as the `.apex/` worktree of `apex-docs`, ran no personal-data check and no secrets scan at all), or another folder. Fix: run `plasma init`: on a machine that is already initialised it sets that one path and nothing else (exit 0) when this row FAILs, and with the path right it is the refusal `already initialised`.
 The hooks find `bin/plasma` from their own folder. A SKIP (NOT RUN, NOT ARMED) when the checkout is not a git repository.
 
 ### doctor: orca leftovers
