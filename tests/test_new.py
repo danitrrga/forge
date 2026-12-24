@@ -13,7 +13,7 @@ Cases, each seen failing first on the tree before `plasma project add` existed (
     syncs it and renders the repo kit; the repository is not on GitHub yet, and `missing` says so.
   - `plasma project add DIR` adopts a folder that exists; the folder's own files are kept; a second add is refused.
   - `--team --plugin toyplug` writes `team: true`, the plugins and the guard flag in the checkout's shared file, none of them in the
-    project file, the .apex/ folder, and runs the plugin's setup command with the project's name (the plugin setup step).
+    project file, and runs the plugin's setup command with the project's name (the plugin setup step).
   - with the guard, GitHub is asked for allow_auto_merge, the ruleset, the Actions policy of a public repository and the review gate's caller.
   - `--no-guard --no-guard-reason WHY`: no `default_branch_protected` anywhere, GitHub is not called, and `missing` names the review
     gate with WHY.
@@ -36,12 +36,13 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-from plasma import plugins, sysutil  # noqa: E402
+from plasma import new, plugins, sysutil  # noqa: E402
 
 SECTIONS = ["project file", "instructions", "plugins", ".apex/", "hooks and guards", "repository (repo kit, ruleset and review gate)",
             "plugin setup", "missing", "doctor"]
@@ -183,7 +184,14 @@ class World:
                                     GIT_COMMITTER_NAME="alice", GIT_COMMITTER_EMAIL="alice@example.com")
 
     def close(self):
-        sandbox.rmtree(self.top)
+        for left in reversed(range(30)):
+            try:
+                sandbox.rmtree(self.top)
+                break
+            except PermissionError:  # no case leaves a process: Windows can hold a folder for a moment after its last one has ended
+                if not left:
+                    raise
+                time.sleep(0.1)
         if self.top in sandbox._made:
             sandbox._made.remove(self.top)
 
@@ -327,18 +335,30 @@ def a_adopt(w):
           "exit %d, project file %s: %s" % (code, doc, tail(out)))
     check("adopt keeps the folder", open(os.path.join(d, "README.md"), encoding="utf-8").read() == "myapp, mine\n", "README.md changed")
     check("adopt a second time", w.plasma("project", "add", d, "--apply")[0] == 1, "a registered folder was added again")
+    # The same folder in another spelling: another case on macOS, the device prefix on Windows (whose realpath gives the case of the disk).
+    # On Linux another case is another folder. Red (seen on Windows): "adopt a folder registered in another spelling -- exit 0".
+    if sys.platform in ("win32", "darwin"):
+        path = os.path.join(w.stack, "config", "projects", "myapp.claude.json")
+        write_json(path, dict(doc, project_path="\\\\?\\" + os.path.realpath(d) if sysutil.WINDOWS else os.path.realpath(d).upper()))
+        code, out = w.plasma("project", "add", d, "--name", "again")
+        check("adopt a folder registered in another spelling", code == 1 and "already registered as the project myapp" in out, "exit %d: %s" % (code, tail(out)))
 
 
 def a_team(w):
     d = w.existing()
     code, out = w.plasma("project", "add", d, "--team", "--plugin", "toyplug", "--apply")
     shared = read_json(os.path.join(d, ".claude", "plasma-project.json"))
-    check("team shared file", shared == {"team": True, "plugins": ["toyplug"], "default_branch_protected": True},
+    check("team shared file", shared == {"team": True, "plugins": ["toyplug"], "default_branch_protected": True, "docs_branch": True},
           "shared file %s: %s" % (shared, tail(out)))
     doc = w.project_file()
     check("team project file", doc is not None and doc.get("shared") == ".claude/plasma-project.json"
           and not any(k in doc for k in ("team", "plugins", "default_branch_protected")), "project file %s" % doc)
-    check("team .apex", os.path.isfile(os.path.join(d, ".apex", "README.md")), "no .apex/README.md: %s" % tail(section(out, ".apex/")))
+    check("team .apex is left to `apex docs branch`", not os.path.lexists(os.path.join(d, ".apex")), "plasma made .apex/: %s" % tail(section(out, ".apex/")))
+    check("team .apex/ section", on_docs_branch(out), tail(section(out, ".apex/")))
+    # Red (seen): "team handover: the team's file -- config/projects/myapp.claude.json", the member's own file
+    handover = out.partition("== handover")[2]
+    check("team handover: the team's file", ".claude/plasma-project.json" in handover and "config/projects/" not in handover,
+          "config/projects/myapp.claude.json" if "config/projects/" in handover else tail(handover))
     check("team runs setup", w.setup_log() == ["myapp"], "setup.log %s: %s" % (w.setup_log(), tail(section(out, "plugin setup"))))
     calls = w.gh_calls()
     for want in ("PATCH repos/alice/myapp", "POST repos/alice/myapp/rulesets", "PUT repos/alice/myapp/contents/.github/workflows/review-gate.yml",
@@ -347,6 +367,94 @@ def a_team(w):
     # Seen failing with TMPDIR=/tmp/t403d (a random temp name holding "403" is in the output's paths): "FAIL team missing -- nothing"
     # (CI Engine suite 1/4). GitHub's words are the datum, not the digits.
     check("team missing", "failed" not in section(out, "missing") and "HTTP 403" not in out, tail(section(out, "missing")))
+
+
+def on_docs_branch(out):
+    """Whether the .apex/ section says that the documents are pushed to apex-docs, who can read them and the next step, and no longer
+    that they are committed with the project.
+    Red (seen, a clone with an empty origin was sent to a fetch that fails): next: `apex docs branch`, once in each clone that has its origin."""
+    said = section(out, ".apex/")
+    return all(x in said for x in ("branch apex-docs", "public repository", "`apex docs branch`, once in each clone, after the default branch is on origin")) and "committed with the project" not in said
+
+
+def a_docs_branch(w):
+    """A new team project behind the guard keeps its documents on apex-docs: a protected default branch takes no save of a document.
+    Red (seen, the setup never set it): "team shared file" -- shared file {'team': True, 'plugins': ['toyplug'], 'default_branch_protected':
+    True}; "docs branch, team: the plan" -- toyplug: the folder is made (README.md) and its documents are committed with the project.
+    Controls: the plans under "not" lack one condition each and must keep the setting out. Seen failing, each alone, with its condition taken
+    out of plasma/new.py: "docs branch, not with --no-guard", "... no --team", "... no plugin with documents", "... .apex/ tracked"."""
+    def plan(*args):
+        code, out = w.plasma("project", "add", *args)
+        return code == 0 and "docs_branch" in section(out, "project file"), on_docs_branch(out), section(out, "project file") + section(out, ".apex/")
+
+    d, team = w.existing(), ("--team", "--plugin", "toyplug")
+    plain = os.path.join(w.top, "plain")  # no git repository yet: nothing in it is tracked
+    os.makedirs(plain)
+    for label, args in (("team", (d,) + team), ("a folder that is no git repository", (plain,) + team), ("a made project", ("fresh", "--template", "python") + team)):
+        field, said, text = plan(*args)
+        check("docs branch, %s: the plan" % label, field and said, text)
+    write(os.path.join(d, ".apex", "STATE.md"), "mine\n")
+    check("docs branch, .apex/ there and untracked: the plan", plan(d, *team)[:2] == (True, True), plan(d, *team)[2])
+    for label, args in (("--no-guard", team + ("--no-guard",)), ("no --team", team[1:]), ("no plugin with documents", ("--team", "--plugin", "envplug"))):
+        field, said, text = plan(d, *args)
+        check("docs branch, not with %s" % label, not field and not said and "myapp.claude.json" in text, text)
+    sandbox.git(d, "add", "-A")
+    sandbox.git(d, "commit", "-q", "-m", "documents")
+    field, said, text = plan(d, *team)
+    check("docs branch, not with .apex/ tracked", not field and "committed with the project" in text, text)
+
+
+def a_docs_branch_no_guard(w):
+    """Without the guard a team's documents are committed with the project, so the folder is made and says so."""
+    d = w.existing()
+    out = w.plasma("project", "add", d, "--team", "--plugin", "toyplug", "--no-guard", "--apply")[1]
+    readme = os.path.join(d, ".apex", "README.md")
+    check("docs branch, --no-guard: .apex/README.md", os.path.isfile(readme) and "committed with the project" in open(readme, encoding="utf-8").read(), tail(out))
+    shared = read_json(os.path.join(d, ".claude", "plasma-project.json"))
+    check("docs branch, --no-guard: shared file", shared == {"team": True, "plugins": ["toyplug"]}, "shared file %s" % shared)
+
+
+def a_docs_branch_shared(w):
+    """A clone whose shared file is there: the file stays as it is, and the .apex/ section and folder follow what it says.
+    Red (seen): "docs branch, shared with it: .apex/" -- toyplug: the folder is made with a README and its documents are committed with the
+    project. (A README of the clone's own is refused by `apex docs branch` when apex-docs holds another one.)"""
+    d = w.existing()
+    path = os.path.join(d, ".claude", "plasma-project.json")
+    doc = {"team": True, "plugins": ["toyplug"], "default_branch_protected": True}
+    write_json(path, doc)
+    out = w.plasma("project", "add", d)[1]
+    check("docs branch, shared without it: committed with the project", "committed with the project" in section(out, ".apex/"), tail(section(out, ".apex/")))
+    write_json(path, dict(doc, docs_branch=True))
+    before = open(path, encoding="utf-8").read()
+    out = w.plasma("project", "add", d, "--apply")[1]
+    check("docs branch, shared with it: .apex/", on_docs_branch(out) and not os.path.lexists(os.path.join(d, ".apex")), tail(section(out, ".apex/")))
+    check("docs branch, shared with it: the file is kept", open(path, encoding="utf-8").read() == before, "the shared file changed")
+
+
+def a_docs_branch_alone(w):
+    """`docs_branch` needs no `team`: plasma accepts the project file and the sync writes it for the plugin, with no `team` beside it.
+    Control: a value that is no boolean is refused."""
+    d = w.existing()
+    write(os.path.join(w.plugin, "plasma-plugin.json"), json.dumps({"ignore": True, "settings": True}) + "\n")
+    w.plasma("project", "add", d, "--plugin", "toyplug", "--apply")
+    path, settings = os.path.join(w.stack, "config", "projects", "myapp.claude.json"), os.path.join(d, ".claude", "toyplug.json")
+    for value, want in ((True, 0), ("yes", 1)):
+        write_json(path, dict(read_json(path), docs_branch=value))
+        code, out = w.plasma("sync", "--apply", "myapp")
+        project = (read_json(settings) or {}).get("project", {})
+        check("docs_branch %r without team" % value, code == want and project.get("docs_branch") is True and "team" not in project,
+              "exit %d, project %s: %s" % (code, project, tail(out)))
+
+
+def a_team_member(w):
+    """A member who has not installed the team's plugin yet: the sync is done, and the plugin is what is missing, with the command. Red while the
+    sync printed a `!` for it: "a member without the team's plugin: the sync is done -- sync           plasma sync --apply myapp exited 1: ..."."""
+    d = w.existing()
+    write_json(os.path.join(d, ".claude", "plasma-project.json"), {"team": True, "plugins": ["notyet"]})
+    code, out = w.plasma("project", "add", d, "--apply")
+    missing = section(out, "missing")
+    check("a member without the team's plugin: the sync is done", "done:  plasma sync --apply myapp" in out and "exited" not in missing, missing)
+    check("a member without the team's plugin: the plugin is missing, with the command", "plugin notyet" in missing and "plasma plugin add" in missing, missing)
 
 
 def a_setup_env(w):
@@ -361,6 +469,7 @@ def a_setup_env(w):
     log = os.path.join(w.envplug, "env.log")
     got = open(log, encoding="utf-8").read().split() if os.path.exists(log) else []
     check("setup gets the secret of the store", got == ["fake-secret-two"], "env.log %s: %s" % (got, tail(section(out, "plugin setup"))))
+    check("handover of a project with no team: its own file", "config/projects/myapp.claude.json" in out.partition("== handover")[2], tail(out))
     check("setup output names no secret value", "fake-secret" not in out, tail(out))
 
 
@@ -372,6 +481,47 @@ def a_no_guard(w):
     check("no-guard calls nothing", not w.gh_calls(), "calls %s" % w.gh_calls())
     check("no-guard missing", "review gate" in section(out, "missing") and "waits for the runner" in section(out, "missing"), tail(section(out, "missing")))
     check("no-guard caller", not os.path.exists(os.path.join(d, ".github", "workflows", "review-gate.yml")), "a gate caller was written")
+    # Seen failing: "no-guard writes no kit file -- .github, lefthook.yml, uv.toml".
+    kit = [n for n in (".github", "lefthook.yml", "uv.toml") if os.path.lexists(os.path.join(d, n))]
+    check("no-guard writes no kit file", not kit, ", ".join(kit))
+
+
+def a_own_kit_file(w):
+    """A file of the person's own where the kit has one stays, the kit writes nothing and `missing` says it; the run is no failure.
+    Red (seen): "own lefthook.yml: exit" -- exit 1, missing: repo kit  python.exe exited 1: ... already has lefthook.yml -- nothing written."""
+    d = w.existing()
+    write(os.path.join(d, "lefthook.yml"), "mine: true\n")
+    code, out = w.plasma("project", "add", d, "--apply")
+    missing = section(out, "missing")
+    check("own lefthook.yml: exit", code == 0, "exit %d, missing: %s" % (code, tail(missing)))
+    check("own lefthook.yml: missing names it", any("repo kit" in l and "lefthook.yml" in l for l in missing.splitlines()), tail(missing))
+    check("own lefthook.yml: kept, and no kit file beside it", open(os.path.join(d, "lefthook.yml"), encoding="utf-8").read() == "mine: true\n"
+          and not os.path.lexists(os.path.join(d, ".github")), "%s" % os.listdir(d))
+
+
+def a_kit_variant(w):
+    """The kit of a Node.js folder is npm's or pnpm's by its `packageManager`, else by its lock file, and pnpm's with neither.
+    Red (seen, the kit was always pnpm's): "npm kit: its files -- checks.yml runs npm ci False, pnpm-workspace.yaml there True"."""
+    for label, manager, locks, want in (("neither", None, (), "node-pnpm"), ("pnpm-lock.yaml", None, ("pnpm-lock.yaml", "package-lock.json"), "node-pnpm"),
+                                        ("package-lock.json", None, ("package-lock.json",), "node-npm"),
+                                        ("packageManager npm", "npm@11.4.0", ("pnpm-lock.yaml",), "node-npm"),
+                                        ("packageManager pnpm", "pnpm@10.12.1", ("package-lock.json",), "node-pnpm")):
+        folder = os.path.join(w.top, label)
+        write_json(os.path.join(folder, "package.json"), {"packageManager": manager} if manager else {})
+        for lock in locks:
+            write(os.path.join(folder, lock), "{}\n")
+        got = new.kit_variant(folder, None, False)
+        check("kit variant: %s" % label, got == want, "got %s, want %s" % (got, want))
+    d = w.existing()
+    os.remove(os.path.join(d, "pyproject.toml"))
+    write_json(os.path.join(d, "package.json"), {"name": "myapp"})
+    write_json(os.path.join(d, "package-lock.json"), {})
+    out = w.plasma("project", "add", d, "--apply")[1]
+    checks = os.path.join(d, ".github", "workflows", "checks.yml")
+    npm_ci = os.path.isfile(checks) and "run: npm ci" in open(checks, encoding="utf-8").read()
+    pnpm_file = os.path.lexists(os.path.join(d, "pnpm-workspace.yaml"))
+    check("npm kit: its files", npm_ci and not pnpm_file, "checks.yml runs npm ci %s, pnpm-workspace.yaml there %s: %s" % (
+        npm_ci, pnpm_file, tail(section(out, "repository (repo kit, ruleset and review gate)"))))
 
 
 def guard_hooks(w, folder):
@@ -412,9 +562,12 @@ def a_command_guard_team(w):
 
 
 def a_command_guard_shared(w):
-    """A checkout that already holds the shared file: the member's project file gets command_guard all the same."""
+    """A checkout that already holds the shared file: the member's project file gets command_guard all the same, and with both values of the
+    handover in the team's file there is no handover. Red (seen): "joining a team that set both values: no handover -- : paste this into
+    claude, started in ...". Control: a_team, whose shared file has neither, prints one."""
     d = w.existing()
-    write_json(os.path.join(d, ".claude", "plasma-project.json"), {"team": True, "default_branch_protected": True})
+    write_json(os.path.join(d, ".claude", "plasma-project.json"), {"team": True, "default_branch_protected": True, "plugins": ["toyplug"],
+                                                                   "protected_paths": ["README.md"], "checks_quick": ["git status"]})
     sandbox.git(d, "add", "-A")
     sandbox.git(d, "commit", "-q", "-m", "shared")
     code, out = w.plasma("project", "add", d, "--apply")
@@ -422,6 +575,8 @@ def a_command_guard_shared(w):
     check("command_guard shared checkout: project file", doc.get("command_guard") is True, "exit %d, project file %s: %s" % (code, doc, tail(out)))
     found, want = guard_hooks(w, d)
     check("command_guard shared checkout: the guard entry", found == [want], "found %s, want %s" % (found, want))
+    check("joining a team that set both values: no handover", "open a session in the folder" in out and "== handover" not in out,
+          tail(out.partition("== handover")[2][:400] or out))
 
 
 def a_no_command_guard(w):
@@ -510,6 +665,27 @@ def a_rollback(w):
           "folder %s, project file %s" % (os.path.lexists(w.project()), w.project_file()))
 
 
+def a_empty_folder(w):
+    """An empty folder already in the new project's place is used, and a failed run leaves it there, empty.
+    Red (seen, the folder was always made): "empty folder: used" -- exit 1: ! plasma project add: [WinError 183] Cannot create a file when
+    that file already exists.
+    Red (seen, the plan looked for a repository that only --apply makes): "empty folder: the plan  says what --apply does with the kit" --
+    exit 0: repo kit     needs a git repository."""
+    os.makedirs(w.project())
+    for extra, want in (((), "would: render the python-uv repo kit"), (("--no-git",), "needs a git repository")):
+        code, out = w.plasma("project", "add", "myapp", "--template", "python", *extra)
+        repo = section(out, "repository (repo kit, ruleset and review gate)")
+        check("empty folder: the plan %s says what --apply does with the kit" % " ".join(extra), code == 0 and want in repo, "exit %d: %s" % (code, tail(repo)))
+    env = dict(w.env, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="a..b")
+    code, out = w.plasma("project", "add", "myapp", "--template", "python", "--apply", env=env)
+    check("empty folder: a failed run fails with git's words", code == 1 and "git init failed" in out, "exit %d: %s" % (code, tail(out)))
+    check("empty folder: a failed run leaves it there and empty", os.path.isdir(w.project()) and os.listdir(w.project()) == [] and w.project_file() is None,
+          "folder %s, project file %s" % (os.path.isdir(w.project()) and os.listdir(w.project()), w.project_file()))
+    code, out = w.plasma("project", "add", "myapp", "--template", "python", "--apply")
+    check("empty folder: used", code == 0 and w.project_file() is not None and os.path.isfile(os.path.join(w.project(), "README.md")),
+          "exit %d: %s" % (code, tail(out)))
+
+
 def a_lock(w):
     """Two runs take turns: with one holding STATE/new.lock the second stops (exit 2) and writes nothing; once the first is done it goes."""
     os.makedirs(os.path.join(w.machine, "state"), exist_ok=True)
@@ -574,12 +750,14 @@ def a_setup_failures(w):
 
 
 def main():
-    for label, fn in (("the old command", a_old_command), ("plan", a_plan), ("make", a_make), ("adopt", a_adopt), ("team", a_team),
-                      ("setup env", a_setup_env), ("setup failures", a_setup_failures), ("no guard", a_no_guard), ("command guard", a_command_guard),
+    for label, fn in (("the old command", a_old_command), ("plan", a_plan), ("make", a_make), ("adopt", a_adopt), ("team", a_team), ("team member", a_team_member),
+                      ("docs branch", a_docs_branch), ("docs branch, no guard", a_docs_branch_no_guard), ("docs branch, shared", a_docs_branch_shared),
+                      ("docs branch, no team", a_docs_branch_alone),
+                      ("setup env", a_setup_env), ("setup failures", a_setup_failures), ("no guard", a_no_guard), ("a kit file of their own", a_own_kit_file), ("the kit of a Node.js folder", a_kit_variant), ("command guard", a_command_guard),
                       ("command guard, team", a_command_guard_team), ("command guard, shared", a_command_guard_shared),
                       ("no command guard", a_no_command_guard), ("no guard keeps the guard", a_no_guard_keeps_command_guard), ("a refused guard", a_refused),
                       ("a policy that blocks the gate", a_blocked_policy),
-                      ("a folder that is not empty", a_not_empty), ("a link", a_link), ("GIT_DIR", a_git_dir), ("a failed step", a_rollback),
+                      ("a folder that is not empty", a_not_empty), ("an empty folder", a_empty_folder), ("a link", a_link), ("GIT_DIR", a_git_dir), ("a failed step", a_rollback),
                       ("the lock", a_lock), ("names and paths", a_names)):
         w = World("w")
         try:

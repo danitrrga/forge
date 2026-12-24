@@ -800,7 +800,9 @@ def guard_cases(tmp):
     # still holding the pre--P guard entry = (['PASS'], ...), want (['FAIL'], True)".
     rows = smoke(guard_world(tmp, "beforep", entry="before -P"), "command_guard_smoke")
     want("a project still holding the pre--P guard entry", (levels(rows), "want exactly one" in rows[0][2]), (["FAIL"], True))
-    want("the guard row's fix names plasma sync --apply NAME", "plasma sync --apply NAME" in dict((c[0], c[2]) for c in cli.CHECKS)["command guard"], True)
+    # Red before: "the guard row's fix names its project = (False, True), want (True, False)" (it printed the word NAME).
+    want("the guard row's fix names its project", ("plasma sync --apply beforep" in rows[0][2], "NAME" in rows[0][2] + dict((c[0], c[2]) for c in cli.CHECKS)["command guard"]),
+         (True, False))
     want("a guard entry with another command", levels(smoke(guard_world(
         tmp, "other", entry="python3 /elsewhere/hooks/guard_tool_use.py"), "command_guard_smoke")), ["FAIL"])
     want("no settings.local.json", levels(smoke(guard_world(tmp, "nofile", entry="missing"), "command_guard_smoke")), ["FAIL"])
@@ -809,7 +811,7 @@ def guard_cases(tmp):
     # before, each was "= ['PASS'], want ['FAIL']").
     for label, extra in BAD_HOOKS:
         rows = smoke(guard_world(tmp, "bad" + label.replace(" ", ""), hook_extra=extra), "command_guard_smoke")
-        want("a guard entry with " + label, (levels(rows), "by hand" in rows[0][2]), (["FAIL"], True))
+        want("a guard entry with " + label, (levels(rows), "by hand" in rows[0][2], "NAME" in rows[0][2]), (["FAIL"], True, False))
     # Present and canonical, but a guard that lets the canary through, refuses everything, or crashes.
     want("a guard that allows the canary", levels(smoke(guard_world(tmp, "lax", guard="import sys\n"), "command_guard_smoke")), ["FAIL"])
     want("a guard that refuses everything", levels(smoke(guard_world(
@@ -929,8 +931,8 @@ def wtguard_cases(tmp):
     want("worktree guard: the entry removed", (levels(rows), "settings.local.json" in rows[0][2]), (["FAIL"], True))
     rows = smoke(wtguard_world(tmp, "beforep", entry="before -P"), "worktree_guard_smoke")
     want("worktree guard: a project still holding the pre--P entry", (levels(rows), "want exactly one" in rows[0][2]), (["FAIL"], True))
-    want("worktree guard: the row's fix names plasma sync --apply NAME",
-         "plasma sync --apply NAME" in dict((c[0], c[2]) for c in cli.CHECKS)["worktree guard"], True)
+    want("worktree guard: the row's fix names its project", ("plasma sync --apply beforep" in rows[0][2], "NAME" in rows[0][2] + dict((c[0], c[2]) for c in cli.CHECKS)["worktree guard"]),
+         (True, False))
     for label, entry in (("two entries", "twice"), ("no matcher", "nomatcher"), ("matcher Write", "matcher Write"),
                          ("another command", "python3 /elsewhere/hooks/worktree_guard.py"), ("no file", "missing")):
         want("worktree guard: %s" % label, levels(smoke(wtguard_world(tmp, "e" + label.replace(" ", ""), entry=entry), "worktree_guard_smoke")), ["FAIL"])
@@ -1228,11 +1230,14 @@ def ponytail_cases(tmp):
     # framework_ignore_row(only) checks one project, so plasma doctor NAME carries it beside `framework fields`.
     # Red on 444f9ee: "FAIL the framework ignore row is in plasma doctor NAME = False, want True".
     want("the framework ignore row is in plasma doctor NAME", "framework ignore" in names, True)
+    # A project's missing skills, programs and secrets are in its own doctor. Red before: "... = [], want ['server programs', 'skill refs']".
+    want("a project's skills and servers are in plasma doctor NAME", sorted({"skill refs", "server programs"} & set(names)),
+         ["server programs", "skill refs"])
     # Scoped to a project without the framework, its SKIP names that project, as `framework fields` does. Red before the
     # wording change: "FAIL framework ignore scoped to a project without the framework = ('SKIP', False), want ('SKIP', True)".
     with toy(root):
         r = cli.framework_ignore_row("scoped")
-    want("framework ignore scoped to a project without the framework", (r.level, "scoped has framework off" in r.detail), ("SKIP", True))
+    want("framework ignore scoped to a project without the framework", (r.level, "scoped lists no plugin with an ignore block" in r.detail), ("SKIP", True))
     want("the row is in plasma doctor", "ponytail" in [n for n, _, _ in cli.CHECKS], True)
     # The `gsd isolation guard` row left with GSD's hook rows. Red before the row was removed:
     # "plasma doctor has no gsd isolation guard row = ['gsd isolation guard', 'gsd_isolation_guard_row'], want []".
@@ -1334,8 +1339,9 @@ def project_cases(tmp):
     want("a healthy project's rows", levels, {"project": "PASS", "generated": "PASS", "skill names": "PASS",
                                               "project roots": "PASS", "instruction files": "PASS", "agents md": "PASS",
                                               "command guard": "PASS", "worktree guard": "PASS", "ponytail": "PASS",
-                                              "profiles": "SKIP", "framework ignore": "SKIP", "framework fields": "SKIP", "framework tags": "SKIP", "pr guard": "SKIP",
-                                              "powershell deny": "PASS" if sys.platform == "win32" else "SKIP", "memory": levels.get("memory", "(none)")})  # profiles and the framework rows: SKIP, a project with none of either
+                                              "profiles": "SKIP", "plugins": "SKIP", "framework ignore": "SKIP", "framework fields": "SKIP", "framework tags": "SKIP", "pr guard": "SKIP",
+                                              "powershell deny": "PASS" if sys.platform == "win32" else "SKIP",
+                                              "skill refs": "PASS", "server programs": "SKIP", "memory": levels.get("memory", "(none)")})  # profiles and the framework rows: SKIP, a project with none of either
     want("a healthy project's memory row", "memory" in rows, True)
     want("a healthy project has no hindsight row", "hindsight" in rows, False)
     want("a healthy project's exit code follows its FAILs", code, 1 if "FAIL" in levels.values() else 0)
@@ -1524,9 +1530,10 @@ def secret_store_cases(tmp):
           "move config/secrets.json to credentials/secrets.json" in at(missing, 0)[1], "create it as {}" in at(missing, 0)[1]),
          ("FAIL", True, True, False))
     nothing = world("nothing", None)
-    want("control: no store and no config/secrets.json says to create it as {}",
-         (at(nothing, 0)[0], "create it as {}" in at(nothing, 0)[1], "move config/secrets.json" in at(nothing, 0)[1]),
-         ("FAIL", True, False))
+    # `plasma init` refuses on a machine that is set up, so the fix is the file itself. Red before: "... = ('FAIL', True, False, True), want (..., False)".
+    want("no store and no config/secrets.json says to create it as {}, not to run plasma init",
+         (at(nothing, 0)[0], "create it as {}" in at(nothing, 0)[1], "move config/secrets.json" in at(nothing, 0)[1], "plasma init" in at(nothing, 0)[1]),
+         ("FAIL", True, False, False))
     bad = world("bad", "[]")
     want("a store that is not an object is a FAIL", (at(bad, 0)[0], "unreadable" in at(bad, 0)[1]), ("FAIL", True))
     # Negative control: the WARN is the copy's, not every store's: the same store with no config/secrets.json is a PASS.
@@ -1542,6 +1549,11 @@ def extra_cases(tmp):
         code, lines, err = doctor(extra_row)
         want("a toy doctor_extra row appears", (code, err, [fields(lines, 0), fields(lines, 1)]),
              (1, None, [["PASS", "toy", "toy ok"], ["FAIL", "bad", "toy broke -- fix bad | doc: docs/agent-guide.md#doctor-doctor_extra"]]))
+        # A call written as one types it. Red before: "FAIL toy python: can't open file '<engine>/python3': [Errno 2] No such file or directory".
+        for word in ("python3", "python"):
+            with toy_settings(settings_world(tmp, "extra-" + word, dict(integrations=OFF, doctor_extra=[["toy", [word] + toy_row[1], "fix toy"]]))):
+                code, lines, err = doctor(extra_row)
+                want("a doctor_extra call that begins with %s" % word, (code, err, fields(lines, 0)), (0, None, ["PASS", "toy", "toy ok"]))
         code, lines, err = doctor([])
         want("a doctor over other rows runs none of them", (code, summary(lines)), (0, "SUMMARY: 0 passed, 0 warnings, 0 failures"))
     with toy_settings(settings_world(tmp, "extra-none", dict(integrations=OFF))):

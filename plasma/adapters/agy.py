@@ -71,7 +71,6 @@ CAPABILITIES = {
 
 HOOK_NAME = "plasma-guard"
 HOOK_TIMEOUT = 20
-_VAR_RE = re.compile(r"\$\{(\w+)\}")
 
 
 def detect():
@@ -476,20 +475,10 @@ def drop_deny(ctx):
 
 def _resolve_string(val, secrets, errors, server, field):
     """Resolve all `${VAR}` occurrences in string `val` fail-closed. Returns (resolved, ok)."""
-    ok = True
-
-    def repl(m):
-        nonlocal ok
-        var = m.group(1)
-        got = secrets.get(var, "")
-        if got == "" or got is None:
-            errors.append("agy mcp server '%s' %s -> secret %s is EMPTY/missing" % (server, field, var))
-            ok = False
-            return m.group(0)
-        return str(got)
-
-    out = _VAR_RE.sub(repl, val)
-    return out, ok
+    from plasma import mcp
+    out, missing = mcp.fill(val, secrets)
+    errors += ["agy mcp server '%s' %s -> secret %s is EMPTY/missing" % (server, field, var) for var in missing]
+    return out, not missing
 
 
 def _resolve_agy_server(name, regdef, secrets, errors):
@@ -913,6 +902,9 @@ def sync_agy(ctx):
     """Register each plugin whose manifest says `agy` in ~/.gemini/config/plugins.json and write its translated agent files into
     ~/.gemini/config/agents/, when at least one non-frozen project lists it; otherwise remove them."""
     from plasma import plugins
+    refused = sorted({n for p in lib.projects().values() if not p.get("frozen") for n, _ in plugins.refused(p)})
+    if refused:
+        return ["   agy apex -> left as it is: plasma refuses the file of %s" % ", ".join(refused)]
     active = _agy_listed()
     if not active:
         return drop_agy(ctx)

@@ -78,7 +78,7 @@ def expand_groups(names, table):
 def unknown_names(prof, here):
     """(line, elsewhere, none) for the names of `prof`'s skills_keep that nothing answers to: not `here` (the skills this project can meet), not a skill
     of skills/ that has no link yet, not one of a plugin the project lists. `line` names each `@group`, each name close to a real one (a typo) and, when
-    no name of the project's own list resolves (`none`; layered() keeps that list in `skills_written`, since a common skill or a plugin's always resolves),
+    no name of the project's own list resolves (`none`; layered() keeps that list in `_skills_written`, since a common skill or a plugin's always resolves),
     every one; `elsewhere` are the others, which may be skills of another machine that shares the config."""
     from plasma import plugins, suggest  # here, not at the top: plasma/plugins.py imports this module's neighbours
     base = os.path.join(lib.STACK, "skills")
@@ -87,7 +87,7 @@ def unknown_names(prof, here):
     for p in prof.get("plugins") or []:
         known.update((plugins.load(p)[0] or {}).get("skills") or [])
     lost = [n for n in keep if n not in known]
-    own = [n for n in expand_groups(prof.get("skills_written"), groups(base)) if n in keep] or keep
+    own = [n for n in expand_groups(prof.get("_skills_written"), groups(base)) if n in keep] or keep
     none = bool(own) and set(own) <= set(lost) and "*" not in prof["skills_keep"]
     options = known | {"@" + g for g in groups(base)}
     near = {n: suggest.closest(n, [o for o in options if o.startswith("@") == n.startswith("@")]) for n in lost}
@@ -371,19 +371,19 @@ def _prune_hook(sl, c, slp_short):
     return 0
 
 
-def _prune_marketplace(sl, c, slp_short):
-    """Take the marketplace declaration claim `c` names out of extraKnownMarketplaces, when unchanged; an edited one
+def _prune_row(sl, c, slp_short):
+    """Take the row claim `c` names out of its object (extraKnownMarketplaces, or enabledPlugins), when unchanged; an edited one
     stays and is named on one '  ! ' line. Returns 1 for one removed, else 0. An object this empties goes with it."""
-    _, key = c["at"]
-    have = sl.get("extraKnownMarketplaces")
+    table, key = c["at"]
+    have = sl.get(table)
     if not isinstance(have, dict) or key not in have:
         return 0
     if not owned.removable(c, have[key]):
-        print("  ! %s: extraKnownMarketplaces.%s was edited by hand, left in place" % (slp_short, key))
+        print("  ! %s: %s.%s was edited by hand, left in place" % (slp_short, table, key))
         return 0
     del have[key]
     if not have:
-        del sl["extraKnownMarketplaces"]
+        del sl[table]
     return 1
 
 
@@ -423,10 +423,10 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     """What <project>/.claude/settings.local.json should hold, built in memory and written nowhere (write_settings_local
     writes it; the frozen drift row of `plasma doctor` compares it): everything the project says goes there, merged
     into the file. For a claude project carrying `plugins_keep` and/or `skills_keep`, that is:
-      * enabledPlugins -- full canonical map (kept=True, rest=False; whole-object,
-        because CC ignores per-key partial overrides). Written ONLY while `plugins_keep` is non-empty, and
+      * enabledPlugins -- the full map (kept=True, rest=False) while `plugins_keep` is non-empty, and
         for a project with `plugins_keep` [] that lists a Claude Code plugin, which is untrimmed: the user scope's map as it is, the
-        plugin on.
+        plugin on. Without `plugins_keep` the map is the person's: plasma takes it out only when its record claims it whole, and writes
+        only the row of each listed plugin (Claude Code merges the map by key across its settings files).
       * skillOverrides -- every user-global standalone skill, and every project skill of an
         ancestor or nested project in the same git repository (neighbour_skills), set to
         "off", EXCEPT the project's own .claude/skills/ names AND any in `skills_keep` (an
@@ -448,8 +448,8 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
         hooks/worktree_guard.py, its group behind the matcher of every writing tool (GUARDS).
       * plans -- the Plans of plasma/plugins.py (each plugin the project lists that Claude Code loads: `.plugin`, `.name`, `.source`
         and `.worktrees`): the plugin is switched on in enabledPlugins and its marketplace declared under extraKnownMarketplaces, each
-        an owned claim of its own, so delisting the plugin takes out the marketplace key (an edited one stays and is named) while
-        the whole enabledPlugins map goes by declaration as ever. A plan with `worktrees` sets worktree.baseRef to "head", also
+        an owned claim of its own, so delisting the plugin takes out its marketplace key and, without `plugins_keep`, its row (an edited
+        one stays and is named). A plan with `worktrees` sets worktree.baseRef to "head", also
         an owned claim: without it a worktree starts from origin's default branch, not from the checkout's HEAD, and the
         plugin's wave refuses to run.
     Returns a Settings; the `NOT written` line when the file is a link elsewhere and secrets would go into it; or None if
@@ -475,7 +475,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     ppath = prof["project_path"]
     slp = os.path.join(ppath, ".claude", "settings.local.json")
     prof_env = prof.get("env")
-    refs = {k: v for k, v in prof_env.items() if isinstance(v, str) and mcp.VARRE.match(v)} if prof_env else {}
+    refs = {k: v for k, v in prof_env.items() if isinstance(v, str) and mcp.VARRE.search(v)} if prof_env else {}
     got = mcp.resolve_secrets(refs, secrets or {}, [], "") if refs else {}
     from_secrets = len(got)
     if from_secrets:
@@ -484,7 +484,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
         where = os.path.realpath(slp)
         if where != os.path.join(os.path.realpath(ppath), ".claude", "settings.local.json"):
             return "   ! overrides -> %s NOT written: it resolves to %s" % (lib.short(slp), lib.short(where))
-    declared = (trim or prof.get("permissions") or prof.get("env") or prof.get("hooks") or prof.get("command_guard")
+    declared = (trim or plans or prof.get("permissions") or prof.get("env") or prof.get("hooks") or prof.get("command_guard")
                 or prof.get("worktree_guard") or prof.get("mcpjson_approved") is not None or prof.get("mcpjson_disabled") is not None
                 or prof.get("enableAllProjectMcpServers") is not None or prof.get("claude_md_excludes") is not None)
     # A project that declares none of it still owns the keys written only while declared: read
@@ -512,8 +512,20 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     written = []  # what this run writes into the file besides the project's lists and hooks: _claims
     pl_summary = "plugins unchanged"
     removed = []
-    untrimmed_fw = bool(plans) and keep == []  # untrimmed, as [] is without a plugin, plus the plugins it lists
-    if keep or untrimmed_fw:
+    untrimmed_fw = bool(plans) and not keep  # untrimmed, as it is without a plugin, plus the plugins it lists
+    whole = any(c["at"] == ["enabledPlugins"] for c in prev)  # the last run wrote the map whole, so all of it is plasma's
+    if keep is None and plans:
+        if whole:
+            sl.pop("enabledPlugins", None)
+        have = sl.get("enabledPlugins")
+        if have is None or isinstance(have, dict):
+            for pl in plans:
+                sl.setdefault("enabledPlugins", {})[pl.plugin] = True
+                written.append(("key", ["enabledPlugins", pl.plugin], True, None))
+            pl_summary = "plugin %s on, the others as they were" % ", ".join(pl.plugin for pl in plans)
+        elif errors is not None:
+            errors.append("%s: enabledPlugins is not an object, left alone" % lib.short(slp))
+    elif keep or untrimmed_fw:
         if untrimmed_fw:  # listing a plugin never turns another off
             enabled = {p: v is True for p, v in _user_plugins().items()}
         else:
@@ -528,7 +540,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
             written.append(("key", ["enabledPlugins", pl.plugin], True, None))
         pl_summary = "plugins %d/%d on%s" % (sum(1 for v in enabled.values() if v), len(enabled),
                                              " (the user scope's, untrimmed, and %s)" % ", ".join(pl.plugin for pl in plans) if untrimmed_fw else "")
-    elif sl.pop("enabledPlugins", None) is not None:
+    elif (whole or keep is not None) and sl.pop("enabledPlugins", None) is not None:
         # Written whole only while `plugins_keep` asks for it, like env: left behind, the map from
         # the last trimmed run keeps every plugin it switched off, off.
         removed.append("enabledPlugins")
@@ -623,14 +635,14 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
         # derive_lite_env(), so insertion order would depend on whether a project happened to
         # declare it and where. Sorting makes the output a function of the content alone.
         #
-        # A value of the exact form ${NAME} is a secret, resolved above from the same secrets the
+        # A ${NAME} in a value is a secret, resolved above from the same secrets the
         # MCP servers' env is (mcp.resolve_secrets), never copied as text: the project's sessions
         # get the real value in their environment. A NAME the secrets lack is an error and the
         # key is not written, so a session never sees the literal "${NAME}" as a password. The
         # line only counts them; a value is never printed.
         for k in refs:
             if k not in got and errors is not None:
-                errors.append("env %s -> secret %s is EMPTY/missing" % (k, mcp.VARRE.match(refs[k]).group(1)))
+                errors += ["env %s -> secret %s is EMPTY/missing" % (k, var) for var in mcp.fill(refs[k], secrets or {})[1]]
         sl["env"] = {k: got.get(k, prof_env[k]) for k in sorted(prof_env) if k not in refs or k in got}
         env_summary = ", env %d%s" % (len(prof_env), " (%d from secrets)" % from_secrets if from_secrets else "")
         written.append(("key", ["env"], sl["env"], None))  # only its digest is kept (owned.claim): it holds secrets
@@ -691,8 +703,8 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
             pruned += _prune_item(sl, c)
         elif c["kind"] == "hook" and len(c["at"]) == 3 and c["at"][0] == "hooks":
             pruned += _prune_hook(sl, c, slp_short)
-        elif c["kind"] == "key" and len(c["at"]) == 2 and c["at"][0] == "extraKnownMarketplaces":
-            pruned += _prune_marketplace(sl, c, slp_short)
+        elif c["kind"] == "key" and len(c["at"]) == 2 and (c["at"][0] == "extraKnownMarketplaces" or (c["at"][0] == "enabledPlugins" and keep is None)):
+            pruned += _prune_row(sl, c, slp_short)
         elif c["kind"] == "key" and c["at"] == ["worktree", "baseRef"]:
             pruned += _prune_base_ref(sl, c, slp_short)
         elif c["kind"] == "key" and c["at"] == ["claudeMdExcludes"]:
@@ -737,8 +749,9 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     now = _claims(claim_prof, written)  # again, now that the .mcp.json keys are written too
     # A key plasma wrote and the project stopped declaring may stay in the file (the .mcp.json keys and the
     # permissions keys are never taken out), so its claim is carried forward while the file still holds exactly
-    # what plasma wrote; an edited or removed one is the user's and drops out.
-    now += [c for c in owned.stale(prev, now) if c["kind"] == "key" and owned.unchanged(slp, c, sl)]
+    # what plasma wrote; an edited or removed one is the user's and drops out. The claim of the whole enabledPlugins map ends here:
+    # the map it was for is gone, and one that happens to equal it holds the rows of the listed plugins alone.
+    now += [c for c in owned.stale(prev, now) if c["kind"] == "key" and c["at"] != ["enabledPlugins"] and owned.unchanged(slp, c, sl)]
     skill_summary = ("%s, skills %s, kept-global %s%s"
                      % (pl_summary, "left as they were" if none_known else "off %d" % len(overrides), "ALL (*)" if all_skills else len(skills_keep),
                         ", not on this machine: %s" % " ".join(elsewhere) if elsewhere else "")
@@ -1164,6 +1177,30 @@ def _mirror(ctx, prof, refused, missing):
     return line
 
 
+def recorded_agents_links(prof):
+    """(the links of plasma's shape in the project's .agents/skills, whether the record says plasma ignored .agents/ there). The shape
+    alone does not say who made them: a person who links a project's skills by hand makes the same link."""
+    ppath = prof["project_path"]
+    links = plasma_agents_links(ppath)[0]
+    if not links:
+        return [], False
+    file, line = (lib.exclude_site(ppath, ".agents/") or (None, None)) if lib.repo_owns_tracked_files(prof) else (os.path.join(ppath, ".gitignore"), ".agents/")
+    return links, any(c["at"] == ["line", line] for c in owned.previous(file)[0])
+
+
+def drop_agents_links(ctx, prof, links):
+    """Take `links` out of the project's .agents/skills, once no harness that reads it is on; returns the line that says so."""
+    dst, failed = os.path.join(prof["project_path"], ".agents", "skills"), []
+    for name in links if ctx.apply else []:
+        try:
+            lib.unlink(os.path.join(dst, name))
+        except OSError as e:
+            failed.append("%s (%s)" % (name, e.strerror or e))
+    line = "   codex sees project skills -> %s (codex off: %d link(s) of plasma's) (%s)" % (
+        lib.short(dst), len(links), "removed" if ctx.apply else "would remove")
+    return line + ("\n   ! codex sees project skills -> FAILED: " + ", ".join(failed) if failed else "")
+
+
 # ---- the layers every project's lists start from (config/plasma.json skill_keep) -------------------------------------
 # One pure resolver, which layered (every project, when it is read) and profiles.resolve call. The tables are
 # data (skill_keep, see .apex/durable/portable-design.md section 4). Order is output: the unions append in list order, so nothing
@@ -1310,7 +1347,7 @@ def resolve_lists(prof, skill_keep, fn, extras=True, table=None):
 def layered(prof, fn):
     """`prof` (a project file's dict, as written) with the layers of config/plasma.json's skill_keep on it, computed here at every load and
     never written back. A project with a shared file is resolved with the fields that file sets and only its own keys keep the result:
-    a key the shared file sets is the team's, whole (the shared file's merge overrides it afterwards). `skills_written` is the list a person
+    a key the shared file sets is the team's, whole (the shared file's merge overrides it afterwards). `_skills_written` is the list a person
     wrote for this project (its extras row, else its skills_keep), before the common skills joined it: unknown_names reads it."""
     shared, why = lib.shared_fields(prof) if "shared" in prof else (None, None)
     if why:  # a refused shared file: the loader names why, on the project as it is written
@@ -1321,7 +1358,7 @@ def layered(prof, fn):
     d, _ = resolve_lists(written, table, fn)
     own = (table.get("extras") or {}).get(fn) or written.get("skills_keep")
     if own:
-        d["skills_written"] = own
+        d["_skills_written"] = own
     return {k: v for k, v in d.items() if k not in shared}
 
 
