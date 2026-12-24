@@ -36,6 +36,7 @@ that says which runs, in what order, and what "healthy" means.
 import argparse
 import contextlib
 import copy
+import fnmatch
 import glob
 import io
 import itertools
@@ -435,6 +436,20 @@ def _shadow_files(pp):
     return found
 
 
+def _shadow_advice(name, prof, shadow):
+    """What to do about `shadow`, a file that keeps the AGENTS.md of its folder from loading. `plasma sync --migrate` renames only in the
+    project's own folder, only where plasma writes tracked files, and never onto a real file."""
+    folder, base = os.path.split(shadow)
+    in_claude = os.path.basename(folder) == ".claude"
+    local = base == "CLAUDE.local.md"
+    target = os.path.join(os.path.dirname(folder) if in_claude else folder, "AGENTS.local.md" if local else "AGENTS.md")
+    if os.path.isfile(target) and not os.path.islink(target):
+        return "move what %s lacks into it, then remove %s" % (lib.short(target), lib.short(shadow))
+    if not in_claude and sysutil.same(folder, prof["project_path"]) and not lib.repo_owns_tracked_files(prof):
+        return "run `plasma sync --migrate --apply %s`, which renames it to %s" % (name, os.path.basename(target))
+    return "rename it to %s%s" % (lib.short(target), ", add that file to .gitignore and the line `@AGENTS.local.md` to AGENTS.md" if local else "")
+
+
 def _agents_stub_reason(agents_path):
     """Why `agents_path` is a symlink or stub pointing to CLAUDE.md, or None."""
     if os.path.islink(agents_path):
@@ -531,15 +546,16 @@ def agents_md_row(only=None):
             continue
         checked += 1
         for shadow in _shadow_files(pp):
-            warns.append("%s: %s shadows AGENTS.md in Claude Code -- run `plasma sync --migrate --apply %s` or remove/rename %s"
-                         % (name, lib.short(shadow), name, lib.short(shadow)))
+            if not any(fnmatch.fnmatch(shadow.replace(os.sep, "/"), x) for x in prof.get("claude_md_excludes", ())):  # one it names is not loaded
+                warns.append("%s: %s shadows AGENTS.md in Claude Code -- %s" % (name, lib.short(shadow), _shadow_advice(name, prof, shadow)))
         ag = os.path.join(pp, "AGENTS.md")
         if os.path.lexists(ag):
             agents_count += 1
             stub = _agents_stub_reason(ag)
             if stub:
-                fails.append("%s: %s is a %s -- replace with a real AGENTS.md (`plasma sync --migrate --apply %s`)"
-                             % (name, lib.short(ag), stub, name))
+                migrates = os.path.islink(ag) and os.readlink(ag) == "CLAUDE.md" and not lib.repo_owns_tracked_files(prof)
+                fails.append("%s: %s is a %s -- %s" % (name, lib.short(ag), stub, "run `plasma sync --migrate --apply %s`" % name if migrates
+                                                       else "replace it with a real file that holds the instructions themselves"))
             elif os.path.isfile(ag):
                 size = _expanded_agents_bytes(ag, pp)
                 if size > AGENTS_MD_MAX_BYTES:

@@ -282,14 +282,44 @@ def main():
             lv, txt = levels_and_text(row_fn("app"))
             # Red on the FAIL row: "FAIL shadow WARN, not FAIL, on project CLAUDE.md: levels ['FAIL']"; with the shadow
             # lines moved into warns and the old summary: "FAIL no PASS beside a shadow: levels ['WARN', 'PASS']"
-            check("shadow WARN, not FAIL, on %s (names file and the migrate command)" % label,
-                  lv.count("WARN") >= 1 and "FAIL" not in lv and os.path.basename(path) in txt
-                  and (path in txt or lib.short(path) in txt) and "plasma sync --migrate --apply app" in txt,
-                  (lv, txt))
+            check("shadow WARN, not FAIL, on %s (names file)" % label,
+                  lv.count("WARN") >= 1 and "FAIL" not in lv and lib.short(path) in txt, (lv, txt))
             check("no PASS beside a shadow on %s: the summary is WARN" % label, "PASS" not in lv and lv[-1] == "WARN", (lv, txt))
             remove_if(path)
             lv2, txt2 = levels_and_text(row_fn("app"))
             check("control PASS after removing %s" % label, lv2 == ["PASS"], (lv2, txt2))
+
+        # --- The advice fits the project: the migrate command only where it renames the file, never "remove" the only instructions.
+        # Red before, on each case below: "says ... run `plasma sync --migrate --apply app` or remove/rename <the file>".
+        ag, real_ag = os.path.join(app, "AGENTS.md"), text_of(os.path.join(app, "AGENTS.md"))
+        migrate = "`plasma sync --migrate --apply app`"
+        for label, rel, target, there, tracked, want, never in (
+            ("plasma writes, no AGENTS.md", "CLAUDE.md", "AGENTS.md", False, True, migrate, "remove"),
+            ("plasma writes, both files", "CLAUDE.md", "AGENTS.md", True, True, "remove", migrate),
+            ("the repository's own files, no AGENTS.md", "CLAUDE.md", "AGENTS.md", False, False, "rename it to ", "remove"),
+            ("the repository's own files, both files", "CLAUDE.md", "AGENTS.md", True, False, "remove", migrate),
+            ("the repository's own files, a local file", "CLAUDE.local.md", "AGENTS.local.md", False, False, ".gitignore", migrate),
+            (".claude/CLAUDE.md, no AGENTS.md", ".claude/CLAUDE.md", "AGENTS.md", False, True, "rename it to ", migrate),
+            ("a folder above, no AGENTS.md there", "../CLAUDE.md", "../AGENTS.md", True, True, "rename it to ", migrate),
+        ):
+            write_json(os.path.join(pdir, "app.claude.json"), {"project": "app", "project_path": app, "writes_tracked_files": tracked})
+            shadow = os.path.normpath(os.path.join(app, rel))
+            write(shadow, "# shadow\n")
+            if not there:
+                remove_if(ag)
+            _, txt = levels_and_text(row_fn("app"))
+            named = migrate == want or lib.short(os.path.normpath(os.path.join(app, target))) in txt
+            check("advice, %s: says %s and never %s" % (label, want, never), want in txt and never not in txt and named, txt)
+            remove_if(shadow)
+            write(ag, real_ag)
+
+        # A file the project's claude_md_excludes names is not loaded. Red before: "(['WARN', 'WARN'], 'app: ... shadows AGENTS.md ...".
+        write(os.path.join(leaf, "CLAUDE.md"), "# not loaded\n")
+        write_json(os.path.join(pdir, "app.claude.json"), {"project": "app", "project_path": app, "claude_md_excludes": ["**/leaf/CLAUDE.md"]})
+        lv, txt = levels_and_text(row_fn("app"))
+        check("an excluded CLAUDE.md is no shadow", lv == ["PASS"], (lv, txt))
+        remove_if(os.path.join(leaf, "CLAUDE.md"))
+        write_json(os.path.join(pdir, "app.claude.json"), {"project": "app", "project_path": app})
 
         # --- User-scope ~/.claude/CLAUDE.md -> WARN (unproven live) + control PASS
         user_claude = os.path.join(HOME, ".claude", "CLAUDE.md")
@@ -308,6 +338,9 @@ def main():
         write(os.path.join(app, "AGENTS.md"), "@CLAUDE.md\n")
         lv, txt = levels_and_text(row_fn("app"))
         check("stub AGENTS.md still FAILs beside a shadow", "FAIL" in lv, (lv, txt))
+        # The migrate command refuses two real files. Red before: "... stub pointing to CLAUDE.md (@CLAUDE.md) -- replace with a real
+        # AGENTS.md (`plasma sync --migrate --apply app`)".
+        check("a stub beside its CLAUDE.md: no migrate command", "--migrate" not in txt, txt)
         remove_if(os.path.join(app, "CLAUDE.md"))
         write(os.path.join(app, "AGENTS.md"), "\n".join([
             "# app", "", "Mentions `CLAUDE.md` in prose only.", "", "@AGENTS.local.md", "@[local](AGENTS.local.md)", "",
