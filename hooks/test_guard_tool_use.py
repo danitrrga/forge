@@ -528,6 +528,14 @@ BASH_ALLOW += ['git credential-wincred store', 'git credential-wincred erase', '
 # `git credential` as a program of its own. Red before: "SHOULD BLOCK but rc=0: '/usr/lib/git-core/git-credential fill'".
 BASH_BLOCK += [('/usr/lib/git-core/git-credential fill', KEYRING)]
 BASH_ALLOW += ['/usr/lib/git-core/git-credential approve']
+# More commands whose documented purpose is to print a stored credential, each beside a neighbour that prints none.
+# Red before: "SHOULD BLOCK but rc=0: 'glab config get token --host gitlab.example.com'", and the same for every other row.
+BASH_BLOCK += [('glab config get token --host gitlab.example.com', KEYRING), ('keyctl read 123', KEYRING), ('keyctl pipe 123', KEYRING),
+               ('aws configure export-credentials --format env', KEYRING), ('aws --profile x configure get aws_secret_access_key', KEYRING),
+               ('aws configure get aws_session_token', KEYRING), ('kubectl config view --raw', KEYRING),
+               ('kubectl --context x config view --minify --raw=true', KEYRING), ('gcloud config config-helper --format json', KEYRING)]
+BASH_ALLOW += ['glab config get host', 'keyctl list @u', 'aws configure get region', 'aws configure list', 'kubectl config view --minify',
+               'kubectl get --raw /healthz', 'gcloud config list']
 # The osxkeychain helper stores git's login as an internet password.
 # Red before: "SHOULD BLOCK but rc=0: 'security find-internet-password -s x -w'".
 BASH_BLOCK += [('security find-internet-password -s x -w', KEYRING)]

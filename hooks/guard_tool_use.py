@@ -881,11 +881,13 @@ def written(st, harness):
 # Per program, the commands whose documented purpose is to print a stored credential ("": any of its commands), and the `mcp`
 # commands that print a server's environment in clear, where plasma writes resolved secrets.
 KEYRING = {"secret-tool": ("search", "lookup"), "pass": ("show",), "security": ("find-generic-password", "find-internet-password"),
-           "keyctl": ("print",), "kwallet-query": ("",),
+           "keyctl": ("print", "read", "pipe"), "kwallet-query": ("",), "kubectl": ("config view --raw",),
+           "aws": ("configure export-credentials", "configure get aws_secret_access_key", "configure get aws_session_token"),
            "gh": ("auth token", "auth status --show-token", "auth git-credential get", "config get oauth_token"),
-           "glab": ("auth status --show-token",),
+           "glab": ("auth status --show-token", "config get token"),
            "git": ("credential fill", "credential-* get"), "git-credential": ("fill",), "git-credential-*": ("get",),
-           "gcloud": ("auth print-access-token", "auth print-identity-token", "auth application-default print-access-token"),
+           "gcloud": ("auth print-access-token", "auth print-identity-token", "auth application-default print-access-token",
+                      "config config-helper"),
            "claude": ("mcp get",), "codex": ("mcp get --json", "mcp list --json")}
 # Git runs whatever credential helper is installed, as its subcommand or as a program: `credential-*` in the table is any of them.
 HELPER = re.compile(r"^(git-)?credential-.+")
