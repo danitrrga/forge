@@ -410,6 +410,42 @@ def pinned_asset_cases():
         publish.PUBLIC_ASSETS = saved
 
 
+# --- 1c. text in UTF-16, which Windows PowerShell 5.1 writes with `>`
+UTF16 = (("little endian, marked", b"\xff\xfe", "utf-16-le"), ("big endian, marked", b"\xfe\xff", "utf-16-be"),
+         ("little endian", b"", "utf-16-le"), ("big endian", b"", "utf-16-be"))
+
+
+def utf16_cases():
+    """Every mode reads a text file in UTF-16, in both byte orders, with and without a byte order mark: the rule and the line are those of
+    the same text in UTF-8. Controls: a clean one passes, and so does a binary file."""
+    import re
+    word = "zqx\u00f1v"
+    deny = [(1, re.compile(word, re.IGNORECASE))]
+    text = "clean \u2014 caf\u00e9\r\nin " + HOME_DIR + "alice/x\r\nkey " + j("gh", "p_", "Zq7" * 14) + "\r\nthe " + word.upper() + " word\r\n"
+    rules = [(2, "home path"), (3, "GitHub token"), (4, "private list")]
+    want("UTF-8 (control)", [h[:2] for h in plasma_publish.scan("a.md", text.encode(), deny)], rules)
+    for label, mark, enc in UTF16:
+        want("UTF-16, " + label, [h[:2] for h in plasma_publish.scan("a.md", mark + text.encode(enc), deny)], rules)
+        want("UTF-16, %s, clean" % label, plasma_publish.scan("a.md", mark + "clean \u2014 caf\u00e9\r\nmore\r\n".encode(enc), deny), [])
+    want("a binary file (control)", plasma_publish.scan("a.bin", bytes(range(256)) * 40, deny), [])
+    root = toy("utf16")
+    write(root, "a.txt", "clean\n")
+    commit_files(root, "one", "a.txt")
+    first = head(root)
+    data = b"\xff\xfe" + text.replace(word.upper(), "last").encode("utf-16-le")
+    write(root, "b.md", data)
+    git_out(root, "add", "b.md")
+    write(root, "message", data)
+    for mode, name in ((("--staged",), "b.md"), (("--all",), "b.md"), (("--message", os.path.join(root, "message")), "(message)")):
+        code, out = plasma(root, "lint", *mode)
+        want("UTF-16, lint %s = exit" % mode[0], code, 1)
+        has("UTF-16, lint " + mode[0], out, name + ":2 [home path]", name + ":3 [GitHub token]", "FAIL lint: 2 hit(s)")
+    git_out(root, "commit", "-q", "-m", "two")
+    code, out = plasma(root, "lint", "--range", first + "..HEAD")
+    want("UTF-16, lint --range = exit", code, 1)
+    has("UTF-16, lint --range", out, ":b.md:2 [home path]", "FAIL lint: 2 hit(s)")
+
+
 # --- 2. the private list
 def private_cases():
     root = toy("deny")
@@ -595,6 +631,19 @@ def own_files_cases():
 
 
 # --- 4. range and message
+class FakeRemote:
+    """subprocess for plasma.publish, with a remote that advertises one commit; every other call is the real one."""
+    TimeoutExpired, DEVNULL = subprocess.TimeoutExpired, subprocess.DEVNULL
+
+    def __init__(self, sha):
+        self.sha = sha
+
+    def run(self, argv, **kw):
+        if "ls-remote" in argv:
+            return subprocess.CompletedProcess(argv, 0, self.sha + "\trefs/heads/x\n", "")
+        return subprocess.run(argv, **kw)
+
+
 def range_cases():
     root = toy("range")
     write(root, "a.txt", "clean\n")
@@ -617,6 +666,27 @@ def range_cases():
     has("new branch", out, second[:7] + ":b.txt:1 [email]", "3 commit(s)")
     code, out = plasma(root, "lint", "--range", "nosuchrev.." + third)
     want("an unknown revision = exit", code, 2)
+    # The commits themselves are read, not what a replace ref of the clone shows for one.
+    remote = os.path.join(TMP, "range-remote-%d.git" % _n[0])
+    run(["git", "init", "-q", "--bare", remote], TMP)
+    git_out(root, "push", "-q", remote, first + ":refs/heads/master")
+    for ref, by in ((second, git_out(root, "commit-tree", first + "^{tree}", "-p", first, "-m", "two")),
+                    (third, git_out(root, "commit-tree", third + "^{tree}", "-p", first, "-m", "three")),
+                    (git_out(root, "rev-parse", second + ":b.txt"), git_out(root, "rev-parse", third + ":b.txt"))):
+        git_out(root, "replace", ref, by)
+        for spec in (first + ".." + third, "remote:" + remote + ".." + third):
+            code, out = plasma(root, "lint", "--range", spec)
+            want("a replaced object, %s = exit" % spec[:6], code, 1)
+            has("a replaced object", out, second[:7] + ":b.txt:1 [email]", "2 commit(s)")
+        git_out(root, "replace", "-d", ref)
+    # A commit of the remote that the clone knows only by a replace ref is not one it has.
+    git_out(root, "update-ref", "refs/replace/" + "1" * 40, first)
+    ask, plasma_publish.subprocess = plasma_publish.subprocess, FakeRemote("1" * 40)
+    try:
+        want("remote_has, a commit only a replace ref shows", plasma_publish.remote_has(remote, root=root), [])
+    finally:
+        plasma_publish.subprocess = ask
+    git_out(root, "update-ref", "-d", "refs/replace/" + "1" * 40)
     # A message is scanned too.
     write(root, "c.txt", "x\n")
     commit_files(root, "fix for bob@" + j("acme", ".io") + " (note)", "c.txt")
@@ -1435,6 +1505,42 @@ def docs_secrets_cases():
         ENV["PATH"] = path
 
 
+def ci_local_cases(name, root, wt, good, token, commit):
+    """githooks/ci-local reads the commits after its base as the push to the docs branch does. Its other steps start nothing here."""
+    script = os.path.join(root, "githooks", "ci-local").replace("\\", "/")
+
+    def scan(what, code_wanted, *needles):
+        code, out = run(["sh", "-c", 'python3() { :; }; mise() { case "$*" in *gitleaks*) shift 4; gitleaks "$@" ;; esac; }; . "$0"', script, good], wt)
+        want(name("ci-local, " + what + " = exit"), code, code_wanted)
+        has(name("ci-local, " + what), out, *needles)
+        lacks(name("ci-local, " + what), out, token)
+        git_out(wt, "reset", "-q", "--hard", good)
+
+    def message(text):
+        git_out(wt, "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "--allow-empty", "-m", "docs: x", "-m", text)
+
+    commit(wt, "notes/c.md", "clean\n")
+    message("clean")
+    scan("clean commits (control)", 0, "commits in range: 2", "no leaks found", "ci-local: all checks passed")
+    message("key " + token)
+    scan("a token in a commit message", 1, "leaks found: 1", "in commit ", "ci-local: FAILED")
+    commit(wt, "package-lock.json", "# key %s\n" % token)
+    scan("a token in package-lock.json", 1, "leaks found: 1", "in commit ")
+    git_out(root, "config", "color.diff", "always")
+    commit(wt, "notes/c.md", "key %s\n" % token)
+    scan("a token, colors always on", 1, "leaks found: 1")
+    git_out(root, "config", "--unset", "color.diff")
+    commit(wt, "notes/c.md", "key %s\n" % token)
+    shown = head(wt)
+    git_out(wt, "replace", shown, git_out(wt, "commit-tree", good + "^{tree}", "-p", good, "-m", "docs: x"))
+    scan("a replaced commit", 1, "leaks found: 1", "in commit " + shown)
+    git_out(wt, "replace", "-d", shown)
+    sides = [git_out(wt, "commit-tree", good + "^{tree}", "-p", good, "-m", "docs: " + side) for side in ("one", "two")]
+    octopus = git_out(wt, "commit-tree", good + "^{tree}", "-p", good, "-p", sides[0], "-p", sides[1], "-m", "docs: three")
+    git_out(wt, "reset", "-q", "--hard", octopus)
+    scan("a merge of three", 1, "ci-local: refused: commit %s merges more than two" % octopus)
+
+
 def _docs_secrets(kind, tools, token):
     root = toy("docs-secrets")
     remote = os.path.join(TMP, "docs-secrets-%d.git" % _n[0])
@@ -1494,6 +1600,8 @@ def _docs_secrets(kind, tools, token):
     push("a clean first push", 0, "PASS gitleaks: 2 commit(s)")
     commit(wt, "notes/b.md", "clean too\n")
     push("a clean document", 0, "PASS gitleaks: 1 commit(s)")
+    commit(wt, "notes/u.md", b"\xff\xfe" + "clean\r\n".encode("utf-16-le"))
+    push("a clean document in UTF-16", 0, "PASS gitleaks: 1 commit(s)")
     good = head(wt)
     commit(wt, "notes/c.md", "key %s\n" % token)
     push("a token", 1, "leaks found: 1", "pre-push: refused: gitleaks")
@@ -1512,6 +1620,9 @@ def _docs_secrets(kind, tools, token):
     commit(wt, "notes/c.md", "key %s\n" % token)
     refused("a token, colors always on")
     git_out(root, "config", "--unset", "color.diff")
+    for label, mark, enc in (UTF16[0], UTF16[3]):  # each byte order once: a push takes seconds
+        commit(wt, "notes/u.md", mark + ("first\r\nkey %s\r\nlast\r\n" % token).encode(enc))
+        refused("a token in UTF-16, " + label)
     # a rule of gitleaks that is tied to a file type needs the file
     commit(wt, "s.yaml", "apiVersion: v1\nkind: Secret\nmetadata:\n  name: x\ndata:\n  foo: %s\n" % j("c3VwZXItc2Vj", "cmV0LXZhbHVlLTEyMw=="))
     push("a secret only a file type tells", 1, "leaks found: 1", "pre-push: refused: gitleaks")
@@ -1533,17 +1644,20 @@ def _docs_secrets(kind, tools, token):
         write(TMP, "message", "x" * (10 + byte - at) + mark)
         git_out(wt, "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "--amend", "-F", os.path.join(TMP, "message"))
         refused(what + " in a message")
-    # A grep that fails says neither "no new commit" nor "no error of git". It is a function in the toy's hook: Git for Windows puts its own
-    # folder before PATH in a hook, so a program there is not the one called.
+    # A grep that fails says neither "no new commit" nor "no error of git", and a tr that fails leaves no text to read.
+    # Each is a function in the toy's hook: Git for Windows puts its own folder before PATH in a hook, so a program there is not the one called.
     commit(wt, "notes/c.md", "clean\n")
     with open(os.path.join(root, "githooks", "pre-push")) as fh:
         hook = fh.read()
-    for what, words, needle in (("count", "-c ^[0-9a-f]", "could not count"), ("look for [git]", "[git] ", "gitleaks found a secret or did not")):
-        broken = "#!/bin/sh\ngrep() { case \"$*\" in *'%s'*) return 2 ;; esac; command grep \"$@\"; }\n" % words
+    for tool, what, words, needle in (("grep", "count", "-c ^[0-9a-f]", "could not count"),
+                                      ("grep", "look for [git]", "[git] ", "gitleaks found a secret or did not"),
+                                      ("tr", "take out the NUL bytes", "-d", "could not take the NUL bytes out")):
+        broken = "#!/bin/sh\n%s() { case \"$*\" in *'%s'*) return 2 ;; esac; command %s \"$@\"; }\n" % (tool, words, tool)
         write(root, "githooks/pre-push", (broken + hook).encode(), 0o755)
-        push("a grep that cannot " + what, 1, "pre-push: refused: " + needle)
+        push("a %s that cannot %s" % (tool, what), 1, "pre-push: refused: " + needle)
     write(root, "githooks/pre-push", hook.encode(), 0o755)
     git_out(wt, "reset", "-q", "--hard", good)
+    ci_local_cases(name, root, wt, good, token, commit)
     # git shows no patch of what a merge of three adds itself
     write(wt, "notes/o.md", "key %s\n" % token)
     git_out(wt, "add", "notes/o.md")
@@ -1660,6 +1774,7 @@ def remote_has_env_cases():
 def main():
     public_cases()
     pinned_asset_cases()
+    utf16_cases()
     private_cases()
     worktree_cases()
     worktree_layout_cases()

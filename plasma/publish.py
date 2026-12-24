@@ -203,18 +203,18 @@ def load_deny(root):
 def scan(path, data, deny, docs=False):
     """[(line or 0, rule, text)] for one file's bytes. LICENSE is exempt from the private list: it
     must name a holder. A file under DATED_DATA, or any file with `docs` (the docs branch's mode and an issue's: their
-    text holds dates), is exempt from its date patterns only."""
+    text holds dates), is exempt from its date patterns only. Bytes with a NUL are read as UTF-16 in both byte orders
+    (Windows PowerShell 5.1 writes it with `>`): in the wrong order, as in a binary file, they give characters no rule matches."""
     out = []
     if os.path.splitext(path)[1].lower() in ASSET_EXT and PUBLIC_ASSETS.get(path) != hashlib.sha256(data).hexdigest():
         out.append((0, "binary asset", os.path.splitext(path)[1].lower()))
     if len(data) > MAX_BYTES:
         out.append((0, "size", "%d bytes" % len(data)))
-    if b"\0" in data:
-        return out
     private = None if path == "LICENSE" else deny
     if private and (docs or path.startswith(DATED_DATA)):
         private = [(n, pat) for n, pat in private if not pat.search(SAMPLE_DATE)]
-    for n, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+    encodings = ("utf-16-le", "utf-16-be") if b"\0" in data else ("utf-8",)
+    for n, line in (numbered for enc in encodings for numbered in enumerate(data.decode(enc, "replace").splitlines(), 1)):
         for kind, pat in TOKEN_RES.items():
             line, found = pat.subn(" ", line)
             if found:
@@ -231,8 +231,9 @@ def scan(path, data, deny, docs=False):
 
 
 def git(args, check=True, binary=False, root=None, input=None):
-    """git in `root`, else in this checkout."""
-    r = subprocess.run(["git", "-C", root or lib.ROOT] + args, capture_output=True, text=not binary, input=input)
+    """git in `root`, else in this checkout, reading the objects themselves and not what a replace ref shows for them."""
+    r = subprocess.run(["git", "-C", root or lib.ROOT] + args, capture_output=True, text=not binary, input=input,
+                       env=dict(os.environ, GIT_NO_REPLACE_OBJECTS="1"))
     if check and r.returncode:
         err = r.stderr if not binary else r.stderr.decode("utf-8", "replace")
         raise CheckError("git %s: %s" % (" ".join(args[:3]), err.strip()))
@@ -296,7 +297,7 @@ def remote_has(url, root=None):
     if not shas:
         return []
     c = subprocess.run(["git", "-C", root or lib.ROOT, "cat-file", "--batch-check=%(objecttype) %(objectname)"],
-                       input="\n".join(shas) + "\n", capture_output=True, text=True, env=lib.git_env())
+                       input="\n".join(shas) + "\n", capture_output=True, text=True, env=lib.git_env(GIT_NO_REPLACE_OBJECTS="1"))
     return sorted({l.split()[1] for l in c.stdout.splitlines() if l.split()[:1] in (["commit"], ["tag"])})
 
 
@@ -341,7 +342,7 @@ def source_issue(path):
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = "\0"
-    if "\0" in text:  # scan() stops at a NUL byte, which UTF-16 text is full of
+    if "\0" in text:  # UTF-16 without a byte order mark can be valid UTF-8
         raise CheckError("%s is not UTF-8 text, so it was not checked" % path)
     if not text.strip():
         raise CheckError("%s is empty, so nothing was checked" % path)
