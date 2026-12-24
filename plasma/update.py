@@ -591,14 +591,14 @@ class Kept:
         self.links = {n: os.path.realpath(plugins.folder(n)) for n in plugin_names() if os.path.islink(plugins.folder(n))}
         self.repos = []  # (its folder, old, new, its move), the last one the first to go back
 
-    def move_all(self, engine, stack, names):
-        """The stack, the plugins `names` and last the engine; swap.Refused when a plugin or the engine did not move. A stack that stays is named,
-        and the rest moves."""
+    def move_all(self, engine, stack, newest):
+        """The stack, the plugins of `newest` ({name: its newest commit}) and last the engine; swap.Refused when a plugin or the engine did not
+        move. A stack that stays is named, and the rest moves."""
         if stack and stack[1]:
             self.repos.append((lib.STACK, stack[0], stack[1], move_stack))
             stack_step(True, stack)
-        for n in names:
-            if plugins.move_pin(n, True):
+        for n, sha in newest.items():
+            if plugins.move_pin(n, True, sha):
                 raise swap.Refused("plugin %s did not move" % n)
         if engine and engine[1]:
             self.repos.append((lib.ROOT, engine[0], engine[1], lambda old, new: swap.move(lib.ROOT, old, new)))
@@ -666,7 +666,7 @@ def everything():
     for n, (old, _, why) in found.items():
         if old and why:
             print("! plugin %s: %s; it stays at %s" % (n, why, old[:7]))
-    follows = [n for n, (old, _, why) in found.items() if old and not why]
+    follows = {n: new or old for n, (old, new, why) in found.items() if old and not why}
     moving = bool(engine and engine[1] or stack and stack[1] or [n for n in follows if found[n][1] or stale(pins[n])])
     before, kept = {}, None
     if moving:

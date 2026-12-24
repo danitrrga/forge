@@ -1363,28 +1363,30 @@ def _projects_listing(name):
     return sorted(n for n, p in lib.projects().items() if name in (p.get("plugins") or []))
 
 
-def newest(name):
+def newest(name, sha=None):
     """What an update would do with plugin `name`, asked without printing or writing: (the commit it is pinned at, the newest commit of its
     repository, None), the second None when the pin is already there; (that commit, None, why) when the newest one could not be read; and
-    (None, None, what it is) for a folder or an `--edit` link of the person's own, pinned or not, which an update leaves alone."""
+    (None, None, what it is) for a folder or an `--edit` link of the person's own, pinned or not, which an update leaves alone. A caller that
+    has read the newest commit gives it as `sha`, and the remote is not asked."""
     entry, link = pins().get(name), folder(name)
     if entry is None or (os.path.lexists(link) and not _pin_link(link, name)):  # a pin is kept after `add --edit`
         return None, None, ("linked to %s (plasma plugin add --edit)" % lib.short(os.path.realpath(link)) if os.path.islink(link) else
                             "plugins/%s is a folder of its own" % name)
-    code, out, err = _run(["git", "ls-remote", "https://github.com/%s.git" % entry["repo"], "HEAD"], CALL_TIMEOUT, env=lib.git_env(GIT_TERMINAL_PROMPT="0"))
-    sha = out.split()[0] if code == 0 and out.split() else ""
-    if not SHA.match(sha):
-        return entry["version"], None, "could not read the newest commit of %s (%s)" % (entry["repo"], err or "no answer")
+    if not sha:
+        code, out, err = _run(["git", "ls-remote", "https://github.com/%s.git" % entry["repo"], "HEAD"], CALL_TIMEOUT, env=lib.git_env(GIT_TERMINAL_PROMPT="0"))
+        sha = out.split()[0] if code == 0 and out.split() else ""
+        if not SHA.match(sha):
+            return entry["version"], None, "could not read the newest commit of %s (%s)" % (entry["repo"], err or "no answer")
     return entry["version"], sha if sha != entry["version"] else None, None
 
 
-def move_pin(name, apply):
+def move_pin(name, apply, sha=None):
     """One plugin's lines of `plasma update NAME` and `plasma plugin update NAME`; the exit code. A pin moves to its repository's newest
-    commit (`newest`): the pin is written, plasma downloads it with the key as at `plugin add`, the link follows the install; an install that
-    fails puts the old pin back, so nothing is half moved. A pin that is already the newest is still installed and linked (`ensure`): one that
+    commit (`newest`, which takes `sha`): the pin is written, plasma downloads it with the key as at `plugin add`, the link follows the install;
+    an install that fails puts the old pin back, so nothing is half moved. A pin that is already the newest is still installed and linked (`ensure`): one that
     came with the stack, or an update that went back, leaves the link on an older install. What is the person's own is left alone."""
     from plasma import toolchain
-    old, sha, why = newest(name)
+    old, sha, why = newest(name, sha)
     if old is None:
         print("plugin %s: %s, left alone" % (name, why))
         return 0

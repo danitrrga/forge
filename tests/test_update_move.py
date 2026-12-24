@@ -824,7 +824,7 @@ class Machine:
                 self.versions[key] = add(self.seed(name), files, "from another machine") if files else self.at[name]
             self.new[name] = self.versions[key]
             put(self.seed(name), ".git/refs/heads/master", self.new[name] + "\n")
-        self.newest = PLUGIN_OLD
+        self.newest, self.answers = PLUGIN_OLD, 99
         if plugin is not None:
             self.newest, self.archives[PLUGIN_NEW] = PLUGIN_NEW, dict(TOY, **{"which.txt": PLUGIN_NEW}, **plugin)
 
@@ -843,10 +843,14 @@ class Machine:
                 tar.addfile(member, io.BytesIO(text.encode()))
         return out.getvalue()
 
+    def remote(self, argv, timeout, env=None):
+        """What git prints for the plugin's newest commit, as often as `answers` says; then the remote cannot be reached."""
+        self.answers -= 1
+        return (0, self.newest + "\tHEAD\n", "") if self.answers >= 0 else (128, "", "the remote does not answer")
+
     def run(self, *argv, **at):
         """(exit code, what the command itself printed) of `plasma ARGV`, called in this process as the old engine would."""
-        with patched(plugins, "_get", self.archive), \
-                patched(plugins, "_run", lambda argv, timeout, env=None: (0, self.newest + "\tHEAD\n", "")):
+        with patched(plugins, "_get", self.archive), patched(plugins, "_run", self.remote):
             return said_by(self.main, list(argv), **dict({"ROOT": self.engine}, **at))
 
     @staticmethod
@@ -1081,6 +1085,16 @@ def only_reported(m, old, news):
     want("a plugin of the person's own: not said first", [s for s in ("left alone", "`plasma plugin add o/toy`") if s not in first], [])
 
 
+def asked_once(m, old, news):
+    """The plugin's remote answers once and then no more: nothing is asked twice, whether the plugin moves or not.
+    Seen failing: "a remote that answers once, a newer plugin: (exit code, versions) = (1, <old>), want (0, <new>)"."""
+    for label, plugin, at in (("a newer plugin", {}, PLUGIN_NEW), ("nothing new for the plugin", None, PLUGIN_OLD)):
+        m.case(engine_files("new"), news["stack"], plugin)
+        m.answers = 1
+        code, out = m.run("update")
+        want("a remote that answers once, %s: (exit code, versions)" % label, (code, m.heads()), (0, dict(m.new, plugin=at)))
+
+
 def interrupted(m, old, news):
     """Ctrl+C while the new version is being checked, and one while the plugins move; then a file that is held on the way back."""
     real = lib.run
@@ -1189,7 +1203,8 @@ def real_group():
 
 GROUPS = {"swap": swap_group, "trial": trial_group, "stack": stack_group, "update": update_group, "real": real_group}
 PARTS = {"update:moves": everything_moves, "update:broken": broken_versions, "update:broken-too": lambda *a: broken_versions(*a, half=1),
-         "update:stays-away": stays_away, "update:reported": only_reported, "update:interrupted": interrupted}
+         "update:stays-away": stays_away, "update:reported": only_reported, "update:asked-once": asked_once,
+         "update:interrupted": interrupted}
 
 
 def main(argv):
