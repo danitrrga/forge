@@ -405,7 +405,8 @@ def engine_here():
     inside = sysutil.is_inside(lib.ROOT, lib.MACHINE) and not sysutil.same(lib.ROOT, lib.MACHINE)
     if inside and os.path.exists(os.path.join(lib.ROOT, ".git")):
         return True
-    print("engine: %s is not a git clone under ~/.plasma, left alone (update it with git where it lives)" % lib.short(lib.ROOT))
+    print("engine: %s is not a git clone under ~/.plasma, left alone (update it with git where it lives; its scripts/maintenance/two_copies.py gives "
+          "this machine a clean clone that this command moves)" % lib.short(lib.ROOT))
     return False
 
 
@@ -539,7 +540,7 @@ def runs_open(again=False):
     running, unanswered, not_asked = plugins.busy()
     pins = plugins.pins()
     for plugin, why in [] if again else not_asked:
-        print("plugin %s: not asked whether a run is open (%s)" % (plugin, why))
+        print("plugin %s: not asked whether a run is open (%s); look for its open work yourself" % (plugin, why))
     for project, plugin, line in running:
         print("! %s: a run of plugin %s is open: %s" % (project, plugin, line))
     for project, plugin, why in unanswered:

@@ -1109,6 +1109,14 @@ def only_reported(m, old, news):
     first = next((l for l in out.splitlines() if "toy" in l), "")
     want("a plugin of the person's own: not said first", [s for s in ("left alone", "`plasma plugin add o/toy`") if s not in first], [])
 
+    m.case(None, **news)
+    mine = os.path.join(TMP, "own engine")
+    shutil.copytree(m.engine, mine)
+    sandbox.installed_settings(HOME, mine)
+    code, out = m.run("update", ROOT=mine)
+    want("an engine that is the person's own folder: (exit code, engine HEAD)", (code, head(mine)), (0, old["engine"]))
+    want("an engine that is the person's own folder: the first lines name the script", "scripts/maintenance/two_copies.py" in "".join(out.splitlines()[:2]), True)
+
 
 def asked_once(m, old, news):
     """The plugin's remote answers once and then no more: nothing is asked twice, whether the plugin moves or not.
