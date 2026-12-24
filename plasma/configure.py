@@ -12,6 +12,7 @@ config/plasma.json (skill_keep) on it, computed when the project is read (skills
   a common skill (common_skills)       off -> skill_keep.common_opt_out[<project file>]       on -> taken out of it again
   a skill of the project's extras row  off -> removed from skill_keep.extras[<project file>]   on -> appended to it
   a skill of a project with no row     its own skills_keep
+  a set                                `@NAME` in that row, or in the own skills_keep of a project with no row
   a skill that arrives through a set   (of the row, or of its own skills_keep) refused (exit 2) with the two commands that
                                        work: `--off set:NAME`, or that and `--on skill:X` for each other member
   a server and an option               the project file's own fields (`servers`, `ui`, `command_guard`, ...)
@@ -372,19 +373,20 @@ class Plan:
             self.record("off", "set", name, self.relist([i for i in self.listed() if i != "@" + name]))
         else:
             self.need_set(name)
-            self.record("off", "set", name, changed=False, note="not in this project's row")
+            self.record("off", "set", name, changed=False, note="not in this project's list")
 
     def set_on(self, name):
         self.need_set(name)
-        row = self.row()
-        if row is None:
-            raise Refusal("project '%s' has no skill_keep.extras row in %s, so there is no row to add the set '%s' to" % (self.name, PLASMA_REL, name))
+        if self.kept() is None:  # a list made here would switch every other skill off
+            self.record("on", "set", name, changed=False, note="already kept")
+            return
         self.need_members_installed(name)
-        if "@" + name in row:
-            self.record("on", "set", name, changed=False, note="already in this project's row")
+        names = list(self.listed())
+        if "@" + name in names:
+            self.record("on", "set", name, changed=False, note="already in this project's list")
         else:
-            put_set(row, "@" + name)
-            self.record("on", "set", name, "skill_keep.extras[%s] in %s" % (self.fn, PLASMA_REL))
+            put_set(names, "@" + name)
+            self.record("on", "set", name, self.relist(names))
 
     def via_set(self, name, prefix=None, row=None):
         """The Refusal for a skill that arrives through a set: why, and the two commands that work."""

@@ -1162,11 +1162,28 @@ def case_own():
     check("own: plasma list names the set", card["sets"] == ["TOYSET"] and card["origins"]["toy-a"] == ["set:TOYSET"], card)
 
 
+def case_own_on():
+    """Seen failing: "FAIL own: --on set:NAME writes @NAME into the own list -- (2, '', "plasma config: project 'plain' has no
+    skill_keep.extras row in config/plasma.json, so there is no row to add the set 'TOYSET' to...", the same for a project that keeps
+    every skill, and for --off "k: own: a set off: an undo is printed as a command -- None"."""
+    w = World()
+    doc, _ = check_undo("own: a set on", w, ["plain"], ["--on", "set:TOYSET"])
+    check("k: own: a set on: the undo is a command", doc.get("undo") == ["plasma config plain --off set:TOYSET"], doc)
+    code, out, err = w.plasma_cmd(["config", "plain", "--on", "set:TOYSET", "--apply"])
+    check("own: --on set:NAME writes @NAME into the own list", code == 0 and w.proj("plain")["skills_keep"] == ["@TOYSET", "toy-common", "toy-d"]
+          and {"toy-a", "toy-b"} <= set(w.kept("plain")), (code, out, err, w.proj("plain")))
+    doc, _ = check_undo("own: a set off", w, ["plain"], ["--off", "set:TOYSET"])
+    check("k: own: a set off: an undo is printed as a command", doc.get("undo") == ["plasma config plain --on set:TOYSET"], doc.get("undo"))
+    before = w.tree()
+    code, out, err = w.plasma_cmd(["config", "bare", "--on", "set:TOYSET", "--apply"])
+    check("own: a project that keeps every skill has the set, and gets no list", code == 0 and "already kept" in out and w.tree() == before, (code, out, err))
+
+
 def main():
     w = World()
     for fn in (case_a, case_c, case_j, case_r):
         attempt(fn, w)
-    for fn in (case_differing, case_b, case_f, case_g, case_own, case_i, case_gone, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t, case_u):
+    for fn in (case_differing, case_b, case_f, case_g, case_own, case_own_on, case_i, case_gone, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t, case_u):
         attempt(fn)
     sandbox.cleanup()
     if failures:
