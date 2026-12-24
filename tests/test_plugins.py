@@ -1004,6 +1004,21 @@ try:
           code == 0 and os.path.realpath(link2) == os.path.realpath(mine) and "left alone" in out.getvalue(), (code, out.getvalue(), os.path.realpath(link2)))
     run_cli("plugin", "remove", "pinned2")
 
+    # a pin held with `"track": "frozen"` stays at its commit, and that commit is still installed and linked where it is missing.
+    # Seen failing: "FAIL a frozen pin stays at its commit on update, which is installed -- (0, 'plugin held: ddddddd -> c0ffeec (owner/held); ...".
+    old = "d" * 40
+    run_cli("plugin", "add", "owner/held@" + old)
+    doc = lib.read_json(toolchain.MANIFEST)
+    write(toolchain.MANIFEST, json.dumps(dict(doc, tools=[dict(t, track="frozen", why="held for a reason") if t.get("plugin") == "held" else t for t in doc["tools"]])))
+    held = os.path.join(lib.MACHINE, "plugins", "held")
+    lib.unlink(held)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = plugins.move_pin("held", True)
+    check("a frozen pin stays at its commit on update, which is installed",
+          (code, plugins.pins()["held"]["version"], os.path.basename(os.path.realpath(held))) == (0, old, old), (code, out.getvalue()))
+    run_cli("plugin", "remove", "held")
+
     # a pin that mise installed before plasma unpacked them itself (its link names mise's <installs>/http-<name>/<commit>) is no --edit link:
     # the update moves it to plasma's own install, and `plasma toolchain --fix` installs a missing pin and relinks it the same way.
     old = "d" * 40
