@@ -631,6 +631,19 @@ def own_files_cases():
 
 
 # --- 4. range and message
+class FakeRemote:
+    """subprocess for plasma.publish, with a remote that advertises one commit; every other call is the real one."""
+    TimeoutExpired, DEVNULL = subprocess.TimeoutExpired, subprocess.DEVNULL
+
+    def __init__(self, sha):
+        self.sha = sha
+
+    def run(self, argv, **kw):
+        if "ls-remote" in argv:
+            return subprocess.CompletedProcess(argv, 0, self.sha + "\trefs/heads/x\n", "")
+        return subprocess.run(argv, **kw)
+
+
 def range_cases():
     root = toy("range")
     write(root, "a.txt", "clean\n")
@@ -653,6 +666,27 @@ def range_cases():
     has("new branch", out, second[:7] + ":b.txt:1 [email]", "3 commit(s)")
     code, out = plasma(root, "lint", "--range", "nosuchrev.." + third)
     want("an unknown revision = exit", code, 2)
+    # The commits themselves are read, not what a replace ref of the clone shows for one.
+    remote = os.path.join(TMP, "range-remote-%d.git" % _n[0])
+    run(["git", "init", "-q", "--bare", remote], TMP)
+    git_out(root, "push", "-q", remote, first + ":refs/heads/master")
+    for ref, by in ((second, git_out(root, "commit-tree", first + "^{tree}", "-p", first, "-m", "two")),
+                    (third, git_out(root, "commit-tree", third + "^{tree}", "-p", first, "-m", "three")),
+                    (git_out(root, "rev-parse", second + ":b.txt"), git_out(root, "rev-parse", third + ":b.txt"))):
+        git_out(root, "replace", ref, by)
+        for spec in (first + ".." + third, "remote:" + remote + ".." + third):
+            code, out = plasma(root, "lint", "--range", spec)
+            want("a replaced object, %s = exit" % spec[:6], code, 1)
+            has("a replaced object", out, second[:7] + ":b.txt:1 [email]", "2 commit(s)")
+        git_out(root, "replace", "-d", ref)
+    # A commit of the remote that the clone knows only by a replace ref is not one it has.
+    git_out(root, "update-ref", "refs/replace/" + "1" * 40, first)
+    ask, plasma_publish.subprocess = plasma_publish.subprocess, FakeRemote("1" * 40)
+    try:
+        want("remote_has, a commit only a replace ref shows", plasma_publish.remote_has(remote, root=root), [])
+    finally:
+        plasma_publish.subprocess = ask
+    git_out(root, "update-ref", "-d", "refs/replace/" + "1" * 40)
     # A message is scanned too.
     write(root, "c.txt", "x\n")
     commit_files(root, "fix for bob@" + j("acme", ".io") + " (note)", "c.txt")

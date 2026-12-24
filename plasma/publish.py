@@ -231,8 +231,9 @@ def scan(path, data, deny, docs=False):
 
 
 def git(args, check=True, binary=False, root=None, input=None):
-    """git in `root`, else in this checkout."""
-    r = subprocess.run(["git", "-C", root or lib.ROOT] + args, capture_output=True, text=not binary, input=input)
+    """git in `root`, else in this checkout, reading the objects themselves and not what a replace ref shows for them."""
+    r = subprocess.run(["git", "-C", root or lib.ROOT] + args, capture_output=True, text=not binary, input=input,
+                       env=dict(os.environ, GIT_NO_REPLACE_OBJECTS="1"))
     if check and r.returncode:
         err = r.stderr if not binary else r.stderr.decode("utf-8", "replace")
         raise CheckError("git %s: %s" % (" ".join(args[:3]), err.strip()))
@@ -296,7 +297,7 @@ def remote_has(url, root=None):
     if not shas:
         return []
     c = subprocess.run(["git", "-C", root or lib.ROOT, "cat-file", "--batch-check=%(objecttype) %(objectname)"],
-                       input="\n".join(shas) + "\n", capture_output=True, text=True, env=lib.git_env())
+                       input="\n".join(shas) + "\n", capture_output=True, text=True, env=lib.git_env(GIT_NO_REPLACE_OBJECTS="1"))
     return sorted({l.split()[1] for l in c.stdout.splitlines() if l.split()[:1] in (["commit"], ["tag"])})
 
 
