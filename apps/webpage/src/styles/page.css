@@ -101,7 +101,7 @@ em,i,u{font-style:normal;text-decoration:none}
 .three{padding:52px 32px 0;gap:48px;h3{font-size:16px;line-height:24px;font-weight:500;color:#e4e5e7;margin-bottom:6px}p{font-size:16px;line-height:25px;color:#8a8f98;max-width:360px;text-wrap:pretty}}
 
 /* start and questions: the title at the left, the list at the right */
-.pairs{display:grid;grid-template-columns:1fr 1fr;gap:32px;padding-inline:32px;h2{font:500 48px/50px var(--sans);letter-spacing:-.035em;color:#f7f8f8}.under{margin-top:20px;color:#8a8f98;max-width:380px;font-size:16px;line-height:25px}}
+.pairs{display:grid;grid-template-columns:1fr 1fr;gap:32px;padding-inline:32px;h2{font:500 48px/50px var(--sans);letter-spacing:-.035em;color:#f7f8f8}}
 .os{display:inline-flex;gap:4px;margin-top:28px;border:1px solid var(--line-2);padding:3px;button{height:34px;padding:0 14px;font-size:14px;color:var(--ink-2)}[aria-selected=true]{background:var(--solid);color:var(--on-solid)}}
 .steps{list-style:none;padding:0;counter-reset:s;li{counter-increment:s;display:grid;grid-template-columns:40px minmax(0,1fr);border-top:1px solid var(--hair);padding:24px 0 30px}li::before{content:counter(s);color:#6f7276;font:400 15px/28px var(--mono)}h3{font-size:19px;line-height:28px;font-weight:500;letter-spacing:-.012em;color:#f0f1f2}p{color:#8a8f98;margin:2px 0 14px;text-wrap:pretty}.cmd+.cmd{border-top:0}}
 .cmd [data-command]{scrollbar-width:none;padding-right:14px}.cmd button{width:46px}.cmd.done button{color:var(--good)}
