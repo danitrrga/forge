@@ -660,7 +660,8 @@ def everything():
     for n, (old, _, why) in found.items():
         if old and why:
             print("! plugin %s: %s; it stays at %s" % (n, why, old[:7]))
-    follows = {n: new or old for n, (old, new, why) in found.items() if old and not why}
+    # None for a frozen pin: the incoming stack may release it, and `move_pin` then asks its remote.
+    follows = {n: None if pins[n].get("track") == "frozen" else new or old for n, (old, new, why) in found.items() if old and not why}
     # A pin that came with the stack, or was never installed: the folder is not the install of its pin.
     stale = [n for n in follows if not sysutil.same(plugins.pin_installed(pins[n]) or "", plugins.folder(n))]
     moving = bool(engine and engine[1] or stack and stack[1] or stale or [n for n in follows if found[n][1]])
