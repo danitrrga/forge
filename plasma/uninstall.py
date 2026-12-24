@@ -706,8 +706,12 @@ def _uninstall(run, scope, claims, had_state):
             run.say("FAIL: looked at zero: no ownership record and nothing plasma made by construction")
             return 1
         run.say("nothing left of plasma on this machine: no ownership record, no state directory, nothing made by construction")
+    found = _unrecorded_servers(scope, claims) + (_leftovers() if scope.whole else [])
+    if found:
+        run.say("Left in place (plasma never removes these; each with its command, run by hand%s):" % IN_SHELL)
+        for where, what, cmd in found:
+            run.say("   %s  %s: %s" % (where, what, cmd))
     if scope.whole:
-        _leftovers(run)
         run.say("To delete the plasma checkout itself (never run by plasma)%s: %s" % (IN_SHELL, _remove_command(lib.ROOT)))
     return 1 if run.failed else 0
 
@@ -742,8 +746,24 @@ def _user_path():
         return ""
 
 
-def _leftovers(run):
-    """What plasma made once and an uninstall does not remove, each with its own command (never run by plasma): what install.sh or install.ps1
+def _unrecorded_servers(scope, claims):
+    """_leftovers' rows for the servers in a project's entry of ~/.claude.json that have the name of a registry server and are on no record (it went
+    with a ~/.plasma deleted by hand): plasma's or the person's own, so named, never removed. Only the name: the definition can hold a secret."""
+    registry = (lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"), quiet=True) or {}).get("servers") or {}
+    entries = (lib.read_json(CLAUDE_JSON, quiet=True) or {}).get("projects") or {}
+    known = {tuple(c["at"]) for c in (claims or {}).get(CLAUDE_JSON, [])}
+    out = []
+    for pp in scope.ppaths:
+        for key in dict.fromkeys((mcp.project_key(pp), mcp.written_key(pp))):
+            for name in sorted((entries.get(key) or {}).get("mcpServers") or {}):
+                if name in registry and ("projects", key, "mcpServers", name) not in known:
+                    out.append(("server %s of %s in ~/.claude.json" % (name, lib.short(pp)), "it has the name of a server of your registry and is not on plasma's "
+                                "record, so it may be your own; it can hold an old secret", "in that folder, claude mcp remove -s local %s" % name))
+    return out
+
+
+def _leftovers():
+    """[(where, what, command)] of what plasma made once and an uninstall does not remove, each with its own command (never run by plasma): what install.sh or install.ps1
     made in ~/.local/bin and on PATH, the marketplaces of the plugins, the toolchain files, the person's own data. Only what is there is named."""
     home = lib.HOME
     found = []
@@ -790,7 +810,4 @@ def _leftovers(run):
                        (lib.STACK, "your stack: config and skills (a git repository of your own, perhaps)")):
         if os.path.lexists(path):
             found.append((lib.short(path), what, _remove_command(path)))
-    if found:
-        run.say("Left in place (plasma never removes these; each with its command, run by hand%s):" % IN_SHELL)
-        for where, what, cmd in found:
-            run.say("   %s  %s: %s" % (where, what, cmd))
+    return found

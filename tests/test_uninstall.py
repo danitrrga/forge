@@ -1281,6 +1281,35 @@ write_json(d.cj, {"numStartups": 3, "mcpServers": {"mine": {"type": "stdio", "co
 code, out = d.plasma("sync", "--all")
 check("dry-run: no copy written", not os.path.exists(os.path.join(d.machine, "credentials", "user-scope-mcp-servers.json")), out)
 
+# ~/.plasma deleted by hand and the record with it: a server of the stack's registry in a project's entry of ~/.claude.json is on no record, so
+# it stays, and the list of what stays names it with its command, never its value. Red before: "lost record: the server that stays is named
+# with its command -- []".
+w = shared_world("lost-record")
+reg_file = os.path.join(w.stack, "config", "mcp-registry.json")
+reg = load(reg_file)
+reg["servers"]["toy-sec"] = {"command": sys.executable, "args": ["-c", "pass"], "env": {"TOKEN": "${TOY_TOKEN}"}}
+write_json(reg_file, reg)
+store = os.path.join(w.machine, "credentials", "secrets.json")
+write_json(store, {"TOY_TOKEN": "fake-old-value"})
+project(w, "app", servers=["toy-py", "toy-sec"])
+sync(w, "lost record")
+code, out = w.plasma("uninstall")
+check("lost record: with the record there, nothing is named (control)", code == 0 and "claude mcp remove" not in out, sandbox.tail(out, 8))
+project(w, "app", frozen=True)
+shutil.rmtree(w.machine)
+write_json(store, {})
+doc = load(w.cj)
+doc["projects"][w.app.replace("\\", "/")]["mcpServers"]["mine"] = {"command": "x"}
+write_json(w.cj, doc)
+for args in (["uninstall", "app"], ["uninstall", "--apply"]):
+    code, out = w.plasma(*args)
+    named = [l for l in out.splitlines() if "claude mcp remove -s local" in l]
+    check("lost record: the server that stays is named with its command -- %s" % named,
+          [l.split("remove -s local ")[1] for l in named] == ["toy-py", "toy-sec"] and all(lib.short(w.app) in l for l in named), out)
+    check("lost record: no value and no server of another name is printed", "fake-old-value" not in out and "mine" not in out, out)
+check("lost record: what is not on record is not removed",
+      sorted(load(w.cj)["projects"][w.app.replace("\\", "/")]["mcpServers"]) == ["mine", "toy-py", "toy-sec"])
+
 print("%d checks, %d failed" % (n_checks[0], len(failures)))
 sandbox.cleanup(bool(failures))
 sys.exit(1 if failures else 0)

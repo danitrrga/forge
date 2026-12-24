@@ -561,7 +561,7 @@ default, nothing earlier is restored. Your own hooks, permission rules and `.git
 
 It leaves, and says so: any `.bak`
 older than the record, the `~/.claude.json.bak` that holds your user-scope servers from before Plasma, what the install script put in
-`~/.local/bin` and on PATH, the plugins' marketplace entries in Claude Code, your credentials, data and stack, and the checkout. Each has the command
+`~/.local/bin` and on PATH, the plugins' marketplace entries in Claude Code, a project's server that has a name of your registry and is not on the record (it can hold an old secret), your credentials, data and stack, and the checkout. Each has the command
 that removes it beside it (on Windows for PowerShell), which Plasma never runs.
 `--integration N` takes out one integration's share once it is off in `config/plasma.json`; a project NAME (`plasma uninstall NAME`) one
 project's, once it is frozen or its file deleted.
