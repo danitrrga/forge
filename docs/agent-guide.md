@@ -58,6 +58,8 @@ entry holds a literal secret is refused.
 `GITHUB_TOKEN`); `plasma plugin add NAME --edit PATH` links a folder of one's own. A project lists a plugin in its `plugins` field and
 `plasma sync --apply NAME` brings its skills, instructions, settings file and hooks to that project. The settings file is filled from
 `plugin_settings.<plugin>` of `config/plasma.json`; the same field in the project's file changes only the keys it names, for that project alone.
+The keys it passes on are `PASSED_ON` in `plasma/plugins.py`; the sync names any other in one line, except the unused `plugin_source` that older versions wrote. A listed plugin that is not installed is one `NOT RUN, NOT ARMED` line of the sync, which still exits 0; one whose `plasma-plugin.json` is refused is one `!` line with the reason, and the sync exits 1. While it is refused, what the last
+sync wrote in the project stays and only its MCP servers are written.
 `plasma skills --apply` links each plugin's
 `bin/` entries into `~/.local/bin` (a link; on Windows a `.cmd` shim for cmd.exe and PowerShell and an extensionless sh shim for Git Bash,
 which runs no `.cmd` by its bare name), so a bare plugin command resolves in any shell; `plasma plugin add` and `plasma plugin remove` run that
@@ -128,7 +130,8 @@ nothing uses it, it is not locked and GitHub says a pull request from its exact 
 ### plasma guard
 `plasma guard [NAME | --all] [--apply]` sets up the pull-request guard in each repository whose project file says `default_branch_protected`: auto-merge on, a ruleset with a
 pull-request rule, the review gate's caller workflow (a PR) and, on a public repository, the Actions policy that allows `pull_request_target`. A dry-run without `--apply`;
-`--apply` writes to GitHub and needs a NAME or `--all`. It exits 1 and names the policy when one of the owner's Actions policies blocks the gate. The `pr guard` doctor row says when it is owed.
+`--apply` writes to GitHub and needs a NAME or `--all`. It takes two runs: merge the pull request the first one opens, and once the gate has posted on a later pull request run the command again,
+which makes `Review gate` a required check. It exits 1 and names the policy when one of the owner's Actions policies blocks the gate. The `pr guard` doctor row says when it is owed.
 
 The ruleset accepts the status `Review gate` only from the GitHub Actions app, once the gate was seen posting there (a workflow of the pull request itself can still post that status); the way back is to set
 the check's source to "any source" in the repository's ruleset settings, and, since the next `--apply` binds it again, to revert the binding in `plasma/guard.py` too.
@@ -224,7 +227,9 @@ answers). `plasma new NAME` and `plasma new PATH` exit 2 naming `plasma project 
 `plasma project add DIR|NAME [--template T] [--path DIR] [--name NAME] [--writes-tracked-files] [--team] [--plugin P] [--no-guard [--no-guard-reason WHY]] [--no-command-guard] [--no-git] [--apply]`
 sets a project up to the whole system and prints a plan (project file, instructions, plugins, `.apex/`, hooks and guards, repository, plugin setup, missing, doctor) without `--apply`. `DIR` adopts a folder as
 it is; `NAME --template T` makes the project in `projects_dir` (or `--path`) from one folder of `examples/templates/`. By default it turns `command_guard` on (`--no-command-guard` leaves it out) and
-writes no file git tracks in the project. A step another program refuses (GitHub, a plugin's setup command) is listed under `missing` and the rest goes on. It refuses a name already registered and one that is not kebab-case.
+writes no file git tracks in the project. `--team` with the guard and a plugin that keeps documents also sets `docs_branch: true`, unless git already tracks files under `.apex/` (it needs an apex that accepts it beside a protected default branch):
+each `apex docs commit` then pushes the documents to the branch `apex-docs` at once (in a public repository everyone can read them), and `apex docs branch`, once in each clone, after the default branch is on origin, makes `.apex/`.
+A step another program refuses (GitHub, a plugin's setup command) is listed under `missing` and the rest goes on. It refuses a name already registered and one that is not kebab-case.
 
 ### plasma completion
 `plasma completion fish|zsh|bash` prints the completion script of a shell: the commands and flags from the parser, and the projects, profiles and `--on`/`--off` values asked of plasma at each tab.
@@ -413,7 +418,6 @@ exclude then keeps it out), or take `writes_tracked_files` out of the project fi
 
 ### doctor: framework fields
 For every project that lists a plugin with a settings file, which of the plugin's fields (`protected_paths`, `checks_quick`) the project file leaves unset. A SKIP, `NOT RUN, NOT ARMED`, names them: they need someone who knows the project.
-A FAIL names a project that lists the plugin but cannot be served (no `plugins_keep`, or the plugin's manifest was refused).
 
 ### doctor: framework tags
 For every project that lists a plugin with a `catalogue`, which tag catalogue it reads (the project's `.github/tags.json` on the default branch, or the plugin's) and how many tags and `protected_paths` globs it counted. A FAIL names the
@@ -422,8 +426,8 @@ and an entry pointing at a plugin linked outside the workspace (apex takes only 
 
 ### doctor: pr guard
 Every guarded repository (`default_branch_protected`) has auto-merge on, a ruleset with a pull-request rule and `Review gate` accepted only from GitHub Actions (or from another app, if the owner chose one), the review gate's caller on the default branch with one pin, a catalogue holding the protected paths, and, if public, the Actions
-policy that allows `pull_request_target`. A FAIL names what is missing and the command: `plasma guard NAME --apply`.
-A FAIL that `Review gate` is accepted from any source comes without the command while the gate was not seen posting: open a pull request on which it posts first. A SKIP when no repository asks, or `gh`, its login or the network is missing.
+policy that allows `pull_request_target`. A FAIL names what is missing and the command: `plasma guard NAME --apply`, or `merge pull request N` while the guard's own pull request waits for you.
+A FAIL that `Review gate` is accepted from any source comes without the command while the gate was not seen posting: open a pull request on which it posts first. A SKIP when no repository asks, no installed plugin brings the review gate, or `gh`, its login or the network is missing.
 
 ### doctor: profiles
 For every project that declares `profiles`: each offered profile resolves, is not empty and has session files that can be built, and a `claude` that runs is on PATH, at a version that takes profile instructions. A FAIL names `project/profile` and the
@@ -459,7 +463,7 @@ The registered projects whose folder is not on this machine, named on one SKIP l
 
 ### doctor: plugins
 Each plasma plugin a project lists is a folder of `~/.plasma/plugins/` with a `plasma-plugin.json` the reader takes. A FAIL names a missing one with where to get it, or why its manifest was refused (and a `guide` it names that is not a file).
-Fix: `plasma plugin add OWNER/REPO`, or correct the manifest.
+Fix: `plasma plugin add OWNER/REPO`, or correct the manifest. `plasma doctor NAME` looks at the plugins of that project.
 
 ### doctor: plugin cli
 Each entry of an installed plugin's `bin/` resolves, from a plain process's PATH, to the link or shim `plasma skills` made in `~/.local/bin` (how Antigravity and Codex, and any shell, reach a bare `apex`). On Windows each entry is looked up twice: the `.cmd` shim as
