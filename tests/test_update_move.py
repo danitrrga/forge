@@ -1127,13 +1127,15 @@ def only_reported(m, old, news):
 
     # The incoming stack releases the pin this machine has frozen: it goes to the newest commit, never back to the one it had here.
     # Seen failing with the frozen commit taken as the newest: "a pin released at a newer commit: (exit code, versions, pins to commit) =
-    # (0, {..., 'plugin': 'cccc...'}, True), want (0, {..., 'plugin': 'dddd...'}, False)".
+    # (0, {..., 'plugin': 'cccc...'}, True), want (0, {..., 'plugin': 'dddd...'}, False)"; and with a remote that cannot be read taken as a failed move: "a pin released while its remote is
+    # silent: (...) = (1, <old>, False), want (0, <new>, False)".
     released = dict(tools, tools=tools["tools"][:-1])
-    for label, at in (("at a newer commit", PLUGIN_NEW), ("where it was", PLUGIN_OLD)):
+    for label, at, answers in (("at a newer commit", PLUGIN_NEW, 99), ("where it was", PLUGIN_OLD, 99), ("while its remote is silent", PLUGIN_NEW, 0)):
         m.case(engine_files("new"), {PINS: json.dumps(tools, indent=2) + "\n"}, {})
         sandbox.git(lib.STACK, "pull", "-q", "--ff-only")
         pin = plugins.pin_entry("toy", "o/toy", at)
         m.new["stack"] = add(m.seed("stack"), {PINS: json.dumps(dict(released, tools=released["tools"] + [pin]), indent=2) + "\n"}, "released " + label)
+        m.answers = answers
         code, out = m.run("update")
         want("a pin released %s: (exit code, versions, pins to commit)" % label, (code, m.heads(), "the pins of your stack changed" in out),
              (0, dict(m.new, plugin=PLUGIN_NEW), at != PLUGIN_NEW))
