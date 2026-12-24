@@ -679,7 +679,10 @@ def everything():
         if moving:
             if stack and stack[1]:
                 kept.repos.append((lib.STACK, stack[0], stack[1], move_stack))
+                had = swap.left(lib.STACK, *stack[:2])
                 stack_step(True, stack)  # one that stays is named, and the rest moves
+                if swap._git(lib.STACK, "rev-parse", "HEAD").strip() != stack[1] and set(swap.left(lib.STACK, *stack[:2])) - {PINS, LOCK, *had}:
+                    raise swap.Refused("the stack stopped half way, with files of both versions")
             for n, sha in follows.items():
                 if plugins.move_pin(n, True, sha):
                     raise swap.Refused("plugin %s did not move" % n)
