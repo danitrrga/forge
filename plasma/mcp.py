@@ -831,7 +831,8 @@ def _bak_verdict(ppath, path, registry):
 
 
 def drop_codex_project_mcp(ctx, prof, registry, errors):
-    """The `codex_harness` false half of write_codex_project_mcp: with the switch off Codex gets nothing
+    """The `codex_harness` false half of write_codex_project_mcp, and what Codex off runs for a file the record says
+    plasma wrote (it returns None when nothing of plasma's is in it): with the switch off Codex gets nothing
     Claude-style from plasma, so plasma takes out of <project>/.codex/config.toml what it wrote there: the
     `[mcp_servers.<name>]` tables (and their `.env` tables) whose name is a registry server, and the
     [shell_environment_policy] table (with its `.set`) when it has the shape plasma writes for this project
@@ -849,7 +850,7 @@ def drop_codex_project_mcp(ctx, prof, registry, errors):
         return None
     path = os.path.join(ppath, ".codex", "config.toml")
     short = lib.short(path)
-    head = "   codex mcp -> %s (codex_harness off: no MCP server written" % short
+    head = "   codex mcp -> %s (%s off: no MCP server written" % (short, "codex_harness" if lib.on("codex") else "codex")
     names = _codex_env_names(prof)
     parts, written = [], None
     if os.path.lexists(path):
@@ -877,7 +878,7 @@ def drop_codex_project_mcp(ctx, prof, registry, errors):
         parts.append(".bak left alone, %s" % why)
     if written is not None and ctx.apply:
         lib.write_text(path, written, mode=0o600, backup=False)  # before the .bak goes: a failed write keeps both
-        owned.record(path, [], True, part="codex")  # no longer the text plasma wrote
+    clean = ctx.apply
     if state == "plasma":
         removed = "would be removed"
         if ctx.apply:
@@ -885,10 +886,12 @@ def drop_codex_project_mcp(ctx, prof, registry, errors):
                 os.remove(path + ".bak")
                 removed = "removed"
             except OSError as e:
-                removed = "NOT removed: %s" % e
+                removed, clean = "NOT removed: %s" % e, False
         parts.append(".bak %s (the copy plasma made, it holds what plasma wrote)" % removed)
+    if clean:
+        owned.record(path, [], True, part="codex")  # nothing of plasma's is left in it
     if not parts:
-        return head + ", none of plasma's in it)"
+        return head + ", none of plasma's in it)" if lib.on("codex") else None
     msg = head + "; " + "; ".join(parts) + ")"
     if written is not None:
         msg += " (updated)" if ctx.apply else " (would update)"

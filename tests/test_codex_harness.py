@@ -94,6 +94,7 @@ import privmode  # noqa: E402
 
 assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
+lib.may_write = lambda: (True, "")  # a linked worktree records nothing, and what Codex off takes out follows the record
 hooks.CODEX_HOOKS = os.path.join(HOME, ".codex", "hooks.json")
 hooks.USER_SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 

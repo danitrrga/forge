@@ -1,7 +1,8 @@
 """Codex, an optional harness (integrations.codex). With `codex_harness` true it is configured like Claude Code (its hook rows in
 ~/.codex/hooks.json, each project's MCP servers merged into .codex/config.toml, and secret-read deny rules in
 .codex/rules/plasma.rules); false, plasma writes none of those and takes out what it wrote.
-Each project's skills reach it as links in .agents/skills either way."""
+Each project's skills reach it as links in .agents/skills either way. Off (integrations.codex), all of it goes, the links once agy,
+which reads them too, is off as well."""
 import json
 import os
 import tomllib
@@ -206,19 +207,35 @@ def sync_project(p):
     return out
 
 
+def take_out(ctx, prof, registry, errors):
+    """The lines of taking out of one project what plasma wrote for Codex: nothing where it wrote nothing. Its record says whether it wrote
+    .codex/config.toml: a person's own file may hold a server of a registry name. The links go by the record too, or beside one of
+    plasma's two files, and only while agy, which reads them, is off."""
+    from plasma import lib, mcp, owned, skills
+    config = os.path.join(prof["project_path"], ".codex", "config.toml")
+    wrote_config = bool(owned.previous(config, part="codex")[0])
+    out = []
+    if not lib.on("agy"):
+        links, recorded = skills.recorded_agents_links(prof)
+        if links and (recorded or wrote_config or _is_managed_rules(os.path.join(prof["project_path"], ".codex", "rules", "plasma.rules"))):
+            out.append(skills.drop_agents_links(ctx, prof, links))
+    if wrote_config:
+        out.append(mcp.drop_codex_project_mcp(ctx, prof, registry, errors))
+    out.append(drop_codex_rules(ctx, prof))
+    return [line for line in out if line]
+
+
 def off_project(p):
-    """Codex off (config/plasma.json integrations.codex): no .codex/, no .agents/ links and no ignore line for either.
-    If plasma previously wrote `.codex/rules/plasma.rules` (exact RULES_HEADER), take it out cleanly."""
+    """Codex off (config/plasma.json integrations.codex): nothing is written, and what plasma wrote is taken out."""
     from plasma import hooks
     if p.errors:
         return []
-    dropped = drop_codex_rules(p.ctx, p.prof)
-    return ([dropped] if dropped else []) + [hooks._not_run("codex mcp, project skills", "codex")]
+    return take_out(p.ctx, p.prof, p.registry, p.errors) + [hooks._not_run("codex mcp, project skills", "codex")]
 
 
 def off_user(ctx):
     from plasma import hooks
-    return [hooks.write_codex_hooks(ctx)]  # says NOT RUN itself, and reads nothing, while codex is off
+    return [hooks.write_codex_hooks(ctx)]  # takes plasma's entries out, or says NOT RUN
 
 
 def sync_user(ctx):
@@ -305,11 +322,43 @@ def skill_gaps_row():
     return lib.Result("PASS", "codex skill gaps", "no project uses common_opt_out (on common_skills) or common_exclude")
 
 
+def leftovers_row():
+    """The `codex leftovers` doctor row, only while Codex is off: a FAIL with the lines of a dry-run that would still take something of
+    plasma's out. A link of plasma's shape that nothing says plasma made is named in the PASS and left alone."""
+    from plasma import hooks, lib, skills
+    if lib.on("codex"):
+        return []
+    ctx = lib.Ctx(False, None, True)
+    try:
+        line = hooks.write_codex_hooks(ctx)
+        found = [] if lib.NOT_ARMED in line else [line]
+    except lib.Unreadable as e:
+        found = ["%s is unreadable (%s)" % (lib.short(e.path), e.reason)]
+    doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"), quiet=True)
+    registry = doc.get("servers") if isinstance(doc, dict) else None
+    looked, unknown = 0, []
+    for name, prof in sorted(lib.projects().items()):
+        if prof.get("frozen") or not os.path.isdir(prof.get("project_path") or ""):
+            continue
+        looked += 1
+        lines = take_out(ctx, prof, registry if isinstance(registry, dict) else {}, [])
+        found += lines
+        if not lines and not lib.on("agy") and skills.recorded_agents_links(prof)[0]:
+            unknown.append(name)
+    if found:
+        return lib.Result("FAIL", "codex leftovers", "codex is off and something plasma wrote for it is still there: "
+                          + "; ".join(line.strip() for line in found))
+    return lib.Result("PASS", "codex leftovers", "codex is off, and nothing plasma wrote for it is left in %s and %d project(s)%s" % (
+        lib.short(hooks.CODEX_HOOKS), looked,
+        "; skill links in .agents/skills that no record says plasma made, left alone: " + ", ".join(unknown) if unknown else ""))
+
+
 def doctor_rows():
     from plasma import cli
     return [
         ("codex hooks", cli.codex_hooks_row, "plasma sync --apply --all brings ~/.codex/hooks.json in line with codex_harness "
          "(plasma's rows in with it true, out with it false); a file that does not parse is Codex's own to repair"),
+        ("codex leftovers", leftovers_row, "plasma sync --apply --all takes it out"),
         ("codex trust", trust_row, ""),
         ("codex skill gaps", skill_gaps_row, ""),
     ]
