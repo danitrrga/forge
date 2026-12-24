@@ -6,8 +6,8 @@ for them until they are set.
 
 ## Goal
 
-Propose a value for each of the two fields below, each checked by running it here, and hand them back as one JSON block. Write
-nothing in plasma: the project's file (`config/projects/{{NAME}}.claude.json`) is plasma's data, and its owner pastes your block into it.
+Propose a value for each of the two fields below, each checked by running it here, and hand them back as one JSON block. Do not
+write them yourself: the owner pastes your block into {{FILE}}.
 
 ## Interview the user
 
