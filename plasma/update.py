@@ -724,8 +724,12 @@ def everything():
         print("\n".join('    git -C "%s" %s' % (lib.STACK, c) for c in ("add -- " + " ".join(mine), 'commit -m "plasma update" -- ' + " ".join(mine), "push")))
     if not tidy:
         print("! a tool needs you: its line above says why, and `plasma update` tries again")
+    failed = [c for c in ("plasma " + " ".join(args) for args in CHECK) if now[c]]
+    for c in failed:
+        if before.get(c):
+            print("! `%s` failed before this update too, so the update stays: repair what it printed above, and run it again" % c)
     print("a session that is open gets all of this when you restart it")
-    return 0 if tidy and not any(now["plasma " + " ".join(c)] for c in CHECK) else 1
+    return 0 if tidy and not failed else 1
 
 
 def alone(work):

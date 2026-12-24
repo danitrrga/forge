@@ -1092,6 +1092,15 @@ def only_reported(m, old, news):
         code, out = m.run("update")
         want("%s fails: (exit code, versions, what to run)" % step, (code, m.heads(), "a tool needs you" in out), (1, dict(m.new, plugin=PLUGIN_NEW), True))
 
+    # A command that writes the setup failed before and fails the same way: the update stays, and the end says why it exits 1.
+    # Seen failing: "skills failed before too: (exit code, versions, lines that say so) = (1, <new>, 0), want (1, <new>, 1)".
+    for step, command in (("skills", "`plasma skills --apply`"), ("sync", "`plasma sync --apply --all`")):
+        m.case(None, **news)
+        put(m.engine, "behaviour.json", engine_files("old", fails={step: "since long"})["behaviour.json"])
+        code, out = m.run("update")
+        said = [l for l in out.splitlines() if l.startswith("! %s failed before this update too" % command)]
+        want("%s failed before too: (exit code, versions, lines that say so)" % step, (code, m.heads(), len(said)), (1, dict(m.new, plugin=PLUGIN_NEW), 1))
+
     # Folders of the person's own are said first and stay; a stack with their edit in the way stays, and the rest moves.
     # A file that already is as the incoming one was not left there by this move. Seen failing with every such file counted: "an edit in the
     # stack's way: (exit code, versions) = (1, <old>), want (0, <the stack old, the rest new>)".
