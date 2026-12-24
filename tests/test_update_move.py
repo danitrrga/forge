@@ -59,6 +59,7 @@ import io
 import itertools
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -774,6 +775,8 @@ if a == ["latest", "node"]:
     print("2.0.0")
 elif a == ["ls", "--json"]:
     print(json.dumps({"node": [{"version": v, "installed": True, "active": v == have[-1]} for v in have]}))
+elif a == ["where", "http:skills@" + "a" * 40]:
+    print(os.path.join(os.path.dirname(state), "archive"))
 elif a[:1] == ["install"] and a[1:] == ["node@2.0.0"]:
     with open(state, "w") as fh:
         json.dump(have + ["2.0.0"], fh)
@@ -984,6 +987,37 @@ def everything_moves(m, old, news):
     put(lib.STACK, PINS, m.pins.replace(PLUGIN_OLD, PLUGIN_NEW))
     code, out = m.run("update", "--apply")
     want("a link on an older install: (exit code, plugin)", (code, m.heads()["plugin"]), (0, PLUGIN_NEW))
+
+
+def online_skills(m, old, news):
+    """The folders that the pins brought are named to commit, whole, and nothing of the person's beside them.
+
+    Seen failing while the list was the two files: "online skills: named to commit, by each of the two commands = [['config/toolchain.json'],
+    ['config/toolchain.json']], want [['config/toolchain.json', 'skills/moved', 'skills/suite/NOTICE.md', ...], ...]"."""
+    for rel in ("skills/alpha/SKILL.md", "skills/same/SKILL.md", "tools/run.py", "LICENSE"):
+        put(os.path.join(TMP, "update-bin", "archive"), rel, "new\n")
+    skill = {"source": "http:skills", "repo": "https://example.test/skills", "license_file": "LICENSE", "why": "toy"}
+    pins = json.dumps(dict(json.loads(m.pins), skills=[dict(skill, name=n, path="skills/" + n) for n in ("moved", "still", "ignored")]
+                           + [dict(skill, name="a-suite", group="suite", path="skills", **{"with": ["tools"]})]), indent=2) + "\n"
+    m.case(stack={PINS: pins, ".gitignore": "/skills/ignored/\n", **{"skills/%s/SKILL.md" % n: "old\n" for n in (
+        "moved", "still", "mine", "suite/alpha", "suite/same", "suite/tools", "suite/mine")}, "skills/moved/gone.md": "old\n", "skills/suite/NOTICE.md": "old\n"})
+    sandbox.git(lib.STACK, "pull", "-q")
+    # What the step of the tools leaves when it moved the archive, and edits of the person's own.
+    put(lib.STACK, PINS, pins.replace('"1.0.0"', '"2.0.0"', 1))
+    os.unlink(os.path.join(lib.STACK, "skills", "moved", "gone.md"))
+    for rel in ("moved/SKILL.md", "moved/new/deep.md", "ignored/SKILL.md", "suite/alpha/SKILL.md", "suite/tools/run.py", "suite/NOTICE.md",
+                "mine/SKILL.md", "mine/new.md", "suite/mine/SKILL.md", "suite/new-of-mine/SKILL.md"):
+        put(lib.STACK, "skills/" + rel, "new\n")
+    code, out = m.run("update")
+    named = [l.split(" -- ")[1].split() for l in out.splitlines() if l.startswith("    git ") and " -- " in l]
+    mine = [PINS, "skills/moved", "skills/suite/NOTICE.md", "skills/suite/alpha", "skills/suite/tools"]
+    want("online skills: exit code", code, 0)
+    want("online skills: named to commit, by each of the two commands", named, [mine, mine])
+    for command in [l.strip() for l in out.splitlines() if l.startswith("    git ")][:2]:
+        sandbox.git(lib.STACK, *shlex.split(command)[3:])
+    left = [l[3:] for l in sandbox.git(lib.STACK, "status", "--porcelain", "-uall").splitlines()]
+    want("online skills: what the two commands leave", left, ["skills/mine/SKILL.md", "skills/suite/mine/SKILL.md", "skills/mine/new.md",
+                                                             "skills/suite/new-of-mine/SKILL.md"])
 
 
 def went_back(m, label, old, before, code, out, *names):
@@ -1370,7 +1404,7 @@ def real_group():
 
 
 GROUPS = {"swap": swap_group, "trial": trial_group, "stack": stack_group, "update": update_group, "real": real_group}
-PARTS = {"update:moves": everything_moves, "update:broken": broken_versions, "update:broken-too": lambda *a: broken_versions(*a, half=1),
+PARTS = {"update:moves": everything_moves, "update:skills": online_skills, "update:broken": broken_versions, "update:broken-too": lambda *a: broken_versions(*a, half=1),
          "update:stays-away": stays_away, "update:reported": only_reported, "update:asked-once": asked_once, "update:renamed": renamed,
          "update:interrupted": interrupted, "update:half-way": stops_half_way, "update:already-there": already_there}
 

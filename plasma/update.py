@@ -48,7 +48,7 @@ PYPI = "https://pypi.org/pypi/%s/json"
 NEWER = "held: pin %s is newer than upstream's latest %s"  # never a downgrade; an archive's commit has no order, so it has none of this
 ARCH = platform.machine()
 ENGINE = "plasma"  # plugin zero: the engine answers to this name beside the plugins
-PINS, LOCK = "config/toolchain.json", "config/plasma.lock.json"  # the two files of the stack that this command writes
+PINS, LOCK = "config/toolchain.json", "config/plasma.lock.json"  # the two files of the stack that this command writes itself
 CHECK = (("skills", "--apply"), ("sync", "--apply", "--all"), ("doctor",))  # what writes the setup and looks at it
 ROW = re.compile(r"^(PASS|WARN|SKIP|FAIL)  (.{22}).*", re.M)  # a line of lib.report, whose name column is 22 wide
 APART = ("toolchain", "pr guard")  # rows that do not judge a new version: the tools move on their own, and GitHub answers for the other
@@ -718,9 +718,9 @@ def everything():
         tidy = not child("update", *entries, "--apply").returncode and tidy
     if problems:
         print("problems that undo nothing:\n" + "\n".join(problems))
-    mine = [l[3:] for l in swap._git(lib.STACK, "status", "--porcelain", "-uall", "--", PINS, LOCK).splitlines()] if stack else []
+    mine = [p for p in (PINS, LOCK, *skillpins.paths()) if swap._git(lib.STACK, "status", "--porcelain", "-uall", "--", p)] if stack else []
     if mine:
-        print("the pins of your stack changed; commit and push them:")
+        print("the pins of your stack changed, and the online skills they brought; commit and push them:")
         print("\n".join('    git -C "%s" %s' % (lib.STACK, c) for c in ("add -- " + " ".join(mine), 'commit -m "plasma update" -- ' + " ".join(mine), "push")))
     if not tidy:
         print("! a tool needs you: its line above says why, and `plasma update` tries again")

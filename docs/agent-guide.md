@@ -221,8 +221,8 @@ back, the command prints what finishes it.
 **Exit codes.** 0: the setup is written and as good as before, also when nothing was new or the stack stayed where it is. 1: a run is open, a plugin did not answer, a project's file cannot be read, the update went back, a tool needs the person,
 or `plasma skills --apply` or `plasma sync --apply --all` failed before the update and fails the same way after it: the update stays, and a line at the end names the command to repair and run again.
 
-**The stack** moves when it is a git repository with an upstream. The update writes pins into `config/toolchain.json` and `config/plasma.lock.json`, never commits them, and names at the end the files to commit
-and push. Pins left uncommitted do not block the next update; any other edit in the way does, and so do local commits: the stack stays as it is and the command prints what to type. For local commits:
+**The stack** moves when it is a git repository with an upstream. The update writes pins into `config/toolchain.json` and `config/plasma.lock.json`, and the online skills they bring into their folders in `skills/`,
+never commits them, and names at the end the files and skill folders to commit and push. Pins left uncommitted do not block the next update; any other edit in the way does, and so do local commits: the stack stays as it is and the command prints what to type. For local commits:
 
 ```sh
 git -C ~/stack pull --rebase
