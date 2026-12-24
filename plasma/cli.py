@@ -36,7 +36,6 @@ that says which runs, in what order, and what "healthy" means.
 import argparse
 import contextlib
 import copy
-import fnmatch
 import glob
 import io
 import itertools
@@ -546,8 +545,7 @@ def agents_md_row(only=None):
             continue
         checked += 1
         for shadow in _shadow_files(pp):
-            if not any(fnmatch.fnmatch(shadow.replace(os.sep, "/"), x) for x in prof.get("claude_md_excludes", ())):  # one it names is not loaded
-                warns.append("%s: %s shadows AGENTS.md in Claude Code -- %s" % (name, lib.short(shadow), _shadow_advice(name, prof, shadow)))
+            warns.append("%s: %s shadows AGENTS.md in Claude Code -- %s" % (name, lib.short(shadow), _shadow_advice(name, prof, shadow)))
         ag = os.path.join(pp, "AGENTS.md")
         if os.path.lexists(ag):
             agents_count += 1

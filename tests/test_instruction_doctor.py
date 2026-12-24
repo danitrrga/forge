@@ -312,13 +312,6 @@ def main():
             check("advice, %s: says %s and never %s" % (label, want, never), want in txt and never not in txt and named, txt)
             remove_if(shadow)
             write(ag, real_ag)
-
-        # A file the project's claude_md_excludes names is not loaded. Red before: "(['WARN', 'WARN'], 'app: ... shadows AGENTS.md ...".
-        write(os.path.join(leaf, "CLAUDE.md"), "# not loaded\n")
-        write_json(os.path.join(pdir, "app.claude.json"), {"project": "app", "project_path": app, "claude_md_excludes": ["**/leaf/CLAUDE.md"]})
-        lv, txt = levels_and_text(row_fn("app"))
-        check("an excluded CLAUDE.md is no shadow", lv == ["PASS"], (lv, txt))
-        remove_if(os.path.join(leaf, "CLAUDE.md"))
         write_json(os.path.join(pdir, "app.claude.json"), {"project": "app", "project_path": app})
 
         # --- User-scope ~/.claude/CLAUDE.md -> WARN (unproven live) + control PASS

@@ -402,7 +402,7 @@ in a project, so the change is in that project's repository.
 ### doctor: agents md
 Each project's AGENTS.md is a real file: a FAIL when it is a symlink or a stub that points at CLAUDE.md; a WARN when a CLAUDE.md, CLAUDE.local.md or `.claude/CLAUDE.md` in the project or any folder above it shadows
 AGENTS.md in Claude Code, and when AGENTS.md expanded with the files it includes (`@path` or `@[label](path)`, a missing file counting nothing) is over 24,000 bytes, which Antigravity truncates. A FAIL
-also when it checked no project. A file that the project's `claude_md_excludes` names is not looked at. Fix: what the line says for that file. `plasma sync --migrate --apply NAME` only where it renames the file:
+also when it checked no project. Fix: what the line says for that file. `plasma sync --migrate --apply NAME` only where it renames the file:
 the project's own CLAUDE.md or CLAUDE.local.md, in a project whose `writes_tracked_files` is not false, with no AGENTS.md (or AGENTS.local.md) there yet. Elsewhere by hand: rename the file to AGENTS.md, or, when there is
 one, move what it lacks into it and then remove the CLAUDE.md. For the size, trim AGENTS.md or the file it includes.
 
