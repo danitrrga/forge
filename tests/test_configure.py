@@ -16,7 +16,8 @@ Cases (the plan's control list of 4.4 U3b; (h), the screen, belongs to the secon
      layers into every project file: "FAIL b: plasma config plain --off skill:toy-common --apply exits 0 -- exit 1, stderr 'plasma config:
      sync_skill_keep.py --check exits 1 (plasma doctor's `skill keep` row) before this change, ...'".
   c  an unknown project, skill, server, set, option, type or profile is exit 2 naming the closest one and the list.
-  f  the write rule: no terminal and no flag is a dry-run that changes no file; `--apply` and `--yes` write once; a file in another form is refused.
+  f  the write rule: no terminal and no flag is a dry-run that changes no file; `--apply` and `--yes` write once; a file in another form is
+     written whole in plasma's, said in one line; one with a key twice is refused.
   g  a skill that arrives through a set is refused (exit 2) with the tree intact and the two commands printed; each of them, run
      in a clean world, does what it says; a call with several flags in which one is refused writes none of them.
   i  `plasma config P @x --off skill:s` changes the profile's row and not the project's extras row.
@@ -42,8 +43,7 @@ Negative controls, each a mutation made by hand in the engine, run once and not 
   k  skill_on doing nothing (and the verify step out) -> caught by case k ("FAIL k: ... after the undo every file is what it was")
   f  the write decision `go = yes` made `go = True` -> "FAIL f: and the world did not change -- dry-run wrote: ['plasma/config', ...]" and
      "FAIL f: in a terminal, n writes nothing -- wrote without asking: [...]"
-  f  the staleness check of commit() out -> "FAIL f: a file changed while the owner decided is refused, exit 1, and not written over";
-     the form check out -> "FAIL f: a project file in another form is refused (exit 1) and not rewritten -- (0, ..."
+  f  the staleness check of commit() out -> "FAIL f: a file changed while the owner decided is refused, exit 1, and not written over"
   g  plan() writing what it had applied before it re-raises a Refusal -> "FAIL g: a call with several flags in which one is refused
      writes none -- wrote despite refusal: exit 2; ['plasma/config', 'plasma/config/plasma.json']" (the first try passed: the refused
      flag was applied before any accepted one, so there was nothing to write; the case now puts toy-c before toy-a)
@@ -432,15 +432,37 @@ def case_f():
           (code, out, err, changed(after, w.tree())))
     code, out, err = w.plasma_cmd(["config", "multi", "--off", "skill:toy-c", "--yes"])
     check("f: --yes writes too", code == 0 and "toy-c" not in w.kept("multi"), (code, out, err))
-    # A file in another form (here four-space JSON) would be reformatted whole by a write: refused, nothing written.
+    # A file edited by hand (here its list on one line) is written whole in plasma's form, and the plan says so. Seen failing: "FAIL f: a project
+    # file in another form: the dry-run says it is written whole -- (1, '', 'plasma config: ... is not in the form plasma writes it ...".
     path, doc = os.path.join(w.stack, "config", "projects", "plain.claude.json"), w.proj("plain")
     with open(path, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, indent=4)
-        fh.write("\n")
+        json.dump(doc, fh)
     before = w.tree()
+    code, out, err = w.plasma_cmd(["config", "plain", "--off", "option:ui"])
+    said = [l for l in out.splitlines() if "written whole in plasma's form" in l]
+    check("f: a project file in another form: the dry-run says it is written whole", code == 0 and len(said) == 1 and "plain.claude.json" in said[0]
+          and w.tree() == before, (code, out, err))
     code, out, err = w.plasma_cmd(["config", "plain", "--off", "option:ui", "--apply"])
-    check("f: a project file in another form is refused (exit 1) and not rewritten", code == 1 and "form plasma writes" in err and w.tree() == before,
-          (code, out, err, changed(before, w.tree())))
+    check("f: and --apply writes it in plasma's form", code == 0 and read_text(path) == json.dumps(dict(doc, ui=False), indent=2, ensure_ascii=False) + "\n",
+          (code, out, err, read_text(path)))
+    code, out, err = w.plasma_cmd(["config", "plain", "--on", "option:ui"])
+    check("f: a file in plasma's form gets no such line", code == 0 and "written whole" not in out, (code, out, err))
+    # A key twice in one object: JSON readers take the last, so a write would delete the first. Refused, for `config` and for `new`. Control: with the
+    # check out, "FAIL f: a key twice in the project file is refused, naming it, and nothing is written -- (0, ...".
+    twice = '{"servers": ["toy-two"], ' + json.dumps(w.proj("plain"))[1:]
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(twice)
+    before = w.tree()
+    for args in (["config", "plain", "--on", "option:ui", "--apply"], ["new", "@y", "--skills", "toy-a", "--server", "none", "--apply"]):
+        code, out, err = w.plasma_cmd(args, cwd=w.pp("plain"))
+        check("f: a key twice in the project file is refused, naming it, and nothing is written", code == 1 and "`servers` twice" in out + err
+              and w.tree() == before, (args[0], code, out, err, changed(before, w.tree())))
+    # Seen failing: "FAIL f: plasma new @y takes a file in another form, and says so -- (1, '! plasma new: ... is not in the form plasma writes it".
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
+    code, out, err = w.plasma_cmd(["new", "@y", "--skills", "toy-a", "--server", "none", "--apply"], cwd=w.pp("plain"))
+    check("f: plasma new @y takes a file in another form, and says so", code == 0 and out.count("written whole in plasma's form") == 1
+          and read_text(path) == json.dumps(w.proj("plain"), indent=2, ensure_ascii=False) + "\n", (code, out, err))
 
 
 # ---- g: a skill that arrives through a set ---------------------------------------------------------------------------------
@@ -617,6 +639,8 @@ def case_l():
     check("l: --on server:X whose registry entry names a missing secret is exit 2 and writes nothing",
           code == 2 and w.tree() == before, "exit %d, wrote: %s; %s%s" % (code, changed(before, w.tree()), out, err))
     check("l: it names the secret variable and where secrets live", "NOPE_MISSING_SECRET" in err and "credentials/secrets.json" in err, err)
+    # A sync goes on without such a server. Seen failing: "FAIL l: it says a sync leaves the server out -- ... Every sync of project 'plain' would stop on it".
+    check("l: it says a sync leaves the server out", "leaves the server out" in err and "stop" not in err, err)
     # The control of the check itself: with the secret there (a toy value), the same call goes through. The world has no
     # config/secrets.json: configure and the generator read credentials/secrets.json directly. Red on master, which read only
     # the link: the world's first sync stopped, "AssertionError: the world's first sync failed: ... !! config/secrets.json is
@@ -625,6 +649,21 @@ def case_l():
     code, out, err = w.plasma_cmd(["config", "plain", "--on", "server:toy-sec", "--apply"])
     check("l: with the secret in credentials/secrets.json the same call writes", code == 0 and "toy-sec" in w.proj("plain")["servers"], (code, out, err))
     check("l: and no output carries the value", "toy-not-a-secret" not in out + err, "the secret's value was printed")
+    # A server whose program is not on this machine is written in the project file and left out by the sync: the sync's own line is passed on. Seen
+    # failing: "FAIL l: a server the sync leaves out here is named with the sync's line -- (0, '... synced: agent config\n', '')".
+    reg["toy-gone"] = {"type": "stdio", "command": "/nonexistent/toy-gone", "args": [], "env": {}}
+    write_json(os.path.join(w.stack, "config", "mcp-registry.json"), {"servers": reg})
+    code, out, err = w.plasma_cmd(["config", "plain", "--on", "server:toy-gone", "--apply"])
+    said = [l for l in w.plasma_cmd(["sync", "plain"])[1].splitlines() if "server toy-gone left out here: " in l]
+    check("l: a server the sync leaves out here is named with the sync's line", code == 0 and len(said) == 1 and said[0].strip() in out, (code, out, err, said))
+    code, out, err = w.plasma_cmd(["config", "plain", "--on", "server:toy-two", "--apply"])
+    check("l: another server's change does not repeat it", code == 0 and "left out" not in out, (code, out, err))
+    # The sync after the write fails: the message quotes the sync's `!` line, which says why, not its last lines. Seen
+    # failing: "FAIL l: a sync that fails is quoted by its ! line -- ... exits 1 (0 change(s) applied. |  | plasma sync: failed -- agent config)".
+    path = os.path.join(w.stack, "config", "projects", "plain.claude.json")
+    write_json(path, dict(w.proj("plain"), skills_keep=w.proj("plain")["skills_keep"] + ["@nope"]))
+    code, out, err = w.plasma_cmd(["config", "plain", "--off", "server:toy-two", "--apply"])
+    check("l: a sync that fails is quoted by its ! line", code == 1 and "'@nope'" in err and "ABORTED" not in err, (code, out, err))
 
 
 # ---- m: the last skills --------------------------------------------------------------------------------------------------------
@@ -778,6 +817,10 @@ def case_j(w):
     check("j: a project that keeps every skill refuses --off skill", code == 2 and "every global skill" in err, (code, err))
     code, out, err = w.plasma_cmd(["config", "bare", "--on", "skill:toy-a"])
     check("j: and --on is nothing to do", code == 0 and "nothing to change" in out, (code, out, err))
+    # The help's first example, on a project that has no list, as a new one has none. Seen failing: "FAIL j: ... -- (2, ... keeps every global skill".
+    example = re.search(r"plasma (config myapp --.*)", w.plasma_cmd(["config", "--help"])[1]).group(1).split()
+    code, out, err = w.plasma_cmd([example[0], "bare"] + example[2:])
+    check("j: the first example of plasma config --help works on a new project", code == 0 and "1 change(s)" in out, (example, code, out, err))
     code, out, err = w.plasma_cmd(["config", "frozen-p", "--off", "skill:toy-common"])
     check("j: a frozen project is refused", code == 2 and "frozen" in err, (code, err))
     code, out, err = w.plasma_cmd(["config", "plain", "--off", "skill:toy-d", "--on", "skill:toy-d"])
@@ -805,6 +848,10 @@ def case_j(w):
     code, out, err = w.plasma_cmd(["list", "@", "--json"], cwd=w.pp("multi"))
     check("j: plasma list @ --json is what master printed", code == 0 and [r["name"] for r in json.loads(out)] == ["code", "toy-b", "list"], (code, out, err))
     check("j: no read changed a file of the world", w.tree() == before, "changed: %s" % changed(before, w.tree()))
+    # A list that is `["*"]` is a list: seen failing with "... keeps every global skill (it has no skills_keep list), so one ...".
+    write_json(os.path.join(w.stack, "config", "projects", "bare.claude.json"), dict(w.proj("bare"), skills_keep=["*"]))
+    code, out, err = w.plasma_cmd(["config", "bare", "--off", "skill:toy-a"])
+    check("j: a list of `*` is not called no list", code == 2 and "every global skill" in err and '["*"]' in err and "no skills_keep" not in err, (code, err))
 
 
 def attempt(fn, *args):

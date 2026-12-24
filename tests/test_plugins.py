@@ -29,7 +29,7 @@ sandbox.set_home(HOME)
 for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
-from plasma import lib, plugins, profiles, skills, system_doc  # noqa: E402
+from plasma import lib, owned, plugins, profiles, skills, system_doc  # noqa: E402
 
 assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
 sandbox.assert_toy_homes(lib, HOME)
@@ -49,7 +49,7 @@ lib.SETTINGS = os.path.join(lib.STACK, "config", "plasma.json")
 write(lib.SETTINGS, json.dumps({"integrations": {}}))
 lib.settings.cache_clear()
 profiles.SKILLS_DIR = os.path.join(HOME, ".claude", "skills")
-for name in ("toy-skill", "other-skill"):
+for name in ("toy-skill", "other-skill", "mine"):
     sandbox.make_skill(os.path.join(HOME, ".claude", "skills"), name)
 
 failures = []
@@ -130,6 +130,11 @@ check("untrimmed listing toy allows run.py", rule("toy", "run.py") in d.get("per
 raw = lib.projects(raw=True)
 check("raw read: the plugin's lines are not in the file's lists", "permissions" not in raw["listing"] and raw["listing"]["skills_keep"] == ["mine"],
       raw["listing"])
+
+# 4b. a wrong name alone in the project's own list: the plugin's skill is no name the person wrote, so the switches are left alone. Seen failing:
+# "FAIL a wrong name beside a plugin's skill switches nothing off -- {'mine': 'off', 'other-skill': 'off'}".
+wrong, _ = projects_of(wrong={"skills_keep": ["@nope"], "plugins": ["toy"]})
+check("a wrong name beside a plugin's skill switches nothing off", "skillOverrides" not in document(wrong["wrong"]), document(wrong["wrong"]).get("skillOverrides"))
 
 # 5. a profile session of the project gets the plugin's lines, a project that does not list it gets none
 write(os.path.join(lib.STACK, "config", "profile-defs", "alt.json"), json.dumps({"description": "alt"}))
@@ -470,6 +475,33 @@ def inner_link(path):
 for label, prepare in (("a project behind a link", behind_link), ("a .claude that links inside the project", inner_link)):
     lines, path = write_rich(prepare.__name__, prepare)
     check("%s gets the plugin's settings file (control)" % label, (lib.read_json(os.path.join(path, ".claude", "rich.json")) or {}).get("rounds") == 7, lines)
+
+# The settings file of a plugin the project no longer lists, behind a `.claude` that has become a link out of the project: it may be another
+# project's by now, so it stays, one line says so, and its claim stays for the run that finds the folder back in the project (or for `plasma uninstall`).
+# Red before: "FAIL .claude leads out of the project: an unlisted plugin's file stays --    plugin -> .../proj-unlist/.claude/rich.json (removed)".
+def unlisted(prof, name):
+    """The lines about rich.json of plugins.write --apply for the project once it lists no plugin."""
+    return [l for l in plugins.write(lib.Ctx(True, {name}, False), name, dict(prof, plugins=[])) if "rich.json" in l]
+
+
+prof = projects_of(unlist={"skills_keep": ["mine"], "plugins": ["rich"], "plugins_keep": []})[0]["unlist"]
+folder, away = os.path.join(prof["project_path"], ".claude"), os.path.join(TOY, "away")
+file = os.path.join(folder, "rich.json")
+sandbox.git(prof["project_path"], "init", "-q", "-b", "trunk")
+plugins.write(lib.Ctx(True, {"unlist"}, False), "unlist", prof)
+check("the plugin's settings file is written and claimed (setup)", os.path.exists(file) and file in owned.load()[0], owned.load()[0])
+os.rename(folder, away)
+sandbox.link_dir(away, folder)
+lines = unlisted(prof, "unlist")
+check(".claude leads out of the project: an unlisted plugin's file stays", os.path.exists(os.path.join(away, "rich.json")), "\n".join(lines))
+check(".claude leads out of the project: one line says where the file is",
+      len(lines) == 1 and "left in place: it resolves to %s" % lib.short(os.path.realpath(file)) in lines[0], lines)
+check(".claude leads out of the project: the claim stays", file in owned.load()[0], owned.load()[0])
+os.rmdir(folder) if sys.platform == "win32" else os.unlink(folder)
+os.rename(away, folder)
+lines = unlisted(prof, "unlist")
+check("the folder is back in the project: the file and its claim go (control)",
+      not os.path.exists(file) and file not in owned.load()[0] and len(lines) == 1 and "(removed)" in lines[0], lines)
 
 # a project's own `plugin_settings` lies over the stack's table, for that project alone, through plasma sync
 # Seen failing before the field was read:

@@ -274,9 +274,13 @@ MUTANTS = {
     "K4: $HOME, ${HOME}, %USERPROFILE% and $env:USERPROFILE not expanded":
         ('    w = HOME + word[m.end():] if m else os.path.expanduser(word) if word.startswith("~") else word',
          '    w = os.path.expanduser(word) if word.startswith("~") else word'),
-    # ---- K5: keyring printed to stdout
+    # ---- K5: a stored credential printed to stdout
     "K5: the rule off":
         ('        if keyring_dump(st):', '        if False:'),
+    "K5: the Windows pass not read":
+        ('    for st in stages + extra:\n        if keyring_dump(st):', '    for st in stages:\n        if keyring_dump(st):'),
+    "K5: a stored credential printed by a cmd/PowerShell command not refused":
+        ('    if any(keyring_dump(Stage(', '    if False and any(keyring_dump(Stage('),
     "K5: 2> taken as a stdout redirect":
         ('fd in (None, "1") and target', 'target'),
     # ---- the wiring

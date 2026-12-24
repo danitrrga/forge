@@ -340,6 +340,54 @@ def test_sh_systems():
         one_line_stop("install.sh without sha256sum", w, out, rc, "SHA-256 is %s," % hashlib.sha256(b"not an archive\n").hexdigest())
 
 
+# A Python before 3.11: it runs every program and exits with an error on -P.
+OLD_PYTHON = "import sys\nsys.exit(2 if '-P' in sys.argv else 0)\n"
+
+
+def planted_tarfile(label, world):
+    """Puts a `tarfile.py` in the folder the installer runs from; returns the file it writes when a Python there imports it. The control:
+    a Python started there without -P does."""
+    with open(os.path.join(world.top, "tarfile.py"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('open("tarfile-ran", "w").close()\ndata_filter = None\n')
+    marker = os.path.join(world.top, "tarfile-ran")
+    subprocess.run([sys.executable, "-c", "import tarfile"], cwd=world.top, env=world.env, timeout=60)
+    check(label + ": control: a Python started there without -P runs it", os.path.exists(marker))
+    if os.path.exists(marker):
+        os.remove(marker)
+    return marker
+
+
+def test_sh_probe():
+    """The Python probe of install.sh imports nothing from the folder it runs from, and a Python that does not know -P is too old.
+    Seen failing on the probe without -P: "FAIL install.sh, a tarfile.py in the folder it runs from: not run -- the probe ran it" and
+    "FAIL install.sh with a Python that does not know -P: the line names 'Python 3.11.4 or newer is missing: ...' -- got 'install.sh: mise archive: ...'"."""
+    label = "install.sh, a tarfile.py in the folder it runs from"
+    w = ShWorld("probe")
+    marker = planted_tarfile(label, w)
+    rc, out = w.run()
+    # the wrong archive stops the run, and only a run that passed the probe gets that far
+    one_line_stop(label + ": past the probe", w, out, rc, "mise archive: SHA-256")
+    check(label + ": not run", not os.path.exists(marker), "the probe ran it")
+    w = ShWorld("oldpy", tools=[t for t in SH_TOOLS if t != "python3"], uname="Linux x86_64", extra={"apt-get": "", "python3": OLD_PYTHON})
+    rc, out = w.run()
+    one_line_stop("install.sh with a Python that does not know -P", w, out, rc, "Python 3.11.4 or newer is missing: run `apt install python3`")
+
+
+def test_sh_stop_names_the_way():
+    """A run that stops at a failing plasma init, or plasma doctor on a rerun, says how a session without ~/.local/bin on PATH reaches plasma.
+    Seen failing when only the end of a finished run said it: "FAIL install.sh, plasma init fails: says once how this session reaches plasma
+    -- got 0, want 1", and the same for "plasma doctor fails on a rerun"."""
+    w = ShWorld("stops", extra={"mise": ""})
+    for label, args, stopped in (("plasma init fails", ("--from", os.path.join(w.top, "no-such-repo")), "plasma init failed"),
+                                 ("plasma doctor fails on a rerun", (), "plasma doctor fails")):
+        rc, out = w.run(*args)
+        check("install.sh, %s: exit 1 naming it" % label, rc == 1 and stopped in out, "got %s %r" % (rc, out[-400:]))
+        want("install.sh, %s: says once how this session reaches plasma" % label, out.count("run it by its path: ~/.local/bin/plasma"), 1)
+        os.makedirs(w.path("stack", "config"), exist_ok=True)
+        with open(w.path("stack", "config", "plasma.json"), "w", encoding="utf-8") as fh:
+            fh.write("not JSON")  # the stack the rerun finds, which plasma doctor refuses
+
+
 def test_sh_macos_shell_file():
     """On macOS the PATH line goes into ~/.zshrc alone, made when missing; a second run keeps it."""
     w = ShWorld("zshrc", uname="Darwin arm64")
@@ -555,7 +603,25 @@ def test_ps():
             restore_user_path(saved)
 
 
+def ps_probe():
+    """Test-Python311 alone, on the cases of test_sh_probe: `exit` ends the driver before Install-Plasma.
+    Seen failing on the probe without -P: "FAIL install.ps1, a tarfile.py in the folder it runs from: not run -- the probe ran it" and
+    "FAIL install.ps1 with a Python that does not know -P: the probe -- got (0, 'probe: True'), want (0, 'probe: False')"."""
+    body = '"probe: $(Test-Python311)"\nexit 0\n'
+    label = "install.ps1, a tarfile.py in the folder it runs from"
+    w = PsWorld("probe")
+    marker = planted_tarfile(label, w)
+    rc, out = w.run(body, source=True)
+    want(label + ": the probe", (rc, out.strip()), (0, "probe: True"))
+    check(label + ": not run", not os.path.exists(marker), "the probe ran it")
+    w = PsWorld("oldpy", python=False)
+    fakebin.script(w.bin, "python", OLD_PYTHON)
+    rc, out = w.run(body, source=True)
+    want("install.ps1 with a Python that does not know -P: the probe", (rc, out.strip()), (0, "probe: False"))
+
+
 def ps_cases():
+    ps_probe()
     w = PsWorld("nogit", git=False, python=True)
     rc, out = w.run()
     one_line_stop("install.ps1 without git or winget", w, out, rc, "https://git-scm.com/download/win", forbid=("winget",))
@@ -664,11 +730,19 @@ def ps_cases():
         os.remove(secrets)
         rc3, out3 = w.run(body, source=True)
         check("install.ps1 third run, a FAIL in plasma doctor: exit 1 (%s)" % out3[-300:], rc3 == 1 and "plasma doctor fails" in out3, "got %s" % rc3)
+        want("install.ps1 third run, a FAIL in plasma doctor: says once how this session reaches plasma", out3.count("plasma.cmd in PowerShell"), 1)
         check("install.ps1 third run, a FAIL in plasma doctor: no claim that all is well", "plasma is already installed" not in out3 and "next steps" not in out3,
               " | ".join(l for l in out3.splitlines() if "plasma is already installed" in l or "next steps" in l))
     r = subprocess.run([os.path.join(bin_home, "plasma.cmd"), "skills", "--apply"], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     check("install.ps1: `plasma skills --apply` runs (rc %s)" % r.returncode, r.returncode == 0, (r.stdout + r.stderr)[-300:])
     check("install.ps1: `plasma skills --apply` leaves plasma and plasma.cmd in place", all(os.path.isfile(os.path.join(bin_home, n)) for n in ("plasma", "plasma.cmd")))
+    w = PsWorld("noinit")
+    os.makedirs(w.path(".local", "bin"))
+    with open(w.path(".local", "bin", "mise.exe"), "wb") as fh:
+        fh.write(b"MZ toy")
+    rc, out = w.run("Install-Plasma -From '%s'\n" % os.path.join(w.top, "no-such-repo"), source=True)
+    check("install.ps1, plasma init fails: exit 1 naming it", rc == 1 and "plasma init failed" in out, "got %s %r" % (rc, out[-400:]))
+    want("install.ps1, plasma init fails: says once how this session reaches plasma", out.count("plasma.cmd in PowerShell"), 1)
     # an existing foreign ~/.local/bin/plasma or plasma.cmd is refused and kept untouched, as install.sh does
     for foreign, marker in (("plasma", "foreign-sh-tool\n"), ("plasma.cmd", "@echo foreign-cmd-tool\r\n")):
         wf = PsWorld("foreign-" + foreign.replace(".", "-"))
@@ -689,6 +763,8 @@ try:
     test_not_ignored()
     if SH and GIT:
         test_sh_systems()
+        test_sh_probe()
+        test_sh_stop_names_the_way()
         test_sh_macos_shell_file()
         test_sh()
         test_sh_kept_mise()

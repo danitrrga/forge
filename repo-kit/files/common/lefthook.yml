@@ -6,7 +6,9 @@ pre-commit:
     - name: block direct commits to __DEFAULT_BRANCH__
       only:
         - ref: __DEFAULT_BRANCH__
-      run: echo "Direct commits to __DEFAULT_BRANCH__ are blocked. Commit on a branch and open a PR." && exit 1
+      # The sentence is lefthook's to print: on Windows an `echo "..." && exit 1` here lost its quotes and passed.
+      run: exit 1
+      fail_text: Direct commits to __DEFAULT_BRANCH__ are blocked. Commit on a branch and open a PR.
     # --verbose names each finding's rule, file and line, with the secret still redacted;
     # without it a refusal said only "leaks found: 1". --ignore-gitleaks-allow, as in ci.yml:
     # an inline `gitleaks:allow` that passed here would fail there. A staged scan takes no git

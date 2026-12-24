@@ -575,15 +575,20 @@ def _write_file(ctx, prof, n, name, file):
 
 def _drop_stale(ctx, ppath, keep):
     """Take out the generated files this project's earlier runs claimed (a `file` claim of part "framework" in <project>/.claude), except
-    `keep`: those still wanted. Deleted while unchanged; one edited stays, named once, and its claim goes."""
+    `keep`: those still wanted. Deleted while unchanged; one edited stays, named once, and its claim goes. Behind a `.claude`
+    that leads out of the project it stays too, with its claim, so a later run or an uninstall still finds it."""
     from plasma import owned  # here: relink_skills.py loads this module in a toy root with lib alone
     out, claims = [], owned.load()[0]
     here = os.path.join(ppath, ".claude")
+    away = sysutil.leads_out(here, ppath)
     for f in sorted(claims):
         mine = [c for c in claims[f] if c.get("part") == PART and c["kind"] == "file"]
         if os.path.dirname(f) != here or f in keep or not mine:
             continue
         found, value = owned.current(f, mine[0])
+        if found and away:
+            out.append("  ! plugin -> %s left in place: it resolves to %s" % (lib.short(f), lib.short(os.path.join(away, os.path.basename(f)))))
+            continue
         if found and owned.removable(mine[0], value):
             out.append("   plugin -> %s (%s)" % (lib.short(f), "removed" if ctx.apply else "would remove"))
             if ctx.apply:

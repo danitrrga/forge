@@ -286,8 +286,10 @@ def create_profile(a):
         return refuse(1, "%s cannot be read (%s)" % (lib.short(project_file), e))
     if doc.get("frozen"):
         return refuse(2, "project %s is frozen: plasma writes nothing for it, so a profile here would do nothing" % project)
-    if lib.dumps(doc) + "\n" != text:
-        return refuse(1, "%s is not in the form plasma writes it (two-space JSON, one final newline): a change would reformat all of it; `python3 -m json.tool --indent 2 --no-ensure-ascii %s` prints that form: write it with the file tools" % (lib.short(project_file), project_file))
+    try:
+        whole = configure.whole_note(project_file, text)
+    except configure.Failure as e:
+        return refuse(1, str(e))
     given = doc.get("profiles") if isinstance(doc.get("profiles"), dict) else {"default": ask.DEFAULT_LABEL, "offered": {}}
     if name == given["default"]:
         return refuse(2, "%s is the label of project %s's own lists (profiles.default), so it cannot also be a profile" % (name, project))
@@ -318,6 +320,8 @@ def create_profile(a):
     print("  project     config/projects/%s.claude.json: profiles.offered.%s%s" % (
         project, name, "" if isinstance(json.loads(text).get("profiles"), dict) else
         " (and profiles.default %r: the project's own lists)" % given["default"]))
+    if whole:
+        print("              %s" % whole)
     try:
         if not (a.apply or confirmed(asker, a)):
             return 0

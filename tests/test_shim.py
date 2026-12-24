@@ -92,6 +92,9 @@ def cli_cases(w):
         check("cli: no --shell with SHELL=%s prints that shell's function" % shell, rc == 0 and out == want and out != "",
               "exit %s, same as --shell: %s, stderr %r" % (rc, out == want, err[:200]))
         check("cli: no --shell with SHELL=%s says which on stderr" % shell, shell in err and "$SHELL" in err, "stderr %r" % err)
+    # Git Bash on Windows. Seen failing: "$SHELL is 'C:/Program Files/Git/bin/bash.exe', which is none of fish, zsh, bash".
+    rc, out, err = plasma_run(w, ["shim"], here, {"SHELL": "C:/Program Files/Git/bin/bash.exe"})
+    check("cli: SHELL=.../bash.exe is bash", rc == 0 and out == plasma_run(w, ["shim", "--shell", "bash"], here)[1], "exit %s, stderr %r" % (rc, err[:200]))
     for label, env in (("SHELL=/bin/dash", {"SHELL": "/bin/dash"}), ("SHELL unset", {"SHELL": None})):
         rc, out, err = plasma_run(w, ["shim"], here, env)
         check("cli: no --shell with %s is exit 2 and lists the three" % label, rc == 2 and out == "" and all(s in err for s in SHELLS),
