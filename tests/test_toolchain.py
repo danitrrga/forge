@@ -77,7 +77,7 @@ def windows_case():
              toolchain.pip_file, toolchain.install, toolchain.lib.may_write)
     lib.sysutil.WINDOWS, lib.sysutil.LINUX = True, False
     toolchain.MANIFEST = manifest
-    toolchain.mise_state = lambda: ({"node": [("1.0.0", True)], "windows-tool": [("3.0.0", True)]}, None)
+    toolchain.mise_state = lambda: ({"node": [("1.0.0", True, "")], "windows-tool": [("3.0.0", True, "")]}, None)
     toolchain.pip_state = lambda py: ({"pyyaml": "6.0.3"}, None)
     toolchain.mise_file = lambda: mise_path
     toolchain.pip_file = lambda: os.path.join(tmp, "default-python-packages")
