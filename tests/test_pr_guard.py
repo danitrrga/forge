@@ -173,7 +173,9 @@ class Hub:
             if method == "POST":
                 r["next"] += 1
                 sha = r["branches"][body["head"]]
-                pr = {"number": r["next"], "state": "open", "head": {"ref": body["head"], "sha": sha}, "base": {"ref": body["base"]}}
+                # GitHub writes the owner its own way, whatever case the URL of the clone has: here in upper case
+                pr = {"number": r["next"], "state": "open", "head": {"ref": body["head"], "label": slug.split("/")[0].upper() + ":" + body["head"], "sha": sha},
+                      "base": {"ref": body["base"]}}
                 r["prs"].insert(0, pr)
                 return pr
             self.pulls_queries.append(q)
@@ -307,7 +309,7 @@ def case_find():
     projects = {
         "proj-a": prof(project_repo(top, "proj-a", "https://github.com/o/a.git")),
         "proj-b": prof(project_repo(top, "proj-b", "https://github.com/o/b.git")),
-        "proj-b2": prof(project_repo(top, "proj-b2", "https://github.com/o/b.git")),
+        "proj-b2": prof(project_repo(top, "proj-b2", "https://github.com/O/B.git")),  # the same repository: GitHub ignores the case
         "proj-nofw": prof(project_repo(top, "proj-nofw", "https://github.com/o/nofw.git"), plugins=[]),  # no plugin at all: guarded all the same
         "proj-off": prof(project_repo(top, "proj-off", "https://github.com/o/off.git"), default_branch_protected=False),
         "proj-na": prof(project_repo(top, "proj-na", "https://github.com/o/na.git")),
@@ -338,6 +340,7 @@ def case_find():
     # is not found: got ['plug'], want ['plug', 'proj-a', 'proj-b', 'proj-nofw']" (0 repositories of the projects).
     check(names == ["plug", "proj-a", "proj-b", "proj-nofw"],
           "a toy project with default_branch_protected and no framework is not found: got %s, want %s" % (names, ["plug", "proj-a", "proj-b", "proj-nofw"]))
+    # Red with the names compared as spelled (seen): "one repository counted twice: looked at 6, want 5"
     check(len(found.looked) == 5, "one repository counted twice: looked at %d, want 5 (a, b once, nofw, plug, na)" % len(found.looked))
     check(any("o/na" in s and "admin" in s for s in found.skipped), "a repository without admin is not a SKIP naming it: %s" % found.skipped)
     check(not any(r.slug == "o/na" for r in found.repos), "a repository the owner is not admin of is guarded")
@@ -382,7 +385,9 @@ def case_stages():
     code, out = run(top, hub, projects)
     check(code == 0 and not hub.writes(), "the dry-run wrote: %s" % hub.writes())
     check("stage 2 waits for the first gate status" in out, "stage 1 did not say stage 2 waits: %s" % out)
-    run(top, hub, projects, apply=True)
+    code, out = run(top, hub, projects, apply=True)
+    # Red (seen): "the first run does not say to run it again after the merge: ... stage 2 waits for the first gate status" and no more
+    check("is merged" in out and "run `plasma guard a --apply` again" in out, "the first run does not say to run it again after the merge: %s" % out)
     now = r["rulesets"][rs["id"]]
     check(now["name"] == "Some name" and len(r["rulesets"]) == 2, "the ruleset was not updated in place: %s" % [x["name"] for x in r["rulesets"].values()])
     check(ADMIN_OK(now), "the admin bypass in pull_request mode was not set: %s" % now["bypass_actors"])
@@ -569,12 +574,18 @@ def case_pr():
     # only the provider's repository runs the gate itself and gets no caller; plasma's own is a caller of the provider's gate like any other
     # (G2). Red on 1659d363: FAIL eng/plasma got no caller: [] (Engine.own() still held plasma's slug) and, after a new recorded pin,
     # FAIL eng/plasma's caller was not re-pinned
-    hub4 = Hub()
-    r4 = hub4.add(PROVIDER_SLUG)
-    ep = project_repo(top, "own-provider", "https://github.com/%s.git" % PROVIDER_SLUG)
-    run(top, hub4, {"f": prof(ep)}, apply=True)
-    check(read_branch(r4, ".github/workflows/review-gate.yml") is None and not r4["prs"],
-          "%s got a caller: %s" % (PROVIDER_SLUG, list(r4["files"].get(guard.BRANCH, {}))))
+    # Red with the names compared as spelled (seen): "PROV/GATES got a caller: ['.github/workflows/review-gate.yml', '.github/tags.json']"
+    for folder, spelled in (("own-provider", PROVIDER_SLUG), ("own-provider2", PROVIDER_SLUG.upper())):
+        hub4 = Hub()
+        r4 = hub4.add(spelled)
+        ep = project_repo(top, folder, "https://github.com/%s.git" % spelled)
+        code, out = run(top, hub4, {"f": prof(ep)}, apply=True)
+        check(read_branch(r4, ".github/workflows/review-gate.yml") is None and not r4["prs"],
+              "%s got a caller: %s" % (spelled, list(r4["files"].get(guard.BRANCH, {}))))
+        # no guard PR is opened there, so none is to be merged. Red (seen): "the provider's own repository is told to merge a guard PR: ...
+        # once the guard's pull request is merged and the gate has posted on a later one, run `plasma guard f --apply` again"
+        check("once the gate has posted on a pull request, run `plasma guard f --apply` again" in out and "is merged" not in out,
+              "the provider's own repository is told to merge a guard PR: %s" % out)
     hub7 = Hub()
     r7 = hub7.add("eng/plasma")
     fp = project_repo(top, "own-plasma", "https://github.com/eng/plasma.git")
@@ -832,13 +843,25 @@ def case_row():
         mutate()
         for only in (None, "a"):
             res = row(top, hub, projects, only)
-            check(res.level == "FAIL" and "plasma guard a --apply" in res.detail and "Actions minutes" in res.detail,
+            check(res.level == "FAIL" and "-- fix: plasma guard a --apply" in res.detail and "Actions minutes" in res.detail,
                   "%s: want FAIL ... plasma guard a --apply (and the Actions minutes), got %s %s" % (what, res.level, res.detail))
         r["rulesets"] = {int(k): v for k, v in json.loads(saved[0]).items()}
         r["files"]["main"] = dict(saved[1])
         r["allow_auto_merge"] = saved[2]
         res = row(top, hub, projects)
         check(res.level == "PASS", "control: after undoing %s the row is %s %s" % (what, res.level, res.detail))
+    # `Review gate` is required, so the row lists no pull requests and cannot know whether the guard's is open: it says what comes first.
+    # Red (seen): "a caller owed by the guard PR: got ... -- fix: plasma guard a --apply | a private repository ..."
+    gone = r["files"]["main"].pop(".github/workflows/review-gate.yml")
+    res = row(top, hub, projects)
+    check("a guard pull request that is already open has to be merged first" in res.detail, "a caller owed by the guard PR: got %s" % res.detail)
+    r["files"]["main"][".github/workflows/review-gate.yml"] = gone
+    # GitHub ignores the case of a repository's name, so a caller that spells the provider's another way is right.
+    # Red (seen): "want PASS, got FAIL ... the caller names another repository than the gate provider's prov/gates (uses: PROV/GATES, ..."
+    r["files"]["main"][".github/workflows/review-gate.yml"] = caller.replace(PROVIDER_SLUG, PROVIDER_SLUG.upper())
+    res = row(top, hub, projects)
+    check(res.level == "PASS", "a caller with the provider's name in upper case: want PASS, got %s %s" % (res.level, res.detail))
+    r["files"]["main"][".github/workflows/review-gate.yml"] = caller
     # a stricter owner_merges (low) is not a lack (red before the fix: FAIL the catalogue lacks owner_merges: medium)
     r["files"]["main"][".github/tags.json"] = json.dumps(dict(cat, owner_merges="low"))
     res = row(top, hub, projects)
@@ -904,6 +927,55 @@ def case_row():
     check(any(x[0] == "pr guard" for x in cli.CHECKS), "pr guard is not in CHECKS")
     names = [x[0] for x in cli.project_checks("a", projects["a"], "")]
     check("pr guard" in names, "plasma doctor NAME has no pr guard row: %s" % names)
+
+
+def case_row_no_provider():
+    """No installed plugin brings the review gate: the row is a SKIP that says so, and offers no `plasma guard`, which would only refuse.
+    Red (seen): "no gate provider: want SKIP NOT RUN, NOT ARMED, got FAIL looked at 1 repository: o/a (a): cannot be read: no installed
+    plugin provides the gate: ... -- fix: plasma guard a --apply".
+    Control: two providers, which the guard cannot choose between, stay a FAIL."""
+    top, _, _ = toy()
+    hub, r, projects = guarded_world(top)
+    provider_plugin(top, name="second")
+    res = row(top, hub, projects)
+    check(res.level == "FAIL" and "more than one" in res.detail, "control: two gate providers: want FAIL, got %s %s" % (res.level, res.detail))
+    for name in (PROVIDER, "second"):
+        write(os.path.join(top, "plugins", name, "plasma-plugin.json"), "{}\n")
+    res = row(top, hub, projects)
+    check(res.level == "SKIP" and res.detail.startswith(lib.NOT_ARMED) and "no installed plugin brings one" in res.detail and "plasma guard" not in res.detail,
+          "no gate provider: want SKIP NOT RUN, NOT ARMED, got %s %s" % (res.level, res.detail))
+
+
+def case_row_open_guard_pr():
+    """While the guard's own pull request waits for its merge, `plasma guard` changes nothing, so the row's fix is the merge.
+    Red (seen): "an open guard PR: want fix: merge pull request 103, got ... -- fix: plasma guard a --apply", and the same with the owner
+    compared as the clone's URL spells it.
+    Controls: the PR closed unmerged, the same branch name in a fork, and a setting `plasma guard` still has to change: each names `plasma guard`,
+    and none says that an open guard PR comes first, since the row looked. Red (seen): "control: a guard PR closed unmerged: got ... -- fix:
+    plasma guard a --apply (a guard pull request that is already open has to be merged first)"."""
+    top, _, _ = toy()
+    hub, r, projects = stage_world(top)
+    name = next(iter(projects))
+    run(top, hub, projects, apply=True)
+    pr = r["prs"][0]
+    calls = len(hub.calls)
+    res = row(top, hub, projects)
+    check(res.level == "FAIL" and "-- fix: merge pull request %d" % pr["number"] in res.detail and "plasma guard" not in res.detail,
+          "an open guard PR: want fix: merge pull request %d, got %s" % (pr["number"], res.detail))
+    lists = [p for _, p, _ in hub.calls[calls:] if "/pulls" in p]
+    check(len(lists) == 1, "the row asked GitHub for pull requests %d times, want the one list the gate status needs: %s" % (len(lists), lists))
+    for what, change, undo in (("closed unmerged", lambda: pr.update(state="closed"), lambda: pr.update(state="open")),
+                               ("of a fork", lambda: pr["head"].update(label="other:" + guard.BRANCH), lambda: pr["head"].update(label="O:" + guard.BRANCH)),
+                               ("with auto-merge off", lambda: r.update(allow_auto_merge=False), lambda: r.update(allow_auto_merge=True))):
+        change()
+        res = row(top, hub, projects)
+        check("-- fix: plasma guard %s --apply" % name in res.detail and "merge pull request" not in res.detail and "merged first" not in res.detail, "control: a guard PR %s: got %s" % (what, res.detail))
+        undo()
+    # newer pull requests fill the list, so the guard's open one is not in it: the row cannot say that there is none.
+    # Red (seen): "a guard PR older than the newest ones: got ... no .github/tags.json on main -- fix: plasma guard a --apply | a private ..."
+    r["prs"][:0] = [{"number": 200 + n, "state": "closed", "head": {"ref": "x", "label": "O:x", "sha": "n%d" % n}} for n in range(guard.NEWEST)]
+    res = row(top, hub, projects)
+    check("a guard pull request that is already open has to be merged first" in res.detail, "a guard PR older than the newest ones: got %s" % res.detail)
 
 
 def case_unreadable():
@@ -1243,7 +1315,7 @@ def case_catalogue_path():
     check(ctl.stdout.strip() == "imported", "control: a module beside the package is not importable once its folder is on sys.path: %s" % ctl.stderr[-200:])
 
 
-for case in (case_find, case_stages, case_pr, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
+for case in (case_find, case_stages, case_pr, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where

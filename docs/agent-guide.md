@@ -131,7 +131,8 @@ nothing uses it, it is not locked and GitHub says a pull request from its exact 
 ### plasma guard
 `plasma guard [NAME | --all] [--apply]` sets up the pull-request guard in each repository whose project file says `default_branch_protected`: auto-merge on, a ruleset with a
 pull-request rule, the review gate's caller workflow (a PR) and, on a public repository, the Actions policy that allows `pull_request_target`. A dry-run without `--apply`;
-`--apply` writes to GitHub and needs a NAME or `--all`. It exits 1 and names the policy when one of the owner's Actions policies blocks the gate. The `pr guard` doctor row says when it is owed.
+`--apply` writes to GitHub and needs a NAME or `--all`. It takes two runs: merge the pull request the first one opens, and once the gate has posted on a later pull request run the command again,
+which makes `Review gate` a required check. It exits 1 and names the policy when one of the owner's Actions policies blocks the gate. The `pr guard` doctor row says when it is owed.
 
 The ruleset accepts the status `Review gate` only from the GitHub Actions app, once the gate was seen posting there (a workflow of the pull request itself can still post that status); the way back is to set
 the check's source to "any source" in the repository's ruleset settings, and, since the next `--apply` binds it again, to revert the binding in `plasma/guard.py` too.
@@ -241,7 +242,7 @@ bare date is not flagged. Exit 0 is clean, 1 a hit, and 2 a text that was not ch
 a project file for the engine's checkout, an empty registry, `config/AGENT-SYSTEM.md`, an empty `skills/`; `--from REPO` clones a repository there as the stack, refused when `~/stack` holds anything) and
 `~/.plasma` (`credentials/secrets.json`, mode 600). When the stack holds `config/toolchain.json`, it names the tools and libraries this system gets and runs `plasma toolchain --fix` (it downloads: several minutes,
 with nothing printed until it ends). Then it runs `plasma skills --apply`, `plasma sync --apply --all` and `plasma doctor`. A step that fails does not stop the others; init then exits 1 and names the failed steps.
-To finish after a failed toolchain step, fix what it says and run `plasma toolchain --fix`, then `plasma skills --apply`: a second `plasma init` refuses, and a second `install.sh` only runs the doctor.
+To finish after a failed toolchain step, fix what it says and run `plasma toolchain --fix`, then `plasma skills --apply`: a second `plasma init` refuses, and a second `install.sh` or `install.ps1` only runs the doctor.
 On a machine that is already initialised it refuses (exit 1, `already initialised -- run plasma doctor`), except when the `git hooks` row FAILs: it then sets `core.hooksPath` and nothing else (exit 0).
 
 ### plasma new
@@ -286,7 +287,7 @@ The PATH line goes into `~/.zshrc` alone; a person with another shell adds it by
 they fail and the command guard refuses every command. The macOS part of `README.md` has the details and the line for other shells.
 
 **The pinned tools in a person's own terminals** (Linux and macOS). plasma does not activate mise in the shell. A person who wants the tools there adds `eval "$(~/.local/bin/mise activate zsh)"` at the end of `~/.zshrc`
-(bash: `eval "$(~/.local/bin/mise activate bash)"` in `~/.bashrc`; `mise` in place of the path when they had their own mise). The cost: mise then picks versions by folder, so in a project that pins a Python older than
+(bash: `eval "$(~/.local/bin/mise activate bash)"` in `~/.bashrc` on Linux, `~/.bash_profile` on macOS; `mise` in place of the path when they had their own mise). The cost: mise then picks versions by folder, so in a project that pins a Python older than
 3.11.4 the hooks of a Claude Code started there run on that Python: they do not work, and the command guard can refuse every command.
 
 **A second machine with the same stack.** A project whose folder is elsewhere there needs a link at its `project_path` (the `projects here` row prints the command); plasma writes its MCP servers under
@@ -454,8 +455,8 @@ and an entry pointing at a plugin linked outside the workspace (apex takes only 
 
 ### doctor: pr guard
 Every guarded repository (`default_branch_protected`) has auto-merge on, a ruleset with a pull-request rule and `Review gate` accepted only from GitHub Actions (or from another app, if the owner chose one), the review gate's caller on the default branch with one pin, a catalogue holding the protected paths, and, if public, the Actions
-policy that allows `pull_request_target`. A FAIL names what is missing and the command: `plasma guard NAME --apply`.
-A FAIL that `Review gate` is accepted from any source comes without the command while the gate was not seen posting: open a pull request on which it posts first. A SKIP when no repository asks, or `gh`, its login or the network is missing.
+policy that allows `pull_request_target`. A FAIL names what is missing and the command: `plasma guard NAME --apply`, or `merge pull request N` while the guard's own pull request waits for you.
+A FAIL that `Review gate` is accepted from any source comes without the command while the gate was not seen posting: open a pull request on which it posts first. A SKIP when no repository asks, no installed plugin brings the review gate, or `gh`, its login or the network is missing.
 
 ### doctor: profiles
 For every project that declares `profiles`: each offered profile resolves, is not empty and has session files that can be built, and a `claude` that runs is on PATH, at a version that takes profile instructions. A FAIL names `project/profile` and the
