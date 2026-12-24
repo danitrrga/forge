@@ -1008,8 +1008,8 @@ class ClaudeJson:
 
     def keep_user_scope(self, top):
         """(where the user-scope servers `top` that this run clears are kept, whether they are): user_scope_copy(), 0600 (they hold
-        secrets), outside ~/.plasma/state, which an uninstall removes. A name already kept is not overwritten, so a second run never
-        replaces the copy of an earlier one. Written only on --apply. A copy that cannot be read is left as it is and not kept: the
+        secrets), outside ~/.plasma/state, which an uninstall removes. A name already kept is not overwritten: another definition
+        under it is kept beside it as `name-2`, the same one adds nothing. Written only on --apply. A copy that cannot be read is left as it is and not kept: the
         caller then clears nothing."""
         path = user_scope_copy()
         if self.apply:
@@ -1018,9 +1018,14 @@ class ClaudeJson:
             except lib.Unreadable as e:
                 print("   ! %s is unreadable (%s): left as it is, and the user-scope servers stay in ~/.claude.json this run" % (lib.short(path), e.reason))
                 return path, False
-            new = {k: v for k, v in top.items() if k not in have}
-            if new:
-                lib.write_json(path, dict(have, **new), mode=0o600, newline=True)
+            keep = dict(have)
+            for name, definition in top.items():
+                free, n = name, 2
+                while keep.get(free, definition) != definition:
+                    free, n = "%s-%d" % (name, n), n + 1
+                keep[free] = definition
+            if keep != have:
+                lib.write_json(path, keep, mode=0o600, newline=True)
         return path, True
 
     def repair(self, verb, done, what):

@@ -305,6 +305,13 @@ for apply in (False, True):
           "user-scope servers moved: exit %r, shown %r, ABORTED %s" % (code, shown, "ABORTED" in out))
     check(("mine" in kept, not json.loads(read(CJ)).get("mcpServers")) == (apply, apply),
           "user-scope servers, apply %s: kept %r, still there %r" % (apply, sorted(kept), json.loads(read(CJ)).get("mcpServers")))
+# Another definition under a name that is kept goes beside it, never over it nor lost, and one that is kept adds nothing. Red before:
+# "user-scope servers cleared later, by command: {'mine': 'x'}", with "y" and "z" gone from both files.
+for mine in ({"command": "y"}, {"command": "z"}, {"command": "y"}, kept["mine"]):
+    seed(CJ, json.dumps({"mcpServers": {"mine": mine}}))
+    case("user-scope-True", {"a": {}})
+kept = {n: d["command"] for n, d in json.loads(read(copy)).items()}
+check(kept == {"mine": "x", "mine-2": "y", "mine-3": "z"}, "user-scope servers cleared later, by command: %r" % kept)
 
 # Claude Code (2.1.348, Windows) writes a folder under two keys that differ only in the drive letter's case,
 # `C:/x` and `c:/x`, and reads the folder's trust from the lowercase one. Folding that twin in deleted Claude

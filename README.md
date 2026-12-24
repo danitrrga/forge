@@ -374,7 +374,7 @@ your own row: put it in `user_hooks` in `config/plasma.json`, with its script un
 Next to Orca: Plasma takes out only the hook rows and servers it wrote, matched by exact command, so Orca's own hook
 rows and the servers it launches stay, and `plasma doctor` does not flag them. The user-scope `mcpServers` of
 `~/.claude.json` is cleared on every run by design (a server there reaches every project): the first sync names the
-servers and keeps a copy of them in `~/.plasma/credentials/user-scope-mcp-servers.json` (mode 600, never removed by an uninstall), so add the
+servers and keeps a copy of them in `~/.plasma/credentials/user-scope-mcp-servers.json` (mode 600, never removed by an uninstall; another server under a name kept there goes beside it as `name-2`), so add the
 ones you want to `config/mcp-registry.json` and list them in a project. Each project's servers are rewritten from its project file: do not use Orca's "Move to Orca" on a server Plasma manages, since the next sync
 puts it back.
 
