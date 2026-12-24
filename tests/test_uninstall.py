@@ -1293,6 +1293,14 @@ write_json(d.cj, {"numStartups": 3, "mcpServers": {"mine": {"type": "stdio", "co
 code, out = d.plasma("sync", "--all")
 check("dry-run: no copy written", not os.path.exists(os.path.join(d.machine, "credentials", "user-scope-mcp-servers.json")), out)
 
+# A folder of a mise `http:` install may be a person's own tool, and on Windows mise keeps them under %LOCALAPPDATA%. Red before:
+# "a mise http: install is named as maybe one's own -- []" on Windows, and with "a plugin's install by mise" elsewhere.
+u = World("mise-http", sync=False)
+os.makedirs(os.path.join(u.home, *(("AppData", "Local") if os.name == "nt" else (".local", "share")), "mise", "installs", "http-toytool"))
+code, out = u.plasma("uninstall")
+named = [l for l in out.splitlines() if "http-toytool" in l]
+check("a mise http: install is named as maybe one's own -- %s" % named, len(named) == 1 and "or your own" in named[0], out)
+
 # ~/.plasma deleted by hand and the record with it: a server of the stack's registry in a project's entry of ~/.claude.json is on no record, so
 # it stays, and the list of what stays names it with its command, never its value. Red before: "lost record: the server that stays is named
 # with its command -- []".

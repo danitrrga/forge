@@ -824,13 +824,14 @@ def _leftovers():
                        (os.path.join(home, ".default-python-packages"), "mise's default python packages (check it before removing: it may hold your own)")):
         if os.path.lexists(path):
             found.append((lib.short(path), what, _remove_command(path)))
-    installs = os.path.join(home, ".local", "share", "mise", "installs")
+    share = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local") if sysutil.WINDOWS else os.path.join(home, ".local", "share")
+    installs = os.path.join(share, "mise", "installs")
     try:
         names = sorted(os.listdir(installs))
     except OSError:  # not there, or not to be read
         names = []
     for path in (os.path.join(installs, n) for n in names if n.startswith("http-")):
-        found.append((lib.short(path), "a plugin's install by mise", _remove_command(path)))
+        found.append((lib.short(path), "a mise `http:` install: a plugin's from an older plasma, or your own", _remove_command(path)))
     for path, what in ((plugins_dir, "the plugins you added"),
                        (os.path.join(lib.MACHINE, "credentials"), "your credentials"),
                        (os.path.join(lib.MACHINE, "data"), "your data"),
