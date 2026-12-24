@@ -1140,8 +1140,8 @@ def codex_hooks_row():
     the PASS says how many rows it checked. Either way a file it could not read is a FAIL, and so is an
     entry of the wrong shape where the check looks: with the switch false every entry, with it true only
     the events plasma has a row for (reconcile repairs those, and leaves a foreign event's entries alone, as the
-    writer does). Never a PASS over what was not looked at; SKIP while codex is off, as plasma sync does not
-    read the file then, and with the switch true while no row lists codex."""
+    writer does). Never a PASS over what was not looked at; SKIP while codex is off (the
+    `codex leftovers` row looks then), and with the switch true while no row lists codex."""
     if not lib.on("codex"):
         return lib.Result("SKIP", "codex hooks", NOT_ARMED + "codex is off in config/plasma.json")
     from plasma import hooks  # not at import: it reads config/plasma.json

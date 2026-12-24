@@ -1177,6 +1177,30 @@ def _mirror(ctx, prof, refused, missing):
     return line
 
 
+def recorded_agents_links(prof):
+    """(the links of plasma's shape in the project's .agents/skills, whether the record says plasma ignored .agents/ there). The shape
+    alone does not say who made them: a person who links a project's skills by hand makes the same link."""
+    ppath = prof["project_path"]
+    links = plasma_agents_links(ppath)[0]
+    if not links:
+        return [], False
+    file, line = (lib.exclude_site(ppath, ".agents/") or (None, None)) if lib.repo_owns_tracked_files(prof) else (os.path.join(ppath, ".gitignore"), ".agents/")
+    return links, any(c["at"] == ["line", line] for c in owned.previous(file)[0])
+
+
+def drop_agents_links(ctx, prof, links):
+    """Take `links` out of the project's .agents/skills, once no harness that reads it is on; returns the line that says so."""
+    dst, failed = os.path.join(prof["project_path"], ".agents", "skills"), []
+    for name in links if ctx.apply else []:
+        try:
+            lib.unlink(os.path.join(dst, name))
+        except OSError as e:
+            failed.append("%s (%s)" % (name, e.strerror or e))
+    line = "   codex sees project skills -> %s (codex off: %d link(s) of plasma's) (%s)" % (
+        lib.short(dst), len(links), "removed" if ctx.apply else "would remove")
+    return line + ("\n   ! codex sees project skills -> FAILED: " + ", ".join(failed) if failed else "")
+
+
 # ---- the layers every project's lists start from (config/plasma.json skill_keep) -------------------------------------
 # One pure resolver, which layered (every project, when it is read) and profiles.resolve call. The tables are
 # data (skill_keep, see .apex/durable/portable-design.md section 4). Order is output: the unions append in list order, so nothing

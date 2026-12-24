@@ -377,6 +377,11 @@ A SKIP elsewhere.
 By `codex_harness` in `config/plasma.json`: false (the default), `~/.codex/hooks.json` must hold no command plasma wrote; true, it must hold every row plasma writes. A FAIL names the difference or a file that does not parse.
 Fix: `plasma sync --apply --all` brings the file in line; a file that does not parse is Codex's own to repair. A SKIP while Codex is off.
 
+### doctor: codex leftovers
+Only while Codex is off: what plasma wrote for it is gone from `~/.codex/hooks.json` and from each project's `.codex/` and `.agents/skills` (these links stay while Antigravity is on, which reads them too). A FAIL names what is still there.
+Fix: `plasma sync --apply --all`. What the line calls left alone (an environment table that no longer has plasma's shape, a `.bak` plasma cannot judge) no sync takes out, and it may hold
+secrets: look at it, take it out by hand, and sync again. A `.codex/config.toml` that plasma has no record of writing is not looked at, and a skill link with no record is named and left alone: `plasma uninstall --integration codex --apply` takes those links out.
+
 ### doctor: codex trust
 With Codex and `codex_harness` on, every managed project is `trust_level = "trusted"` in `~/.codex/config.toml`. A WARN when that file does not exist yet; a FAIL when it marks a project untrusted or omits one. Fix: open the project
 once in Codex and trust it.

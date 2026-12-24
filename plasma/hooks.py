@@ -243,8 +243,8 @@ def _config_rows(needs=None):
     """config/plasma.json's `user_hooks` as (table row, on) pairs, `<ROOT>` expanded; `on` is False
     for "on": false, and for a row whose optional `needs` (a program, or a path, missing_need) this
     machine lacks: one shared file then keeps a row for the machine that has it, and another takes
-    out only the entry plasma wrote (by exact command). A row that is not an object with the five keys is an exit 1 with a "!"
-    line: a half-read row would write a hook that cannot start. A row's old `scope` (a memory system's per-project hook) is
+    out only the entry plasma wrote (by exact command). A row that is not an object with the keys it needs is an exit 1 with a "!"
+    line (no `matcher` is null): a half-read row would write a hook that cannot start. A row's old `scope` (a memory system's per-project hook) is
     refused while the row is on and ignored while it is "on": false. `needs`, a list, gets for each row what it needs and lacks here, or None."""
     rows = []
     for i, r in enumerate(lib.settings().get("user_hooks") or []):
@@ -274,7 +274,7 @@ def _config_rows(needs=None):
                 raise
             command = lib.replace_tokens(r["command"], ROOT)  # not written here: only its old entry is taken out, by this command
         rows.append(((r["event"], command, r["timeout"], r["marker"],
-                      r["matcher"], tuple(r["agents"])), r.get("on") is not False and not lacks))
+                      r.get("matcher"), tuple(r["agents"])), r.get("on") is not False and not lacks))
         if needs is not None:
             needs.append(lacks)
     return rows
@@ -728,9 +728,9 @@ def write_user_settings(ctx):
 def codex_commands():
     """The commands plasma ever wrote into ~/.codex/hooks.json: every row of the code's table and every
     `user_hooks` row of config/plasma.json that lists codex, whether the row is on or off (both the rendered
-    Codex `command` and any legacy exec-form identity)."""
+    Codex `command` and any legacy exec-form identity), and those the ownership record names (a row deleted since)."""
     rows = list(_CODE_ROWS) + [row for row, _ in _config_rows()]
-    out = set()
+    out = {c["at"][2] for c in owned.previous(CODEX_HOOKS)[0] if c["kind"] == "hook" and len(c["at"]) == 3}
     for row in rows:
         if CODEX in row[5]:
             out.add(_agent_line(row[1], CODEX))
@@ -763,18 +763,24 @@ def write_codex_hooks(ctx):
     True: Codex is configured like Claude Code, the USER_HOOKS rows that list CODEX are mirrored into
     the file (reconcile) and HOOK_WARDS[CODEX] is taken out. False, the default: no row is written and
     the entries plasma wrote there are taken out (drop_codex_entries), the rest left as it is; a file that
-    is absent stays absent, and one with no entry of plasma's is not rewritten. Codex off (integrations.codex):
-    the switch is not read, the file is not read or written, and the line says so."""
-    if not lib.on("codex"):
+    is absent stays absent, and one with no entry of plasma's is not rewritten. Codex off (integrations.codex): as
+    false, and with nothing of plasma's to take out the line says NOT RUN; a file that cannot be read is then an
+    error only when the record says plasma wrote in it."""
+    claimed = owned.previous(CODEX_HOOKS)[0]
+    try:
+        s = lib.read_owned(CODEX_HOOKS)
+    except lib.Unreadable:
+        if lib.on("codex") or claimed:
+            raise
         return _not_run(lib.short(CODEX_HOOKS), "codex")
-    s = lib.read_owned(CODEX_HOOKS)
     if lib.codex_harness():
         n = sum(1 for row in USER_HOOKS if CODEX in row[5])
         notes, warnings, claims = reconcile_owned(s, CODEX, CODEX_HOOKS)
         line = _commit(ctx, CODEX_HOOKS, s, notes, "%d hooks, retired hooks kept out (a built-in list): %s" % (n, ", ".join(HOOK_WARDS[CODEX])), warnings)
         owned.record(CODEX_HOOKS, claims, ctx.apply)
         return line
-    line = _commit(ctx, CODEX_HOOKS, s, drop_codex_entries(s), "no hook of plasma's")
-    if owned.previous(CODEX_HOOKS)[0]:  # the entries those claims name are out: an empty record, never a first one
+    notes = drop_codex_entries(s)
+    line = _commit(ctx, CODEX_HOOKS, s, notes, "no hook of plasma's") if notes or lib.on("codex") else _not_run(lib.short(CODEX_HOOKS), "codex")
+    if claimed:  # the entries those claims name are out: an empty record, never a first one
         owned.record(CODEX_HOOKS, [], ctx.apply)
     return line
