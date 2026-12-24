@@ -56,8 +56,8 @@ def plugin_skills():
     own = set(skill_names()) if os.path.isdir(SRC) else set()
     for plugin in plugins.installed():
         spec = plugins.load(plugin)[0]
-        if spec and "claude" in spec["harness"] and marketplace.plugin_name(plugins.folder(plugin))[0]:
-            continue  # plugins.plans() wires it into Claude Code as <plugin>:<skill>; flat as well it would show twice
+        if (spec is None or "claude" in spec["harness"]) and marketplace.plugin_name(plugins.folder(plugin))[0]:
+            continue  # plugins.plans() wires it into Claude Code as <plugin>:<skill>; flat as well it would show twice, also while its file is refused
         base = os.path.join(plugins.folder(plugin), "skills")
         for n in sorted(os.listdir(base)) if os.path.isdir(base) else []:
             path = os.path.join(base, n)

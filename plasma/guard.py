@@ -41,7 +41,7 @@ BOT = "github-actions[bot]"
 ACTIONS_APP = 15368  # the GitHub Actions app on github.com, the same for every repository: the only source the gate's status is accepted from
 ADMIN = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}
 NEWEST = 10  # how many of the newest PRs are looked at for the first gate status
-WAITS = "stage 2 waits for the first gate status"
+WAITS = "stage 2 waits for the first gate status"  # starts the note of a repository where the gate was not seen posting
 UNBOUND = "`%s` is accepted from any source" % GATE  # starts the note of a required gate with no source that was not seen posting
 PROTECTED_TAG = "area:guard-protected"
 POLICY_EVENTS = ("pull_request_target", "issue_comment", "workflow_call")  # what the caller needs: GitHub refuses pull_request_target on a public repository without a policy allowing it
@@ -90,6 +90,10 @@ class GhError(Exception):
 
 class GuardError(Exception):
     """Something the guard cannot go on from, said in one line."""
+
+
+class NoProvider(GuardError):
+    """No installed plugin provides the gate, so there is nothing to guard with."""
 
 
 def gh_api(method, path, body=None):
@@ -181,7 +185,7 @@ def find_provider(plugins_root):
         if isinstance(doc, dict) and "gate" in doc:
             found.append((n, doc["gate"]))
     if not found:
-        raise GuardError("no installed plugin provides the gate: none has a `gate` section in its plasma-plugin.json (`plasma plugin add OWNER/REPO` installs one)")
+        raise NoProvider("no installed plugin provides the gate: none has a `gate` section in its plasma-plugin.json (`plasma plugin add OWNER/REPO` installs one)")
     if len(found) > 1:
         raise GuardError("more than one installed plugin has a `gate` section (%s): the guard cannot tell which one the callers run" % ", ".join(n for n, _ in found))
     name, gate = found[0]
@@ -222,17 +226,18 @@ class Engine:
             raise GuardError("plugin %s provides the gate but has no recorded pin: `plasma plugin add OWNER/REPO` pins it, and the callers need that commit" % provider.name)
         return provider.sha
 
-    def own(self):
-        """The repositories that run the gate themselves and so get no caller: the provider's, when its repository is known."""
+    def runs_gate(self, repo):
+        """Whether `repo` runs the gate itself and so gets no caller: it is the provider's, when its repository is known."""
         try:
-            return {self.provider().slug} - {None}
+            return (self.provider().slug or "").lower() == repo.slug.lower()
         except GuardError:
-            return set()
+            return False
 
 
 class Repo:
     def __init__(self, slug, name, path, prof):
         self.slug, self.names, self.path, self.prof = slug, [name], path, prof
+        self.guard_pr = None  # the number of the guard's open pull request: 0 when `plan` saw every pull request and none is it, None when it cannot say
 
     @property
     def name(self):
@@ -283,11 +288,13 @@ def find(projects, plugins_root, gh, only=None):
         if slug is None:
             found.not_looked.append("%s (no github.com origin)" % name)
             continue
-        if slug in by_slug:
-            by_slug[slug].names.append(name)
+        key = slug.lower()  # GitHub ignores the case of a name, and a clone's URL may have any
+        if key in by_slug:
+            by_slug[key].names.append(name)
             continue
-        by_slug[slug] = Repo(slug, name, path, p)
-    for slug, r in by_slug.items():
+        by_slug[key] = Repo(slug, name, path, p)
+    for r in by_slug.values():
+        slug = r.slug
         found.looked.append(slug)
         try:
             info = gh("GET", "repos/" + slug)
@@ -371,10 +378,15 @@ def _rule(rs, kind):
     return next((r for r in rs["rules"] if r["type"] == kind), None)
 
 
-def gate_seen(gh, base):
+def gate_seen(repo, gh, base):
     """Whether a `Review gate` status by github-actions[bot] that ran (success or pending, never error or failure) is on the head of one
-    of the newest PRs, open or closed: a gate that crashed proves nothing, and requiring it would freeze the repository."""
-    for pr in gh("GET", "%s/pulls?state=all&sort=created&direction=desc&per_page=%d" % (base, NEWEST)):
+    of the newest PRs, open or closed: a gate that crashed proves nothing, and requiring it would freeze the repository. Notes the guard's
+    own open PR in `repo.guard_pr` on the way."""
+    prs = gh("GET", "%s/pulls?state=all&sort=created&direction=desc&per_page=%d" % (base, NEWEST))
+    own = "%s:%s" % (repo.slug.split("/")[0].lower(), BRANCH)
+    repo.guard_pr = next((pr["number"] for pr in prs if pr["state"] == "open" and (pr["head"].get("label") or "").lower() == own),
+                         0 if len(prs) < NEWEST else None)  # a full list may leave an older one out
+    for pr in prs:
         for s in gh("GET", "%s/commits/%s/statuses?per_page=30" % (base, pr["head"]["sha"])):
             if s.get("context") == GATE and s.get("state") in ("success", "pending") and (s.get("creator") or {}).get("login") == BOT:
                 return True
@@ -447,14 +459,14 @@ def _policy_steps(info, gh, base, steps, notes):
                       % (", ".join(POLICY_EVENTS), CALLER), lambda: gh("POST", base + "/actions/policies", body)))
 
 
-def _ruleset_steps(repo, gh, base, default, steps, notes):
+def _ruleset_steps(repo, gh, base, default, eng, steps, notes):
     rulesets = [gh("GET", "%s/rulesets/%s" % (base, x["id"])) for x in gh("GET", base + "/rulesets?includes_parents=false")]
     mine = [r for r in sorted(rulesets, key=lambda r: r["id"]) if r.get("enforcement") == "active" and r.get("target") == "branch"
             and "~DEFAULT_BRANCH" in r["conditions"]["ref_name"]["include"] and _rule(r, "pull_request")]
     required = ((_rule(mine[0], "required_status_checks") or {}).get("parameters") or {}).get("required_status_checks", []) if mine else []
     current = [c["context"] for c in required]
     unpinned = [c for c in required if c["context"] == GATE and c.get("integration_id") is None]
-    pin = (unpinned or GATE not in current) and gate_seen(gh, base)  # binding a gate that posts another way would block every merge
+    pin = (unpinned or GATE not in current) and gate_seen(repo, gh, base)  # binding a gate that posts another way would block every merge
     added = []
     if GATE in current or pin:
         if GATE not in current:
@@ -466,7 +478,8 @@ def _ruleset_steps(repo, gh, base, default, steps, notes):
                     added.append({"context": ALL_CHECKS, "integration_id": run["app"]["id"]})
                     break
     else:
-        notes.append(WAITS)
+        posted = "the gate has posted on a pull request" if eng.runs_gate(repo) else "the guard's pull request is merged and the gate has posted on a later one"
+        notes.append("%s: once %s, run `plasma guard %s --apply` again" % (WAITS, posted, repo.name))
     if unpinned and not pin:
         notes.append("%s: open a pull request on which the gate posts as %s, then plasma guard can bind it to GitHub Actions" % (UNBOUND, BOT))
     source = "; `%s` only from GitHub Actions" % GATE if pin else ""
@@ -530,7 +543,7 @@ def _build_catalogue(repo, gh, base, default, provider, tags, globs):
 
 
 def _pr_steps(repo, gh, base, default, eng, steps):
-    if repo.slug in eng.own():
+    if eng.runs_gate(repo):
         return
     if not BRANCH_NAME.match(default):
         raise GuardError("%s: the default branch %r cannot be written into the caller" % (repo.slug, default))
@@ -594,7 +607,7 @@ def plan(repo, gh, eng, pr=True):
     steps, notes = [], []
     if not info.get("allow_auto_merge"):
         steps.append(Step("turn allow_auto_merge on", lambda: gh("PATCH", base, {"allow_auto_merge": True})))
-    _ruleset_steps(repo, gh, base, default, steps, notes)
+    _ruleset_steps(repo, gh, base, default, eng, steps, notes)
     _policy_steps(info, gh, base, steps, notes)
     if pr:
         _pr_steps(repo, gh, base, default, eng, steps)

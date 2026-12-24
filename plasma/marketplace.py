@@ -3,8 +3,8 @@
 Claude Code loads a plugin from a marketplace folder once ~/.claude/plugins/known_marketplaces.json holds that folder
 (measured on 2.1.308: declaring the marketplace in a settings file does not, and `claude plugin install` is not needed).
 The registry belongs to the machine, so one `claude plugin marketplace add <folder> --scope local` is enough for every
-project, and which project turns the plugin on is `enabledPlugins` in its settings.local.json (written whole by
-plasma/skills.py from plugins_keep and common_plugins; nothing here touches it).
+project, and which project turns the plugin on is `enabledPlugins` in its settings.local.json (written by
+plasma/skills.py from the plugins the project lists, plugins_keep and common_plugins; nothing here touches it).
 
 Why a temporary folder: `--scope local` writes <cwd>/.claude/settings.local.json besides the registry
 (measured, a probe in a toy HOME with an empty folder as cwd), and every folder plasma could pick is somebody's: a project's
