@@ -1,0 +1,24 @@
+---
+import Code from '../../components/Code.astro';
+import Sample from '../Sample.astro';
+import State from '../State.astro';
+import { typedBox } from '../../components/blocks';
+import * as one from '../text/command.md';
+import * as lines from '../text/command-lines.md';
+import * as long from '../text/command-long.md';
+import * as powershell from '../text/command-powershell.md';
+
+const held = (look: string) => typedBox({ kind: 'shell', code: 'plasma doctor' }).replace('<button', `<button class="${look}"`);
+---
+<div class="row-of-states">
+  <State name="at rest"><Code code="plasma doctor" /></State>
+  <State name="button pointed at"><Fragment set:html={held('is-hover')} /></State>
+  <State name="keyboard focus"><Fragment set:html={held('is-focus')} /></State>
+  <State name="copied"><Fragment set:html={held('').replace(' data-copy', ' data-copy data-copied')} /></State>
+</div>
+<div class="row-of-states">
+  <State name="in the text"><Sample from={one} /></State>
+  <State name="two lines"><Sample from={lines} /></State>
+  <State name="PowerShell"><Sample from={powershell} /></State>
+  <State name="too long: scrolls, and fades where it goes on"><Sample from={long} /></State>
+</div>

@@ -1,0 +1,10 @@
+---
+import Sample from '../Sample.astro';
+import State from '../State.astro';
+import * as text1 from '../text/file.md';
+import * as text2 from '../text/file-long.md';
+import * as text3 from '../text/file-none.md';
+---
+<State name="with its path"><Sample from={text1} /></State>
+<State name="a long path, a long line"><Sample from={text2} /></State>
+<State name="without a path"><Sample from={text3} /></State>

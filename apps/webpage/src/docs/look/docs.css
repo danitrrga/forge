@@ -1,0 +1,27 @@
+/* How the docs are arranged. What the parts look like is in the design system; this is only where they stand. */
+@import '../../design-system/system.css';
+
+html{scroll-padding-top:calc(var(--bar) + var(--s5))}
+.bar{background:var(--ground);backdrop-filter:none}.bar .find{margin-left:auto}.bar nav{margin:0 0 0 var(--s5)}
+.columns{display:grid;grid-template-columns:240px minmax(0,1fr) 220px;gap:var(--s7);padding-inline:var(--s6)}
+main{width:100%;max-width:640px;margin-inline:auto;padding:var(--s8) 0 var(--s9)}
+.side{position:sticky;top:var(--bar);align-self:start;max-height:calc(100dvh - var(--bar));overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;margin-left:-3px;padding:var(--s7) 0 var(--s5) 3px;.on-page .rail{margin-top:var(--s3)}}
+.text{margin-top:var(--s7)}.lost .acts{margin-top:var(--s6)}
+.as-markdown{display:inline-block;margin:var(--s8) 0 var(--s4);padding:var(--s1) 0;font-size:13px;line-height:20px;color:var(--ink-3);&:hover{color:var(--ink)}}
+/* the headings of the page above the text, where there is no room beside it */
+.fold{display:none;margin-top:var(--s6)}
+/* the footer: the band, then as many short columns as there are groups */
+.band{display:block;width:100%;height:360px}
+body>.foot-end .foot-top{padding-block:var(--s7) var(--s8);grid-template-columns:repeat(auto-fit,minmax(150px,1fr));justify-content:stretch}
+body>.foot-end:not(.band + .foot-end){border-top:1px solid var(--line)}
+
+@media(max-width:1279px){.columns{grid-template-columns:220px minmax(0,1fr)}.beside{display:none}.fold{display:block}}
+@media(max-width:1019px){.columns{padding-inline:0}}
+@media(max-width:900px){.columns{display:block}main{padding-top:var(--s7)}.side:not(.beside){display:contents}}
+@media(max-width:639px){.band{height:240px}body>.foot-end .foot-top{grid-template-columns:repeat(2,minmax(0,1fr));gap:28px var(--s5)}}
+@media(pointer:coarse){body>.foot-end nav a{padding-block:10px;line-height:20px}}
+/* a page with the picture gives it the place of "On this page"; its text stands where it stands on every page */
+.columns:has(.way){grid-template-columns:240px minmax(0,1fr);.beside{display:none} main{max-width:none} main>*,.text>:not(.way){max-width:640px} .text{max-width:none}}
+@media(min-width:1280px){.columns:has(.way) main{padding-left:max(0px,(min(100vw,1440px) - 1356px)/2)}}
+@media(max-width:1279px){.columns:has(.way){grid-template-columns:220px minmax(0,1fr)}}
+@media(max-width:900px){.columns:has(.way) main>*,.columns:has(.way) .text>:not(.way){margin-inline:auto}}

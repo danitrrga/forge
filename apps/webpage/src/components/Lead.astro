@@ -1,0 +1,10 @@
+---
+interface Props {
+  /** Two lines. */
+  title: [string, string];
+  text: string;
+}
+
+const { title, text } = Astro.props;
+---
+<div class="lead"><h2>{title[0]}<br />{title[1]}</h2><p>{text}</p></div>

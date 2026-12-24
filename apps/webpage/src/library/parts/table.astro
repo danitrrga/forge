@@ -1,0 +1,18 @@
+---
+import State from '../State.astro';
+import Sample from '../Sample.astro';
+import * as two from '../text/table-two.md';
+import * as four from '../text/table-four.md';
+import * as across from '../text/table-across.md';
+import { dress } from '../../docs/look/text';
+import { escape } from '../../components/blocks';
+import { pages } from '../content';
+
+// 200 real names: the headings in code of the written pages, the commands, settings and checks among them.
+const names = pages.flatMap(({ title, headings }) => headings.filter(({ code }) => code).map(({ text }) => [text, title] as const)).slice(0, 200);
+const long = `<table><thead><tr><th>Name</th><th>Page</th></tr></thead><tbody>${names.map(([name, page]) => `<tr><td><code>${escape(name)}</code></td><td>${page}</td></tr>`).join('')}</tbody></table>`;
+---
+<State name="name and what it does"><Sample from={two} /></State>
+<State name="four columns: on a phone each cell says its column"><Sample from={four} /></State>
+<State name="compares its columns: stays a table, and scrolls when there is no room"><Sample from={across} /></State>
+<State name={`${names.length} rows: the head stays in view`}><div class="text one-column" data-text set:html={dress(long)} /></State>

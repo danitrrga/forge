@@ -1,0 +1,30 @@
+---
+// One part alone, so that it can stand in a frame of any width.
+import '../docs/look/docs.css';
+import './library.css';
+import SearchDialog from '../components/SearchDialog.astro';
+import { parts } from './parts';
+
+export const getStaticPaths = () => parts.map((part) => ({ params: { part: part.id }, props: part }));
+
+const { id, name, window } = Astro.props;
+const files = import.meta.glob<{ default: (props: object) => unknown }>('./parts/*.astro', { eager: true });
+const Part = files[`./parts/${id}.astro`]?.default;
+if (!Part) throw new Error(`src/library/parts/${id}.astro is missing`);
+---
+<!doctype html>
+<html lang="en" data-part={id}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>{name}</title>
+  </head>
+  <body class:list={['alone-part', { full: window }]}>
+    <Part />
+    {id !== 'lost' && <SearchDialog />}
+    <div id="docs-said" class="hear" role="status"></div>
+  </body>
+</html>
+<script src="../docs/behaviour.ts"></script>
+<script src="./states.ts"></script>

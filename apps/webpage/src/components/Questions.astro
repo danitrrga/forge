@@ -1,0 +1,15 @@
+---
+import Icon from './Icon.astro';
+---
+<div class="sec wrap" id="questions">
+  <div class="pairs">
+    <h2>Questions<br />and answers</h2>
+    <div>
+      <details class="q" open><summary>Does Plasma write without asking?<Icon name="plus" /></summary><p>Each command first shows what it would change, and writes only with <code>--apply</code>. Once a project is added, Plasma keeps its files up to date each time you open it.</p></details>
+      <details class="q"><summary>Which agents does it work with?<Icon name="plus" /></summary><p>Claude Code gets everything. Codex and Antigravity get skills, servers and guards, and you turn each one on with a switch. Profiles are for Claude Code only.</p></details>
+      <details class="q"><summary>Where are my keys?<Icon name="plus" /></summary><p>In one file on your machine, outside git. The setup you share has only their names.</p></details>
+      <details class="q"><summary>What if I turn something off?<Icon name="plus" /></summary><p>Plasma takes out what it wrote itself, and leaves the rest as it was.</p></details>
+      <details class="q"><summary>Is it free?<Icon name="plus" /></summary><p>Yes. Plasma is open source, with the Apache 2.0 license.</p></details>
+    </div>
+  </div>
+</div>

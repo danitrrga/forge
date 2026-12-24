@@ -1,0 +1,12 @@
+---
+import Sample from '../Sample.astro';
+import State from '../State.astro';
+import * as text1 from '../text/output.md';
+import * as text2 from '../text/output-states.md';
+import * as text3 from '../text/output-error.md';
+import * as text4 from '../text/output-tree.md';
+---
+<State name="below its command"><Sample from={text1} /></State>
+<State name="state words and a cut"><Sample from={text2} /></State>
+<State name="an error alone: symptom, line, what to do"><Sample from={text3} /></State>
+<State name="a tree of files is not output"><Sample from={text4} /></State>

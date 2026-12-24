@@ -1,0 +1,9 @@
+---
+import Logo from './Logo.astro';
+import { links } from '../links';
+---
+<header class="bar"><div class="wrap in">
+  <Logo />
+  <nav aria-label="Main"><a href="#tools">Tools</a><a href="#limits">Limits</a><a href={links.docs}>Docs</a><a href={links.repo}>GitHub</a></nav>
+  <a class="btn sm solid" href="#start">Install</a>
+</div></header>

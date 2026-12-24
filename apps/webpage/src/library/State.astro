@@ -1,0 +1,7 @@
+---
+// One state of a part, with its name over it.
+interface Props {
+  name: string;
+}
+---
+<div class="state"><p class="state-name">{Astro.props.name}</p><div><slot /></div></div>

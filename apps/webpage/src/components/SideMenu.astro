@@ -1,0 +1,19 @@
+---
+// All pages in their groups. On a small screen it is a popover over the whole page, so its button and Escape work without a script.
+import type { MenuGroup } from '../docs/pages';
+
+interface Props {
+  groups: MenuGroup[];
+  /** What the top bar has no room for on a small screen. */
+  links?: { title: string; href: string }[];
+}
+
+const { groups, links = [] } = Astro.props;
+---
+<nav class="menu" id="docs-menu" aria-label="Docs" popover>
+  {groups.map(({ title, items }, k) => (
+    <p class="rail-title" id={`group-of-menu-${k}`}>{title}</p>
+    <ul class="rail" aria-labelledby={`group-of-menu-${k}`}>{items.map(({ href, title, current }) => <li><a href={href} aria-current={current ? 'page' : undefined}>{title}</a></li>)}</ul>
+  ))}
+  {links.length > 0 && <ul class="rail elsewhere">{links.map(({ title, href }) => <li><a href={href}>{title}</a></li>)}</ul>}
+</nav>

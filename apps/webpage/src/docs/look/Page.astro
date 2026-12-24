@@ -1,0 +1,39 @@
+---
+import BeforeAfter from '../../components/BeforeAfter.astro';
+import OnThisPage from '../../components/OnThisPage.astro';
+import PageTitle from '../../components/PageTitle.astro';
+import SideMenu from '../../components/SideMenu.astro';
+import Foot from './Foot.astro';
+import Docs from './Docs.astro';
+import pictures from 'virtual:pictures';
+import { dress } from './text';
+import type { MenuGroup, Page } from '../pages';
+import type { Site } from '../sites';
+
+interface Props {
+  site: Site;
+  menu: MenuGroup[];
+  page: Page;
+  before?: Page;
+  after?: Page | undefined;
+}
+
+const { site, menu, page, before, after } = Astro.props;
+const { title, description, headings, markdownHref } = page;
+// Where the Markdown has a list between two comments, the page has the picture that says the same.
+const html = dress(page.html).replace(/<!-- picture: (\S+) -->(.*?)<!-- \/picture -->/gs, (all: string, name: string, list: string) => pictures[name]?.(list) ?? all);
+---
+<Docs site={site} title={title} description={description} href={page.href} markdownHref={markdownHref}>
+  <div class="wrap columns">
+    <div class="side"><SideMenu groups={menu} links={[{ title: 'GitHub', href: site.repo }]} /></div>
+    <main id="docs-main">
+      <PageTitle title={title} text={description} />
+      {headings.length > 1 && <details class="fold"><summary>On this page</summary><OnThisPage headings={headings} /></details>}
+      <article class="text" data-text set:html={html} />
+      <a class="as-markdown" href={markdownHref}>This page as Markdown</a>
+      <BeforeAfter before={before} after={after} />
+    </main>
+    <aside class="side beside">{headings.length > 0 && <OnThisPage headings={headings} />}</aside>
+  </div>
+  <Foot site={site} menu={menu} />
+</Docs>

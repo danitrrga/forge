@@ -1,0 +1,12 @@
+---
+import OnThisPage from '../../components/OnThisPage.astro';
+import { dress } from '../../docs/look/text';
+import { pages } from '../content';
+
+const page = pages.find(({ id }) => id === 'your-first-project') ?? pages[0];
+if (!page) throw new Error('No page is written');
+---
+<div class="wrap columns" style="grid-template-columns:minmax(0,1fr) 220px">
+  <main style="padding-top:0"><article class="text" data-text set:html={dress(page.html)} /></main>
+  <aside class="side beside" style="padding-top:32px"><OnThisPage headings={page.headings} /></aside>
+</div>

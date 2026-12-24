@@ -1,0 +1,19 @@
+---
+import Icon from '../../components/Icon.astro';
+import State from '../State.astro';
+import { icons, type IconName } from '../../icons';
+
+const greys = ['--ground', '--raise-1', '--raise-2', '--raise-3', '--line', '--line-2', '--ink-3', '--ink-2', '--ink'];
+const names = Object.keys(icons) as IconName[];
+---
+<State name="greys"><div class="greys">{greys.map((name) => <div><i style={`background:var(${name})`} />{name}</div>)}</div></State>
+<State name="colour, only for a state"><p class="acts"><span class="st ok"><Icon name="ok" />done</span><span class="st you"><Icon name="warn" />needs you</span><span class="st no"><Icon name="x" />failed</span></p></State>
+<State name="type"><div class="sorts"><p class="t-title">Title, 40 on 46</p><p class="t-head">Heading, 24 on 31</p><p class="t-lead">The sentence under a title, 18 on 29</p><p class="t-body">Running text, 16 on 26</p><p class="t-ui dim">Small text, 13 on 20</p><p class="t-code dim">plasma doctor, 13 on 20</p></div></State>
+<div class="row-of-states">
+  <State name="buttons at rest"><div class="acts"><button class="btn md solid" type="button">Install</button><button class="btn md line" type="button">Read the docs</button></div></State>
+  <State name="pointed at"><div class="acts"><button class="btn md solid is-hover" type="button">Install</button><button class="btn md line is-hover" type="button">Read the docs</button></div></State>
+  <State name="keyboard focus"><div class="acts"><button class="btn md solid is-focus" type="button">Install</button><button class="btn md line is-focus" type="button">Read the docs</button></div></State>
+  <State name="disabled"><div class="acts"><button class="btn md solid" type="button" disabled>Install</button><button class="btn md line" type="button" disabled>Read the docs</button></div></State>
+</div>
+<State name="keys"><p class="acts"><kbd>/</kbd><kbd>Ctrl</kbd><kbd>K</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>esc</kbd></p></State>
+<State name="icons"><p class="acts">{names.map((name) => <Icon name={name} />)}</p></State>

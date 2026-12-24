@@ -1,0 +1,13 @@
+---
+// The docs begin with their first page: /docs/ shows it, its own address stays the one to link to.
+import Docs from '../look/Docs.astro';
+import Page from '../look/Page.astro';
+import PageTitle from '../../components/PageTitle.astro';
+import { getMenu, getPages, site } from '../pages';
+
+const [page, after] = await getPages();
+---
+{page
+  ? <Page site={site} menu={await getMenu(page.id)} page={page} after={after} />
+  : <Docs site={site} title={site.name} description={`The docs of ${site.name}.`} found={false}><main id="docs-main"><PageTitle title="No page is written yet" /></main></Docs>}
+<script src="../behaviour.ts"></script>

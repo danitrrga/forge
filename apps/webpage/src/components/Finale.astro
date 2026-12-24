@@ -1,0 +1,18 @@
+---
+// The end of the page is one piece: the last words, the links and the big logo, pale, cut by the end of the page.
+import Actions from './Actions.astro';
+import Footer from './Footer.astro';
+import { links } from '../links';
+
+const columns = [
+  { title: 'Product', items: [{ title: 'Tools', href: '#tools' }, { title: 'Limits', href: '#limits' }, { title: 'Install', href: '#start' }] },
+  { title: 'Learn', items: [{ title: 'Get started', href: links.docs }, { title: 'Agent guide', href: links.guide }, { title: 'Supported agents', href: links.agents }] },
+  { title: 'Project', items: [{ title: 'GitHub', href: links.repo }, { title: 'Issues', href: links.issues }, { title: 'License', href: links.license }] },
+];
+---
+<div class="finale">
+  <canvas class="field" aria-hidden="true"></canvas>
+  <div class="end"><div class="calm"><h2 class="t-display">Set it up once.<br />Every project follows.</h2><Actions /></div></div>
+  <Footer columns={columns}><p>The power behind<br />your agents.<span>Open source, for Claude Code,<br />Codex and Antigravity.</span></p></Footer>
+  <div class="big-name" role="img" aria-label="Plasma"><canvas></canvas><i></i><i></i><i></i></div>
+</div>

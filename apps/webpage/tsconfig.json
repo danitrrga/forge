@@ -1,0 +1,8 @@
+{
+  "extends": "astro/tsconfigs/strictest",
+  "compilerOptions": { "types": ["node"] },
+  "include": [".astro/types.d.ts", "**/*"],
+  "exclude": ["dist", "dist-apex"],
+  // TypeScript 7 reads .astro files through this package; it replaces `astro check`, which stops at TypeScript 6.
+  "contentMappers": [{ "package": "@astrojs/ts-content-mapper", "extensions": [".astro"] }]
+}

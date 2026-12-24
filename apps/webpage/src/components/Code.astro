@@ -1,0 +1,19 @@
+---
+// A command, a line for the agent's chat or a file, with its copy button. In Markdown a code block becomes this by itself.
+import { escape, typedBox, type Kind } from './blocks';
+
+interface Props {
+  code: string;
+  kind?: Kind;
+  /** The path of the file, shown above it. */
+  path?: string;
+  /** What the command prints. */
+  output?: string;
+  /** What the command destroys, in one sentence. */
+  warning?: string;
+}
+
+const { code, kind = 'shell', path, output, warning } = Astro.props;
+const html = (text?: string) => text === undefined ? undefined : escape(text);
+---
+<Fragment set:html={typedBox({ kind, code: escape(code), path: html(path), output: html(output), warning: html(warning) })} />

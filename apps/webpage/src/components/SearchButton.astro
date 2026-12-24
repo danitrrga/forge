@@ -1,0 +1,8 @@
+---
+import Icon from './Icon.astro';
+
+interface Props {
+  look?: string;
+}
+---
+<button class:list={['find', Astro.props.look]} type="button" data-search aria-label="Search the docs" aria-keyshortcuts="/ Control+K"><Icon name="find" /><span>Search</span><kbd>/</kbd></button>

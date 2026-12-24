@@ -1,0 +1,13 @@
+---
+// The one blue thing on the page: Plasma did this. A small plasma moves at its right end.
+interface Props {
+  /** Width of the small plasma, in pixels. */
+  plasma: number;
+  /** Second at which it appears in the conversation. */
+  at?: number;
+  class?: string;
+}
+
+const { plasma, at, class: extra } = Astro.props;
+---
+<div class:list={['blue', extra]} data-t={at}><canvas data-w={plasma} style={`width:${plasma}px`}></canvas><slot /></div>

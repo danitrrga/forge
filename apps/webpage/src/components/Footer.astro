@@ -1,0 +1,21 @@
+---
+// The links at the end of a page. What stands beside them, if anything, is the slot.
+import '../styles/foot.css';
+
+export interface Column {
+  title: string;
+  items: readonly { title: string; href: string }[];
+}
+
+interface Props {
+  columns: readonly Column[];
+}
+---
+<footer class="foot-end wrap">
+  <div class="foot-top">
+  <slot />
+  {Astro.props.columns.map(({ title, items }) => (
+    <nav aria-label={title}><h3>{title}</h3>{items.map((item) => <a href={item.href}>{item.title}</a>)}</nav>
+  ))}
+  </div>
+</footer>

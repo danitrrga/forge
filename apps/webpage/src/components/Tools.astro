@@ -1,0 +1,49 @@
+---
+import Card from './Card.astro';
+import Core from './Core.astro';
+import Icon from './Icon.astro';
+import Lead from './Lead.astro';
+import type { IconName } from '../icons';
+
+const skills: [name: string, on: boolean][] = [['domain-modeling', true], ['codebase-design', true], ['file-pr', true], ['copywriting', false]];
+const projects = ['relay', 'billing-api', 'dashboard', 'docs-site', 'mobile'];
+const servers: [icon: IconName, name: string, what: string][] = [
+  ['db', 'neon', 'Reads the database'],
+  ['side', 'playwright', 'Opens the browser'],
+  ['find', 'githits', 'Finds real code'],
+  ['file', 'context7', 'Reads the docs'],
+  ['edit', 'linear', 'Reads the issues'],
+  ['term', 'sentry', 'Reads the errors'],
+];
+---
+<div class="sec wrap" id="tools">
+  <canvas class="pass" aria-hidden="true"></canvas>
+  <Lead title={['The right tools,', 'in every project']} text="Plasma gives each project its skills, servers and rules, and checks that all of them still work." />
+  <div class="grid">
+    <Card title="Skills." text="Each project loads only the ones it needs.">
+      <div class="o" aria-hidden="true">
+        <div class="hd"><span class="caret"></span>Skills for relay</div>
+        {skills.map(([name, on], k) => <div class:list={['r', { on: k === 0 }]}><span class:list={['box', { y: on }]}>{on && <Icon name="ok" />}</span>{name}</div>)}
+      </div>
+    </Card>
+    <Card title="Set up once." text="Change one folder, and every project follows.">
+      <div class="o bare stack" aria-hidden="true">
+        <div class="root"><span><Icon name="branch" /></span>~/stack</div>
+        {projects.map((name) => <div class="p"><Icon name="folder" />{name}<span class="s">Up to date</span></div>)}
+      </div>
+    </Card>
+    <Card title="Doctor." text="Names what is broken and the command that repairs it.">
+      <div class="o doc" aria-hidden="true">
+        {['Skills', 'Git hooks', 'Command guard'].map((name) => <div class="r"><span class="tick"><Icon name="ok" /></span>{name}</div>)}
+        <div class="r two on"><span class="tick bad"><Icon name="x" /></span><span>pnpm is missing<code>plasma toolchain --fix</code></span></div>
+        {['Memory', 'Plugins'].map((name) => <div class="r"><span class="tick"><Icon name="ok" /></span>{name}</div>)}
+      </div>
+    </Card>
+    <Card wide title="One system." text="Everything your agents use goes through Plasma, in every project."><Core /></Card>
+    <Card title="Servers." text="Connected once, with your keys outside git.">
+      <div class="o serv" aria-hidden="true">
+        {servers.map(([icon, name, what], k) => <div class:list={['r', { on: k === 0 }]}><Icon name={icon} />{name}<span class="s">{what}</span></div>)}
+      </div>
+    </Card>
+  </div>
+</div>

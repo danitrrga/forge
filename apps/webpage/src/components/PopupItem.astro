@@ -1,0 +1,13 @@
+---
+import { at as does } from '../story';
+
+interface Props {
+  name: string;
+  state?: string;
+  /** The second at which it is used. */
+  at?: number;
+}
+
+const { name, state, at } = Astro.props;
+---
+<div class="it" data-do={at === undefined ? undefined : does(['lit', at])}>{name}<em>{state}</em></div>

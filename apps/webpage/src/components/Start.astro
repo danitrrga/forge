@@ -1,0 +1,36 @@
+---
+import Command from './Command.astro';
+import { links } from '../links';
+---
+<div class="sec wrap" id="start">
+  <canvas class="pass" aria-hidden="true"></canvas>
+  <div class="pairs">
+    <div>
+      <h2>Start in<br />three steps</h2>
+      <div class="os" role="tablist" aria-label="Your system">
+        <button type="button" role="tab" value="linux" aria-selected="true">Linux</button>
+        <button type="button" role="tab" value="windows" aria-selected="false" tabindex="-1">Windows 11</button>
+      </div>
+      <p class="under">macOS is not supported yet.</p>
+    </div>
+    <ol class="steps">
+      <li><div>
+        <h3>Install it</h3>
+        <p>It is a script. Read it before you run it.</p>
+        <div data-os="linux"><Command code={`curl -fsSLO ${links.raw}/install.sh`} /><Command code="sh install.sh" /></div>
+        <div data-os="windows" hidden><Command prompt=">" code={`Invoke-WebRequest ${links.raw}/install.ps1 -OutFile install.ps1`} /><Command prompt=">" code="powershell -ExecutionPolicy Bypass -File install.ps1" /></div>
+      </div></li>
+      <li><div>
+        <h3>Add a project</h3>
+        <p>Leave out <code>--apply</code> to see the plan first.</p>
+        <Command code="plasma project add ~/code/relay --apply" />
+      </div></li>
+      <li><div>
+        <h3>Open your agent</h3>
+        <p>Its tools are there when the session starts.</p>
+        <Command code="claude" />
+      </div></li>
+    </ol>
+  </div>
+  <div id="said" class="hear" role="status"></div>
+</div>

@@ -1,0 +1,31 @@
+---
+// What Plasma runs. The row in use turns blue and opens; the others wait closed.
+import AgentLogo from './AgentLogo.astro';
+import BlueRow from './BlueRow.astro';
+import PopupItem from './PopupItem.astro';
+import PopupRow from './PopupRow.astro';
+import { SWITCH, at } from '../story';
+---
+<div class="pop">
+  <BlueRow plasma={92} class="core"><b>Plasma</b><p>Runs the setup of 21 projects</p></BlueRow>
+  <div class="who"><span><AgentLogo agent="claude" />Claude Code</span><span><AgentLogo agent="codex" />Codex</span><span><AgentLogo agent="antigravity" />Antigravity</span></div>
+  <div class="part">
+    <h3>Profile</h3>
+    <div class="seg"><span class="from" data-do={at(['off', SWITCH])}>@code</span><span class="to" data-do={at(['on', SWITCH])}>@docs</span><span>@marketing</span></div>
+  </div>
+  <div class="part rows">
+    <PopupRow icon="edit" name="Skills" values={[[0, '12 of 148'], [SWITCH, '8 of 148']]} open={[[0, 1.9], [SWITCH]]}>
+      <div class="was" data-do={at(['gone', SWITCH])}><PopupItem name="domain-modeling" state="used" at={1} /><PopupItem name="codebase-design" /><PopupItem name="file-pr" state="used" at={6.2} /></div>
+      <div class="now" data-do={at(['show', SWITCH])}><PopupItem name="ui-typography" state="used" at={10.2} /><PopupItem name="research" state="used" at={9.4} /><PopupItem name="file-pr" /></div>
+    </PopupRow>
+    <PopupRow icon="db" name="Servers" values={[[0, '3 of 19'], [SWITCH, '2 of 19']]} open={[[1.9, 4.4]]}>
+      <PopupItem name="neon" state="37 rows" at={2.6} /><PopupItem name="githits" /><PopupItem name="playwright" />
+    </PopupRow>
+    <PopupRow icon="branch" name="Hooks" values={[[0, '6 on']]} open={[[4.4, SWITCH]]}>
+      <PopupItem name="Command guard" state="1 blocked" at={4.8} /><PopupItem name="Worktree guard" /><PopupItem name="Injection scanner" />
+    </PopupRow>
+    <PopupRow icon="ok" name="Permissions" values={[[0, 'set for relay']]} />
+    <PopupRow icon="shield" name="Keys" values={[[0, 'outside git']]} />
+    <PopupRow icon="file" name="Instructions" values={[[0, 'one file for all three']]} />
+  </div>
+</div>

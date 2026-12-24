@@ -1,0 +1,30 @@
+{
+  "name": "plasma-webpage",
+  "type": "module",
+  "private": true,
+  "packageManager": "pnpm@10.32.1",
+  "scripts": {
+    "dev": "astro dev",
+    "check": "astro sync && tsc --noEmit --runExternalCode",
+    "build": "pnpm check && astro build",
+    "docs-check": "node tools/docs-check.mjs dist",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "astro": "^7.5.3"
+  },
+  "devDependencies": {
+    "@astrojs/ts-content-mapper": "^0.2.1",
+    "@lobehub/icons-static-svg": "1.107.0",
+    "@types/node": "^24.19.5",
+    "playwright-core": "1.66.1",
+    "typescript": "^7.1.2"
+  },
+  "pnpm": {
+    "overrides": {
+      "css-select": "^7.0.0",
+      "css-what": "^8.1.0",
+      "domutils": "^4.1.0"
+    }
+  }
+}
