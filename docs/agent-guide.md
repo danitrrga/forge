@@ -73,7 +73,8 @@ integration off plasma writes none of its files and removes only what it wrote i
 
 A project is one file, `config/projects/NAME.claude.json`: its path, the servers it takes from the registry, the skills and plugins it keeps,
 permissions, env and hooks. The accepted fields and their types are `PROJECT_FIELDS` in `plasma/lib.py`; a field of the wrong type is named
-in an error and the project is left out of every sync until it is fixed (`project` row of `plasma doctor NAME`). A few fields change what plasma may
+in an error and the project is left out of every sync until it is fixed (`project` row of `plasma doctor NAME`). A field plasma does not know is
+named with the closest one it knows, and the sync goes on; a name that begins with `_` is a note. A few fields change what plasma may
 touch: `frozen` (plasma writes nothing), `writes_tracked_files` (plasma may write files git tracks in the project; by default it writes none),
 `command_guard` and `worktree_guard` (the hooks of section 6), `memory` (a backend, below) and `shared` (a team's file inside the repository).
 
@@ -82,9 +83,9 @@ file of the project is written and two windows run two profiles. `plasma new @NA
 the one a session runs, `plasma run @NAME "PROMPT"` runs one headless.
 
 A project's `memory` backend is claude-mem-lite (`claude-mem-lite` in `plugins_keep`) or Hindsight (a `memory` field: `{"backend": "hindsight", "url",
-"bank", "token": "${NAME}"?}`; a loopback `url` is a server on this machine, another is a remote one). With Hindsight, plasma writes the server, the two
+"bank", "token": "${NAME}"?}`; `url` is an `https://` address, or `http://` for a server on this machine: `localhost`, 127.0.0.0/8 or `::1`). With Hindsight, plasma writes the server, the two
 session hooks and the connection env only on a machine where the client is staged at `~/.hindsight/coding-agents/dist/`; elsewhere it writes none and
-the doctor says `NOT RUN, NOT ARMED` (see `### doctor: memory`). A project has exactly one backend, or its name is in `config/memory-known-empty.json`.
+the doctor says `NOT RUN, NOT ARMED` (see `### doctor: memory`). A project has one backend or none; the doctor names one that has none until it is in `config/memory-known-empty.json`.
 
 ## 6. The write-deny boundary, and secrets
 
@@ -94,8 +95,10 @@ What plasma denies an agent to write is layered, and the layers do not cover the
   plasma writes `Edit(//<path>/**)` for the engine, the stack, `~/.plasma` and the harness's own files in every managed project but the one that is
   allowed to change them. A shell command is not a file tool: the rule never sees it.
 - **K4 in `hooks/guard_tool_use.py` is the word-matching extra layer for Bash**, on while `command_guard` is true for the project. It is the default
-  for new projects (`plasma project add`), and `--no-command-guard` opts a project out. It reads a command's words and refuses a write into a
-  protected folder (`>`, `cp`, `mv`, `rm`, `git restore`) and a read of a credential store. It does not run or fully parse a language:
+  for new projects (`plasma project add`), and `--no-command-guard` opts a project out. Antigravity runs it in every folder while `integrations.agy` is
+  true. A Codex session has no guard: plasma never writes it for Codex. The guard reads a command's words and refuses a write into a
+  protected folder (`>`, `cp`, `mv`, `rm`, `git restore`), a read of a credential store and a plasma command that switches a guard off
+  (`plasma config --off option:command_guard` and `plasma uninstall`, with `--apply`: ask the person to run it). It does not run or fully parse a language:
   an interpreter one-liner that builds its path, obfuscation, a script written in one call and run in the next all get past it (`KNOWN_GAPS` in
   `hooks/test_guard_tool_use.py` lists them).
 - **Full shell containment needs an OS sandbox**, which Claude Code runs on Linux and macOS and not on native Windows. Where there is none, the deny
@@ -105,7 +108,7 @@ What plasma denies an agent to write is layered, and the layers do not cover the
   and refuses a write. Any other change there is an edit with the file tools, or a change in the stack's own repository.
 
 Secrets live in `~/.plasma/credentials/secrets.json` (mode 600). A registry entry or a project file names one as `${VAR}`, in `env` or `headers`
-only, never in `args`. Read-denies cover `credentials/` for both the file tools (`SECRET_DENY` in `plasma/hooks.py`, the harness refuses) and Bash
+only, alone or inside a longer value (`Bearer ${VAR}`), never in `args`. Read-denies cover `credentials/` for both the file tools (`SECRET_DENY` in `plasma/hooks.py`, the harness refuses) and Bash
 (the guard). Never read, print or copy a value from it. `plasma lint` scans the engine's files for home paths, addresses and keys before a commit or a push.
 
 ## 7. Commands
@@ -131,7 +134,7 @@ nothing uses it, it is not locked and GitHub says a pull request from its exact 
 `plasma guard [NAME | --all] [--apply]` sets up the pull-request guard in each repository whose project file says `default_branch_protected`: auto-merge on, a ruleset with a
 pull-request rule, the review gate's caller workflow (a PR) and, on a public repository, the Actions policy that allows `pull_request_target`. A dry-run without `--apply`;
 `--apply` writes to GitHub and needs a NAME or `--all`. It takes two runs: merge the pull request the first one opens, and once the gate has posted on a later pull request run the command again,
-which makes `Review gate` a required check. It exits 1 and names the policy when one of the owner's Actions policies blocks the gate. The `pr guard` doctor row says when it is owed.
+which makes `Review gate` a required check. It exits 1 and names the policy when one of the owner's Actions policies blocks the gate. It exits 1, changes nothing and names the pull request when an open one from `plasma/pr-guard` goes into another branch than the default one. The `pr guard` doctor row says when it is owed.
 
 The ruleset accepts the status `Review gate` only from the GitHub Actions app, once the gate was seen posting there (a workflow of the pull request itself can still post that status); the way back is to set
 the check's source to "any source" in the repository's ruleset settings, and, since the next `--apply` binds it again, to revert the binding in `plasma/guard.py` too.
@@ -171,7 +174,7 @@ folder's project offers (`@`) or one profile with its difference from the defaul
 ### plasma config
 `plasma config [NAME] [@PROFILE] --on|--off TYPE:NAME ... [--apply|--yes] [--json]` changes a project's skills (`skill:`), groups (`set:`), servers (`server:`) and options (`option:ui`,
 `command_guard`, `enableAllProjectMcpServers`) each in the layer that owns it, in one all-or-nothing write. Without a terminal it is a dry-run unless `--apply`. `--names` lists
-every value the flags take.
+every value the flags take. `--off` takes a listed name out also when its skill, group or server is gone.
 
 ### plasma switch
 `plasma switch @NAME` inside a session that `plasma start @A` started restarts claude with profile NAME and resumes the conversation; in any other session it opens a new terminal
@@ -187,7 +190,7 @@ a `plasma run` inside a `plasma run` is refused.
 is the probe the function asks. Nothing is installed: the person writes the output into their shell's own file. On Windows use `plasma start @NAME`.
 
 ### plasma lock
-`plasma lock [--apply]` records the versions of what mise does not install (plugins, outside skills, MCP packages) in `config/plasma.lock.json`.
+`plasma lock [--apply]` records the versions of what mise does not install (plugins, outside skills, MCP packages) in `config/plasma.lock.json`. With nothing to record it writes the file with empty sections.
 
 ### plasma update
 `plasma update [NAME... | --all] [--apply]` shows what each `track: latest` entry of `config/toolchain.json` would move to; NAME may also be a plugin or `plasma` (the engine: `git pull --ff-only` of a clone under `~/.plasma`), and `--all` covers the entries, the plugins, the engine and the stack (`~/stack`, pulled the same way when it is a git repository);
@@ -202,6 +205,9 @@ prints the pins and the lock as they are, asking upstream nothing.
 private-key headers, files over 1 MiB, fonts and unpinned images. `--all` is every engine file, `--range` the commits of a push (messages too), `--root` another repository's. The git hooks
 in `githooks/` run it on every commit, message and push. `--docs` is the docs branch's mode: a bare date is not flagged (the text there records decisions by date) and every other pattern is;
 the hooks pick it for the branch `apex-docs` (a push to that ref, a commit on that branch), so a date in an engine commit is still refused.
+A push to `apex-docs`, which no pull request and so no CI reads first, is also scanned for secrets by `githooks/pre-push`: gitleaks 8.30.1 (through `mise`, else a `gitleaks` on PATH) over every commit the remote lacks (its files, and its message, file names and added lines as text; in a line of more than 100 kB a secret can be missed),
+with its default rules or the `.gitleaks.toml` of plasma's checkout, never a file of the pushed branch. A finding refuses the push, also when a later commit takes the secret out: rewrite the commit that added it, which the refusal names. A merge of more than two branches at once is refused. With no gitleaks to run
+the push is refused too: install gitleaks or `mise`. A false positive gets an `[[allowlists]]` entry in plasma's `.gitleaks.toml`, by `regexes` or `stopwords`: one by `paths` or `commits` holds for the files, not for the text.
 `--issue FILE` reads the text of an issue before it is published: the title on the first line of FILE, then the body. Lines that start with `#` are read (they are headings there) and a
 bare date is not flagged. Exit 0 is clean, 1 a hit, and 2 a text that was not checked, never a pass: no private list (`NOT RUN, NOT ARMED`), a file that is empty or one that is not UTF-8.
 
@@ -212,6 +218,7 @@ a project file for the engine's checkout, an empty registry, `config/AGENT-SYSTE
 with nothing printed until it ends). Then it runs `plasma skills --apply`, `plasma sync --apply --all` and `plasma doctor`. A step that fails does not stop the others; init then exits 1 and names the failed steps.
 To finish after a failed toolchain step, fix what it says and run `plasma toolchain --fix`, then `plasma skills --apply`: a second `plasma init` refuses, and a second `install.sh` or `install.ps1` only runs the doctor.
 On a machine that is already initialised it refuses (exit 1, `already initialised -- run plasma doctor`), except when the `git hooks` row FAILs: it then sets `core.hooksPath` and nothing else (exit 0).
+A stack with project files but no `config/plasma.json` gets the starter one, and a `note` line says so: put the old file back if there is one.
 
 ### plasma new
 `plasma new @NAME [--groups [@P:]G,G] [--skills [@P:]a,b] [--server [@P:]N] [--yes] [--apply]` makes the session profile NAME for the project of the current folder (asks, in a terminal, what no flag
@@ -224,7 +231,9 @@ answers). `plasma new NAME` and `plasma new PATH` exit 2 naming `plasma project 
 `plasma project add DIR|NAME [--template T] [--path DIR] [--name NAME] [--writes-tracked-files] [--team] [--plugin P] [--no-guard [--no-guard-reason WHY]] [--no-command-guard] [--no-git] [--apply]`
 sets a project up to the whole system and prints a plan (project file, instructions, plugins, `.apex/`, hooks and guards, repository, plugin setup, missing, doctor) without `--apply`. `DIR` adopts a folder as
 it is; `NAME --template T` makes the project in `projects_dir` (or `--path`) from one folder of `examples/templates/`. By default it turns `command_guard` on (`--no-command-guard` leaves it out) and
-writes no file git tracks in the project. A step another program refuses (GitHub, a plugin's setup command) is listed under `missing` and the rest goes on. It refuses a name already registered and one that is not kebab-case.
+writes no file git tracks in the project. `--team` with the guard and a plugin that keeps documents also sets `docs_branch: true`, unless git already tracks files under `.apex/` (it needs an apex that accepts it beside a protected default branch):
+each `apex docs commit` then pushes the documents to the branch `apex-docs` at once (in a public repository everyone can read them), and `apex docs branch`, once in each clone, after the default branch is on origin, makes `.apex/`.
+A step another program refuses (GitHub, a plugin's setup command) is listed under `missing` and the rest goes on. It refuses a name already registered and one that is not kebab-case.
 
 ### plasma completion
 `plasma completion fish|zsh|bash` prints the completion script of a shell: the commands and flags from the parser, and the projects, profiles and `--on`/`--off` values asked of plasma at each tab.
@@ -239,9 +248,10 @@ Profiles, projects, hooks, `plasma.json` and credentials are never taken, and th
 
 ### plasma uninstall
 `plasma uninstall [NAME | --integration N] [--apply]` lists, then takes out, what plasma wrote: each value of the ownership record that is still unchanged, then what is plasma's by construction (skill links,
-a project's `.agents/skills` links, the guard hook entries, the copies of `AGENT-SYSTEM.md`), then plasma's SessionStart row and last the record. A value that was edited stays and is named on a `!` line.
+the plugins' commands in `~/.local/bin`, a project's `.agents/skills` links, the guard hook entries, the copies of `AGENT-SYSTEM.md`), then plasma's SessionStart row and last the record. A value that was edited stays and is named on a `!` line.
 `--integration N` takes out one integration's share once it is off; `NAME` one frozen project's, its servers under a folder it was in before included. A folder another project file resolves to, frozen or not, is left whole and named on a line, and the user-scope files
-stay when the project's folder is the home or above it; while a project file cannot be read, `NAME` is refused: repair that file first. The checkout stays: the command prints how to delete it and never runs it.
+stay when the project's folder is the home or above it; while a project file cannot be read, `NAME` is refused: repair that file first. The checkout stays, and so do the
+install script's files in `~/.local/bin` and its PATH entry, the plugins' marketplace entries in Claude Code, the credentials, the data and the stack: the command prints how to remove each one (on Windows for PowerShell) and never runs it.
 
 ## 8. Setup recipes
 
@@ -281,7 +291,7 @@ and `generated` exist only there.
 
 ### doctor: project
 `plasma doctor NAME` only: the project's file `config/projects/NAME.claude.json` reads and every field has its type. A FAIL names the field; fix the file by hand, since until then every sync leaves the
-project out. See `PROJECT_FIELDS` in `plasma/lib.py`.
+project out. A WARN names a field plasma does not know, with the closest one it knows: correct the name, or begin it with `_` if it is a note. See `PROJECT_FIELDS` in `plasma/lib.py`.
 
 ### doctor: generated
 `plasma doctor NAME` only: the dry-run of `plasma sync NAME` writes nothing. A WARN counts pending writes, which a session start in the project writes. A FAIL means the dry-run exits non-zero, with `!` lines
@@ -332,18 +342,20 @@ the usual cause is the Ponytail plugin missing: `claude plugin install ponytail@
 Fix for a missing plugin: `claude plugin marketplace add DietrichGebert/ponytail` first (Claude Code must know the marketplace), then the `claude plugin install` above.
 
 ### doctor: memory
-`scripts/sync/memory_doctor.py`: memory is the one subsystem that fails silently, so each project is checked on its own backend. Exactly one backend per project (`memory-backend` FAILs for none or for two; a project may be
-declared empty in `config/memory-known-empty.json` as `NAME/memory-backend`). claude-mem-lite: its store directory exists and is writable, rows were written, no session is stuck `active`, the plugin is enabled.
+`scripts/sync/memory_doctor.py`: memory is the one subsystem that fails silently, so each project is checked on its own backend. One backend per project at most (`memory-backend` FAILs for two). Once one project has a memory,
+the row is a WARN naming the projects that have none; `NAME/memory-backend` in `config/memory-known-empty.json` silences it for one. claude-mem-lite: its store directory exists and is writable, rows were written, no session is stuck `active`, the plugin is enabled and installed.
 **Hindsight** (a `memory` field naming it), with the client staged at `~/.hindsight/coding-agents/dist/claude-hook.js`: `hindsight-hooks`, the two rows `claude-hook.js` (UserPromptSubmit) and `claude-stop-hook.js` (Stop) are in the
 project's `settings.local.json` by exact command (fix: `plasma sync --apply NAME`); `hindsight-node`, `node` is on PATH (the rows run it); `hindsight-server`, one `GET <url>/health` answers within five seconds (a stopped
 server is a FAIL naming the URL). The check never writes a memory. **With no client staged** the project's line is `NOT RUN, NOT ARMED: the client is not staged on this machine, so nothing was looked at -- run
-`npx @vectorize-io/hindsight-coding-agents install claude-code``: another machine runs that Hindsight, and the row is neither a PASS nor a FAIL. Codex checks (`codex-trust`, `codex-untrusted`) run while Codex is on. The row runs on Windows too.
+`npx @vectorize-io/hindsight-coding-agents install claude-code`...`: another machine runs that Hindsight. After that command, describe the server `hindsight` in `config/mcp-registry.json`;
+the next `plasma sync` takes out, on a `!` line, the one the installer registers for every project, which is intended. The row is neither a PASS nor a FAIL. Codex checks (`codex-trust`, `codex-untrusted`) run while Codex is on. The row runs on Windows too.
 
 ### doctor: toolchain
 `config/toolchain.json`'s tools (mise; a plugin pin is plasma's own download), npm and pip libraries and files are installed at their pinned
 versions, a file counting as current when the list holds nothing for it. On Windows with Smart App Control on, mise cannot run (it is not signed)
-and the FAIL says so; only a tool pinned for mise needs it. A FAIL lists each failing entry; a WARN a pip library present at another version, or a tool for which the person's own mise config asks another version;
-nothing here changes either. Fix: `plasma toolchain --fix` installs what is missing and never upgrades what is present.
+and the FAIL says so; only a tool pinned for mise needs it. A FAIL lists each failing entry; a WARN a pip library present at another version, a tool for which the person's own mise config asks another version,
+or an npm tool whose program a server of `config/mcp-registry.json` starts and no PATH folder has (`plasma toolchain` says where npm put it; fix: add mise's `shims` folder to PATH, `%LOCALAPPDATA%\mise\shims` on Windows);
+nothing here changes any of them. A SKIP when there is no list or it pins nothing. Fix: `plasma toolchain --fix` installs what is missing and never upgrades what is present.
 On Linux and macOS a PASS for a library speaks of the Python mise names, not of the system's `python3`, which may lack it. The person's own mise config can change which Python that is: a version it asks for that is
 installed is the one looked at (`python` is then a WARN); with one that is not installed, or `system`, mise names none, so plain `python3` is looked at and `--fix` can end in pip's refusal. Fix for that: `mise install`
 the version that config asks for, or take the request out of it, then run `plasma toolchain --fix` again.
@@ -371,6 +383,11 @@ A SKIP elsewhere.
 By `codex_harness` in `config/plasma.json`: false (the default), `~/.codex/hooks.json` must hold no command plasma wrote; true, it must hold every row plasma writes. A FAIL names the difference or a file that does not parse.
 Fix: `plasma sync --apply --all` brings the file in line; a file that does not parse is Codex's own to repair. A SKIP while Codex is off.
 
+### doctor: codex leftovers
+Only while Codex is off: what plasma wrote for it is gone from `~/.codex/hooks.json` and from each project's `.codex/` and `.agents/skills` (these links stay while Antigravity is on, which reads them too). A FAIL names what is still there.
+Fix: `plasma sync --apply --all`. What the line calls left alone (an environment table that no longer has plasma's shape, a `.bak` plasma cannot judge) no sync takes out, and it may hold
+secrets: look at it, take it out by hand, and sync again. A `.codex/config.toml` that plasma has no record of writing is not looked at, and a skill link with no record is named and left alone: `plasma uninstall --integration codex --apply` takes those links out.
+
 ### doctor: codex trust
 With Codex and `codex_harness` on, every managed project is `trust_level = "trusted"` in `~/.codex/config.toml`. A WARN when that file does not exist yet; a FAIL when it marks a project untrusted or omits one. Fix: open the project
 once in Codex and trust it.
@@ -393,7 +410,7 @@ agent file that plasma did not write is left in place and named.
 Projects whose `common_opt_out` or `common_exclude` Antigravity cannot enforce: it has no per-project hiding of a global skill. Informational.
 
 ### doctor: harness gaps
-One SKIP per feature a harness that writes on this run does not get (its entry in `docs/harness-support.md`), so the doctor names what plasma cannot give it. Nothing to fix; `codex_harness` true gives Codex hooks and MCP servers.
+One SKIP per feature a harness that writes on this run does not get (its entry in `docs/harness-support.md`), so the doctor names what plasma cannot give it. Nothing to fix; `codex_harness` true gives Codex hooks (not the command guard) and MCP servers.
 
 ### doctor: secret deny
 Every rule of `SECRET_DENY` (`plasma/hooks.py`) is in `permissions.deny` of `~/.claude/settings.json`: the harness's own refusal of the secret stores, which no hook stands in for. A FAIL names each missing rule, or says the file
@@ -401,7 +418,7 @@ is missing, unreadable or holds a `permissions` of the wrong shape (the fix is t
 
 ### doctor: secret store
 `~/.plasma/credentials/secrets.json` is there and holds a JSON object: every reader opens it directly, so no `${VAR}` resolves without it. A FAIL when it is missing (a `config/secrets.json` beside it may hold the values:
-move it) or not an object; fix: create it as `{}` with mode 600 (`plasma init` does). A WARN while an old `config/secrets.json` is a file or folder that can hold stale values: compare it with the store, then delete it.
+move it) or not an object; fix: create it by hand as `{}`, with mode 600 on Linux and macOS. A WARN while an old `config/secrets.json` is a file or folder that can hold stale values: compare it with the store, then delete it.
 
 ### doctor: framework ignore
 For every project that lists a plugin with an `ignore` block, git answers as the plugin needs for sample paths (its working documents not ignored, its per-project file and worktree folders ignored), asked of a scratch repository
@@ -417,19 +434,20 @@ For every project that lists a plugin with a settings file, which of the plugin'
 ### doctor: framework tags
 For every project that lists a plugin with a `catalogue`, which tag catalogue it reads (the project's `.github/tags.json` on the default branch, or the plugin's) and how many tags and `protected_paths` globs it counted. A FAIL names the
 project, the cause and the file to edit. When apex refuses a `project.repos.NAME.path` entry, the cause is the plugin, not the catalogue: NAME not installed is `plasma plugin add OWNER/NAME` (or `plasma plugin add NAME --edit PATH`),
-and an entry pointing at a plugin linked outside the workspace (apex takes only a folder inside it) is fixed by a path inside the workspace or by taking the entry out of `project.repos`. A SKIP when none could be asked (no git, no default branch).
+and an entry pointing at a plugin linked outside the workspace (apex takes only a folder inside it) is fixed by a path inside the workspace or by taking the entry out of `project.repos`. Any other setting
+apex refuses is named with the file that sets it: the project file, or the project's shared file. A SKIP when none could be asked (no git, no default branch).
 
 ### doctor: pr guard
 Every guarded repository (`default_branch_protected`) has auto-merge on, a ruleset with a pull-request rule and `Review gate` accepted only from GitHub Actions (or from another app, if the owner chose one), the review gate's caller on the default branch with one pin, a catalogue holding the protected paths, and, if public, the Actions
-policy that allows `pull_request_target`. A FAIL names what is missing and the command: `plasma guard NAME --apply`, or `merge pull request N` while the guard's own pull request waits for you.
+policy that allows `pull_request_target`. A FAIL names what is missing and the command: `plasma guard NAME --apply`, or `review and merge pull request N` while the guard's own pull request waits for you.
 A FAIL that `Review gate` is accepted from any source comes without the command while the gate was not seen posting: open a pull request on which it posts first. A SKIP when no repository asks, no installed plugin brings the review gate, or `gh`, its login or the network is missing.
 
 ### doctor: profiles
 For every project that declares `profiles`: each offered profile resolves, is not empty and has session files that can be built, and a `claude` that runs is on PATH, at a version that takes profile instructions. A FAIL names `project/profile` and the
-cause, or gives the official install command. A SKIP when no project declares profiles. A project whose folder is not on this machine is left out and named in the detail. It runs on Windows too.
+cause, or gives the official install command. A SKIP when no project offers a profile. A project whose folder is not on this machine is left out and named in the detail. It runs on Windows too.
 
 ### doctor: doctor_extra
-The `doctor_extra` rows of `config/plasma.json`: `[name, argv, fix]`, each a command that exits 0 when healthy, shown as a row of its own (the last line of its output, and its fix when it fails). A row that is not that shape is a FAIL,
+The `doctor_extra` rows of `config/plasma.json`: `[name, argv, fix]`, each a Python script with its arguments (`python3` before it may be written or left out) that exits 0 when healthy, shown as a row of its own (the last line of its output, and its fix when it fails). A row that is not that shape is a FAIL,
 never skipped; with an optional fourth element `needs` it is a SKIP where that program is missing. Fix: what the row's own fix says.
 
 ### doctor: local plugins
@@ -474,7 +492,7 @@ start, and SessionStart cannot repair itself. Fix: `plasma sync --apply --all` r
 
 ### doctor: git hooks
 `core.hooksPath` of plasma's own checkout is the absolute path of its `githooks/` (in a linked worktree, the main checkout's, where the shared config lives). A FAIL names the cause: unset, relative (the old `githooks`, which git reads
-from the folder a hook runs in, so a worktree of a branch with no `githooks/`, such as the `.apex/` worktree of `apex-docs`, ran no personal-data check at all), or another folder. Fix: run `plasma init`: on a machine that is already initialised it sets that one path and nothing else (exit 0) when this row FAILs, and with the path right it is the refusal `already initialised`.
+from the folder a hook runs in, so a worktree of a branch with no `githooks/`, such as the `.apex/` worktree of `apex-docs`, ran no personal-data check and no secrets scan at all), or another folder. Fix: run `plasma init`: on a machine that is already initialised it sets that one path and nothing else (exit 0) when this row FAILs, and with the path right it is the refusal `already initialised`.
 The hooks find `bin/plasma` from their own folder. A SKIP (NOT RUN, NOT ARMED) when the checkout is not a git repository.
 
 ### doctor: orca leftovers

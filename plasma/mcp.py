@@ -5,8 +5,10 @@ A `${VAR}` in the registry (tracked in git) names a key of credentials/secrets.j
 the only place a real token lives; this module is where one becomes the other. ~/.claude.json is
 one document every project writes into and every open Claude Code session writes too, so it is
 opened once, changed in memory project by project, and committed once at the end."""
+import contextlib
 import copy
 import datetime
+import io
 import math
 import os
 import re
@@ -14,23 +16,26 @@ import tomllib
 
 from plasma import lib, owned, sysutil
 
-VARRE = re.compile(r"^\$\{(\w+)\}$")
+VARRE = re.compile(r"\$\{(\w+)\}")
+
+
+def fill(value, secrets):
+    """(`value` with every `${NAME}` in it replaced by that secret, the sorted NAMEs that `secrets` lacks or holds empty): with one
+    missing the value comes back as it was, and the caller leaves it out. A value that is no string has none."""
+    names = set(VARRE.findall(value)) if isinstance(value, str) else set()
+    missing = sorted(n for n in names if secrets.get(n) in ("", None))
+    if missing or not names:
+        return value, missing
+    return VARRE.sub(lambda m: str(secrets[m.group(1)]), value), []
 
 
 def resolve_secrets(env, secrets, errors, server, block="env"):
     out = {}
     for k, v in (env or {}).items():
-        if isinstance(v, str):
-            m = VARRE.match(v)
-            if m:
-                var = m.group(1)
-                val = secrets.get(var, "")
-                if val == "" or val is None:
-                    errors.append("server '%s' %s %s -> secret %s is EMPTY/missing" % (server, block, k, var))
-                    continue
-                out[k] = val
-                continue
-        out[k] = v
+        got, missing = fill(v, secrets)
+        errors += ["server '%s' %s %s -> secret %s is EMPTY/missing" % (server, block, k, var) for var in missing]
+        if not missing:
+            out[k] = got
     return out
 
 
@@ -139,20 +144,26 @@ def with_denied_tools(prof, sel, registry):
 # `"%dp0%\<script>" %*` (or `"%~dp0\<script>" %*` before 2019), with node either `%dp0%\node.exe` beside it or node on PATH.
 _NPM_SCRIPT = re.compile(r'"%~?dp0%?\\([^"%]+)"\s+%\*')
 _NPM_NODE = re.compile(r'(?:"_prog=node"|^\s*node\s+"%~?dp0)', re.IGNORECASE | re.MULTILINE)
+# The npx.cmd and npm.cmd that come with Node itself: npm's first line, the script beside the file in a variable, and that variable
+# started by the last line.
+_NODE_CMD = re.compile(r"""\A:: Created by npm, please don't edit manually\.\n.*^SET "(NP[MX]_CLI_JS)=%~dp0\\([^"%]+)"$"""
+                       r"""(?=.*^"%NODE_EXE%" "%\1%" %\*\s*\Z)""", re.MULTILINE | re.DOTALL)
 
 
 def npm_shim_argv(shim):
     """([node.exe, script], None) for the npm cmd-shim `shim` (an absolute path), both absolute: the script its fixed format
     names, node the node.exe beside it or else node on an absolute PATH folder (sysutil.program). (None, why) for a batch
     file that is no npm shim, or whose script or node is not on this machine. Read, never run: cmd would re-parse every
-    argument (`&`, `%VAR%`), so plasma writes the argv the shim would have built, with no shell."""
+    argument (`&`, `%VAR%`), so plasma writes the argv the shim would have built, with no shell. Node's own npx.cmd asks npm
+    for its global prefix and prefers a newer npm installed there; only npm can answer that, so the npm beside it is written."""
     try:
         with open(shim, encoding="utf-8", errors="replace") as fh:
             text = fh.read(65536)
     except OSError as e:
         return None, "its program %s cannot be read (%s)" % (shim, e.strerror or e)
-    scripts = sorted(set(_NPM_SCRIPT.findall(text)))
-    if len(scripts) != 1 or not _NPM_NODE.search(text):
+    own = _NODE_CMD.search(text)
+    scripts = [own.group(2)] if own else sorted(set(_NPM_SCRIPT.findall(text)))
+    if len(scripts) != 1 or not (own or _NPM_NODE.search(text)):
         return None, "its program %s is a batch file that is no npm cmd-shim, which Windows does not start without cmd" % shim
     folder = os.path.dirname(shim)
     script = os.path.normpath(os.path.join(folder, scripts[0].replace("\\", os.sep)))
@@ -268,9 +279,7 @@ def missing_secrets(regdef, secrets):
     out = set()
     for block in ("env", "headers"):
         for v in (regdef.get(block) or {}).values() if isinstance(regdef.get(block), dict) else ():
-            m = VARRE.match(v) if isinstance(v, str) else None
-            if m and secrets.get(m.group(1)) in ("", None):
-                out.add(m.group(1))
+            out.update(fill(v, secrets)[1])
     return sorted(out)
 
 
@@ -508,9 +517,9 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
         lines.append("%s = %s" % (_toml_key(k), _toml_val(old_pol[k])))
     lines.append("")
     env_set = dict(prof.get("env") or {})
-    # A ${NAME} value is the secret, as in settings.local.json (skills.write_settings_local, which also
+    # A ${NAME} in a value is the secret, as in settings.local.json (skills.write_settings_local, which also
     # says when it is missing); this file is 0600 and git-ignored like it, so never the literal text.
-    refs = {k: v for k, v in env_set.items() if isinstance(v, str) and VARRE.match(v)}
+    refs = {k: v for k, v in env_set.items() if isinstance(v, str) and VARRE.search(v)}
     got = resolve_secrets(refs, secrets, [], "")
     env_set = {k: got.get(k, v) for k, v in env_set.items() if k not in refs or k in got}
     # The value of skill_keep.common_env, which every project outside common_exclude already carries;
@@ -831,7 +840,8 @@ def _bak_verdict(ppath, path, registry):
 
 
 def drop_codex_project_mcp(ctx, prof, registry, errors):
-    """The `codex_harness` false half of write_codex_project_mcp: with the switch off Codex gets nothing
+    """The `codex_harness` false half of write_codex_project_mcp, and what Codex off runs for a file the record says
+    plasma wrote (it returns None when nothing of plasma's is in it): with the switch off Codex gets nothing
     Claude-style from plasma, so plasma takes out of <project>/.codex/config.toml what it wrote there: the
     `[mcp_servers.<name>]` tables (and their `.env` tables) whose name is a registry server, and the
     [shell_environment_policy] table (with its `.set`) when it has the shape plasma writes for this project
@@ -839,7 +849,8 @@ def drop_codex_project_mcp(ctx, prof, registry, errors):
     stays, and so does the file itself: plasma keeps no record of who created it, and Codex may have written
     to it since. The once-ever `.bak` that lib.write_text kept of its first replaced content holds the old
     values (resolved secrets among them), so it goes too when it is plasma's (_bak_verdict), and the edit is
-    written without making a new one, which would hold them again. A file that is absent is not created;
+    written without making a new one, which would hold them again. The record of the file goes only when nothing was
+    left alone: Codex off reads by it which files to look at. A file that is absent is not created;
     one that does not parse, or holds a registry name in a shape the line reader cannot take out whole, is
     left as it is, its .bak with it, and the line says so. A project_path that is not a directory is the
     writer's error, word for word, so the run exits 1 in both states. Returns a one-line summary, or None."""
@@ -849,9 +860,9 @@ def drop_codex_project_mcp(ctx, prof, registry, errors):
         return None
     path = os.path.join(ppath, ".codex", "config.toml")
     short = lib.short(path)
-    head = "   codex mcp -> %s (codex_harness off: no MCP server written" % short
+    head = "   codex mcp -> %s (%s off: no MCP server written" % (short, "codex_harness" if lib.on("codex") else "codex")
     names = _codex_env_names(prof)
-    parts, written = [], None
+    parts, written, pwhy = [], None, None
     if os.path.lexists(path):
         # Same as the writer: a link anywhere in the path would send the rewrite wherever it points.
         where = os.path.realpath(path)
@@ -877,7 +888,7 @@ def drop_codex_project_mcp(ctx, prof, registry, errors):
         parts.append(".bak left alone, %s" % why)
     if written is not None and ctx.apply:
         lib.write_text(path, written, mode=0o600, backup=False)  # before the .bak goes: a failed write keeps both
-        owned.record(path, [], True, part="codex")  # no longer the text plasma wrote
+    clean = ctx.apply and not pwhy and state != "unsure"
     if state == "plasma":
         removed = "would be removed"
         if ctx.apply:
@@ -885,10 +896,12 @@ def drop_codex_project_mcp(ctx, prof, registry, errors):
                 os.remove(path + ".bak")
                 removed = "removed"
             except OSError as e:
-                removed = "NOT removed: %s" % e
+                removed, clean = "NOT removed: %s" % e, False
         parts.append(".bak %s (the copy plasma made, it holds what plasma wrote)" % removed)
+    if clean:
+        owned.record(path, [], True, part="codex")  # nothing of plasma's is left in it
     if not parts:
-        return head + ", none of plasma's in it)"
+        return head + ", none of plasma's in it)" if lib.on("codex") else None
     msg = head + "; " + "; ".join(parts) + ")"
     if written is not None:
         msg += " (updated)" if ctx.apply else " (would update)"
@@ -951,6 +964,8 @@ class ClaudeJson:
         self.before = lib.dumps(doc)
         self.claims = {}  # project key -> the claims of the servers this run wrote there
         self.apply = False  # set by open(): whether this run writes
+        self.done = []  # the arguments of each project() call, for reopened()
+        self.repairs = []  # the lines commit() says once the file is written
 
     @classmethod
     def open(cls, ctx):
@@ -982,10 +997,23 @@ class ClaudeJson:
         run.apply = ctx.apply
         return run
 
+    def untouched(self):
+        """Whether the file is the one open() read."""
+        return (os.stat(self.path).st_mtime_ns if os.path.exists(self.path) else None) == self.mtime
+
+    def reopened(self, ctx):
+        """The file as it is now, with every project() of this run done again on it, silently: for a write this run caused itself (a
+        `claude` it started), which commit() would take for another session's."""
+        with contextlib.redirect_stdout(io.StringIO()):
+            fresh = ClaudeJson.open(ctx)
+            for args in self.done:
+                fresh.project(*args)
+        return fresh
+
     def keep_user_scope(self, top):
         """(where the user-scope servers `top` that this run clears are kept, whether they are): user_scope_copy(), 0600 (they hold
-        secrets), outside ~/.plasma/state, which an uninstall removes. A name already kept is not overwritten, so a second run never
-        replaces the copy of an earlier one. Written only on --apply. A copy that cannot be read is left as it is and not kept: the
+        secrets), outside ~/.plasma/state, which an uninstall removes. A name already kept is not overwritten: another definition
+        under it is kept beside it as `name-2`, the same one adds nothing. Written only on --apply. A copy that cannot be read is left as it is and not kept: the
         caller then clears nothing."""
         path = user_scope_copy()
         if self.apply:
@@ -994,14 +1022,27 @@ class ClaudeJson:
             except lib.Unreadable as e:
                 print("   ! %s is unreadable (%s): left as it is, and the user-scope servers stay in ~/.claude.json this run" % (lib.short(path), e.reason))
                 return path, False
-            new = {k: v for k, v in top.items() if k not in have}
-            if new:
-                lib.write_json(path, dict(have, **new), mode=0o600, newline=True)
+            keep = dict(have)
+            for name, definition in top.items():
+                free, n = name, 2
+                while keep.get(free, definition) != definition:
+                    free, n = "%s-%d" % (name, n), n + 1
+                keep[free] = definition
+            if keep != have:
+                lib.write_json(path, keep, mode=0o600, newline=True)
         return path, True
+
+    def repair(self, verb, done, what):
+        """Say a repair of the document: now that this run would do it, or, in a run that writes, after the write (commit)."""
+        if self.apply:
+            self.repairs.append("   %s %s" % (done, what))
+        else:
+            print("   would %s %s" % (verb, what))
 
     def project(self, prof, sel, registry, secrets, errors):
         """Give one project its servers `sel`, resolved. A secret that does not resolve
         is appended to `errors` and leaves the project's servers as they were."""
+        self.done.append((prof, sel, registry, secrets, list(errors)))
         fk = project_key(prof["project_path"])
         # SANDBOX: top-level `mcpServers` is USER scope -> every server there leaks into
         # EVERY project Claude opens. The design assigns every server per-project
@@ -1012,8 +1053,8 @@ class ClaudeJson:
         if top:
             kept, ok = self.keep_user_scope(top)
             if ok:
-                print("   ! clearing user-scope (top-level) mcpServers -- leak into ALL projects: %s (a copy is kept in %s; give a server "
-                      "to a project through config/mcp-registry.json)" % (sorted(top.keys()), lib.short(kept)))
+                self.repair("move", "moved", "the user-scope MCP servers %s out of ~/.claude.json, where they reach ALL projects (a copy is kept in %s; give "
+                            "a server to a project through config/mcp-registry.json)" % (sorted(top.keys()), lib.short(kept)))
                 self.doc["mcpServers"] = {}
         projects = self.doc.setdefault("projects", {})
         # INVARIANT: exactly one canonical forward-slash project key. Fold in any duplicate path
@@ -1024,7 +1065,7 @@ class ClaudeJson:
         twins = [k for k in projects if k == drive_twin(fk)]
         dups = [k for k in projects if k != fk and k not in twins and os.path.normcase(written_key(k)) == os.path.normcase(fk)]
         for dk in dups:
-            print("   ! removing duplicate project key:", dk)
+            self.repair("fold", "folded", "the duplicate project key %s into %s" % (dk, fk))
             merge_project_entry(projects.setdefault(fk, {}), projects.pop(dk))
         proj = projects.setdefault(fk, {})
         old = list((proj.get("mcpServers") or {}).keys())
@@ -1070,20 +1111,20 @@ class ClaudeJson:
 
     def commit(self, ctx):
         """The status line for ~/.claude.json, written when its text changed and nobody else wrote
-        the file since open(). Raises the lib.Unreadable open() met: that file is never written."""
+        the file since open(), then a line for each repair it holds. Raises the lib.Unreadable open() met: that file is never written."""
         if self.err:
             raise self.err
         if lib.dumps(self.doc) == self.before:
             self._record(ctx)
             return "   ~/.claude.json -> already current"
-        if ctx.apply and os.path.exists(self.path) and os.stat(self.path).st_mtime_ns != self.mtime:
+        if ctx.apply and os.path.exists(self.path) and not self.untouched():
             # Every open Claude Code session writes this file too. Writing our copy now would drop
             # whatever that session just saved; the next run starts from the new file instead.
             return "   ~/.claude.json -> changed by another process while generating; not written, next run retries"
         if ctx.apply:
             lib.write_json(self.path, self.doc, mode=0o600, backup=True)
             self._record(ctx)
-            return "   ~/.claude.json -> wrote"
+            return "\n".join(["   ~/.claude.json -> wrote"] + self.repairs)
         return "   ~/.claude.json -> would write"
 
     def _record(self, ctx):

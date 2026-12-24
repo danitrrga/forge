@@ -131,7 +131,7 @@ source in a `referent:` line.
   security reviewer; the gate is GitHub CI when it can answer and the project's `checks` here when not, and a check CI cannot run goes in `checks_quick`); the project's state under `.apex/`; the stage table;
   the `premortem` and `execute` skills that carry a work item from the close of the discuss to the close of the phase; and Plasma's
   plugin step (`plasma plugin add`, the project's `plugins` list) that installs and configures all of it.
-- **Memory:** a project's `memory` backend is claude-mem-lite (a plugin in its `plugins_keep`) or Hindsight (a `memory` field holding its server's URL and bank,
+- **Memory:** a project's `memory` backend is claude-mem-lite (a plugin in its `plugins_keep`) or Hindsight (a `memory` field holding its server's `https://` URL and bank,
   wired by Plasma where Hindsight's client is staged); the doctor's `memory` row checks whichever the project has.
 - **Retired:** MemPalace, a memory store that was tried and removed.
 - **Planned, not built:** the factory's unattended runner and the weekly improvement.
@@ -246,7 +246,7 @@ in [`docs/agent-guide.md`](docs/agent-guide.md).
 ### Your first skill and server
 
 A skill is a folder in your stack's `skills/` (`~/stack/skills/`) with a `SKILL.md`; Plasma links it where Claude Code finds it. Run this in
-your own terminal: the command guard refuses a shell command that writes into `~/stack` or `~/.plasma` in every managed project, so an agent
+your own terminal: in a Claude Code project with `command_guard` on, the guard refuses a shell command that writes into `~/stack` or `~/.plasma`, so an agent
 writes the file with its Write tool instead (from a session of the Plasma project) and runs only `plasma skills --apply`:
 
 ```sh
@@ -254,7 +254,8 @@ mkdir -p ~/stack/skills/hello && printf -- '---\nname: hello\ndescription: Say h
 plasma skills --apply                   # links skills/hello into ~/.claude/skills
 ```
 
-A server is one entry in `config/mcp-registry.json` (a secret as `${NAME}`, its value in `credentials/secrets.json`), listed in the
+A server is one entry in `config/mcp-registry.json` (a secret as `${NAME}`, also inside a longer value such as
+`Bearer ${NAME}`, its value in `credentials/secrets.json`), listed in the
 `servers` of a project's file `config/projects/NAME.claude.json`; then `plasma sync --apply NAME` writes it for that
 project, and `plasma doctor NAME` checks it.
 
@@ -356,8 +357,8 @@ You edit the sources. Every run rewrites the outputs, so a hand edit there is lo
 
 A project file, `config/projects/<name>.claude.json`, holds the project's path, the MCP servers it gets from
 `config/mcp-registry.json`, the skills and plugins it keeps, permissions, env and hooks. The accepted fields
-and their types are `PROJECT_FIELDS` in `plasma/lib.py`, and `plasma sync` names a field of the wrong type
-instead of guessing.
+and their types are `PROJECT_FIELDS` in `plasma/lib.py`, and `plasma sync` names a field of the wrong type,
+or one it does not know, instead of guessing.
 
 `plasma sync` writes the per-project keys in `~/.claude.json`, each project's `.claude/settings.local.json`,
 the hook rows in `~/.claude/settings.json` (merged, never replaced) and, with Codex on, `~/.codex/` and each
@@ -374,7 +375,7 @@ your own row: put it in `user_hooks` in `config/plasma.json`, with its script un
 Next to Orca: Plasma takes out only the hook rows and servers it wrote, matched by exact command, so Orca's own hook
 rows and the servers it launches stay, and `plasma doctor` does not flag them. The user-scope `mcpServers` of
 `~/.claude.json` is cleared on every run by design (a server there reaches every project): the first sync names the
-servers and keeps a copy of them in `~/.plasma/credentials/user-scope-mcp-servers.json` (mode 600, never removed by an uninstall), so add the
+servers and keeps a copy of them in `~/.plasma/credentials/user-scope-mcp-servers.json` (mode 600, never removed by an uninstall; another server under a name kept there goes beside it as `name-2`), so add the
 ones you want to `config/mcp-registry.json` and list them in a project. Each project's servers are rewritten from its project file: do not use Orca's "Move to Orca" on a server Plasma manages, since the next sync
 puts it back.
 
@@ -386,7 +387,7 @@ installed another way.
 
 | Integration | What it adds | What it needs | Default |
 |---|---|---|---|
-| `codex` | `~/.codex/skills`, each project's `.codex/config.toml` and `.agents/skills` links (the project's own skills, its extras and the skills of each plugin it lists, a name of your own winning one a plugin holds; a link of exactly the shape `~/.plasma/plugins/<plugin>/skills/<its name>` is Plasma's by its shape, even if you made it by hand; `.agents/skills` is shared by Codex and Antigravity, so a plugin whose `harness` names either is seen by both), so Codex sees the same skills; with `codex_harness` true in `config/plasma.json` also its hook rows in `~/.codex/hooks.json` and each project's MCP servers in `.codex/config.toml`, with it false (the default, Codex as a reviewer) neither, and Plasma takes out only what it wrote | `codex` on PATH | off; `init` offers it when `codex` is found |
+| `codex` | `~/.codex/skills`, each project's `.codex/config.toml` and `.agents/skills` links (the project's own skills, its extras and the skills of each plugin it lists, a name of your own winning one a plugin holds; a link of exactly the shape `~/.plasma/plugins/<plugin>/skills/<its name>` is Plasma's by its shape, even if you made it by hand; `.agents/skills` is shared by Codex and Antigravity, so a plugin whose `harness` names either is seen by both), so Codex sees the same skills; with `codex_harness` true in `config/plasma.json` also its hook rows in `~/.codex/hooks.json` (the command guard is not one of them) and each project's MCP servers in `.codex/config.toml`, with it false (the default, Codex as a reviewer) neither, and Plasma takes out only what it wrote | `codex` on PATH | off; `init` offers it when `codex` is found |
 | `consent` | one user-scope `PreToolUse` hook row (`hooks/guard_tool_use.py --consent`, `onFailure: block`) that makes a push to a production branch, a command, or an MCP tool that acts on production wait for a yes in a window of its own; production is each project's `production` field and the rules are in `config/gateway.json` | Omarchy and `gum` for the built-in adapter, `python3` | off. Roll back: set `integrations.consent` to `false` and run `plasma sync --apply --all`, which removes the row even when `config/gateway.json` is broken |
 
 ## Bring your own skills
@@ -446,23 +447,26 @@ Secrets are kept from an agent by two layers:
 
 - **The harness's native deny rules are the primary control.** Plasma writes them for the file tools
   (`SECRET_DENY` in `plasma/hooks.py`); the harness itself refuses the read, whatever the agent typed.
-- **The guard is a second, weaker layer** (`hooks/guard_tool_use.py`, a `PreToolUse` hook for Claude Code, Codex
-  and agy). It reads the words of a command or the path of a file tool and refuses a credential store, a git-hook
-  bypass, a write to the harness's own files and a command that prints a stored credential (a keyring entry, a
-  login token as `gh auth token` does, or a server's environment as `claude mcp get` does). A call it cannot read, or a crash, is refused.
+- **The guard is a second, weaker layer** (`hooks/guard_tool_use.py`, a `PreToolUse` hook). It runs in Claude Code, in each
+  project whose `command_guard` is true, and in Antigravity (agy), in every folder, while `integrations.agy` is true. **A Codex session has
+  no guard**: Plasma never writes it for Codex. With `codex_harness` true a Codex session has only the rules of `.codex/rules/plasma.rules`,
+  which forbid common shell reads of the secret stores; with it false it has neither layer. The guard reads the
+  words of a command or the path of a file tool and refuses a credential store, a git-hook bypass, a write to the harness's own files, a command that prints a
+  stored credential (a keyring entry, a login token as `gh auth token` does, or a server's environment as `claude mcp get` does) and a Plasma command that switches a
+  guard off (`plasma config --off option:command_guard` and `plasma uninstall`, with `--apply`): a person runs those two in
+  their own terminal. A call it cannot read, or a crash, is refused.
 
 The `Edit` deny rules are native to Claude Code and cover the built-in file tools only; a shell command is not one. K4 in `hooks/guard_tool_use.py`
 is the word-matching extra layer for Bash, on while a project's `command_guard` is true: the default for new projects, and
 `--no-command-guard` of `plasma project add` opts out. A session of the Plasma project writes `~/stack` and `~/.plasma` with the file tools only: K4 refuses a
 shell write into them, and Plasma's own commands (`plasma init`, `plasma sync`, `plasma plugin add`) do the writes a setup needs.
 
-The two layers overlap only for Claude Code's file tools. For a shell command (a read in Bash or PowerShell), for
-every Codex and agy call, and for the Windows stores that have no deny rule yet (the GitHub CLI's and Vercel's under
-`%APPDATA%`), the guard is the only layer.
+The two layers overlap only for the file tools of Claude Code and Antigravity. For a shell command they run (a read in Bash or
+PowerShell), the guard is the only layer.
 
 On Windows the shell is Bash (Git for Windows). The guard refuses another shell started from any tool, Claude's Bash
 included (`powershell`, `pwsh`, `cmd`, `wsl`, `%COMSPEC%`), and Claude Code's PowerShell tool outright; the Claude
-adapter renders the native deny rule for that tool in every managed project, so there it has two layers. A command that Codex or agy runs, which goes to cmd or PowerShell there, is judged by coarse rules on its whole
+adapter renders the native deny rule for that tool in every managed project, so there it has two layers. A command that agy runs, which goes to cmd or PowerShell there, is judged by coarse rules on its whole
 text: it is refused when it names a protected path or store anywhere, prints a stored credential, starts another shell (`cmd /c`, `powershell`,
 `pwsh`, `-EncodedCommand`) or carries a hook-bypass word (`--no-verify`, `core.hooksPath`, `HUSKY=0`).
 On Windows any 8.3-shaped word (`CLAUDE~1`, `MCP~1.JSO`) is refused, git revisions included (write `HEAD~~` or a hash): it opens a protected file
@@ -548,14 +552,16 @@ schtasks /create /tn "plasma prune" /sc hourly /tr "python <checkout>\bin\plasma
 
 `plasma uninstall` lists what it would take out; `plasma uninstall --apply` takes it out. It removes what Plasma
 wrote and nothing else: each value its ownership record (`~/.plasma/state/owned.json`) says Plasma wrote and
-that is still unchanged, then what is Plasma's by construction (the skill links into the checkout, a project's
-`.agents/skills` links, the guard hook entries, the copy of `AGENT-SYSTEM.md`, the pointer block in `CLAUDE.md`,
+that is still unchanged, then what is Plasma's by construction (the skill links into the checkout, the commands of
+your plugins in `~/.local/bin`, a project's `.agents/skills` links, the guard hook entries, the copy of `AGENT-SYSTEM.md`, the pointer block in `CLAUDE.md`,
 `~/.cache/plasma`), then Plasma's SessionStart row and last the record
 itself. A value you edited stays and is named on a `!` line; a setting Plasma removed falls back to Claude Code's
 default, nothing earlier is restored. Your own hooks, permission rules and `.gitignore` lines stay.
 
 It leaves, and says so: any `.bak`
-older than the record, the `~/.claude.json.bak` that holds your user-scope servers from before Plasma, and the checkout, whose deletion command it prints and never runs.
+older than the record, the `~/.claude.json.bak` that holds your user-scope servers from before Plasma, what the install script put in
+`~/.local/bin` and on PATH, the plugins' marketplace entries in Claude Code, your credentials, data and stack, and the checkout. Each has the command
+that removes it beside it (on Windows for PowerShell), which Plasma never runs.
 `--integration N` takes out one integration's share once it is off in `config/plasma.json`; a project NAME (`plasma uninstall NAME`) one
 project's, once it is frozen or its file deleted.
 

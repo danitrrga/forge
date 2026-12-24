@@ -181,7 +181,7 @@ def profile_cases():
     import test_profiles as tp
     import uuid
     tp.DEFS["toy-sec"] = {"description": "has a secret", "color": "green", "skills": ["toy-a"], "server_kinds": ["vault"],
-                          "permissions": {"allow": ["Read"]}, "env": {"TOY_SECRET_ENV": "${TOY_TOKEN}"}}
+                          "permissions": {"allow": ["Read"]}, "env": {"TOY_SECRET_ENV": "${TOY_TOKEN}", "TOY_MIXED_ENV": "Bearer ${TOY_TOKEN}"}}
     tp.PROJECTS["multi"]["profiles"]["offered"]["toy-sec"] = {"servers": {"vault": "toy-sec"}}
     tp.DEFS["toy-srv"] = {"description": "a server with a secret", "skills": ["toy-a"], "server_kinds": ["vault"]}
     tp.PROJECTS["multi"]["profiles"]["offered"]["toy-srv"] = {"servers": {"vault": "toy-sec"}}
@@ -369,6 +369,11 @@ def profile_cases():
     st = json.loads(d["settings"]) if d and d["settings"] else {}
     want("1: toy-sec: the server's secret is resolved in the servers file", mcp.get("mcpServers", {}).get("toy-sec", {}).get("env"), {"TOY_TOKEN": SECRET})
     want("1: toy-sec: the env's secret is resolved in --settings", (st.get("env") or {}).get("TOY_SECRET_ENV"), SECRET)
+    # Red before: "1: toy-sec: a secret inside a longer value too: 'Bearer ${TOY_TOKEN}', want ..."
+    want("1: toy-sec: a secret inside a longer value too", (st.get("env") or {}).get("TOY_MIXED_ENV"), "Bearer " + SECRET)
+    code, so, se, _, _ = start(["@toy-sec", "--dry-run"])
+    want("1: toy-sec: a dry-run names both as secrets and prints neither",
+         (code, SECRET in so + se, "TOY_MIXED_ENV (a secret)" in so + se, "TOY_SECRET_ENV (a secret)" in so + se), (0, False, True, True))
     want("1: toy-sec: the server's deny_tools reach the permissions", (st.get("permissions") or {}).get("deny"), ["mcp__toy-sec__danger"])
     want("1: toy-sec: the secret is in no argument", d and any(SECRET in a for a in d["argv"]), False)
     os.remove(secrets)

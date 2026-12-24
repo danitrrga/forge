@@ -32,7 +32,8 @@ from plasma import lib, skills  # noqa: E402
 DANGLING = 3  # the exit code of a run whose only problem is names not installed on this machine: the doctor's WARN
 
 
-def main():
+def main(only=None):
+    """Every project, or `only` one (`plasma doctor NAME`)."""
     # The generator's own definition of an installed skill: a dot directory (~/.claude/skills/.trash)
     # is not one, so `skills_keep: [".trash"]` passed here while the generator never kept it.
     installed = skills.global_skills()
@@ -43,6 +44,8 @@ def main():
     # project still exits 1 as the json.load traceback did, now on its own line.
     skipped = []
     for name, prof in lib.projects(skipped).items():
+        if only not in (None, name):
+            continue
         read += 1
         keep = prof.get("skills_keep")
         if keep is None:
@@ -64,10 +67,10 @@ def main():
             print("  ! %-28s %d dangling: %s" % (name, len(missing), ", ".join(missing)))
         else:
             print("  = %-28s %3d names, all resolve" % (name, len(keep)))
-    for fname, why in skipped:
+    for fname, why in skipped if only is None else ():
         bad.append("%s could not be read" % fname)
         print("  ! %-28s could not be read: %s" % (fname, why))
-    if not read and not skipped:
+    if not read and (only or not skipped):
         bad.append("no project read")
         print("  ! no project read: looked at zero skills_keep lists")
     seen = "looked at %d project(s), %d name(s)" % (read, names)
@@ -78,4 +81,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(*sys.argv[1:2]))

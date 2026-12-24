@@ -29,7 +29,7 @@ from plasma import lib, cli
 lib.ROOT = %r
 name, cmd, fix = [c for c in cli.CHECKS if c[0] == "skill refs"][0]
 if callable(cmd):
-    r = cmd()
+    r = cmd(*sys.argv[1:])
     r = r._replace(detail="%%s -- %%s" %% (r.detail, fix)) if r.level != "PASS" else r
     print(r.level + "|" + r.detail)
 else:
@@ -60,11 +60,11 @@ def world(keeps, raw=None, installed=("alpha", "beta")):
     return tmp
 
 
-def run(tmp):
-    """(the row's level, its detail, the script's exit code, the script's output)."""
+def run(tmp, *only):
+    """(the row's level (of the project `only` when given), its detail, the script's exit code, the script's output)."""
     env = sandbox.bare_env(os.path.join(tmp, "home"), tmp)
     root = os.path.join(tmp, "plasma")
-    r = subprocess.run([sys.executable, "-c", PROBE % (sandbox.PLASMA, root)], cwd=tmp, env=env,
+    r = subprocess.run([sys.executable, "-c", PROBE % (sandbox.PLASMA, root), *only], cwd=tmp, env=env,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
     level, _, detail = r.stdout.strip().partition("|")
     s = subprocess.run([sys.executable, os.path.join(root, "scripts", "sync", "verify_skill_refs.py")], cwd=tmp, env=env,
@@ -91,6 +91,14 @@ def main():
     want("two projects with dangling names: level", level, "WARN")
     if "one: omarchy" not in detail or "two: diagnose-crash" not in detail or "three" in detail.split("--")[0]:
         failures.append("two projects with dangling names: detail %r does not name one: omarchy and two: diagnose-crash, only" % detail)
+
+    # For one project, its own names alone: another's dangling name or empty list is not its trouble.
+    # Red before: "one project of three: level: '', want 'WARN'" (TypeError: skill_refs_row() takes 0 positional arguments but 1 was given).
+    three = world({"one": ["omarchy"], "two": ["alpha"], "three": []})
+    level, detail, rc, out = run(three, "one")
+    want("one project of three: level", level, "WARN")
+    want("one project of three: its own name", ("one: omarchy" in detail, "1 project(s)" in detail), (True, True))
+    want("a clean project beside two bad ones: level", run(three, "two")[0], "PASS")
 
     # Every name resolves: a PASS that says how much it looked at.
     level, detail, rc, out = run(world({"app": ["alpha", "beta"], "web": ["alpha"], "all": ["*"]}))
