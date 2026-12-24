@@ -455,7 +455,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     Returns a Settings; the `NOT written` line when the file is a link elsewhere and secrets would go into it; or None if
     the project carries none of those keys and the
     file holds none of the three written only while declared (skillOverrides, enabledPlugins, env),
-    which go when the project stops declaring them.
+    which go when the project stops declaring them (enabledPlugins only when the record claims it whole, as above).
 
     TRIMMING vs PASS-THROUGH (fixed): `skillOverrides` is written only when the
     project asks to be trimmed (`plugins_keep` and/or `skills_keep`). `permissions` and `env`
