@@ -5,6 +5,7 @@ import contextlib
 import copy
 import functools
 import importlib.util
+import ipaddress
 import json
 import math
 import os
@@ -564,6 +565,14 @@ def _repos_error(repos):
     return None
 
 
+def _this_computer(host):
+    """Whether `host` of a URL is this computer's own address: `localhost`, 127.0.0.0/8 or `::1`."""
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:  # a name
+        return False
+
+
 def shared_fields(prof):
     """(the SHARED_FIELDS that the file named by the project's `shared` field sets, None), or (None, why not): the path leaves the
     checkout, the file is missing, is not a JSON object, sets a field outside SHARED_FIELDS, or sets one the project file sets too (one
@@ -612,6 +621,21 @@ def with_shared(prof):
     if isinstance(fields.get("plugins"), list) and all(isinstance(p, str) for p in fields["plugins"]):  # else project_error names it
         fields["plugins"] = list(dict.fromkeys(list(prof.get("plugins") or []) + fields["plugins"]))
     return {**prof, **fields}, None
+
+
+def unknown_fields(prof):
+    """One line naming the fields of `prof` that nothing reads, each with the closest known name, or None: a typo, or a field of a newer
+    plasma, so never a refusal. A name that begins with `_` is a note, or a key the loader adds (skills.layered). A plugin the project
+    lists brings fields too: its manifest's `env` says which one names the secret of a variable (plugins.with_env)."""
+    from plasma import plugins, suggest
+    specs = [plugins.load(n)[0] for n in prof.get("plugins") or []]
+    known = set(PROJECT_FIELDS).union(*(spec["env"].values() for spec in specs if spec)) - {None}
+    odd = sorted(f for f in prof if f not in known and not f.startswith("_"))
+    if not odd:
+        return None
+    near = [(f, suggest.closest(f, known)) for f in odd]
+    return "this plasma does not know the field %s: nothing reads it" % ", ".join(
+        "%s (did you mean %s?)" % (f, n) if n else f for f, n in near)
 
 
 def project_error(prof):
@@ -693,11 +717,14 @@ def project_error(prof):
             return why
         if mem["backend"] != "hindsight":
             return 'memory.backend is not "hindsight" (claude-mem-lite is `plugins_keep`, not a `memory` field)'
-        parsed = urllib.parse.urlsplit(mem["url"])
+        try:
+            parsed = urllib.parse.urlsplit(mem["url"])
+        except ValueError:  # no message here repeats the address: it may hold a secret, and so may this error
+            return "memory.url cannot be read as an address"
         if parsed.username is not None or parsed.password is not None:
             return "memory.url must not carry a username or password -- put the credential in memory.token (${NAME})"
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            return "memory.url %r is not an http:// or https:// address" % mem["url"]
+        if not parsed.hostname or parsed.scheme != "https" and not (parsed.scheme == "http" and _this_computer(parsed.hostname)):
+            return "memory.url is not an https:// address (http:// is only for this computer: localhost, 127.0.0.0/8 or ::1)"
         if "token" in mem and not SECRET_REF.match(mem["token"]):
             return "memory.token is not the name of a secret in the form ${NAME}"
     # The Dockerfile lives in config/factory-images/<project>/ of plasma: a name inside it, never a way out.
@@ -819,6 +846,14 @@ def load_module(name, path):
 def unreadable_projects(skipped):
     """{project name: why} of the (file name, why) pairs projects() appended to `skipped`."""
     return {f[:-len(".claude.json")]: why for f, why in skipped}
+
+
+def no_project(name, known, skipped):
+    """Why `name` is none of the projects `known`: its file was left out (`skipped`, projects()), or there is none."""
+    why = unreadable_projects(skipped).get(name)
+    if why:
+        return "config/projects/%s.claude.json: %s -- nothing done; fix the file and run this again" % (name, why)
+    return "unknown project: %s (known: %s)" % (name or "(none given)", ", ".join(sorted(known)))
 
 
 def hook_entries(doc):
@@ -1753,9 +1788,10 @@ def _project_arg(argv):
         return argv, None
     i = argv.index("--project")
     name = argv[i + 1] if i + 1 < len(argv) and not argv[i + 1].startswith("--") else None
-    known = projects()
+    skipped = []
+    known = projects(skipped)
     if name not in known:
-        sys.exit("plasma: unknown project: %s (known: %s)" % (name or "(none given)", ", ".join(sorted(known))))
+        sys.exit("plasma: " + no_project(name, known, skipped))
     return argv, name
 
 

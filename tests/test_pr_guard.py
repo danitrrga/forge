@@ -622,6 +622,73 @@ def case_pr():
             print("NOT RUN, NOT ARMED: %s is not on PATH or does not run, so the rendered caller was not checked with it" % tool)
 
 
+def case_shared_repository():
+    """Two projects on one repository: the catalogue takes the protected paths and the production branches of both, each project's paths
+    looked for in its own checkout, whichever of the two is named, and the doctor's row asks for the same.
+    Red (seen): "plasma guard (all): the protected paths are ['one/**'], want ['one/**', 'two/**']", "plasma guard (all): owner_merges None, want
+    medium", the same for the name a, "plasma guard b: the protected paths are ['two/**']" and the row's PASS for a catalogue without two/**.
+    Control: only-two/**, a path of project a that only the checkout of b holds, is in no catalogue."""
+    top, _, _ = toy()
+    url = "https://github.com/o/a.git"
+    projects = {"a": prof(project_repo(top, "a", url, {"one/x.md": "x\n"}), protected_paths=["one/**", "only-two/**"]),
+                "b": prof(project_repo(top, "b", url, {"two/x.md": "x\n", "only-two/x.md": "x\n"}), protected_paths=["two/**"],
+                          production={"branches": ["main"], "commands": []})}
+    for name in (None, "a", "b"):
+        hub = Hub()
+        r = hub.add("o/a")
+        code, out = run(top, hub, projects, apply=True, name=name)
+        what = "plasma guard %s" % (name or "(all)")
+        cat = json.loads(read_branch(r, ".github/tags.json") or "{}")
+        paths = (cat.get("tags", {}).get(guard.PROTECTED_TAG) or {}).get("paths")
+        check(paths == ["one/**", "two/**"], "%s: the protected paths are %s, want ['one/**', 'two/**']: %s" % (what, paths, out))
+        check(cat.get("owner_merges") == "medium", "%s: owner_merges %s, want medium" % (what, cat.get("owner_merges")))
+        check(len(r["prs"]) == 1 and out.count("o/a (") == 1, "%s: the repository was not handled once: %s" % (what, out))
+    r["files"]["main"].update(r["files"][guard.BRANCH])
+    cat["tags"][guard.PROTECTED_TAG]["paths"] = ["one/**"]
+    r["files"]["main"][".github/tags.json"] = json.dumps(cat)
+    for name in (None, "a", "b"):
+        res = row(top, hub, projects, name)
+        check(res.level == "FAIL" and "lacks the protected paths two/**" in res.detail, "the row of %s: want a FAIL naming two/**, got %s %s" % (name, res.level, res.detail))
+
+
+def case_nested_project():
+    """A project whose folder is a subfolder of its repository: its protected paths are in the catalogue as paths from the repository's root.
+    Red (seen): "a nested project: the protected paths are ['deploy/**'], want ['apps/web/deploy/**']" and "apps/web/deploy/run.sh
+    classifies medium, want critical".
+    Control: docs/**, which only a folder at the repository's root answers to, is not added."""
+    top, _, _ = toy()
+    hub = Hub()
+    r = hub.add("o/a")
+    p = project_repo(top, "a", "https://github.com/o/a.git", {"apps/web/deploy/run.sh": "x\n", "docs/a.md": "x\n"})
+    code, out = run(top, hub, {"web": prof(os.path.join(p, "apps", "web"), protected_paths=["deploy/**", "docs/**"])}, apply=True)
+    cat = json.loads(read_branch(r, ".github/tags.json") or "{}")
+    paths = (cat.get("tags", {}).get(guard.PROTECTED_TAG) or {}).get("paths")
+    check(paths == ["apps/web/deploy/**"], "a nested project: the protected paths are %s, want ['apps/web/deploy/**']: %s" % (paths, out))
+    sev = parcel(cat, "apps/web/deploy/run.sh")
+    check(sev == "critical", "apps/web/deploy/run.sh classifies %s, want critical" % sev)
+
+
+def case_guard_branch_in_use():
+    """An open pull request from the guard's branch into another branch than the default one: plasma guard names it, exits 1 and writes
+    nothing, so the branch is not reset under it.
+    Red (seen): "the guard's branch in use: exit 0, want 1 naming pull request 103 and release: ..." and "it wrote [('PATCH', 'repos/o/a')]".
+    Control: with that pull request closed the guard opens its own into the default branch."""
+    top, _, _ = toy()
+    hub, r, projects = stage_world(top)
+    run(top, hub, projects, apply=True)
+    pr = r["prs"][0]
+    pr["base"]["ref"] = "release"
+    r["allow_auto_merge"] = False  # a step that is owed whatever the branch holds
+    n = len(hub.writes())
+    code, out = run(top, hub, projects, apply=True)
+    check(code == 1 and "pull request %d" % pr["number"] in out and "release" in out,
+          "the guard's branch in use: exit %s, want 1 naming pull request %d and release: %s" % (code, pr["number"], out))
+    check(len(hub.writes()) == n, "the guard's branch in use: it wrote %s" % [c[:2] for c in hub.writes()[n:]])
+    pr["state"] = "closed"
+    code, out = run(top, hub, projects, apply=True)
+    check(code == 0 and [x["base"]["ref"] for x in r["prs"] if x["state"] == "open"] == ["main"], "control: no guard PR into main: %s %s" % (code, out))
+
+
 # ------------------------------------------------------------------------------------------------------------------ pin, writes, sync
 
 def imports(home, rel, seen):
@@ -950,7 +1017,8 @@ def case_row_open_guard_pr():
     """While the guard's own pull request waits for its merge, `plasma guard` changes nothing, so the row's fix is the merge.
     Red (seen): "an open guard PR: want fix: merge pull request 103, got ... -- fix: plasma guard a --apply", and the same with the owner
     compared as the clone's URL spells it.
-    Controls: the PR closed unmerged, the same branch name in a fork, and a setting `plasma guard` still has to change: each names `plasma guard`,
+    Controls: the PR closed unmerged, the same branch name in a fork, a PR of the branch into another branch than the default one (red, seen:
+    "control: a guard PR into another branch: got ... -- fix: merge pull request 103"), and a setting `plasma guard` still has to change: each names `plasma guard`,
     and none says that an open guard PR comes first, since the row looked. Red (seen): "control: a guard PR closed unmerged: got ... -- fix:
     plasma guard a --apply (a guard pull request that is already open has to be merged first)"."""
     top, _, _ = toy()
@@ -960,12 +1028,13 @@ def case_row_open_guard_pr():
     pr = r["prs"][0]
     calls = len(hub.calls)
     res = row(top, hub, projects)
-    check(res.level == "FAIL" and "-- fix: merge pull request %d" % pr["number"] in res.detail and "plasma guard" not in res.detail,
-          "an open guard PR: want fix: merge pull request %d, got %s" % (pr["number"], res.detail))
+    check(res.level == "FAIL" and "-- fix: review and merge pull request %d" % pr["number"] in res.detail and "plasma guard" not in res.detail,
+          "an open guard PR: want fix: review and merge pull request %d, got %s" % (pr["number"], res.detail))
     lists = [p for _, p, _ in hub.calls[calls:] if "/pulls" in p]
     check(len(lists) == 1, "the row asked GitHub for pull requests %d times, want the one list the gate status needs: %s" % (len(lists), lists))
     for what, change, undo in (("closed unmerged", lambda: pr.update(state="closed"), lambda: pr.update(state="open")),
                                ("of a fork", lambda: pr["head"].update(label="other:" + guard.BRANCH), lambda: pr["head"].update(label="O:" + guard.BRANCH)),
+                               ("into another branch", lambda: pr["base"].update(ref="release"), lambda: pr["base"].update(ref="main")),
                                ("with auto-merge off", lambda: r.update(allow_auto_merge=False), lambda: r.update(allow_auto_merge=True))):
         change()
         res = row(top, hub, projects)
@@ -1238,12 +1307,12 @@ def case_policy():
     check(res.level == "PASS", "a private guarded repository needs no policy: want PASS, got %s %s" % (res.level, res.detail))
 
 
-PROVEN_PIN = "369e560346288c1392319acfcb970846d41a8755"  # the merge of apex's rename in its own repository; its gate has judged a pull request of this one
+PROVEN_PIN = "c8f694ebc3cf77fe1d7514ca6aca9a384c52f671"  # the merge of pull request 51 in apex's own repository; its gate was run read-only on a pull request of this one
 
 
 def case_own_gate():
     """plasma's own repository calls the gate like every guarded one: its `.github/workflows/review-gate.yml` is a caller of the provider's
-    reusable workflow at PROVEN_PIN, whose gate has judged a pull request here (one value in `uses:` and in the input), and plasma holds no gate script.
+    reusable workflow at PROVEN_PIN, whose gate was run read-only on a pull request here (one value in `uses:` and in the input), and plasma holds no gate script.
     Red before 14.3/T5: `plasma's own review-gate.yml still runs .github/scripts/review_gate.py`."""
     wf = os.path.join(sandbox.PLASMA, ".github", "workflows", "review-gate.yml")
     text = open(wf, encoding="utf-8").read()
@@ -1315,7 +1384,7 @@ def case_catalogue_path():
     check(ctl.stdout.strip() == "imported", "control: a module beside the package is not importable once its folder is on sys.path: %s" % ctl.stderr[-200:])
 
 
-for case in (case_find, case_stages, case_pr, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
+for case in (case_find, case_stages, case_pr, case_shared_repository, case_nested_project, case_guard_branch_in_use, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where

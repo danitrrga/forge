@@ -78,7 +78,7 @@ def expand_groups(names, table):
 def unknown_names(prof, here):
     """(line, elsewhere, none) for the names of `prof`'s skills_keep that nothing answers to: not `here` (the skills this project can meet), not a skill
     of skills/ that has no link yet, not one of a plugin the project lists. `line` names each `@group`, each name close to a real one (a typo) and, when
-    no name of the project's own list resolves (`none`; layered() keeps that list in `skills_written`, since a common skill or a plugin's always resolves),
+    no name of the project's own list resolves (`none`; layered() keeps that list in `_skills_written`, since a common skill or a plugin's always resolves),
     every one; `elsewhere` are the others, which may be skills of another machine that shares the config."""
     from plasma import plugins, suggest  # here, not at the top: plasma/plugins.py imports this module's neighbours
     base = os.path.join(lib.STACK, "skills")
@@ -87,7 +87,7 @@ def unknown_names(prof, here):
     for p in prof.get("plugins") or []:
         known.update((plugins.load(p)[0] or {}).get("skills") or [])
     lost = [n for n in keep if n not in known]
-    own = [n for n in expand_groups(prof.get("skills_written"), groups(base)) if n in keep] or keep
+    own = [n for n in expand_groups(prof.get("_skills_written"), groups(base)) if n in keep] or keep
     none = bool(own) and set(own) <= set(lost) and "*" not in prof["skills_keep"]
     options = known | {"@" + g for g in groups(base)}
     near = {n: suggest.closest(n, [o for o in options if o.startswith("@") == n.startswith("@")]) for n in lost}
@@ -455,7 +455,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     Returns a Settings; the `NOT written` line when the file is a link elsewhere and secrets would go into it; or None if
     the project carries none of those keys and the
     file holds none of the three written only while declared (skillOverrides, enabledPlugins, env),
-    which go when the project stops declaring them.
+    which go when the project stops declaring them (enabledPlugins only when the record claims it whole, as above).
 
     TRIMMING vs PASS-THROUGH (fixed): `skillOverrides` is written only when the
     project asks to be trimmed (`plugins_keep` and/or `skills_keep`). `permissions` and `env`
@@ -475,7 +475,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     ppath = prof["project_path"]
     slp = os.path.join(ppath, ".claude", "settings.local.json")
     prof_env = prof.get("env")
-    refs = {k: v for k, v in prof_env.items() if isinstance(v, str) and mcp.VARRE.match(v)} if prof_env else {}
+    refs = {k: v for k, v in prof_env.items() if isinstance(v, str) and mcp.VARRE.search(v)} if prof_env else {}
     got = mcp.resolve_secrets(refs, secrets or {}, [], "") if refs else {}
     from_secrets = len(got)
     if from_secrets:
@@ -635,14 +635,14 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
         # derive_lite_env(), so insertion order would depend on whether a project happened to
         # declare it and where. Sorting makes the output a function of the content alone.
         #
-        # A value of the exact form ${NAME} is a secret, resolved above from the same secrets the
+        # A ${NAME} in a value is a secret, resolved above from the same secrets the
         # MCP servers' env is (mcp.resolve_secrets), never copied as text: the project's sessions
         # get the real value in their environment. A NAME the secrets lack is an error and the
         # key is not written, so a session never sees the literal "${NAME}" as a password. The
         # line only counts them; a value is never printed.
         for k in refs:
             if k not in got and errors is not None:
-                errors.append("env %s -> secret %s is EMPTY/missing" % (k, mcp.VARRE.match(refs[k]).group(1)))
+                errors += ["env %s -> secret %s is EMPTY/missing" % (k, var) for var in mcp.fill(refs[k], secrets or {})[1]]
         sl["env"] = {k: got.get(k, prof_env[k]) for k in sorted(prof_env) if k not in refs or k in got}
         env_summary = ", env %d%s" % (len(prof_env), " (%d from secrets)" % from_secrets if from_secrets else "")
         written.append(("key", ["env"], sl["env"], None))  # only its digest is kept (owned.claim): it holds secrets
@@ -1177,6 +1177,30 @@ def _mirror(ctx, prof, refused, missing):
     return line
 
 
+def recorded_agents_links(prof):
+    """(the links of plasma's shape in the project's .agents/skills, whether the record says plasma ignored .agents/ there). The shape
+    alone does not say who made them: a person who links a project's skills by hand makes the same link."""
+    ppath = prof["project_path"]
+    links = plasma_agents_links(ppath)[0]
+    if not links:
+        return [], False
+    file, line = (lib.exclude_site(ppath, ".agents/") or (None, None)) if lib.repo_owns_tracked_files(prof) else (os.path.join(ppath, ".gitignore"), ".agents/")
+    return links, any(c["at"] == ["line", line] for c in owned.previous(file)[0])
+
+
+def drop_agents_links(ctx, prof, links):
+    """Take `links` out of the project's .agents/skills, once no harness that reads it is on; returns the line that says so."""
+    dst, failed = os.path.join(prof["project_path"], ".agents", "skills"), []
+    for name in links if ctx.apply else []:
+        try:
+            lib.unlink(os.path.join(dst, name))
+        except OSError as e:
+            failed.append("%s (%s)" % (name, e.strerror or e))
+    line = "   codex sees project skills -> %s (codex off: %d link(s) of plasma's) (%s)" % (
+        lib.short(dst), len(links), "removed" if ctx.apply else "would remove")
+    return line + ("\n   ! codex sees project skills -> FAILED: " + ", ".join(failed) if failed else "")
+
+
 # ---- the layers every project's lists start from (config/plasma.json skill_keep) -------------------------------------
 # One pure resolver, which layered (every project, when it is read) and profiles.resolve call. The tables are
 # data (skill_keep, see .apex/durable/portable-design.md section 4). Order is output: the unions append in list order, so nothing
@@ -1323,7 +1347,7 @@ def resolve_lists(prof, skill_keep, fn, extras=True, table=None):
 def layered(prof, fn):
     """`prof` (a project file's dict, as written) with the layers of config/plasma.json's skill_keep on it, computed here at every load and
     never written back. A project with a shared file is resolved with the fields that file sets and only its own keys keep the result:
-    a key the shared file sets is the team's, whole (the shared file's merge overrides it afterwards). `skills_written` is the list a person
+    a key the shared file sets is the team's, whole (the shared file's merge overrides it afterwards). `_skills_written` is the list a person
     wrote for this project (its extras row, else its skills_keep), before the common skills joined it: unknown_names reads it."""
     shared, why = lib.shared_fields(prof) if "shared" in prof else (None, None)
     if why:  # a refused shared file: the loader names why, on the project as it is written
@@ -1334,7 +1358,7 @@ def layered(prof, fn):
     d, _ = resolve_lists(written, table, fn)
     own = (table.get("extras") or {}).get(fn) or written.get("skills_keep")
     if own:
-        d["skills_written"] = own
+        d["_skills_written"] = own
     return {k: v for k, v in d.items() if k not in shared}
 
 

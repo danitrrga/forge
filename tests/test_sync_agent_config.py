@@ -43,7 +43,7 @@ UNARMED = []  # the sections a system that refuses symbolic links did not run (W
 # of plasma.hooks).
 FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "fixtures", "config")
 lib.SETTINGS = os.path.join(FIXTURES, "plasma.json")
-from plasma import hooks, mcp, memory, skills, sync, sysutil  # noqa: E402
+from plasma import cli, hooks, mcp, memory, skills, sync, sysutil  # noqa: E402
 import privmode  # noqa: E402
 
 assert hooks.HOME == HOME and hooks.USER_SETTINGS.startswith(HOME + os.sep), "the import saw the real HOME"
@@ -286,6 +286,32 @@ got = json.loads(read(CJ))["projects"]
 want = dict(entry, allowedTools=["canonical wins"])
 check(key(a) + "/" not in got and all(got.get(key(a), {}).get(k) == v for k, v in want.items()),
       "folding the duplicate key lost part of its entry: %r" % got)
+# A repair that worked is no failure, and a session start still shows its line (cli.CHANGED). Red before, when both were '!' lines:
+# "a folded duplicate key: exit 1, shown [...], ABORTED True" and "user-scope servers moved: exit 1, shown [...], ABORTED True": the
+# first `plasma init` of a person with a user-scope server ended in "failed -- sync (exit 1)", with everything written.
+shown = [l.strip() for l in out.splitlines() if cli.CHANGED.search(l)]
+check(code == 0 and len(shown) == 1 and shown[0].startswith("folded the duplicate project key") and "ABORTED" not in out,
+      "a folded duplicate key: exit %r, shown %r, ABORTED %s" % (code, shown, "ABORTED" in out))
+for apply in (False, True):
+    reset_home()
+    seed(CJ, json.dumps({"mcpServers": {"mine": {"command": "x", "env": {"K": "fake-inline"}}}}))
+    run_ctx = run_ctx._replace(apply=apply)
+    code, out, _ = case("user-scope-%s" % apply, {"a": {}})
+    shown = [l.strip() for l in out.splitlines() if (cli.CHANGED.search(l) if apply else "user-scope MCP" in l)]
+    copy = mcp.user_scope_copy()
+    kept = json.loads(read(copy)) if os.path.exists(copy) else {}
+    check(code == 0 and len(shown) == 1 and shown[0].startswith("moved the user-scope" if apply else "would move the user-scope")
+          and "mine" in shown[0] and "user-scope-mcp-servers.json" in shown[0] and "fake-inline" not in out and "ABORTED" not in out,
+          "user-scope servers moved: exit %r, shown %r, ABORTED %s" % (code, shown, "ABORTED" in out))
+    check(("mine" in kept, not json.loads(read(CJ)).get("mcpServers")) == (apply, apply),
+          "user-scope servers, apply %s: kept %r, still there %r" % (apply, sorted(kept), json.loads(read(CJ)).get("mcpServers")))
+# Another definition under a name that is kept goes beside it, never over it nor lost, and one that is kept adds nothing. Red before:
+# "user-scope servers cleared later, by command: {'mine': 'x'}", with "y" and "z" gone from both files.
+for mine in ({"command": "y"}, {"command": "z"}, {"command": "y"}, kept["mine"]):
+    seed(CJ, json.dumps({"mcpServers": {"mine": mine}}))
+    case("user-scope-True", {"a": {}})
+kept = {n: d["command"] for n, d in json.loads(read(copy)).items()}
+check(kept == {"mine": "x", "mine-2": "y", "mine-3": "z"}, "user-scope servers cleared later, by command: %r" % kept)
 
 # Claude Code (2.1.348, Windows) writes a folder under two keys that differ only in the drive letter's case,
 # `C:/x` and `c:/x`, and reads the folder's trust from the lowercase one. Folding that twin in deleted Claude
@@ -649,6 +675,22 @@ code, out, dirs = case("secret-present", {"a": {"servers": ["ok", "needs-secret"
 wrote = json.loads(read(CJ)).get("projects", {}).get(key(dirs["a"]), {}).get("mcpServers") or {}
 check(code == 0 and "left out" not in out and sorted(wrote) == ["needs-secret", "ok"],
       "secret present: exit %r, servers written %r" % (code, sorted(wrote)))
+# The same for a secret inside a longer value. Red before: "a secret inside a value: exit 0, left-out lines [], written ['bearer']" and
+# "a secret inside a value, present: exit 0, headers {'Authorization': 'Bearer ${DEMO_TOKEN}', 'X-Two': '${DEMO_TOKEN}/${DEMO_USER}'}".
+REGBEARER = {"servers": {"bearer": {"type": "http", "url": "https://mcp.example.com/mcp",
+                                    "headers": {"Authorization": "Bearer ${DEMO_TOKEN}", "X-Two": "${DEMO_TOKEN}/${DEMO_USER}"}}}}
+reset_home()
+code, out, dirs = case("bearer-missing", {"a": {"servers": ["bearer"]}}, registry=json.dumps(REGBEARER), secrets={"DEMO_USER": "u"})
+left = [l for l in out.splitlines() if "bearer" in l and "NOT RUN, NOT ARMED" in l and "DEMO_TOKEN" in l and "DEMO_USER" not in l]
+wrote = (json.loads(read(CJ)).get("projects", {}).get(key(dirs["a"]), {}).get("mcpServers") or {}) if os.path.exists(CJ) else {}
+check(code == 0 and len(left) == 1 and not wrote,
+      "a secret inside a value: exit %r, left-out lines %r, written %r" % (code, left, list(wrote)))
+reset_home()
+code, out, dirs = case("bearer-present", {"a": {"servers": ["bearer"]}}, registry=json.dumps(REGBEARER),
+                       secrets={"DEMO_TOKEN": "fake-tok-${DEMO_USER}", "DEMO_USER": "u"})
+got = (json.loads(read(CJ)).get("projects", {}).get(key(dirs["a"]), {}).get("mcpServers") or {}).get("bearer", {}).get("headers")
+check(code == 0 and got == {"Authorization": "Bearer fake-tok-${DEMO_USER}", "X-Two": "fake-tok-${DEMO_USER}/u"} and "fake-tok" not in out,
+      "a secret inside a value, present: exit %r, headers %r, printed %s" % (code, got, "fake-tok" in out))
 
 # 14d. A secret store that failed to load (corrupt, not an object, missing) is not a store without the secret: the run keeps master's
 # fail-closed behaviour and never drops the secret-bearing server from what is already synced. Red on the PR head (14c's fix alone):

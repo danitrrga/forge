@@ -71,7 +71,6 @@ CAPABILITIES = {
 
 HOOK_NAME = "plasma-guard"
 HOOK_TIMEOUT = 20
-_VAR_RE = re.compile(r"\$\{(\w+)\}")
 
 
 def detect():
@@ -476,20 +475,10 @@ def drop_deny(ctx):
 
 def _resolve_string(val, secrets, errors, server, field):
     """Resolve all `${VAR}` occurrences in string `val` fail-closed. Returns (resolved, ok)."""
-    ok = True
-
-    def repl(m):
-        nonlocal ok
-        var = m.group(1)
-        got = secrets.get(var, "")
-        if got == "" or got is None:
-            errors.append("agy mcp server '%s' %s -> secret %s is EMPTY/missing" % (server, field, var))
-            ok = False
-            return m.group(0)
-        return str(got)
-
-    out = _VAR_RE.sub(repl, val)
-    return out, ok
+    from plasma import mcp
+    out, missing = mcp.fill(val, secrets)
+    errors += ["agy mcp server '%s' %s -> secret %s is EMPTY/missing" % (server, field, var) for var in missing]
+    return out, not missing
 
 
 def _resolve_agy_server(name, regdef, secrets, errors):

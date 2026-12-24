@@ -18,6 +18,7 @@ evidence if its oracle is proved able to fail and able to pass, so `validate` ch
   oracle   gives the same verdict twice, returns at least one check (looking at nothing is a failure), finishes
 Per bench, every concept declared in concepts.json has at least --min-per-concept tasks (default 1). Nothing in the bench is
 written: every run is on a temp copy. Exit 1 when anything above fails.
+It is for Linux and does not run on Windows, where the temp copies would stay behind: git's objects in them are read-only.
 
 `run` plays each task as an arm x trial job: a throwaway git copy of repo/, the arm's config overlays (a dir without a SKILL.md:
 CLAUDE.md, .claude/settings.json, agents, ...) copied over it before the start commit, the arm's skill directories mounted under

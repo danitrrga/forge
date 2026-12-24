@@ -228,6 +228,13 @@ check("all integrations on and two user_hooks rows: the code's rows and the two,
       len(real) == len(toy_settings(13, integrations={n: True for n in lib.INTEGRATIONS}).USER_HOOKS) + 2 and real[-2:] == [("UserPromptSubmit", "prompt_guard.py"), ("SessionStart", "toy_audit.py")],
       "%d rows, last two %r" % (len(real), real[-2:]))
 
+# 5b. A user_hooks row without `matcher` is the row with `matcher: null`. Red before: "a row without matcher is read as null -- KeyError('matcher')".
+try:
+    bare = toy_settings(61, user_hooks=[{k: v for k, v in two[0].items() if k != "matcher"}]).USER_HOOKS[-1]
+except Exception as e:
+    bare = repr(e)
+check("a row without matcher is read as null", bare == toy_settings(62, user_hooks=[dict(two[0], matcher=None)]).USER_HOOKS[-1], bare)
+
 # 6. user_settings come from the file: its keys and nothing else.
 h = toy_settings(6, user_settings={"model": "haiku", "env": {"TOY_FLAG": "1"}})
 ctx = lib.Ctx(True, None, True)

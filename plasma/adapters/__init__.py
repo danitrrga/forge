@@ -46,11 +46,11 @@ def skill_dirs(only_active=True):
 
 
 def gaps():
-    """The `harness gaps` doctor row: one SKIP per feature a harness that writes on this run does not get (its CAPABILITIES
+    """The `harness gaps` doctor row: one SKIP per feature a harness that writes on this run does not get now (its gaps()
     string), so doctor names what plasma cannot give it; none when every one gets everything."""
     from plasma import lib
     return [lib.Result("SKIP", "harness gaps", "%s%s %s: %s" % (lib.NOT_ARMED, m.TITLE, k, v))
-            for m in active() for k, v in m.CAPABILITIES.items() if v is not True]
+            for m in active() for k, v in m.gaps().items() if v is not True]
 
 
 def doctor_rows():

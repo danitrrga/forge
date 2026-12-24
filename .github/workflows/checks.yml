@@ -198,6 +198,17 @@ jobs:
           python tests/test_toolchain.py || rc=$?
           if [ "$rc" -eq 77 ]; then rc=0; fi
           exit $rc
+      # The kit's lefthook hook and githooks/ci-local on Windows, with the tools mise brings; the file's other cases are for Linux and macOS,
+      # so it ends there with NOT RUN, NOT ARMED (exit 77). PyYAML is pinned as in `suite`.
+      - name: the repo kit's Windows cases
+        if: ${{ runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r .github/requirements-ci.txt
+          rc=0
+          python repo-kit/test_kit.py || rc=$?
+          if [ "$rc" -eq 77 ]; then rc=0; fi
+          exit $rc
       - name: line endings and links
         run: python tests/test_gitattributes.py
       - name: the toy world's home

@@ -169,6 +169,15 @@ def server_programs():
     put(store, {"OTHER": "x"})
     got = rows()
     want("a missing secret: the verdict and a SKIP", [r.level for r in got], ["PASS", "SKIP"])
+    # For one project the row looks at that project's servers alone. Red before: "TypeError: server_programs_row() takes 0 positional arguments".
+    os.makedirs(os.path.join(TOY, "projects", "bare"))
+    put(os.path.join(root, "config", "projects", "bare.claude.json"), {"project_path": os.path.join(TOY, "projects", "bare"), "servers": []})
+    got = with_root(root, lambda: row("here"))
+    want("doctor here: its own missing secret", [r.level for r in got], ["PASS", "SKIP"])
+    r = with_root(root, lambda: row("bare"))
+    want("doctor bare: a SKIP naming it, nothing of here's", (r.level, "bare lists no registry server" in r.detail, "TOY_TOKEN" in r.detail), ("SKIP", True, False))
+    os.remove(os.path.join(root, "config", "projects", "bare.claude.json"))
+    got = rows()
     want("a missing secret: the SKIP names the server, the project and the secret",
          [w in got[-1].detail for w in (cli.NOT_ARMED, "sec (here)", "TOY_TOKEN")], [True] * 3)
     put(store, {"TOY_TOKEN": "x"})
@@ -183,6 +192,7 @@ def projects_here():
     put(os.path.join(root, "config", "projects", "away.claude.json"), {"project_path": os.path.join(TOY, "projects", "not-here")})
     r = with_root(root, cli.absent_projects_row)
     want("projects here: a SKIP naming the project", (r.level, "away" in r.detail), ("SKIP", True))
+    want("projects here: no word NAME for the reader to fill in", "NAME" in r.detail, False)  # red before: True ("then plasma sync --apply NAME")
     want("projects here: the link command of this system", ("mklink /J" if sysutil.WINDOWS else "ln -s") in r.detail, True)
 
 

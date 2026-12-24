@@ -652,7 +652,7 @@ def add(a, gh=None):  # noqa: C901
     if os.path.lexists(project_file):
         return no(1, "%s is already registered (config/projects/%s)" % (name, key))
     for other, prof in sorted(lib.projects().items()):
-        if not make and prof.get("project_path") and os.path.realpath(os.path.expanduser(prof["project_path"])) == target:
+        if not make and prof.get("project_path") and sysutil.same(prof["project_path"], target):
             return no(1, "%s is already registered as the project %s (config/projects/%s.claude.json)" % (a.target, other, other))
     from plasma import cli
     project = json.loads(cli.example_text("project.claude.json"))
@@ -688,8 +688,9 @@ def add(a, gh=None):  # noqa: C901
         shared_text = lib.dumps(fields) + "\n"
     on_docs_branch = fields.get("docs_branch") is True
     variant = kit_variant(target, a.template, make)
+    asks = listed and not {"protected_paths", "checks_quick"} <= fields.keys()  # the two values the handover is about: a team's file may have both
     try:
-        handoff = handoff_text(name, target, a.template, fields.get("checks", []), shared or a.team) if listed else None
+        handoff = handoff_text(name, target, a.template, fields.get("checks", []), shared or a.team) if asks else None
     except ValueError as e:
         return no(2, "nothing written, %s" % e)
     if a.apply:
@@ -894,7 +895,7 @@ def guard_section(out, a, name, target, fields, gh):
         return
     prof = {"project": name, "project_path": target, **fields}
     try:
-        found = guard.find({name: prof}, os.path.join(lib.MACHINE, "plugins"), gh, name)
+        found = guard.find({**lib.projects(), name: prof}, os.path.join(lib.MACHINE, "plugins"), gh, name)
     except guard.GhError as e:
         out.say("ruleset      not looked at: %s" % e)
         out.lack("review gate", "%splasma guard: %s" % (lib.NOT_ARMED, e), False)

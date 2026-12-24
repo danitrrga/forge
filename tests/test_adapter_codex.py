@@ -12,8 +12,7 @@
   trust gate  `codex trust` doctor row checks ~/.codex/config.toml `[projects."<path>"]` `trust_level = "trusted"`
               for managed projects: PASS when trusted, FAIL naming the project and how to trust it when missing or
               untrusted, SKIP when Codex is off
-  gaps        codex.CAPABILITIES names AGENTS.local.md, common_opt_out and common_exclude, matching doctor's
-              `harness gaps` row
+  gaps        doctor's `harness gaps` row lists what Codex does not get now, by codex_harness
 
 Everything runs in-process against a toy HOME and toy checkout paths (including a path with spaces); nothing real
 is read or written, and no test depends on symbolic links so the full suite runs on both Windows and POSIX.
@@ -598,11 +597,52 @@ def test_trust_gate():
           res_pass.level == "PASS" and "2" in res_pass.detail, res_pass)
 
 
+# ------------------------------------------------------------------------------------------------ 5. Gaps
+def test_gaps():
+    """The `harness gaps` row lists what Codex does not get now. Red before: "gaps: codex_harness true lists only what is missing --
+    ['skills', 'mcp', 'hooks', 'deny', 'instructions']"."""
+    def listed():
+        rows = [r.detail.split("Codex ", 1)[1].split(": ", 1) for r in adapters.gaps() if "Codex " in r.detail]
+        return dict(rows)
+
+    set_plasma_json(codex=True, harness=False)
+    check("gaps (control): codex_harness false lists every feature Codex lacks",
+          list(listed()) == ["skills", "mcp", "hooks", "deny", "instructions"], listed())
+    set_plasma_json(codex=True, harness=True)
+    got = listed()
+    check("gaps: codex_harness true lists only what is missing", list(got) == ["skills", "hooks", "instructions"], list(got))
+    check("gaps: codex_harness true, of the hooks only the command guard is missing",
+          "no command guard" in got.get("hooks", "") and "only with" not in got.get("hooks", ""), got.get("hooks"))
+
+
+# ------------------------------------------------------------------------------------- 6. The rules header
+def test_rules_header():
+    """The header names a command plasma accepts, and a file with the header plasma wrote before is still plasma's. Red before:
+    "header: names plasma sync --apply --all -- # Managed by plasma -- do not edit by hand; plasma sync --apply rewrites this file."."""
+    codex = adapters.get("codex")
+    check("header: names plasma sync --apply --all", "plasma sync --apply --all rewrites" in codex.RULES_HEADER, codex.RULES_HEADER)
+    proj = os.path.join(TOY, "proj-old-header")
+    git_repo(proj)
+    path = os.path.join(proj, ".codex", "rules", "plasma.rules")
+    old = "# Managed by plasma -- do not edit by hand; plasma sync --apply rewrites this file.\n\n"
+    prof = {"project": "proj-old-header", "project_path": proj, "servers": []}
+    ctx = lib.Ctx(True, None, True)
+    seed(path, old)
+    set_plasma_json(codex=True, harness=True)
+    line = codex.write_codex_rules(ctx, prof, [])
+    check("header: a file with the old header is written again", "(updated)" in line and read(path).startswith(codex.RULES_HEADER), line)
+    seed(path, old)
+    codex.drop_codex_rules(ctx, prof)
+    check("header: a file with the old header is taken out", not os.path.exists(path), path)
+
+
 def main():
     test_hooks()
     test_mcp_merge()
     test_deny_rules()
     test_trust_gate()
+    test_gaps()
+    test_rules_header()
     sandbox.cleanup(failed=bool(failures))
 
 

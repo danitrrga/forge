@@ -172,11 +172,11 @@ class Sandbox:
         names = set()
         for rel in ("config/mcp-registry.json",):
             names |= set(re.findall(r"\$\{(\w+)\}", read(os.path.join(self.stack, rel))))
-        # A project's `env` value of the form ${NAME} is resolved from the secrets too (skills.write_settings_local).
+        # A ${NAME} in a project's `env` value is resolved from the secrets too (skills.write_settings_local).
         for p in glob.glob(os.path.join(self.stack, "config", "projects", "*.claude.json")):
             env = read_json(p).get("env")
-            names |= {m.group(1) for v in (env.values() if isinstance(env, dict) else ())
-                      for m in [re.fullmatch(r"\$\{(\w+)\}", v) if isinstance(v, str) else None] if m}
+            names |= {n for v in (env.values() if isinstance(env, dict) else ()) if isinstance(v, str)
+                      for n in re.findall(r"\$\{(\w+)\}", v)}
         write_json(os.path.join(self.machine, "credentials", "secrets.json"), {n: "fake-" + n for n in sorted(names)}, 0o600)
         # Every reader opens credentials/secrets.json (mcp.secrets_file); an old config/secrets.json the copy carried goes.
         link = os.path.join(self.stack, "config", "secrets.json")
@@ -303,17 +303,16 @@ def exercise(sb, check):
                                        cwd=sb.plasma, env=sb.env(), capture_output=True, text=True).stdout.strip()
     inst0 = installed()
 
-    # The first two runs exit 1: the seeded user-scope mcpServers and the dup/ duplicate key are
-    # foreign writes each repairs on a '!' line (agent_config's exit rule; both exited 0
-    # before it). The run after them has nothing left to repair and exits 0.
+    # The seeded user-scope mcpServers and the dup/ duplicate key are foreign writes the first --apply repairs: a repair that worked
+    # is no failure, so both runs exit 0.
     code, out = sb.run("dry-run", [])
-    check("dry-run exits 1 (it would repair two foreign writes) and writes nothing (mtimes included)",
-          code == 1 and sb.manifests["dry-run"] == m0,
+    check("dry-run exits 0 (it would repair two foreign writes) and writes nothing (mtimes included)",
+          code == 0 and sb.manifests["dry-run"] == m0,
           "exit %d, changed %s: %s" % (code, changed(m0, sb.manifests["dry-run"]), tail(out)))
 
     code, out = sb.run("apply", ["--apply"])
     m1 = sb.manifests["apply"]
-    check("--apply exits 1 (it repairs two foreign writes)", code == 1, tail(out))
+    check("--apply exits 0 (it repairs two foreign writes)", code == 0, tail(out))
     inst1 = installed()
     check("installed_root() is None before the first --apply and the sandbox copy after it",
           inst0 == "None" and inst1 == sb.plasma, "before %r, after %r" % (inst0, sb.norm(inst1)))

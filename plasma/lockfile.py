@@ -117,10 +117,10 @@ def mcp():
 
 
 def collect():
-    """(the lock document, problems): what this machine has, sorted. A section with nothing in it is left out."""
+    """(the lock document, problems): what this machine has, sorted, every section in it."""
     problems = []
     doc = {"plugins": plugins(), "skills": skills(problems), "mcp": mcp()}
-    return {k: v for k, v in sorted(doc.items()) if v}, problems
+    return dict(sorted(doc.items())), problems
 
 
 def summary(doc):
@@ -156,7 +156,7 @@ def cmd_lock(a):
     raw_old = lib.read_json(path())
     old = raw_old if isinstance(raw_old, dict) else {}
     diff = changes(old, doc)
-    if not diff:
+    if not diff and os.path.exists(path()):
         print("config/plasma.lock.json is up to date")
         return 0
     for line in diff:

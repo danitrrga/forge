@@ -4,7 +4,9 @@ seeded copy of the engine depends on that), and plasma/testgroup.py uses the ver
 import contextlib
 import os
 import shutil
+import stat
 import subprocess
+import sys
 import tempfile
 
 
@@ -25,6 +27,19 @@ def inside_checkout(directory):
     return r.returncode == 0 and r.stdout.strip() == "true"
 
 
+def _remove(path):
+    """Remove the tree `path`, leaving without a word what cannot go. Windows deletes no read-only file, as git's objects are, so there the
+    mark is lifted first (sysutil.rmtree does the same; this module imports nothing of plasma)."""
+    def lift(func, p, _):
+        try:
+            if os.name == "nt":
+                os.chmod(p, stat.S_IWRITE)
+                func(p)
+        except OSError:
+            pass
+    shutil.rmtree(path, **{"onexc" if sys.version_info >= (3, 12) else "onerror": lift})
+
+
 @contextlib.contextmanager
 def private_tmp(env, keep=None):
     """The environment for test children, a copy of `env`. When its temp dir (TMPDIR, else the default) is
@@ -43,4 +58,4 @@ def private_tmp(env, keep=None):
         yield env
     finally:
         if not (keep and keep()):
-            shutil.rmtree(made, ignore_errors=True)
+            _remove(made)

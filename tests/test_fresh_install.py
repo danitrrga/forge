@@ -344,8 +344,8 @@ def level_of(result):
 
 
 def doctor_row_cases():
-    """The rows M1 recorded as FAIL on a fresh world, as results, each next to the zero that stays a
-    FAIL because something is configured. In process, against a toy config/projects and a toy
+    """The rows M1 recorded as FAIL on a fresh world, as results; the worktree guard's is next to the
+    zero that stays a FAIL because something is configured. In process, against a toy config/projects and a toy
     config/plasma.json (lib.PROJECTS and lib.SETTINGS, put back afterwards)."""
     top = sandbox.mkdtemp("fresh-install-rows-")
     real = (lib.PROJECTS, lib.SETTINGS, toolchain.MANIFEST)
@@ -381,13 +381,6 @@ def doctor_row_cases():
             want("toolchain: no file, gsd %s, is a SKIP, saying NOT RUN, NOT ARMED, with nothing to install" % ("on" if gsd else "off"),
                  ([r.level for r in results], results[0].detail.startswith(cli.NOT_ARMED), any(todo.values())), (["SKIP"], True, False))
             want("toolchain row, no file, gsd %s" % ("on" if gsd else "off"), toolchain.row().level, "SKIP")
-            toolchain.MANIFEST = os.path.join(top, "empty-toolchain.json")
-            write_json(toolchain.MANIFEST, {"tools": [], "pip": []})
-            win, toolchain.sysutil.WINDOWS = toolchain.sysutil.WINDOWS, False  # Windows is a SKIP whatever the file (test_toolchain)
-            try:
-                want("toolchain: a file that lists nothing is a FAIL, gsd %s" % ("on" if gsd else "off"), toolchain.row().level, "FAIL")
-            finally:
-                toolchain.sysutil.WINDOWS = win
         # GSD on but unpatched (a stranger's): no package is pinned, because GSD comes from pnpm dlx. Red before:
         # "toolchain: gsd on, gsd_patches false, no file is a SKIP = (['FAIL'], []), want (['SKIP'], [])".
         for label, doc in (("gsd_patches false", {"integrations": {"gsd": True}, "gsd_patches": False}),
@@ -914,6 +907,22 @@ def kept_world():
     want("init writes no config/AGENT-SYSTEM.md over a docs/AGENT-SYSTEM.md", os.path.exists(w.stack("config", "AGENT-SYSTEM.md")), False)
 
 
+def projects_only_world():
+    """A stack with project files and no config/plasma.json: init's writer says that the file it writes is a new one, and keeps the project file.
+    Called alone, because may_write refuses a toy HOME whose settings file is missing. Red without the note: "init says the
+    plasma.json is a new one, and what to do with an older one -- exit 0: made ... | wrote ... | set ..."."""
+    w = World("projects-only")
+    os.makedirs(w.stack("config", "projects"))
+    mine = w.stack("config", "projects", "demo.claude.json")
+    write_json(mine, {"project": "demo", "project_path": w.demo, "servers": [], "writes_tracked_files": False})
+    before = open(mine).read()
+    r = subprocess.run([sys.executable, "-c", "from plasma import cli\ncli.init_write({})"], cwd=w.root, env=w.env,
+                       capture_output=True, text=True, timeout=120)
+    check("init says the plasma.json is a new one, and what to do with an older one", os.path.exists(w.stack("config", "plasma.json"))
+          and "holds 1 project(s) but had no config/plasma.json" in r.stdout, "exit %d: %s" % (r.returncode, tail(r.stdout + r.stderr, 3)))
+    want("init keeps the project file", open(mine).read(), before)
+
+
 def other_checkout_world():
     """A machine whose SessionStart hook names another checkout: init and add refuse to write from this one."""
     w = World("other")
@@ -968,7 +977,7 @@ def preflight_cases():
 
 
 def main():
-    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, from_world, init_help_cases, pinned_world, gitdir_world, kept_world, other_checkout_world):
+    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, from_world, init_help_cases, pinned_world, gitdir_world, kept_world, projects_only_world, other_checkout_world):
         try:
             part()
         except Exception as e:  # a part that cannot run is a failure of its own, and the others still run

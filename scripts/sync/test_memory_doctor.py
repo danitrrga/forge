@@ -42,6 +42,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import threading
 import traceback
@@ -156,13 +157,15 @@ def integration(name, value):
     md.lib.settings.cache_clear()
 
 
-def mb_run(profs, skipped=()):
+def mb_run(profs, skipped=(), known=None):
     """main() over a toy world whose project files are `profs` (as lib.projects() returns them) and `skipped` (files that could not
     be read). Returns (rc, lines)."""
     root = sandbox.mkdtemp("memdoctor-mb-")
     md.CODEX_HOME = os.path.join(root, "codex")
     integration("codex", False)
     md.KNOWN, md.HOME = os.path.join(root, "known.json"), root
+    if known is not None:
+        write(md.KNOWN, json.dumps({"known": known}))
     profs = {n: dict(p, project_path=os.path.join(root, p["project_path"])) for n, p in profs.items()}
 
     def projects(skipped_out=None):
@@ -199,8 +202,13 @@ def backend_cases(failures, cases):
         expect("one backend (control): the row PASSes", has(lines, "PASS", "memory-one-backend", "1 project(s) examined, 1 with a backend")
                and not has(lines, "FAIL", "memory-"), rc, lines)
         rc, lines = mb_run({"toy": {"project_path": "toy", "plugins_keep": [LITE]}, "bare": {"project_path": "bare"}})
-        expect("no backend beside one: memory-backend FAIL and the row FAILs", rc == 1 and has(lines, "FAIL", "memory-backend", "bare has no memory backend")
-               and has(lines, "FAIL", "memory-one-backend", "1 failing"), rc, lines)
+        # A project without a memory is allowed, and named. Red before: "exit 1; output [... '  FAIL  memory-backend     bare has no memory backend ...".
+        expect("no backend beside one: a WARN naming the project, the row PASSes", rc == 0 and has(lines, "WARN", "memory-backend", "bare has no memory backend")
+               and has(lines, "PASS", "memory-one-backend", "1 without one") and not has(lines, "FAIL", ""), rc, lines)
+        rc, lines = mb_run({"toy": {"project_path": "toy", "plugins_keep": [LITE]}, "bare": {"project_path": "bare"}},
+                           known={"bare/memory-backend": {"why": "none wanted", "since": "then"}})
+        expect("a project declared without memory: KNOWN, no WARN and not stale", rc == 0 and has(lines, "KNOWN", "memory-backend", "none wanted")
+               and not has(lines, "WARN", "") and not has(lines, "STALE", ""), rc, lines)
         rc, lines = mb_run({"bare": {"project_path": "bare"}})
         expect("no project grants a backend: the row is NOT RUN, NOT ARMED", rc == 0 and has(lines, "", "memory-one-backend", "NOT RUN, NOT ARMED")
                and not has(lines, "FAIL", "memory-"), rc, lines)
@@ -209,6 +217,67 @@ def backend_cases(failures, cases):
             lines, "FAIL", "memory-one-backend", "1 project file(s) could not be read: broken.claude.json"), rc, lines)
     finally:
         md.KNOWN, md.CODEX_HOME, md.HOME, md.lib.projects = real
+        integration("codex", True)
+
+
+def lite_installed_cases(failures, cases):
+    """lite-capture-agrees: the plugin on in settings.local.json and not installed in Claude Code is a FAIL, since nothing captures then.
+    Red before: "FAIL on and not installed: exit 1; output ['  PASS  lite-capture-agrees plugin enabled']"."""
+    lite = md.memory.LITE_PLUGIN
+    installed = os.path.join(md.lib.HOME, ".claude", "plugins", "installed_plugins.json")
+    on = json.dumps({"enabledPlugins": {lite: True}})
+    for label, doc, level, text in (("on and not installed", None, "FAIL", "claude plugin install " + lite),
+                                    ("on, another plugin installed", {"plugins": {"other@market": [{"version": "1"}]}}, "FAIL", "claude plugin install " + lite),
+                                    ("on and installed", {"plugins": {lite: [{"version": "1"}]}}, "PASS", "installed")):
+        if doc is not None:
+            os.makedirs(os.path.dirname(installed), exist_ok=True)
+            write(installed, json.dumps(doc))
+        rc, lines = run_full(None, settings=on)
+        cases[0] += 1
+        if not has(lines, level, "lite-capture-agrees", text):
+            failures.append("%s: exit %r; output %r" % (label, rc, [ln for ln in lines if "lite-capture" in ln]))
+    os.remove(installed)
+
+
+def doctor_row_cases(failures, cases):
+    """The `memory` row of `plasma doctor`, run in the toy engine over its real script: a project without a memory beside one that has it is a WARN
+    naming it, with the command of the detailed check, which runs from any folder; a FAIL names that command too.
+    Red before: "the row is a WARN naming the project: ['none', "... AttributeError: module 'plasma.cli' has no attribute 'memory_row' ..."]" (the row was a
+    command, whose exit code is a PASS or a FAIL only)."""
+    projects, home = os.path.join(STACK, "config", "projects"), os.path.join(WORLD, "home")
+    for f in os.listdir(projects):
+        os.remove(os.path.join(projects, f))
+    for name, keep in (("toy", [md.memory.LITE_PLUGIN]), ("bare", [])):
+        write(os.path.join(projects, name + ".claude.json"), json.dumps({"project": name, "project_path": "~/" + name, "plugins_keep": keep}))
+    integration("codex", False)
+
+    def row(*only):
+        r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r)\nfrom plasma import cli\nr = cli.memory_row(*sys.argv[1:])\nprint(r.level)\nprint(r.detail)"
+                            % WORLD, *only], cwd=home, env=sandbox.bare_env(home, WORLD), capture_output=True, text=True, timeout=60)
+        return (r.stdout.splitlines() or ["none", r.stderr[-400:]])[:2]
+
+    def expect(label, ok, got):
+        cases[0] += 1
+        if not ok:
+            failures.append("%s: %r" % (label, got))
+    try:
+        got = row()
+        expect("the row is a WARN naming the project", got[0] == "WARN" and "no memory backend" in got[1] and ": bare -- " in got[1], got)
+        script = os.path.join(WORLD, "scripts", "sync", "memory_doctor.py").replace("\\", "/")
+        expect("the row's command names the script by its full path", script in got[1].replace("\\", "/") and "--verbose" in got[1], got)
+        expect("doctor NAME of the project that has one is no WARN", row("toy")[0] == "PASS", row("toy"))
+        # The only memory a Hindsight one whose client is not on this machine: the row still names the project without one, and says what it did
+        # not look at. Red before: "beside a Hindsight project with no client here: ['SKIP', 'NOT RUN, NOT ARMED: the Hindsight client is not staged ...".
+        os.makedirs(os.path.join(home, "toy"))
+        write(os.path.join(projects, "toy.claude.json"), json.dumps({"project": "toy", "project_path": "~/toy", "plugins_keep": [],
+              "memory": {"backend": "hindsight", "url": "http://127.0.0.1:1", "bank": "toy"}}))
+        got = row()
+        expect("beside a Hindsight project with no client here", got[0] == "WARN" and ": bare; " in got[1] and "NOT RUN, NOT ARMED" in got[1], got)
+        expect("that Hindsight project alone is a SKIP (control)", row("toy")[0] == "SKIP", row("toy"))
+        write(os.path.join(projects, "broken.claude.json"), "{")
+        got = row()
+        expect("a FAIL names the same command", got[0] == "FAIL" and script in got[1].replace("\\", "/"), got)
+    finally:
         integration("codex", True)
 
 
@@ -512,6 +581,8 @@ def main():
         md.memory.LITE_ROOT = real_root
 
     backend_cases(failures, cases)
+    lite_installed_cases(failures, cases)
+    doctor_row_cases(failures, cases)
     hindsight_cases(failures, cases)
     for msg in failures:
         print("FAIL", msg)

@@ -13,9 +13,11 @@ Red before, tests/sandbox.py's bare_env on Windows (no USERPROFILE: Python canno
   FAIL variables under the toy home = {'USERPROFILE': None, 'HOMEDRIVE+HOMEPATH': None, 'APPDATA': None, 'LOCALAPPDATA': None}, want {}
   FAIL SYSTEMROOT kept = None, want '<the system root>'
 """
+import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -73,6 +75,7 @@ def main():
              "LOCALAPPDATA": os.path.dirname(os.path.dirname(e["LOCALAPPDATA"]))}
     want("HOME in extra: the Windows home variables", {k: v for k, v in moved.items() if v != other}, {})
     set_home_case(tmp)
+    private_tmp_case(tmp)
     return report()
 
 
@@ -104,6 +107,28 @@ def set_home_case(tmp):
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+
+
+def private_tmp_case(tmp):
+    """The folder private_tmp makes, when TMPDIR is inside a checkout, goes with a read-only file in it, as git's objects are: Windows deletes
+    none before the mark is lifted. Seen failing first, on Windows: "private_tmp: the folder it made is gone = False, want True"."""
+    spec = importlib.util.spec_from_file_location("tmpscope_case", os.path.join(sandbox.PLASMA, "plasma", "tmpscope.py"))
+    tmpscope = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tmpscope)
+    repo = os.path.join(tmp, "a-checkout")
+    subprocess.run(["git", "init", "-q", repo], check=True, env=tmpscope.clean_env())
+    with tmpscope.private_tmp(dict(os.environ, TMPDIR=repo)) as env:
+        made = env["TMPDIR"]
+        obj = os.path.join(made, "objects", "ab")
+        os.makedirs(os.path.dirname(obj))
+        with open(obj, "w", encoding="utf-8") as fh:
+            fh.write("x")
+        os.chmod(obj, 0o444)
+    want("private_tmp: it made a folder of its own", norm(made) != norm(repo), True)
+    want("private_tmp: the folder it made is gone", not os.path.lexists(made), True)
+    if os.path.lexists(made):  # this case's own leftover
+        os.chmod(obj, 0o666)
+        shutil.rmtree(made)
 
 
 def report():
