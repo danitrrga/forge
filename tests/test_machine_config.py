@@ -183,6 +183,7 @@ def projects_here():
     put(os.path.join(root, "config", "projects", "away.claude.json"), {"project_path": os.path.join(TOY, "projects", "not-here")})
     r = with_root(root, cli.absent_projects_row)
     want("projects here: a SKIP naming the project", (r.level, "away" in r.detail), ("SKIP", True))
+    want("projects here: no word NAME for the reader to fill in", "NAME" in r.detail, False)  # red before: True ("then plasma sync --apply NAME")
     want("projects here: the link command of this system", ("mklink /J" if sysutil.WINDOWS else "ln -s") in r.detail, True)
 
 

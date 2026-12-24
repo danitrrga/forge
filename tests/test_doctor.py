@@ -800,7 +800,9 @@ def guard_cases(tmp):
     # still holding the pre--P guard entry = (['PASS'], ...), want (['FAIL'], True)".
     rows = smoke(guard_world(tmp, "beforep", entry="before -P"), "command_guard_smoke")
     want("a project still holding the pre--P guard entry", (levels(rows), "want exactly one" in rows[0][2]), (["FAIL"], True))
-    want("the guard row's fix names plasma sync --apply NAME", "plasma sync --apply NAME" in dict((c[0], c[2]) for c in cli.CHECKS)["command guard"], True)
+    # Red before: "the guard row's fix names its project = (False, True), want (True, False)" (it printed the word NAME).
+    want("the guard row's fix names its project", ("plasma sync --apply beforep" in rows[0][2], "NAME" in rows[0][2] + dict((c[0], c[2]) for c in cli.CHECKS)["command guard"]),
+         (True, False))
     want("a guard entry with another command", levels(smoke(guard_world(
         tmp, "other", entry="python3 /elsewhere/hooks/guard_tool_use.py"), "command_guard_smoke")), ["FAIL"])
     want("no settings.local.json", levels(smoke(guard_world(tmp, "nofile", entry="missing"), "command_guard_smoke")), ["FAIL"])
@@ -809,7 +811,7 @@ def guard_cases(tmp):
     # before, each was "= ['PASS'], want ['FAIL']").
     for label, extra in BAD_HOOKS:
         rows = smoke(guard_world(tmp, "bad" + label.replace(" ", ""), hook_extra=extra), "command_guard_smoke")
-        want("a guard entry with " + label, (levels(rows), "by hand" in rows[0][2]), (["FAIL"], True))
+        want("a guard entry with " + label, (levels(rows), "by hand" in rows[0][2], "NAME" in rows[0][2]), (["FAIL"], True, False))
     # Present and canonical, but a guard that lets the canary through, refuses everything, or crashes.
     want("a guard that allows the canary", levels(smoke(guard_world(tmp, "lax", guard="import sys\n"), "command_guard_smoke")), ["FAIL"])
     want("a guard that refuses everything", levels(smoke(guard_world(
@@ -929,8 +931,8 @@ def wtguard_cases(tmp):
     want("worktree guard: the entry removed", (levels(rows), "settings.local.json" in rows[0][2]), (["FAIL"], True))
     rows = smoke(wtguard_world(tmp, "beforep", entry="before -P"), "worktree_guard_smoke")
     want("worktree guard: a project still holding the pre--P entry", (levels(rows), "want exactly one" in rows[0][2]), (["FAIL"], True))
-    want("worktree guard: the row's fix names plasma sync --apply NAME",
-         "plasma sync --apply NAME" in dict((c[0], c[2]) for c in cli.CHECKS)["worktree guard"], True)
+    want("worktree guard: the row's fix names its project", ("plasma sync --apply beforep" in rows[0][2], "NAME" in rows[0][2] + dict((c[0], c[2]) for c in cli.CHECKS)["worktree guard"]),
+         (True, False))
     for label, entry in (("two entries", "twice"), ("no matcher", "nomatcher"), ("matcher Write", "matcher Write"),
                          ("another command", "python3 /elsewhere/hooks/worktree_guard.py"), ("no file", "missing")):
         want("worktree guard: %s" % label, levels(smoke(wtguard_world(tmp, "e" + label.replace(" ", ""), entry=entry), "worktree_guard_smoke")), ["FAIL"])
@@ -1524,9 +1526,10 @@ def secret_store_cases(tmp):
           "move config/secrets.json to credentials/secrets.json" in at(missing, 0)[1], "create it as {}" in at(missing, 0)[1]),
          ("FAIL", True, True, False))
     nothing = world("nothing", None)
-    want("control: no store and no config/secrets.json says to create it as {}",
-         (at(nothing, 0)[0], "create it as {}" in at(nothing, 0)[1], "move config/secrets.json" in at(nothing, 0)[1]),
-         ("FAIL", True, False))
+    # `plasma init` refuses on a machine that is set up, so the fix is the file itself. Red before: "... = ('FAIL', True, False, True), want (..., False)".
+    want("no store and no config/secrets.json says to create it as {}, not to run plasma init",
+         (at(nothing, 0)[0], "create it as {}" in at(nothing, 0)[1], "move config/secrets.json" in at(nothing, 0)[1], "plasma init" in at(nothing, 0)[1]),
+         ("FAIL", True, False, False))
     bad = world("bad", "[]")
     want("a store that is not an object is a FAIL", (at(bad, 0)[0], "unreadable" in at(bad, 0)[1]), ("FAIL", True))
     # Negative control: the WARN is the copy's, not every store's: the same store with no config/secrets.json is a PASS.

@@ -400,7 +400,7 @@ is missing, unreadable or holds a `permissions` of the wrong shape (the fix is t
 
 ### doctor: secret store
 `~/.plasma/credentials/secrets.json` is there and holds a JSON object: every reader opens it directly, so no `${VAR}` resolves without it. A FAIL when it is missing (a `config/secrets.json` beside it may hold the values:
-move it) or not an object; fix: create it as `{}` with mode 600 (`plasma init` does). A WARN while an old `config/secrets.json` is a file or folder that can hold stale values: compare it with the store, then delete it.
+move it) or not an object; fix: create it by hand as `{}`, with mode 600 on Linux and macOS. A WARN while an old `config/secrets.json` is a file or folder that can hold stale values: compare it with the store, then delete it.
 
 ### doctor: framework ignore
 For every project that lists a plugin with an `ignore` block, git answers as the plugin needs for sample paths (its working documents not ignored, its per-project file and worktree folders ignored), asked of a scratch repository

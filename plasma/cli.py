@@ -600,7 +600,9 @@ def guard_config_error(name):
 # timeout or async, so `plasma sync --apply` alone does not mend it (found with Codex: "type":
 # "prompt" and "timeout": 0 both passed this row).
 NOT_CANONICAL = ("; an entry with the canonical command but another type, timeout or key is kept by plasma sync, "
-                 "so delete it by hand from settings.local.json and run plasma sync --apply NAME")
+                 "so delete it by hand from settings.local.json")
+# What a guard row's FAIL says to do, with the project and the script under hooks/.
+GUARD_FIX = "%s -- plasma sync --apply %s; if the entry is there, hooks/%s itself does not refuse"
 
 
 def guard_hook_entries(hooks, script):
@@ -682,9 +684,9 @@ def command_guard_smoke(only=None):
                 rows.append(lib.not_here_result("guard " + name, name))
                 continue
             why = guard_problem(name, prof)
-            rows.append(lib.Result("FAIL", "guard " + name, why) if why else lib.Result(
+            rows.append(lib.Result("FAIL", "guard " + name, GUARD_FIX % (why, name, skills.GUARD_SCRIPT)) if why else lib.Result(
                 "PASS", "guard " + name, "one canonical entry, config ok, `%s` refused, `%s` allowed" % (GUARD_CANARY, GUARD_BENIGN)))
-    rows += [lib.Result("FAIL", "guard " + n, why) for n, why in guard_project_errors("command_guard", only)]
+    rows += [lib.Result("FAIL", "guard " + n, "%s -- fix config/projects/%s.claude.json" % (why, n)) for n, why in guard_project_errors("command_guard", only)]
     return rows or lib.Result("PASS", "command guard", "%s does not turn it on, or is frozen" % only if only
                               else "no project turns it on")
 
@@ -756,10 +758,10 @@ def worktree_guard_smoke(only=None):
             rows.append(lib.not_here_result("worktree guard " + name, name))
         elif only in (None, name):
             why = worktree_guard_problem(name, prof)
-            rows.append(lib.Result("FAIL", "worktree guard " + name, "%s (%d guarded)" % (why, len(guarded))) if why
+            rows.append(lib.Result("FAIL", "worktree guard " + name, GUARD_FIX % ("%s (%d guarded)" % (why, len(guarded)), name, WT_SCRIPT)) if why
                         else lib.Result("PASS", "worktree guard " + name, "one canonical entry; from a toy worktree a Write "
                                         "into its main checkout refused, one inside allowed (%d guarded)" % len(guarded)))
-    rows += [lib.Result("FAIL", "worktree guard " + n, why) for n, why in guard_project_errors("worktree_guard", only)]
+    rows += [lib.Result("FAIL", "worktree guard " + n, "%s -- fix config/projects/%s.claude.json" % (why, n)) for n, why in guard_project_errors("worktree_guard", only)]
     if rows:
         return rows
     if only:
@@ -769,7 +771,7 @@ def worktree_guard_smoke(only=None):
     frozen = [n for n, p in sorted(lib.projects().items()) if lib.worktree_guard_on(p) and p.get("frozen")]
     if frozen:
         return lib.Result("FAIL", "worktree guard", "checked 0 projects: %s turn(s) it on but frozen, so plasma wires "
-                          "nothing for them, and a check that saw nothing is not a pass" % ", ".join(frozen))
+                          "nothing for them, and a check that saw nothing is not a pass -- lift `frozen` in the project file" % ", ".join(frozen))
     return lib.Result("SKIP", "worktree guard", NOT_ARMED + "no project turns on worktree_guard")
 
 
@@ -1244,7 +1246,7 @@ def secret_store_row():
                               "config/secrets.json is -- if it holds the values, move config/secrets.json to "
                               "credentials/secrets.json (mode 600)")
         return lib.Result("FAIL", "secret store", "credentials/secrets.json is not there, so no ${VAR} resolves -- create it as {} "
-                          "with mode 600 (plasma init does)")
+                          "by hand: %s (mode 600 on Linux and macOS)" % lib.short(store))
     keys = len([k for k in doc if not k.startswith("_")])
     if os.path.lexists(old) and not os.path.islink(old):
         return lib.Result("WARN", "secret store", "config/secrets.json is a file or folder that is not a link, a copy that can "
@@ -1625,7 +1627,7 @@ def absent_projects_row():
     if absent:
         return lib.Result("SKIP", "projects here", "%d of %d project(s) have no folder on this machine, so nothing is written for them: "
                           "%s (a typo in project_path looks the same) -- a folder that is elsewhere on this machine needs a link at its "
-                          "project_path: %s, then plasma sync --apply NAME" % (
+                          "project_path: %s, then plasma sync --apply --all" % (
                               len(absent), len(profs), ", ".join(absent),
                               'cmd /c mklink /J "PROJECT_PATH" "FOLDER"' if sysutil.WINDOWS else "ln -s FOLDER PROJECT_PATH"))
     return lib.Result("PASS", "projects here", "the folder of each of %d project(s) is on this machine" % len(profs))
@@ -1928,8 +1930,9 @@ CHECKS = [
     ("frozen drift", frozen_drift, "plasma writes nothing there, and Claude Code rewrites the file itself (approvals, permissions); lift `frozen` in the project file to bring it back to the generator's output"),
     ("instruction files", instruction_file_blocks, "plasma never writes in a project: the change is in that project's repo"),
     ("agents md", agents_md_row, ""),
-    ("command guard", command_guard_smoke, "plasma sync --apply NAME; if the entry is there, hooks/guard_tool_use.py itself does not refuse"),
-    ("worktree guard", worktree_guard_smoke, "plasma sync --apply NAME; if the entry is there, hooks/worktree_guard.py itself does not refuse"),
+    # Their failures name the project and the fix, so the rows' are empty.
+    ("command guard", command_guard_smoke, ""),
+    ("worktree guard", worktree_guard_smoke, ""),
     ("ponytail", ponytail_row, "the project's hooks run hooks/ponytail_subagent.py once under SubagentStart and once under UserPromptSubmit (and once under SessionStart for the reviewer workers of `apex wave run`); a probe that fails names Ponytail's install (claude plugin marketplace add DietrichGebert/ponytail, then claude plugin install ponytail@ponytail)"),
     # Its failures and warnings carry their own fix, so the row's is empty.
     ("memory", memory_row, ""),
