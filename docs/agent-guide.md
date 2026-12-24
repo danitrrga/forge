@@ -184,7 +184,7 @@ a `plasma run` inside a `plasma run` is refused.
 is the probe the function asks. Nothing is installed: the person writes the output into their shell's own file. On Windows use `plasma start @NAME`.
 
 ### plasma lock
-`plasma lock [--apply]` records the versions of what mise does not install (plugins, outside skills, MCP packages) in `config/plasma.lock.json`.
+`plasma lock [--apply]` records the versions of what mise does not install (plugins, outside skills, MCP packages) in `config/plasma.lock.json`. With nothing to record it writes the file with empty sections.
 
 ### plasma update
 `plasma update [NAME... | --all] [--apply]` shows what each `track: latest` entry of `config/toolchain.json` would move to; NAME may also be a plugin or `plasma` (the engine: `git pull --ff-only` of a clone under `~/.plasma`), and `--all` covers the entries, the plugins, the engine and the stack (`~/stack`, pulled the same way when it is a git repository);
