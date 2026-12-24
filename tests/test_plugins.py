@@ -264,6 +264,10 @@ if row is not None:
     row = plugins_row(a={"plugins": ["absent"]})
     check("plugins row: FAIL naming a missing folder and `plasma plugin add`", row.level == "FAIL" and "absent" in row.detail
           and "plasma plugin add" in row.detail, row)
+    # For one project, its own plugins alone. Red before: "TypeError: plugins_row() takes 0 positional arguments but 1 was given".
+    projects_of(a={"plugins": ["absent"]}, b={"plugins": ["toy"]}, c={})
+    got = [ROWS["plugins"](n) for n in ("a", "b", "c")]
+    check("plugins row for one project: its own plugins", [r.level for r in got] == ["FAIL", "PASS", "SKIP"] and "c lists no plugin" in got[2].detail, got)
     # #492: a plugin that is only a local folder on the first machine: the message says so and gives both next steps.
     # Seen failing before the fix: the row said only "no plugin of that name here" with no word on a local-only folder or on pushing it.
     check("plugins row: FAIL tells the local-only story and both next steps", all(t in row.detail for t in (

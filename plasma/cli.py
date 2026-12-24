@@ -132,12 +132,12 @@ def skill_name_clashes(only=None):
 DANGLING_REFS = 3  # verify_skill_refs.py's exit code for names not installed on this machine (its DANGLING)
 
 
-def skill_refs_row():
-    """The `skill refs` row: scripts/sync/verify_skill_refs.py, whose exit code says what it found. 0 is a PASS (it says how many projects and
+def skill_refs_row(only=None):
+    """The `skill refs` row (just project `only`, when given): scripts/sync/verify_skill_refs.py, whose exit code says what it found. 0 is a PASS (it says how many projects and
     names it looked at). 3 is a WARN naming each project and the skills_keep names not installed on this machine: a skill can be installed on
     another machine of the user's, so a dangling name alone is not a defect of the project. Any other exit is a FAIL (an empty skills_keep,
     a project file that cannot be read, no project read at all). A dangling exit whose lines cannot be read back is a FAIL too."""
-    r = lib.run(["scripts/sync/verify_skill_refs.py"], capture=True)
+    r = lib.run(["scripts/sync/verify_skill_refs.py"] + ([only] if only else []), capture=True)
     out = (r.stdout or r.stderr).strip().splitlines() or [""]
     last = out[-1].strip()
     if r.returncode == 0:
@@ -1553,12 +1553,12 @@ def hook_programs_row():
     return lib.Result("PASS", "hook programs", "%d hooks of %s, each program is a file%s" % (looked, lib.short(hooks.USER_SETTINGS), note))
 
 
-def server_programs_row():
-    """The `server programs` row: _server_programs' verdict, and beside it a SKIP naming each server the generator leaves out of a
+def server_programs_row(only=None):
+    """The `server programs` row (just project `only`, when given): _server_programs' verdict, and beside it a SKIP naming each server the generator leaves out of a
     project here because its secret is missing (mcp.armed): that is how one machine opts out of a server, so never a FAIL. Without a
     store that loads nothing is left out, and the `secret store` row FAILs."""
     unarmed = {}
-    row = _server_programs(unarmed)
+    row = _server_programs(unarmed, only)
     if not unarmed:
         return row
     return [row, lib.Result("SKIP", "server programs", NOT_ARMED + "%d server(s) left out on this machine, a secret of theirs is missing in "
@@ -1566,7 +1566,7 @@ def server_programs_row():
                                 "%s (%s): %s" % (s, ", ".join(ps), names) for (s, names), ps in sorted(unarmed.items()))))]
 
 
-def _server_programs(unarmed):
+def _server_programs(unarmed, only=None):
     """The `server programs` row: the registry servers that the projects on this machine list (a project whose folder is
     here and which is not frozen), and whether this machine can start each (mcp.runnable, the generator's own test: a path that
     is no file here, and on Windows a program that is no .exe, .com or npm cmd-shim; a bare name on Linux or macOS is never
@@ -1584,7 +1584,7 @@ def _server_programs(unarmed):
     secrets = mcp.load_secrets(quiet=True) if mcp.secrets_loaded() else None
     for name, prof in sorted(lib.projects().items()):
         path = prof.get("project_path")
-        if prof.get("frozen") or not path or not os.path.isdir(path):
+        if only not in (None, name) or prof.get("frozen") or not path or not os.path.isdir(path):
             continue
         here += 1
         sel = [s for s in prof.get("servers") or [] if s in registry]
@@ -1599,8 +1599,9 @@ def _server_programs(unarmed):
             else:
                 missing.setdefault((s, why), []).append(name)
     if not pairs:
-        return lib.Result("SKIP", "server programs", NOT_ARMED + "no project on this machine (%d of them) lists a registry server, "
-                          "so no program was looked at" % here)
+        who = "no project on this machine (%d of them) lists a registry server" % here if only is None else \
+            "%s lists no registry server" % only if here else "%s is frozen" % only
+        return lib.Result("SKIP", "server programs", NOT_ARMED + who + ", so no program was looked at")
     if not checked and not missing:  # rule 4: what it did not look at is not counted, and looking at nothing is no PASS
         return lib.Result("SKIP", "server programs", NOT_ARMED + "the %d server(s) the projects here list have no program plasma looks "
                           "at on %s (a bare name, which starts or not where it runs, or a remote server)%s"
@@ -1681,20 +1682,22 @@ def plugin_cli_row():
         " (%d as Git Bash finds a bare name, never a .cmd)" % shells if shells else "", lib.short(home)))
 
 
-def plugins_row():
-    """The `plugins` row: each plasma plugin a project lists (`plugins` in its own file, plasma/plugins.py) is a folder of `<root>/plugins/`
+def plugins_row(only=None):
+    """The `plugins` row (just project `only`, when given): each plasma plugin a project lists (`plugins` in its own file, plasma/plugins.py) is a folder of `<root>/plugins/`
     whose plasma-plugin.json the reader takes. PASS names each with how many projects list it; FAIL names a missing one with where to
     clone it, or the reason a file is refused; SKIP (NOT RUN, NOT ARMED) when no project lists a plugin."""
     from plasma import plugins
     listed, overlaps = {}, []
     for pname, prof in lib.projects().items():  # not raw: a plugin a shared file lists counts
+        if only not in (None, pname):
+            continue
         for n in prof.get("plugins") or []:
             listed[n] = listed.get(n, 0) + 1
             why = plugins.production_error(n, prof)
             if why:
                 overlaps.append("%s for project %s: %s -- the project syncs without the plugin" % (n, pname, why))
     if not listed:
-        return lib.Result("SKIP", "plugins", NOT_ARMED + "no project lists a plugin, so no plugin was looked at")
+        return lib.Result("SKIP", "plugins", NOT_ARMED + "%s, so no plugin was looked at" % ("%s lists no plugin" % only if only else "no project lists a plugin"))
     bad = []
     for n in sorted(listed):
         spec, why = plugins.load(n)
@@ -2059,8 +2062,10 @@ def project_checks(name, prof, why):
         ("framework tags", lambda: framework_tags_row(name), fix["framework tags"]),
         ("pr guard", lambda: pr_guard_row(name), fix["pr guard"]),
         ("powershell deny", lambda: adapters.get("claude").deny_row(name), ""),
-        ("memory", ["scripts/sync/memory_doctor.py", "--project", name],
-         "python3 scripts/sync/memory_doctor.py --project %s --verbose" % name),
+        ("skill refs", lambda: skill_refs_row(name), fix["skill refs"]),
+        ("plugins", lambda: plugins_row(name), fix["plugins"]),
+        ("server programs", lambda: server_programs_row(name), fix["server programs"]),
+        ("memory", lambda: memory_row(name), fix["memory"]),
     ]
     if prof.get("frozen"):  # only a frozen project has a drift to report; the row follows skill names
         rows.insert(3, ("frozen drift", lambda: frozen_drift(name), fix["frozen drift"]))
@@ -2071,7 +2076,7 @@ def project_checks(name, prof, why):
 
 # The rows of plasma doctor NAME that read inside the project's folder, and so give lib.not_here_result for a project whose folder
 # is not on this machine. The guard and framework rows say it themselves (they also run in the full doctor).
-FOLDER_ROWS = {"skill names", "project roots", "frozen drift", "instruction files", "agents md", "powershell deny", "memory"}
+FOLDER_ROWS = {"skill names", "project roots", "frozen drift", "instruction files", "agents md", "powershell deny", "server programs", "memory"}
 
 
 def note_writes(log):
