@@ -243,7 +243,8 @@ for label, bad in BAD:
     wb.put(project_file(pb, "lint", permissions={"allow": ["Bash(git status:*)"]}))
     code, out = wb.run()
     check("lint %s: the project syncs without the plugin's rules -- %s" % (label, allow_of(pb)),
-          code == 0 and allow_of(pb) == ["Bash(git status:*)"], (code, out))
+          allow_of(pb) == ["Bash(git status:*)"], (code, out))
+    check("lint %s: the sync exits 1 and says why the plugin is refused" % label, code == 1 and "   ! plugin %s -> " % NAME in out, (code, out))
     spec, why = plugins.load(NAME)
     check("lint %s: the plugin is refused, naming the file" % label, spec is None and "permissions" in (why or ""), why)
 # production.commands of the project: the overlap is per project, so the plugin is refused for the project that has the command and the

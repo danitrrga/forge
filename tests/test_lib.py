@@ -1116,8 +1116,8 @@ def settings_cases(tmp):
     seed["runner"] = {z: "haiku" for z in seed["runner"]}
     seed["council"] = {z: "gemini-4-neon" for z in seed["council"]}  # apex's COUNCIL_MODEL since 12.4
     want("examples/plasma.json framework.models is the seed of the model table", fw.get("models"), seed)
-    want("examples/plasma.json framework.plugin_source is a documentation value",
-         fw.get("plugin_source"), {"source": "git", "url": "https://example.org/apex.git"})
+    # Red while the example held a key that nothing reads: "examples/plasma.json framework has no plugin_source = True, want False".
+    want("examples/plasma.json framework has no plugin_source", "plugin_source" in fw, False)
     # Red while plasma still wrote a tracker's settings: "examples/plasma.json framework has no linear table = True, want False".
     want("examples/plasma.json framework has no linear table", "linear" in fw, False)
     want("examples/plasma.json framework: limits off, rounds 3, unattended critique rounds 2, paths empty",
