@@ -704,12 +704,12 @@ def project_error(prof):
             return 'memory.backend is not "hindsight" (claude-mem-lite is `plugins_keep`, not a `memory` field)'
         try:
             parsed = urllib.parse.urlsplit(mem["url"])
-        except ValueError:  # neither the address nor the error is repeated: both may hold a password
+        except ValueError:  # no message here repeats the address: it may hold a secret, and so may this error
             return "memory.url cannot be read as an address"
         if parsed.username is not None or parsed.password is not None:
             return "memory.url must not carry a username or password -- put the credential in memory.token (${NAME})"
         if not parsed.hostname or parsed.scheme != "https" and not (parsed.scheme == "http" and _this_computer(parsed.hostname)):
-            return "memory.url %r is not an https:// address (http:// is only for this computer: localhost, 127.0.0.0/8 or ::1)" % mem["url"]
+            return "memory.url is not an https:// address (http:// is only for this computer: localhost, 127.0.0.0/8 or ::1)"
         if "token" in mem and not SECRET_REF.match(mem["token"]):
             return "memory.token is not the name of a secret in the form ${NAME}"
     # The Dockerfile lives in config/factory-images/<project>/ of plasma: a name inside it, never a way out.
