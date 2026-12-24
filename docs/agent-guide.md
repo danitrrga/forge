@@ -418,7 +418,8 @@ For every project that lists a plugin with a settings file, which of the plugin'
 ### doctor: framework tags
 For every project that lists a plugin with a `catalogue`, which tag catalogue it reads (the project's `.github/tags.json` on the default branch, or the plugin's) and how many tags and `protected_paths` globs it counted. A FAIL names the
 project, the cause and the file to edit. When apex refuses a `project.repos.NAME.path` entry, the cause is the plugin, not the catalogue: NAME not installed is `plasma plugin add OWNER/NAME` (or `plasma plugin add NAME --edit PATH`),
-and an entry pointing at a plugin linked outside the workspace (apex takes only a folder inside it) is fixed by a path inside the workspace or by taking the entry out of `project.repos`. A SKIP when none could be asked (no git, no default branch).
+and an entry pointing at a plugin linked outside the workspace (apex takes only a folder inside it) is fixed by a path inside the workspace or by taking the entry out of `project.repos`. Any other setting
+apex refuses is named with the file that sets it: the project file, or the project's shared file. A SKIP when none could be asked (no git, no default branch).
 
 ### doctor: pr guard
 Every guarded repository (`default_branch_protected`) has auto-merge on, a ruleset with a pull-request rule and `Review gate` accepted only from GitHub Actions (or from another app, if the owner chose one), the review gate's caller on the default branch with one pin, a catalogue holding the protected paths, and, if public, the Actions
