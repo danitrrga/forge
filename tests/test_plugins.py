@@ -297,7 +297,10 @@ spec, why = plugins.load("asked")
 check("a plugin's `busy` is read", spec is not None and spec["busy"] == ["busy.py", "--open"], why)
 projects_of(running={"plugins": ["toy", "asked"]}, frozen={"plugins": ["asked"], "frozen": True}, idle={"plugins": ["asked", "toy", "evil"]},
             broken={"plugins": ["asked"]}, mute={"plugins": ["asked"]}, hung={"plugins": ["asked"]}, lacking={"plugins": ["gone"]},
-            away={"plugins": ["asked"], "project_path": os.path.join(TOY, "not-here")}, unlisted={})
+            away={"plugins": ["asked"], "project_path": os.path.join(TOY, "not-here"), "shared": "team.json"}, unlisted={}, torn={},
+            team={"plugins": ["asked"], "shared": "team.json"})
+write(os.path.join(lib.PROJECTS, "torn.claude.json"), "{")
+write(os.path.join(TOY, "proj-team", "team.json"), "{")
 real_run = plugins.subprocess.run
 
 
@@ -314,7 +317,12 @@ finally:
     plugins.subprocess.run = real_run
 check("busy: each line is an open run, in a frozen project too", running == [(p, "asked", line) for p in ("frozen", "running") for line in ("run 1 --open", "run caf\ufffd")], running)
 said = {project: (plugin, why) for project, plugin, why in unanswered}
-check("busy: no answer is an error, a program that is not there or 30 s, and nothing else", sorted(said) == ["broken", "hung", "lacking", "mute"], unanswered)
+check("busy: no answer is an error, a program that is not there, 30 s or a project that cannot be read, and nothing else",
+      sorted(said) == ["broken", "hung", "lacking", "mute", "team", "torn"], unanswered)
+# Seen failing while a project that cannot be read was left out: "FAIL busy: a project whose file or shared file cannot be read, with the file -- {'broken': ...}".
+check("busy: a project whose file or shared file cannot be read, with the file", [(n, said.get(n, (0, ""))[0], [w for w in words if w not in said.get(n, (0, ""))[1]])
+      for n, words in (("torn", ["/torn.claude.json"]), ("team", ["/team.claude.json", "shared file team.json"]))]
+      == [("torn", None, []), ("team", None, [])], said)
 check("busy: the command's own last line", said.get("broken") == ("asked", "busy.py: no answer today"), said)
 check("busy: a failure without a word gives its exit code", said.get("mute") == ("asked", "exit 3"), said)
 check("busy: 30 seconds without an answer", "timed out after 30 seconds" in said.get("hung", ("", ""))[1], said)
@@ -912,6 +920,15 @@ try:
     with contextlib.redirect_stdout(out):
         code = plugins.move_pin("pinned2", True)
     check("a pinned plugin switched to --edit keeps its clone link on update",
+          code == 0 and os.path.realpath(link2) == os.path.realpath(mine) and "left alone" in out.getvalue(), (code, out.getvalue(), os.path.realpath(link2)))
+    # The same while the clone is not there (renamed, on a drive that is not mounted): the link is still the person's.
+    # Seen failing: "FAIL an --edit link whose folder is not there stays on update -- (0, 'plugin pinned2: ddddddd -> c0ffeec (owner/pinned2); ...".
+    os.rename(mine, mine + "-away")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = plugins.move_pin("pinned2", True)
+    os.rename(mine + "-away", mine)
+    check("an --edit link whose folder is not there stays on update",
           code == 0 and os.path.realpath(link2) == os.path.realpath(mine) and "left alone" in out.getvalue(), (code, out.getvalue(), os.path.realpath(link2)))
     run_cli("plugin", "remove", "pinned2")
 

@@ -46,7 +46,7 @@ Red of the group `update` before the command, and on the finished one with one t
   git's variables for a child     FAIL a program the update started saw GIT_DIR = True, want False
   the rows judged apart           FAIL problems that undo nothing: (exit code, versions) = (1, <old>), want (0, <new>)
   the second question about runs  FAIL a run that opens meanwhile: (exit code, versions, named) = (0, <new>, False), want (1, <old>, True)
-  the question about HEAD         FAIL a row with more FAILs: not said ... "the old version is back, but not as it was: ... in the way: note.txt"
+  the question about HEAD         FAIL a row with more FAILs: not said ... "not everything is as it was: ... in the way: note.txt"
 Red of the group `real`:
   before                          FAIL good version: the tool's pin = '1.0.0', want '2.0.0'
   the lock for names of tools too FAIL good version: the tool's pin = '1.0.0', want '2.0.0'
@@ -253,7 +253,9 @@ def there_and_back(toys):
     repo, old, new = toys.repo(), toys.old, toys.new
     want("forward: why not", swap.move(repo, old, new), None)
     is_at("forward", repo, new, V2, RUNS2)
+    want("forward: left as the new version has it", swap.left(repo, old, new), changed(on_disk(V1), on_disk(V2)))
     want("back: why not", swap.move(repo, new, old), None)
+    want("back: left as the new version has it", swap.left(repo, old, new), [])
     is_at("back", repo, old, V1, RUNS1)
 
 
@@ -279,6 +281,7 @@ def in_the_way(toys):
         put(repo, rel, "mine\n")
         before = files(repo)
         refused(label, repo, old, before, swap.move(repo, old, new), rel)
+        want(label + ": left as the new version has it", swap.left(repo, old, new), [])
     repo = toys.repo()
     os.unlink(os.path.join(repo, "change.txt"))
     before = files(repo)
@@ -357,6 +360,7 @@ def refused_in_the_middle(toys):
         why = swap.move(repo, old, new)
     want("one does not go back: files that changed", changed(before, files(repo)), ["change.txt"])
     want("one does not go back: the reason names", "did not go back: change.txt." in (why or ""), True)
+    want("one does not go back: left as the new version has it", swap.left(repo, old, new), ["change.txt"])
     want("one does not go back, later: why not", swap.move(repo, old, new), None)
     is_at("one does not go back, later", repo, new, V2, RUNS2)
 
@@ -609,7 +613,25 @@ def stack_step(apply):
     return update.stack_step(apply, update.stack_found(apply))
 
 
+def put_back_cases():
+    """update.put_back leaves a file as lib.write_text with mode "keep" leaves it: the bytes, the mode, nothing beside it.
+    Seen failing: "put_back, 0600: (bytes, mode kept, beside it) = (b'old', False, ['f.json']), want (b'old', True, ['f.json'])"."""
+    for mode in (0o600, 0o644):
+        label, folder = "put_back, %04o" % mode, os.path.join(TMP, "put back %o" % mode)
+        path = os.path.join(folder, "f.json")
+        put(folder, "f.json", "new")
+        lib.chmod(path, mode)
+        update.put_back(path, b"old")
+        want(label + ": (bytes, mode kept, beside it)", (update.content(path), lib.mode_is(path, mode), os.listdir(folder)), (b"old", True, ["f.json"]))
+        with patched(os, "replace", lambda *a: 1 / 0), contextlib.suppress(ZeroDivisionError):
+            update.put_back(path, b"other")
+        want(label + ", stopped: (bytes, beside it)", (update.content(path), os.listdir(folder)), (b"old", ["f.json"]))
+        update.put_back(path, None)
+        want(label + ": gone", os.listdir(folder), [])
+
+
 def stack_group():
+    put_back_cases()
     worlds = stack_worlds()
     for label, mine in GIVES_WAY.items():
         stack, old, new = worlds[label]
@@ -824,7 +846,7 @@ class Machine:
                 self.versions[key] = add(self.seed(name), files, "from another machine") if files else self.at[name]
             self.new[name] = self.versions[key]
             put(self.seed(name), ".git/refs/heads/master", self.new[name] + "\n")
-        self.newest = PLUGIN_OLD
+        self.newest, self.answers = PLUGIN_OLD, 99
         if plugin is not None:
             self.newest, self.archives[PLUGIN_NEW] = PLUGIN_NEW, dict(TOY, **{"which.txt": PLUGIN_NEW}, **plugin)
 
@@ -843,10 +865,14 @@ class Machine:
                 tar.addfile(member, io.BytesIO(text.encode()))
         return out.getvalue()
 
+    def remote(self, argv, timeout, env=None):
+        """What git prints for the plugin's newest commit, as often as `answers` says; then the remote cannot be reached."""
+        self.answers -= 1
+        return (0, self.newest + "\tHEAD\n", "") if self.answers >= 0 else (128, "", "the remote does not answer")
+
     def run(self, *argv, **at):
         """(exit code, what the command itself printed) of `plasma ARGV`, called in this process as the old engine would."""
-        with patched(plugins, "_get", self.archive), \
-                patched(plugins, "_run", lambda argv, timeout, env=None: (0, self.newest + "\tHEAD\n", "")):
+        with patched(plugins, "_get", self.archive), patched(plugins, "_run", self.remote):
             return said_by(self.main, list(argv), **dict({"ROOT": self.engine}, **at))
 
     @staticmethod
@@ -1023,6 +1049,13 @@ def stays_away(m, old, news):
     put(TMP, "runs.txt", "error cannot read the runs")
     untouched("no answer", ("update",), ["app", "toy did not answer", "cannot read the runs", "`plasma plugin add o/toy`"], ["a run of plugin"])
     m.forget("runs.txt")
+    # Seen failing: "a project file that cannot be read: exit code = 0, want 1".
+    project = os.path.join(lib.PROJECTS, "app.claude.json")
+    with open(project) as fh:
+        text = fh.read()
+    put(HOME, os.path.relpath(project, HOME), "{")
+    untouched("a project file that cannot be read", ("update",), ["! app: ", "repair", "/app.claude.json: "], ["a run of plugin"])
+    put(HOME, os.path.relpath(project, HOME), text)
 
     untouched("a dry-run that applies", ("update", "--dry-run", "--apply"), ["--dry-run"])
     with sysutil.lock(os.path.join(lib.STATE, "update.lock"), 0):
@@ -1074,6 +1107,16 @@ def only_reported(m, old, news):
     want("a plugin of the person's own: not said first", [s for s in ("left alone", "`plasma plugin add o/toy`") if s not in first], [])
 
 
+def asked_once(m, old, news):
+    """The plugin's remote answers once and then no more: nothing is asked twice, whether the plugin moves or not.
+    Seen failing: "a remote that answers once, a newer plugin: (exit code, versions) = (1, <old>), want (0, <new>)"."""
+    for label, plugin, at in (("a newer plugin", {}, PLUGIN_NEW), ("nothing new for the plugin", None, PLUGIN_OLD)):
+        m.case(engine_files("new"), news["stack"], plugin)
+        m.answers = 1
+        code, out = m.run("update")
+        want("a remote that answers once, %s: (exit code, versions)" % label, (code, m.heads()), (0, dict(m.new, plugin=at)))
+
+
 def interrupted(m, old, news):
     """Ctrl+C while the new version is being checked, and one while the plugins move; then a file that is held on the way back."""
     real = lib.run
@@ -1093,6 +1136,61 @@ def interrupted(m, old, news):
             code, out = m.run("update")
         went_back(m, label, old, before, code, out, "KeyboardInterrupt")
     held_engine(m, old, news)
+
+
+def stops_half_way(m, old, news):
+    """The swap of the engine, or of the stack, fails after its first file, and that file does not go back: HEAD is at the old version and the
+    file at the new one. Going back tries again, and says that it is back only when it is.
+    Seen failing while going back looked at HEAD alone: "the engine stops half way, free by then: files that changed = ['.plasma/engine/a.txt'],
+    want []", "the engine stops half way: (exit code, HEAD, file, said to be back) = (1, <old>, b'new\\n', True), want (1, <old>, b'new\\n', False)"
+    and the same of the stack."""
+    real = os.replace
+
+    def stopping(first, second, refusals):
+        """os.replace, which refuses `second`, and `first` from its second time on, `refusals` times each."""
+        left = {os.path.normpath(first): [0] + [1] * refusals, os.path.normpath(second): [1] * refusals}
+
+        def replace(src, dst):
+            if any(left.get(os.path.normpath(dst), [])[:1]):
+                left[os.path.normpath(dst)].pop(0)
+                raise OSError(errno.EIO, "refused by the test", dst)
+            del left.get(os.path.normpath(dst), [])[:1]
+            return real(src, dst)
+        return patched(os, "replace", replace)
+
+    engine = [os.path.join(m.engine, n) for n in ("a.txt", "behaviour.json")]  # the first two files that the swap replaces
+    m.case(engine_files("new"), **news)
+    before = whole(HOME)
+    with stopping(*engine, refusals=1):
+        code, out = m.run("update")
+    went_back(m, "the engine stops half way, free by then", old, before, code, out, "stopped half way")
+
+    m.case(engine_files("new"), **news)
+    before = whole(HOME)
+    with stopping(*engine, refusals=99):
+        code, out = m.run("update")
+    want("the engine stops half way: (exit code, HEAD, file, said to be back)",
+         (code, head(m.engine), update.content(engine[0]), "old version is back" in out), (1, old["engine"], b"new\n", False))
+    typed = [l.strip() for l in out.splitlines() if l.startswith("    git ")]
+    want("the engine stops half way: the commands", (typed, "    plasma update" in out.splitlines()),
+         (['git -C "%s" reset --hard %s' % (m.engine, old["engine"])], True))
+    for c in typed:
+        subprocess.run(c, shell=True, env={**os.environ, **LEVEL}, capture_output=True)
+    want("the engine stops half way, the command typed: files that changed", changed(before, whole(HOME)), [])
+
+    stack = [os.path.join(lib.STACK, n) for n in ("note.txt", "zz.txt")]
+    broken = engine_files("new", fails={"sync": "no sync"})
+    for label, refusals in (("the stack stops half way, free by then", 1), ("the stack stops half way", 99)):
+        m.case(broken, {"note.txt": "new\n", "zz.txt": "new\n"}, {})
+        before = whole(HOME)
+        with stopping(*stack, refusals=refusals):
+            code, out = m.run("update")
+        if refusals == 1:
+            went_back(m, label, old, before, code, out, "no sync")
+        else:
+            want(label + ": (exit code, HEAD, file, said to be back)",
+                 (code, m.heads(), update.content(stack[0]), "old version is back" in out), (1, old, b"new\n", False))
+            want(label + ": said", "the stack is not back: " in out, True)
 
 
 def held_engine(m, old, news):
@@ -1182,7 +1280,8 @@ def real_group():
 
 GROUPS = {"swap": swap_group, "trial": trial_group, "stack": stack_group, "update": update_group, "real": real_group}
 PARTS = {"update:moves": everything_moves, "update:broken": broken_versions, "update:broken-too": lambda *a: broken_versions(*a, half=1),
-         "update:stays-away": stays_away, "update:reported": only_reported, "update:interrupted": interrupted}
+         "update:stays-away": stays_away, "update:reported": only_reported, "update:asked-once": asked_once,
+         "update:interrupted": interrupted, "update:half-way": stops_half_way}
 
 
 def main(argv):

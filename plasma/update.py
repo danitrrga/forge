@@ -440,16 +440,21 @@ def content(path):
 
 
 def put_back(path, data):
-    """`path` holds `data` again, or is gone when that is None. Not by lib's writers: they refuse while settings.json cannot be read."""
+    """`path` holds `data` again, with the mode it has, or is gone when that is None. Not by lib.write_text, which refuses while settings.json
+    cannot be read."""
     path = os.path.realpath(path)
     if data is None and os.path.exists(path):
         swap._patient(os.unlink, path)
     elif data != content(path):
-        with open(path + ".plasma-update", "wb", opener=lambda p, flags: os.open(p, flags, 0o600)) as fh:  # settings.json can hold a secret
-            fh.write(data)
-        if os.path.exists(path):
-            shutil.copymode(path, path + ".plasma-update")
-        swap._patient(os.replace, path + ".plasma-update", path)
+        tmp, there = "%s.tmp.%d" % (path, os.getpid()), os.path.exists(path)
+        try:
+            with open(lib._create(tmp, None if sysutil.WINDOWS and there and not sysutil.is_private(path) else 0o600), "wb") as fh:
+                fh.write(data)
+            if there:
+                shutil.copymode(path, tmp)
+            swap._patient(os.replace, tmp, path)
+        finally:
+            lib._remove(tmp)
 
 
 def move_stack(old, new):
@@ -537,15 +542,18 @@ def runs_open(again=False):
     for project, plugin, line in running:
         print("! %s: a run of plugin %s is open: %s" % (project, plugin, line))
     for project, plugin, why in unanswered:
-        print("! %s: plugin %s did not answer whether a run is open: %s%s" % (
-            project, plugin, why, "\n    %s installs its newest version" % add_command(pins[plugin]) if plugin in pins else ""))
+        if plugin is None:
+            print("! %s: its plugins cannot be asked whether a run is open; repair %s" % (project, why))
+        else:
+            print("! %s: plugin %s did not answer whether a run is open: %s%s" % (
+                project, plugin, why, "\n    %s installs its newest version" % add_command(pins[plugin]) if plugin in pins else ""))
     if running or unanswered:
         print("nothing was updated; run this again when %s" % ("no run is open" if running else "every plugin answers"))
     return bool(running or unanswered)
 
 
 def child(*args, capture=False):
-    """`plasma ARGS` of the version that is on disk now. Once the engine has moved, this program runs only git, what it already loaded and this."""
+    """`plasma ARGS` of the version that is on disk now."""
     sys.stdout.flush()
     return lib.run([os.path.join("bin", "plasma"), *args], capture=capture, env=lib.git_env())
 
@@ -588,19 +596,6 @@ class Kept:
         self.links = {n: os.path.realpath(plugins.folder(n)) for n in plugin_names() if os.path.islink(plugins.folder(n))}
         self.repos = []  # (its folder, old, new, its move), the last one the first to go back
 
-    def move_all(self, engine, stack, names):
-        """The stack, the plugins `names` and last the engine; swap.Refused when a plugin or the engine did not move. A stack that stays is named,
-        and the rest moves."""
-        if stack and stack[1]:
-            self.repos.append((lib.STACK, stack[0], stack[1], move_stack))
-            stack_step(True, stack)
-        for n in names:
-            if plugins.move_pin(n, True):
-                raise swap.Refused("plugin %s did not move" % n)
-        if engine and engine[1]:
-            self.repos.append((lib.ROOT, engine[0], engine[1], lambda old, new: swap.move(lib.ROOT, old, new)))
-            if engine_step(True, engine):
-                raise swap.Refused("the engine did not move")
 
 def go_back(kept, before):
     """Everything as it was, then the old version writes the setup and looks at it. The exit code, 1."""
@@ -609,17 +604,24 @@ def go_back(kept, before):
     def tried(do, *args):
         try:
             why = do(*args)
-        except OSError as e:
+        except (OSError, swap.Refused) as e:
             why = str(e)
         if why:
             stuck.append(why)
         return why
 
+    def back(repo, old, new, move):
+        """Why `repo` is not at `old`, or None. HEAD alone does not say it: a move that stopped half way leaves it there and files of `new`
+        beside it. The two files that this command writes are put back below."""
+        if swap._git(repo, "rev-parse", "HEAD").strip() != old or set(swap.left(repo, old, new)) - {PINS, LOCK}:
+            why = move(new, old)
+            return why and "%s is not back: %s" % ("the engine" if repo == lib.ROOT else "the stack", why)
+
     if not lib.may_write()[0]:
         tried(put_back, kept.settings, kept.files[kept.settings])
-    for repo, old, new, move in reversed(kept.repos):
-        if swap._git(repo, "rev-parse", "HEAD").strip() != old and tried(move, new, old) and repo == lib.ROOT:
-            engine_left = old
+    for repo in reversed(kept.repos):
+        if tried(back, *repo) and repo[0] == lib.ROOT:
+            engine_left = repo[1]
     for path in list(kept.files)[1:]:
         tried(put_back, path, kept.files[path])
     for n in plugin_names():
@@ -629,20 +631,14 @@ def go_back(kept, before):
         elif n not in kept.links and plugins._pin_link(link, n):
             tried(lib.unlink, link)
     if engine_left:
-        print("! the engine is not back: %s\nClose what holds it, then type (the first drops every edit of yours in that folder):" % "\n".join(stuck))
+        print("! %s\nClose what holds it, then type (the first drops every edit of yours in that folder):" % "\n".join(stuck))
         print('    git -C "%s" reset --hard %s\n    plasma update' % (lib.ROOT, engine_left))
         return 1
     print("\n== the setup with the old version ==")
     stuck += worse(before, check())[0]
     child("toolchain", "--fix")
-    print("\n! the old version is back, but not as it was:\n%s" % "\n".join(stuck) if stuck else "\nthe old version is back, and works as before")
+    print("\n! not everything is as it was:\n%s" % "\n".join(stuck) if stuck else "\nthe old version is back, and works as before")
     return 1
-
-
-def stale(entry):
-    """Whether the folder of a pinned plugin is not the install of its pin: one that came with the stack, or one that was never installed."""
-    got = plugins.pin_installed(entry)
-    return got is None or not sysutil.same(got, plugins.folder(entry["plugin"]))
 
 
 def everything():
@@ -663,8 +659,10 @@ def everything():
     for n, (old, _, why) in found.items():
         if old and why:
             print("! plugin %s: %s; it stays at %s" % (n, why, old[:7]))
-    follows = [n for n, (old, _, why) in found.items() if old and not why]
-    moving = bool(engine and engine[1] or stack and stack[1] or [n for n in follows if found[n][1] or stale(pins[n])])
+    follows = {n: new or old for n, (old, new, why) in found.items() if old and not why}
+    # A pin that came with the stack, or was never installed: the folder is not the install of its pin.
+    stale = [n for n in follows if not sysutil.same(plugins.pin_installed(pins[n]) or "", plugins.folder(n))]
+    moving = bool(engine and engine[1] or stack and stack[1] or stale or [n for n in follows if found[n][1]])
     before, kept = {}, None
     if moving:
         print("\n== the setup with the version you have ==")
@@ -677,7 +675,16 @@ def everything():
         print("nothing to move; the setup is written and checked all the same")
     try:
         if moving:
-            kept.move_all(engine, stack, follows)
+            if stack and stack[1]:
+                kept.repos.append((lib.STACK, stack[0], stack[1], move_stack))
+                stack_step(True, stack)  # one that stays is named, and the rest moves
+            for n, sha in follows.items():
+                if plugins.move_pin(n, True, sha):
+                    raise swap.Refused("plugin %s did not move" % n)
+            if engine and engine[1]:  # the last one: from here on this program runs only git, what it already loaded and children
+                kept.repos.append((lib.ROOT, engine[0], engine[1], lambda old, new: swap.move(lib.ROOT, old, new)))
+                if engine_step(True, engine):
+                    raise swap.Refused("the engine did not move")
             print("\n== the setup with the new version ==")
         tidy = not child("toolchain", "--fix").returncode  # the pins that came with the stack
         now = check()

@@ -64,43 +64,65 @@ def move(repo, old, new, trial=None):
     """Move the checkout `repo` from the commit `old` to `new`; None, or why it did not move, and then nothing changed (or the text says
     which files did not go back). A move that was cut off is finished by the same call, or undone by the one the other way round.
     `trial(folder)` sees the whole new version before anything moves, and what it returns, if not None, is why not."""
-    room = None
     try:
-        room = os.path.join(_git(repo, "rev-parse", "--absolute-git-dir").strip(), "plasma-swap")
-        sysutil.rmtree(room, ignore_errors=True)
-        os.makedirs(os.path.join(room, "was"))
-        _move(repo, old, new, trial, room)
+        with _room(repo) as room:
+            _move(repo, old, new, trial, room)
     except (Refused, OSError) as e:
         return str(e)
+
+
+def left(repo, old, new):
+    """The files that `repo` has as `new` has them and not as `old` does: none when it is back at `old`, whatever HEAD says. A file that is
+    neither is an edit of the person's."""
+    with _room(repo) as room:
+        _, _, not_old, not_new = _compare(repo, old, new, os.path.join(room, "index"))
+        return sorted(not_old - not_new)
+
+
+@contextlib.contextmanager
+def _room(repo):
+    """A folder for the work, inside the git folder so that it is on the same disk."""
+    room = os.path.join(_git(repo, "rev-parse", "--absolute-git-dir").strip(), "plasma-swap")
+    sysutil.rmtree(room, ignore_errors=True)
+    os.makedirs(os.path.join(room, "was"))
+    try:
+        yield room
     finally:
-        if room:
-            sysutil.rmtree(room, ignore_errors=True)
+        sysutil.rmtree(room, ignore_errors=True)
+
+
+def _compare(repo, old, new, index):
+    """(changes, there, not_old, not_new) of the files that differ between the two commits: {path: git's letter}, A for one that only `new` has
+    and D for one that only `old` has; the files on disk; and those that are not as `old`, and as `new`, has them. `index` is left at `new`."""
+    # A submodule's folder is git's own to move.
+    listed = _git(repo, "diff-tree", "-r", "-z", "--name-status", "--no-renames", "--ignore-submodules", old, new).split("\0")
+    changes = dict(zip(listed[1::2], listed[::2]))
+
+    here = {p: (st.st_dev, st.st_ino) for p in changes if _is_file(os.path.join(repo, p)) for st in [os.lstat(os.path.join(repo, p))]}
+    # A name that changes only its case: a disk blind to case answers for both names with one file, which goes back under the old one.
+    goes = {here[p]: p for p in here if changes[p] == "D"}
+    comes = {p: goes[here[p]] for p in here if changes[p] == "A" and here[p] in goes}
+    twin = {**comes, **{d: a for a, d in comes.items()}}
+
+    differ = []
+    for version, lacks in ((old, "A"), (new, "D")):
+        _git(repo, "read-tree", version, GIT_INDEX_FILE=index)
+        edited = _git(repo, "diff", "-z", "--name-only", GIT_INDEX_FILE=index).split("\0")
+        differ.append({p for p in changes if (p in here and p not in twin if changes[p] == lacks else p in edited) or twin.get(p) in edited})
+    return changes, [p for p in here if p not in comes], *differ
 
 
 def _move(repo, old, new, trial, room):
     if os.stat(room).st_dev != os.stat(repo).st_dev:
         raise Refused("%s and its git folder are on two disks, so its files cannot be replaced whole" % lib.short(repo))
     fresh, index = os.path.join(room, "new"), os.path.join(room, "index")
-    # {path: git's letter}, A for one that only `new` has and D for one that only `old` has; a submodule's folder is git's own to move.
-    listed = _git(repo, "diff-tree", "-r", "-z", "--name-status", "--no-renames", "--ignore-submodules", old, new).split("\0")
-    changes = dict(zip(listed[1::2], listed[::2]))
+    changes, there, not_old, not_new = _compare(repo, old, new, index)
 
     def at(p):
         return os.path.join(repo, p)
 
-    here = {p: (st.st_dev, st.st_ino) for p in changes if _is_file(at(p)) for st in [os.lstat(at(p))]}
-    # A name that changes only its case: a disk blind to case answers for both names with one file, which goes back under the old one.
-    goes = {here[p]: p for p in here if changes[p] == "D"}
-    comes = {p: goes[here[p]] for p in here if changes[p] == "A" and here[p] in goes}
-    twin = {**comes, **{d: a for a, d in comes.items()}}
-
     # A file is the person's own when it is neither what `old` has there nor what `new` has: a move that was cut off left some of `new`.
-    mine = set(changes)
-    for version, lacks in ((old, "A"), (new, "D")):
-        _git(repo, "read-tree", version, GIT_INDEX_FILE=index)
-        edited = _git(repo, "diff", "-z", "--name-only", GIT_INDEX_FILE=index).split("\0")
-        mine = {p for p in mine if (p in here and p not in twin if changes[p] == lacks else p in edited) or twin.get(p) in edited}
-    mine = sorted(mine | {p for p in changes if sysutil.leads_out(os.path.dirname(at(p)), repo)})
+    mine = sorted(not_old & not_new | {p for p in changes if sysutil.leads_out(os.path.dirname(at(p)), repo)})
     if mine:
         raise Refused('%s has files of your own or local edits in the way: %s. Nothing changed. `git -C "%s" status` shows them; move them away, '
                       'or drop an edit with `git -C "%s" checkout -- FILE`, and run this again' % (lib.short(repo), ", ".join(mine), repo, repo))
@@ -109,7 +131,6 @@ def _move(repo, old, new, trial, room):
     if why:
         raise Refused(why)
 
-    there = [p for p in here if p not in comes]
     for p in there:
         try:
             _patient(os.rename, at(p), at(p))
