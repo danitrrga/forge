@@ -41,7 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-from plasma import plugins, sysutil  # noqa: E402
+from plasma import new, plugins, sysutil  # noqa: E402
 
 SECTIONS = ["project file", "instructions", "plugins", ".apex/", "hooks and guards", "repository (repo kit, ruleset and review gate)",
             "plugin setup", "missing", "doctor"]
@@ -339,6 +339,10 @@ def a_team(w):
     check("team project file", doc is not None and doc.get("shared") == ".claude/plasma-project.json"
           and not any(k in doc for k in ("team", "plugins", "default_branch_protected")), "project file %s" % doc)
     check("team .apex", os.path.isfile(os.path.join(d, ".apex", "README.md")), "no .apex/README.md: %s" % tail(section(out, ".apex/")))
+    # Red (seen): "team handover: the team's file -- config/projects/myapp.claude.json", the member's own file
+    handover = out.partition("== handover")[2]
+    check("team handover: the team's file", ".claude/plasma-project.json" in handover and "config/projects/" not in handover,
+          "config/projects/myapp.claude.json" if "config/projects/" in handover else tail(handover))
     check("team runs setup", w.setup_log() == ["myapp"], "setup.log %s: %s" % (w.setup_log(), tail(section(out, "plugin setup"))))
     calls = w.gh_calls()
     for want in ("PATCH repos/alice/myapp", "POST repos/alice/myapp/rulesets", "PUT repos/alice/myapp/contents/.github/workflows/review-gate.yml",
@@ -361,6 +365,7 @@ def a_setup_env(w):
     log = os.path.join(w.envplug, "env.log")
     got = open(log, encoding="utf-8").read().split() if os.path.exists(log) else []
     check("setup gets the secret of the store", got == ["fake-secret-two"], "env.log %s: %s" % (got, tail(section(out, "plugin setup"))))
+    check("handover of a project with no team: its own file", "config/projects/myapp.claude.json" in out.partition("== handover")[2], tail(out))
     check("setup output names no secret value", "fake-secret" not in out, tail(out))
 
 
@@ -372,6 +377,47 @@ def a_no_guard(w):
     check("no-guard calls nothing", not w.gh_calls(), "calls %s" % w.gh_calls())
     check("no-guard missing", "review gate" in section(out, "missing") and "waits for the runner" in section(out, "missing"), tail(section(out, "missing")))
     check("no-guard caller", not os.path.exists(os.path.join(d, ".github", "workflows", "review-gate.yml")), "a gate caller was written")
+    # Seen failing: "no-guard writes no kit file -- .github, lefthook.yml, uv.toml".
+    kit = [n for n in (".github", "lefthook.yml", "uv.toml") if os.path.lexists(os.path.join(d, n))]
+    check("no-guard writes no kit file", not kit, ", ".join(kit))
+
+
+def a_own_kit_file(w):
+    """A file of the person's own where the kit has one stays, the kit writes nothing and `missing` says it; the run is no failure.
+    Red (seen): "own lefthook.yml: exit" -- exit 1, missing: repo kit  python.exe exited 1: ... already has lefthook.yml -- nothing written."""
+    d = w.existing()
+    write(os.path.join(d, "lefthook.yml"), "mine: true\n")
+    code, out = w.plasma("project", "add", d, "--apply")
+    missing = section(out, "missing")
+    check("own lefthook.yml: exit", code == 0, "exit %d, missing: %s" % (code, tail(missing)))
+    check("own lefthook.yml: missing names it", any("repo kit" in l and "lefthook.yml" in l for l in missing.splitlines()), tail(missing))
+    check("own lefthook.yml: kept, and no kit file beside it", open(os.path.join(d, "lefthook.yml"), encoding="utf-8").read() == "mine: true\n"
+          and not os.path.lexists(os.path.join(d, ".github")), "%s" % os.listdir(d))
+
+
+def a_kit_variant(w):
+    """The kit of a Node.js folder is npm's or pnpm's by its `packageManager`, else by its lock file, and pnpm's with neither.
+    Red (seen, the kit was always pnpm's): "npm kit: its files -- checks.yml runs npm ci False, pnpm-workspace.yaml there True"."""
+    for label, manager, locks, want in (("neither", None, (), "node-pnpm"), ("pnpm-lock.yaml", None, ("pnpm-lock.yaml", "package-lock.json"), "node-pnpm"),
+                                        ("package-lock.json", None, ("package-lock.json",), "node-npm"),
+                                        ("packageManager npm", "npm@11.4.0", ("pnpm-lock.yaml",), "node-npm"),
+                                        ("packageManager pnpm", "pnpm@10.12.1", ("package-lock.json",), "node-pnpm")):
+        folder = os.path.join(w.top, label)
+        write_json(os.path.join(folder, "package.json"), {"packageManager": manager} if manager else {})
+        for lock in locks:
+            write(os.path.join(folder, lock), "{}\n")
+        got = new.kit_variant(folder, None, False)
+        check("kit variant: %s" % label, got == want, "got %s, want %s" % (got, want))
+    d = w.existing()
+    os.remove(os.path.join(d, "pyproject.toml"))
+    write_json(os.path.join(d, "package.json"), {"name": "myapp"})
+    write_json(os.path.join(d, "package-lock.json"), {})
+    out = w.plasma("project", "add", d, "--apply")[1]
+    checks = os.path.join(d, ".github", "workflows", "checks.yml")
+    npm_ci = os.path.isfile(checks) and "run: npm ci" in open(checks, encoding="utf-8").read()
+    pnpm_file = os.path.lexists(os.path.join(d, "pnpm-workspace.yaml"))
+    check("npm kit: its files", npm_ci and not pnpm_file, "checks.yml runs npm ci %s, pnpm-workspace.yaml there %s: %s" % (
+        npm_ci, pnpm_file, tail(section(out, "repository (repo kit, ruleset and review gate)"))))
 
 
 def guard_hooks(w, folder):
@@ -510,6 +556,27 @@ def a_rollback(w):
           "folder %s, project file %s" % (os.path.lexists(w.project()), w.project_file()))
 
 
+def a_empty_folder(w):
+    """An empty folder already in the new project's place is used, and a failed run leaves it there, empty.
+    Red (seen, the folder was always made): "empty folder: used" -- exit 1: ! plasma project add: [WinError 183] Cannot create a file when
+    that file already exists.
+    Red (seen, the plan looked for a repository that only --apply makes): "empty folder: the plan  says what --apply does with the kit" --
+    exit 0: repo kit     needs a git repository."""
+    os.makedirs(w.project())
+    for extra, want in (((), "would: render the python-uv repo kit"), (("--no-git",), "needs a git repository")):
+        code, out = w.plasma("project", "add", "myapp", "--template", "python", *extra)
+        repo = section(out, "repository (repo kit, ruleset and review gate)")
+        check("empty folder: the plan %s says what --apply does with the kit" % " ".join(extra), code == 0 and want in repo, "exit %d: %s" % (code, tail(repo)))
+    env = dict(w.env, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="a..b")
+    code, out = w.plasma("project", "add", "myapp", "--template", "python", "--apply", env=env)
+    check("empty folder: a failed run fails with git's words", code == 1 and "git init failed" in out, "exit %d: %s" % (code, tail(out)))
+    check("empty folder: a failed run leaves it there and empty", os.path.isdir(w.project()) and os.listdir(w.project()) == [] and w.project_file() is None,
+          "folder %s, project file %s" % (os.path.isdir(w.project()) and os.listdir(w.project()), w.project_file()))
+    code, out = w.plasma("project", "add", "myapp", "--template", "python", "--apply")
+    check("empty folder: used", code == 0 and w.project_file() is not None and os.path.isfile(os.path.join(w.project(), "README.md")),
+          "exit %d: %s" % (code, tail(out)))
+
+
 def a_lock(w):
     """Two runs take turns: with one holding STATE/new.lock the second stops (exit 2) and writes nothing; once the first is done it goes."""
     os.makedirs(os.path.join(w.machine, "state"), exist_ok=True)
@@ -575,11 +642,11 @@ def a_setup_failures(w):
 
 def main():
     for label, fn in (("the old command", a_old_command), ("plan", a_plan), ("make", a_make), ("adopt", a_adopt), ("team", a_team),
-                      ("setup env", a_setup_env), ("setup failures", a_setup_failures), ("no guard", a_no_guard), ("command guard", a_command_guard),
+                      ("setup env", a_setup_env), ("setup failures", a_setup_failures), ("no guard", a_no_guard), ("a kit file of their own", a_own_kit_file), ("the kit of a Node.js folder", a_kit_variant), ("command guard", a_command_guard),
                       ("command guard, team", a_command_guard_team), ("command guard, shared", a_command_guard_shared),
                       ("no command guard", a_no_command_guard), ("no guard keeps the guard", a_no_guard_keeps_command_guard), ("a refused guard", a_refused),
                       ("a policy that blocks the gate", a_blocked_policy),
-                      ("a folder that is not empty", a_not_empty), ("a link", a_link), ("GIT_DIR", a_git_dir), ("a failed step", a_rollback),
+                      ("a folder that is not empty", a_not_empty), ("an empty folder", a_empty_folder), ("a link", a_link), ("GIT_DIR", a_git_dir), ("a failed step", a_rollback),
                       ("the lock", a_lock), ("names and paths", a_names)):
         w = World("w")
         try:
