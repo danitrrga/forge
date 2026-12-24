@@ -11,8 +11,8 @@
 # `plasma init`, which makes the stack at ~/stack (-From clones your own stack repository there). It does not install Claude Code.
 # A second run changes nothing and says so.
 #
-# The mise version and its SHA-256 below are the pin of .github/workflows/checks.yml: tests/test_install_scripts.py fails when the
-# three readers (this file, install.sh, checks.yml) differ. PLASMA_INSTALL_REPO names another repository to clone the engine from (a
+# The mise version and the SHA-256 of its Windows archive below are also in .github/workflows/checks.yml, as the version and the three
+# archives of install.sh (Linux and macOS) are: tests/test_install_scripts.py fails when a script and checks.yml differ. PLASMA_INSTALL_REPO names another repository to clone the engine from (a
 # fork, a mirror, a test's toy remote). `-Source` only defines the functions, for the test, which replaces the ones that write to the
 # registry or the network.
 param([string]$From = '', [switch]$Source)
@@ -62,8 +62,9 @@ function Test-Python311 {
     foreach ($c in @(@('python'), @('py', '-3'))) {
         if (-not (Get-Command $c[0] -ErrorAction SilentlyContinue)) { continue }
         $rest = @($c | Select-Object -Skip 1)
-        # tarfile.data_filter (3.11.4 and newer): plasma unpacks a plugin's archive with it; a Python without it raises AttributeError here
-        & $c[0] @rest -c 'import sys, tarfile; tarfile.data_filter; sys.exit(sys.version_info < (3, 11))' *> $null
+        # tarfile.data_filter (3.11.4 and newer): plasma unpacks a plugin's archive with it; a Python without it raises AttributeError here.
+        # -P: no module is imported from the folder this is run from; a Python before 3.11 exits with an error on it, so it reads as too old
+        & $c[0] @rest -P -c 'import sys, tarfile; tarfile.data_filter; sys.exit(sys.version_info < (3, 11))' *> $null
         if ($LASTEXITCODE -eq 0) { return $true }
     }
     return $false
@@ -210,6 +211,11 @@ exit 1
     # A program started before this run (the agent that runs it, and every shell that agent opens) keeps the PATH it started with.
     $sessionHad = @(($env:Path -split ';') | Where-Object { $_ -and ($_.TrimEnd('\') -ieq $bin.TrimEnd('\')) }).Count -gt 0
     if (-not $sessionHad) { $env:Path = "$bin;$env:Path" }
+    $sayReach = {  # said at every end of the run that names bare `plasma` commands
+        if (-not $sessionHad) {
+            Say "this session started before $bin was on PATH, so its shells do not find plasma yet: a new terminal does, and so does the agent once restarted. Until then run it by its path: ~/.local/bin/plasma in Git Bash, $bin\plasma.cmd in PowerShell."
+        }
+    }
 
     # The proof, in each shell an agent types in.
     $bash = Find-GitBash
@@ -225,17 +231,18 @@ exit 1
     # The stack: plasma init makes ~/stack (or clones your own).
     if (Test-Path -LiteralPath (Join-Path $stack 'config\plasma.json')) {
         Say "the stack is already at $stack, kept"
+        # A stack from a run whose plasma init failed partway is not a finished setup: the answer is plasma doctor's, not the folder's.
+        & (Join-Path $bin 'plasma.cmd') doctor
+        if ($LASTEXITCODE -ne 0) { & $sayReach; Stop-Install "plasma doctor fails (exit $LASTEXITCODE): the setup is not finished, its FAIL lines are above; fix them, then run install.ps1 again" }
     } else {
         if ($From) { & (Join-Path $bin 'plasma.cmd') init --yes --from $From } else { & (Join-Path $bin 'plasma.cmd') init --yes }
-        if ($LASTEXITCODE -ne 0) { Stop-Install "plasma init failed (exit $LASTEXITCODE): its output is above; run plasma doctor" }
+        if ($LASTEXITCODE -ne 0) { & $sayReach; Stop-Install "plasma init failed (exit $LASTEXITCODE): its output is above; run plasma doctor" }
         Say "plasma init made the stack at $stack"
         $changed = $true
     }
 
     if (-not $changed) { Say 'nothing changed: plasma is already installed' }
-    if (-not $sessionHad) {
-        Say "this session started before $bin was on PATH, so its shells do not find plasma yet: a new terminal does, and so does the agent once restarted. Until then run it by its path: ~/.local/bin/plasma in Git Bash, $bin\plasma.cmd in PowerShell."
-    }
+    & $sayReach
     Write-Host @'
 install.ps1: next steps for the agent, each a run of plasma (none writes into ~/stack or ~/.plasma by the shell):
   plasma plugin add danitrrga/apex

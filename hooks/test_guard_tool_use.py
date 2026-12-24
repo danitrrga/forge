@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Cases for every rule in guard_tool_use.py. Run: python3 hooks/test_guard_tool_use.py
 
-The rules (K1 to K5 in the guard's docstring): a credential store named in a shell command, a file tool on a
-protected path, a git-hook bypass or a `git config` write, a shell write to the harness, a keyring dump. Runs under
+The rules (K1 to K6 in the guard's docstring): a credential store named in a shell command, a file tool on a
+protected path, a git-hook bypass or a `git config` write, a shell write to the harness, a keyring dump, a guard switched off. Runs under
 `plasma test`; test_guard_mutants.py runs it against every mutant.
 
 Each case feeds one PreToolUse payload to the real guard in a subprocess and checks the exit code AND the reason,
@@ -517,10 +517,64 @@ BASH_BLOCK += [('git credential-manager get', KEYRING), ('git-credential-manager
                ('git credential-libsecret get', KEYRING)]
 BASH_ALLOW += ['git credential-manager diagnose', 'git-credential-manager github list', 'git credential-store erase',
                'git credential-osxkeychain erase', 'git credential-libsecret erase']
+# Every helper, as git's subcommand and as a program of its own. Red before: "SHOULD BLOCK but rc=0: 'git credential-wincred get'",
+# and the same for every other row.
+BASH_BLOCK += [('git credential-wincred get', KEYRING), ('git credential-cache --timeout 5 get', KEYRING),
+               ('git credential-anything get', KEYRING), ('git-credential-wincred.exe get', KEYRING),
+               ('/usr/lib/git-core/git-credential-store --file x get', KEYRING), ('git-credential-cache get', KEYRING)]
+BASH_ALLOW += ['git credential-wincred store', 'git credential-wincred erase', 'git credential-cache exit',
+               'git-credential-wincred store', 'git-credential-store erase', 'git-credential-cache exit',
+               'git-credential-cache get > /tmp/f']
+# `git credential` as a program of its own. Red before: "SHOULD BLOCK but rc=0: '/usr/lib/git-core/git-credential fill'".
+BASH_BLOCK += [('/usr/lib/git-core/git-credential fill', KEYRING)]
+BASH_ALLOW += ['/usr/lib/git-core/git-credential approve']
+# More commands whose documented purpose is to print a stored credential, each beside a neighbour that prints none.
+# Red before: "SHOULD BLOCK but rc=0: 'glab config get token --host gitlab.example.com'", and the same for every other row.
+BASH_BLOCK += [('glab config get token --host gitlab.example.com', KEYRING), ('keyctl read 123', KEYRING), ('keyctl pipe 123', KEYRING),
+               ('aws configure export-credentials --format env', KEYRING), ('aws --profile x configure get aws_secret_access_key', KEYRING),
+               ('aws configure get aws_session_token', KEYRING), ('kubectl config view --raw', KEYRING),
+               ('kubectl --context x config view --minify --raw=true', KEYRING), ('gcloud config config-helper --format json', KEYRING)]
+BASH_ALLOW += ['glab config get host', 'keyctl list @u', 'aws configure get region', 'aws configure list', 'kubectl config view --minify',
+               'kubectl get --raw /healthz', 'gcloud config list']
 # The osxkeychain helper stores git's login as an internet password.
 # Red before: "SHOULD BLOCK but rc=0: 'security find-internet-password -s x -w'".
 BASH_BLOCK += [('security find-internet-password -s x -w', KEYRING)]
 BASH_ALLOW += ['security find-certificate -a']
+
+# NEW. plasma's own commands that take a guard away, when they write: `plasma config --off option:command_guard` and `plasma uninstall`,
+# by every way to start plasma and every spelling its parser takes. Red before:
+# "SHOULD BLOCK but rc=0: 'plasma config myapp --off option:command_guard --apply'", and the same for every other row.
+SWITCH = "switches off a guard"
+BASH_BLOCK += [(c, SWITCH) for c in (
+    'plasma config myapp --off option:command_guard --apply',
+    'plasma config --off option:command_guard --yes',
+    'plasma config myapp @review --json --off=option:command_guard --apply',
+    'plasma config myapp --apply --of option:command_guard',
+    'plasma config myapp --on option:ui --off option:ui --off "option:command_guard" --ap',
+    'plasma.cmd config myapp --off option:command_guard --apply',
+    '~/.local/bin/plasma config myapp --off option:command_guard --apply',
+    'C:\\x\\bin\\plasma.cmd config myapp --off option:command_guard --apply',
+    'python3 -P bin/plasma config myapp --off option:command_guard --apply',
+    'python3 -m plasma config myapp --off option:command_guard --apply',
+    'timeout 60 env X=1 plasma config myapp --off option:command_guard --apply 2>&1 | tail -3',
+    'cd /tmp && bash -c "plasma config myapp --off option:command_guard --apply"',
+    'echo "$(plasma config myapp --off option:command_guard --apply)"',
+    'plasma uninstall --apply',
+    'plasma uninstall myapp --apply',
+    'plasma uninstall --app --integration codex',
+    'python bin/plasma uninstall --apply > /tmp/f',
+)]
+BASH_ALLOW += ['plasma config myapp --on option:command_guard --apply', 'plasma config myapp --off option:ui --apply',
+               'plasma config myapp --off skill:x --on option:command_guard --apply', 'plasma config myapp --off option:command_guard',
+               'plasma config myapp --off=option:command_guard --json', 'plasma config myapp --off option:command_guard && plasma sync --apply myapp',
+               'plasma uninstall', 'plasma uninstall --integration codex', 'plasma sync --apply uninstall',
+               'plasma project add ~/dev/myapp --no-command-guard --apply', 'grep -rn "plasma uninstall --apply" docs',
+               'git commit -m "docs: plasma uninstall --apply"']
+# python's -m with its value in the same word, and the module's own file. Red before:
+# "SHOULD BLOCK but rc=0: 'python3 -mplasma uninstall --apply'", and the same for the other two.
+BASH_BLOCK += [('python3 -mplasma uninstall --apply', SWITCH), ('python3 -m plasma.__main__ uninstall --apply', SWITCH),
+               ('python3 -Pmplasma config myapp --off option:command_guard --apply', SWITCH)]
+BASH_ALLOW += ['python3 -mplasma doctor']
 
 # A refusal whose cause is in a heredoc body points at the Write tool; the others do not.
 # The second, unparseable for its apostrophe (the raw fallback), refused by K4: red before the hint was added to K4,
@@ -547,7 +601,21 @@ SAYS = [("python3 -c \"print(open('.git/hooks/pre-commit').read())\"", "git show
         ("ssh -p 22 host 'sudo cat /srv/app/.env.local'", "(matched /srv/app/.env.local)"),
         ("cat '~/AppData/Roaming/GitHub CLI/hosts.yml'", "(matched ~/AppData/Roaming/GitHub CLI/hosts.yml)"),
         ("cat ~/.claude.json", "(matched ~/.claude.json)"),
-        ("cat ~/.claude.json", "read plasma's config/mcp-registry.json")]
+        ("cat ~/.claude.json", "read plasma's config/mcp-registry.json"),
+        ("cat > /tmp/m.txt <<'EOF'\nplasma uninstall --apply\nEOF", "heredoc body")]
+# What a person may paste. An uninstall prints no command: the home and the folder of the agent's call are not the person's, who would
+# remove their real setup. A switch-off prints one without the agent's variables, and says so when it names no project. Red before:
+# "the refusal of 'export HOME=/tmp/toy && plasma uninstall --apply' must say 'BLOCKED - this command uninstalls plasma, ...', rc=2:
+# BLOCKED - this command switches off a guard that watches agents, ... in the same folder: `plasma uninstall --apply`. Instead, ...".
+SAYS += [(c, "BLOCKED - this command uninstalls plasma, which switches off a guard that watches agents: only a person does that, in their "
+             "own terminal. Instead, run it without --apply to see what it would remove, and ask the person: say what you wanted to "
+             "remove, and from which home.")
+         for c in ("export HOME=/tmp/toy && plasma uninstall --apply", 'HOME=/tmp/toy bash -c "plasma uninstall --apply"',
+                   "cd /tmp/other && plasma uninstall myapp --apply", "HOME=/tmp/toy python3 bin/plasma uninstall --apply")]
+SAYS += [("X=1 HOME=/tmp/toy python3 bin/plasma config myapp --off=option:command_guard --apply | tail -3",
+          "in their own terminal: `plasma config myapp --off=option:command_guard --apply`. Instead,"),
+         ("cd /tmp/other && plasma config @review --on option:ui --off option:command_guard --apply",
+          "`plasma config @review --on option:ui --off option:command_guard --apply`, with the project's name added after `config`. Instead,")]
 
 # A project that IS plasma, or a linked worktree of it: plasma's relative paths count there, and only there.
 # (project, command, rc, reason substring)
@@ -976,6 +1044,24 @@ WINDOWS_SHELL_CASES = [
     ("codex gh auth token into a file", codex("Bash", {"command": "gh auth token >t.txt"}), False, ""),
     ("codex gh auth token 2>x", codex("Bash", {"command": "$x=gh auth token 2>x"}), True, KEYRING),
     ("codex gh auth status", codex("Bash", {"command": "$x=gh auth status"}), False, ""),
+    # An option's value may hold a `=` of its own. Red before: "codex $x=git -c a.b=c credential fill: wanted rc=2 'keyring', got rc=0",
+    # and the same for the two below it.
+    ("codex $x=git -c a.b=c credential fill", codex("Bash", {"command": "$x=git -c a.b=c credential fill"}), True, KEYRING),
+    ("codex $x=codex -c a=b mcp list --json", codex("Bash", {"command": "$x=codex -c a=b mcp list --json"}), True, KEYRING),
+    ("agy ${x}=git -c a.b=c credential fill", agy("run_command", {"CommandLine": "${x}=git -c a.b=c credential fill", "Cwd": REPO}),
+     True, KEYRING),
+    ("codex $x=git -c a.b=c credential approve", codex("Bash", {"command": "$x=git -c a.b=c credential approve"}), False, ""),
+    ("codex $x=codex -c a=b mcp list", codex("Bash", {"command": "$x=codex -c a=b mcp list"}), False, ""),
+    # plasma's commands that take a guard away, in a text the tokenizer cannot follow.
+    # Red before: "codex plasma config --off, trailing-quote desync: wanted rc=2 'switches off a guard', got rc=0", and the same below.
+    ("codex plasma config --off, trailing-quote desync",
+     codex("Bash", {"command": 'echo "a\\" & plasma.cmd config myapp --off=option:command_guard --apply & echo "'}), True, SWITCH),
+    ("codex Start-Process plasma", codex("Bash", {"command": "Start-Process plasma -ArgumentList uninstall,--apply -Wait"}),
+     True, "this command uninstalls plasma"),
+    ("agy ${x}=plasma config --off", agy("run_command", {"CommandLine": "${x}=plasma config myapp --off option:command_guard --yes",
+                                                         "Cwd": REPO}), True, SWITCH),
+    ("codex plasma config --on", codex("Bash", {"command": "$x=plasma config myapp --on option:command_guard --apply"}), False, ""),
+    ("codex plasma config --off, a dry-run", codex("Bash", {"command": "$x=plasma config myapp --off option:command_guard"}), False, ""),
 ]
 
 # Item 2 (structural round): another shell started from any tool is refused, Claude's Bash included. Red before:

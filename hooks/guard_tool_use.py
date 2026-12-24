@@ -6,7 +6,8 @@ Reads the PreToolUse payload on stdin as UTF-8: Claude Code's and Codex's (tool_
 (toolCall: {name, args}, cwd), which it answers on stdout ({"decision": "deny"}); a payload it cannot read, and a crash,
 are refused. PROJECT is CLAUDE_PROJECT_DIR, which Claude Code sets for hooks; alerts land in ~/.plasma/logs, where
 security_audit.py reads them. Handles the Claude tool names (Bash, PowerShell, Read, Write, Edit, ...), Codex's
-apply_patch, agy's (run_command, view_file, write_to_file, ...) and the Gemini equivalents.
+apply_patch, agy's (run_command, view_file, write_to_file, ...) and the Gemini equivalents. plasma wires it for Claude
+Code and agy only: it can read a Codex call, but a Codex session has no guard.
 
 The rules, each one on the words of a command (one shlex tokenizer, no model of bash):
   K1  a credential store named in a shell command, the store directories included;
@@ -15,7 +16,9 @@ The rules, each one on the words of a command (one shlex tokenizer, no model of 
   K4  a shell write to the guard's wiring or the git hooks, or into the engine checkout, ~/stack or ~/.plasma, judged by write
       intent (a `>` redirect or a write verb);
   K5  a stored credential printed to stdout: a keyring entry, a login token (`gh auth token`) or an MCP server's
-      environment (`claude mcp get`); KEYRING lists the commands.
+      environment (`claude mcp get`); KEYRING lists the commands;
+  K6  plasma's own commands that take a guard away, `plasma config --off option:command_guard` and `plasma uninstall`, when
+      they write: with --apply or --yes. Switching a guard on, and a dry-run, pass.
 
 This is an EXTRA layer that steers agents, not the boundary. The credential stores have real boundaries elsewhere:
 Claude Code's native deny rules for the file tools (plasma/hooks.py SECRET_DENY) and, on Linux, a sandbox that hides
@@ -886,12 +889,16 @@ def written(st, harness):
 # Per program, the commands whose documented purpose is to print a stored credential ("": any of its commands), and the `mcp`
 # commands that print a server's environment in clear, where plasma writes resolved secrets.
 KEYRING = {"secret-tool": ("search", "lookup"), "pass": ("show",), "security": ("find-generic-password", "find-internet-password"),
-           "keyctl": ("print",), "kwallet-query": ("",),
+           "keyctl": ("print", "read", "pipe"), "kwallet-query": ("",), "kubectl": ("config view --raw",),
+           "aws": ("configure export-credentials", "configure get aws_secret_access_key", "configure get aws_session_token"),
            "gh": ("auth token", "auth status --show-token", "auth git-credential get", "config get oauth_token"),
-           "glab": ("auth status --show-token",), "git-credential-manager": ("get",),
-           "git": ("credential fill", "credential-manager get", "credential-store get", "credential-osxkeychain get", "credential-libsecret get"),
-           "gcloud": ("auth print-access-token", "auth print-identity-token", "auth application-default print-access-token"),
+           "glab": ("auth status --show-token", "config get token"),
+           "git": ("credential fill", "credential-* get"), "git-credential": ("fill",), "git-credential-*": ("get",),
+           "gcloud": ("auth print-access-token", "auth print-identity-token", "auth application-default print-access-token",
+                      "config config-helper"),
            "claude": ("mcp get",), "codex": ("mcp get --json", "mcp list --json")}
+# Git runs whatever credential helper is installed, as its subcommand or as a program: `credential-*` in the table is any of them.
+HELPER = re.compile(r"^(git-)?credential-.+")
 # `-t`, alone or in a cluster, is `--show-token`; what follows an `h` or an `f` is that option's value.
 SHOW_TOKEN = re.compile(r"^-[^-hf]*t", re.I)
 KEYRING_TEXT = ("this would print a stored credential (a keyring entry, a login token or an MCP server's environment) into the "
@@ -908,7 +915,7 @@ def runs(args, command):
         return False
     want, value = words.split(), False
     for a in args:
-        if want and a.lower() == want[0]:
+        if want and HELPER.sub(r"\1credential-*", a.lower()) == want[0]:
             want, value = want[1:], False
         elif a.startswith("-"):
             value = "=" not in a
@@ -920,11 +927,43 @@ def runs(args, command):
 
 
 def keyring_dump(st):
-    if not any(runs(st.words[i + 1:], c) for i, w in enumerate(st.words) for c in KEYRING.get(program(w), ())):
+    if not any(runs(st.words[i + 1:], c) for i, w in enumerate(st.words)
+               for c in KEYRING.get(HELPER.sub(r"\1credential-*", program(w)), ())):
         return False
     # Its stdout to a file is how a secret reaches a rotation tool; `2>` is not stdout, and /dev/ or /proc/ is no file.
     return not any(op in (">", ">>", ">|", "&>", "&>>") and fd in (None, "1") and target
                    and not re.match(r"^/(?:dev|proc)/", target) for op, fd, target in st.redirects)
+
+
+# ------------------------------------------------------------------ K6: a guard switched off by plasma's own command
+# As plasma's parser reads them: an option by any prefix that names no other, its value in the same word or in the next.
+GUARD_OFF = re.compile(r"(?:^|\s)--off?[=\s]option:command_guard(?!\S)")
+PLASMA_WRITES = re.compile(r"^--(?:a|ap|app|appl|apply|y|ye|yes)$")
+# The program, or the module as python's -m names it, in a word of its own or in -m's (`-mplasma`, `-Pmplasma`).
+PLASMA_STARTS = re.compile(r"^(?:-[a-z]*m)?plasma(?:\.__main__)?$")
+
+
+def guard_off(st):
+    """The refusal of a plasma command that takes a guard away and writes, or None. For a switch-off it holds the command a person types,
+    without the single-dash words, which are PowerShell's; for an uninstall none, since the home and the folder of the agent's call may
+    not be the person's."""
+    for i, w in enumerate(st.words):
+        if not PLASMA_STARTS.match(program(w)):
+            continue
+        args = [a for a in st.words[i + 1:] if a.startswith("--") or not a.startswith("-")]
+        if not any(PLASMA_WRITES.match(a) for a in args):
+            continue
+        if runs(args, "uninstall"):
+            return ("this command uninstalls plasma, which switches off a guard that watches agents: only a person does that, in their own "
+                    "terminal. Instead, run it without --apply to see what it would remove, and ask the person: say what you wanted to "
+                    "remove, and from which home.")
+        text = " ".join(args)
+        if runs(args, "config") and GUARD_OFF.search(text):
+            named = re.sub(r"--o\w*[=\s]\S+|--\S+|@\S+", "", text).split()[1:]  # what is left after `config`
+            return ("this command switches off a guard that watches agents, which only a person does, in their own terminal: `%s`%s. "
+                    "Instead, run it without --apply or --yes to see what it would change, and ask the person."
+                    % (shlex.join(["plasma"] + args), "" if named else ", with the project's name added after `config`"))
+    return None
 
 
 # ------------------------------------------------------------------ evaluate: the rules, without the wiring
@@ -985,9 +1024,15 @@ def coarse_refusal(cmd, secrets, harness):
         return "windows_shell", ("this command runs under cmd or PowerShell, which the guard does not parse, and it "
                                  "changes git config, which every worktree shares. Instead, read a value with `git "
                                  "config --get KEY` from Claude Code's Bash tool, or ask the user to change it.")
-    # K5 on each command of the flat text: a `=` or `,` ends a word (`$x=gh auth token`, `-ArgumentList auth,token`).
-    if any(keyring_dump(Stage(re.findall(r"[<>]+|[^\s=,<>]+", c))) for c in re.split(r"[;&|(){}\n]+", flat(cmd))):
+    # K5 and K6 on each command of the flat text: a `=` or `,` ends a word (`$x=gh auth token`, `-ArgumentList auth,token`). Read again
+    # with only the assignment in front cut off, for an option's value that holds a `=` (`$x=git -c a.b=c credential fill`).
+    stages = [Stage(re.findall(r"[<>]+|[^\s,<>]+", t)) for c in re.split(r"[;&|(){}\n]+", flat(cmd))
+              for t in (c.replace("=", " "), re.sub(r"^[^-]*=", "", c))]
+    if any(map(keyring_dump, stages)):
         return "keyring_dump_blocked", KEYRING_TEXT
+    off = next(filter(None, map(guard_off, stages)), None)
+    if off:
+        return "guard_off", off
     why = None
     m = COARSE_SHELL.search(text)
     if m:
@@ -1072,6 +1117,9 @@ def shell_refusal(cmd, secrets, harness):
     for st in stages + extra:
         if keyring_dump(st):
             return "keyring_dump_blocked", KEYRING_TEXT + heredoc
+    off = next(filter(None, map(guard_off, stages + extra)), None)
+    if off:
+        return "guard_off", off + heredoc
     if windows_shells():
         for st in stages + extra:
             words = [t for _, _, t in st.redirects if t] + [w for i, w in enumerate(st.words) if i not in st.messages]
