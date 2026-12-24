@@ -29,7 +29,18 @@ RETIRED_MEMORY = {"server_prefix": "claude-mem", "plugin": "claude-mem@thedotmac
 # not at all. The rows are the package's own, per project; its SessionStart hook stays warded (hooks.HOOK_WARDS).
 HINDSIGHT = "hindsight"  # the backend's name, and the registry's server
 HINDSIGHT_INSTALL = "npx @vectorize-io/hindsight-coding-agents install claude-code"
+# Said beside that command: the installer registers its server for the whole account, which a sync clears (mcp.py), and the project's own server is
+# the registry's. The package has no option that leaves the registration out.
+HINDSIGHT_NEXT = ("then describe the server `hindsight` in config/mcp-registry.json; the next plasma sync takes out, on a `!` line, the one the installer "
+                  "registers for every project, which is intended")
 HINDSIGHT_ROWS = (("UserPromptSubmit", "claude-hook.js", 30), ("Stop", "claude-stop-hook.js", 60))  # (event, script of dist/, timeout)
+
+
+def doctor_command(*args):
+    """The command line of scripts/sync/memory_doctor.py, the detailed check of the `memory` row, as a person types it in any folder and, on
+    Windows, in either shell."""
+    script = os.path.join(lib.ROOT, "scripts", "sync", "memory_doctor.py").replace(os.sep, "/")
+    return " ".join(["python" if sysutil.WINDOWS else "python3", '"%s"' % script if " " in script else script, *args])
 
 
 def hindsight_dist():
@@ -69,8 +80,8 @@ def derive_hindsight(prof, project_file):
     where = os.path.basename(project_file)
     if not client_staged():
         if not prof.get("frozen"):  # a frozen project is not synced: the doctor's drift row builds this too, and prints nothing
-            print("   hindsight -> %sthe client is not staged on this machine, so no server and no hooks were written -- run `%s`"
-                  % (lib.NOT_ARMED, HINDSIGHT_INSTALL))
+            print("   hindsight -> %sthe client is not staged on this machine, so no server and no hooks were written -- run `%s`, %s"
+                  % (lib.NOT_ARMED, HINDSIGHT_INSTALL, HINDSIGHT_NEXT))
         return []
     if not sysutil.find_program("node"):
         return ["%s: its Hindsight hooks run `node`, which is on no PATH folder -- install it" % where]
