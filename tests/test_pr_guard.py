@@ -1171,7 +1171,7 @@ PROVEN_PIN = "c8f694ebc3cf77fe1d7514ca6aca9a384c52f671"  # the merge of pull req
 
 def case_own_gate():
     """plasma's own repository calls the gate like every guarded one: its `.github/workflows/review-gate.yml` is a caller of the provider's
-    reusable workflow at PROVEN_PIN, whose gate has judged a pull request here (one value in `uses:` and in the input), and plasma holds no gate script.
+    reusable workflow at PROVEN_PIN, whose gate was run read-only on a pull request here (one value in `uses:` and in the input), and plasma holds no gate script.
     Red before 14.3/T5: `plasma's own review-gate.yml still runs .github/scripts/review_gate.py`."""
     wf = os.path.join(sandbox.PLASMA, ".github", "workflows", "review-gate.yml")
     text = open(wf, encoding="utf-8").read()
