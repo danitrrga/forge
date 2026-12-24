@@ -851,6 +851,12 @@ def case_sync_calls():
         code, out = w.plasma("guard", env=env, raw=True)
         armed = open(log).read().split("\n")[:-1] if os.path.exists(log) else []
         check(any("repos/o/gp" in c for c in armed), "control: plasma guard in this world made no gh call for the guarded project (exit %s): %s %s" % (code, armed, out))
+        # A project whose file has a mistake is no unknown name: the reason is said, as plasma sync NAME does. Red (seen): "a project file with a
+        # mistake: exit 1, ! plasma guard: unknown project or plugin: broken".
+        write(w.path("config", "projects", "broken.claude.json"), "{")
+        code, out = w.plasma("guard", "broken", env=env, raw=True)
+        check(code == 1 and "config/projects/broken.claude.json" in out and "unknown" not in out, "a project file with a mistake: exit %s, %s" % (code, out))
+        os.remove(w.path("config", "projects", "broken.claude.json"))
         open(log, "w").close()
         for argv in (["sync"], ["sync", "--all"], ["skills"]):
             w.plasma(*argv, env=env, raw=True)

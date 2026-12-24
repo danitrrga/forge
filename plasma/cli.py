@@ -2313,7 +2313,12 @@ def cmd_guard(a):
         print("! plasma guard: --apply needs a NAME or --all (it writes to every guarded repository)")
         return 2
     from plasma import guard
-    return guard.run(lib.projects(), os.path.join(lib.MACHINE, "plugins"), guard.gh_api, guard.Engine(), a.project, a.apply, print)
+    skipped = []
+    known = lib.projects(skipped)
+    if a.project in lib.unreadable_projects(skipped):
+        print("! plasma guard: " + lib.no_project(a.project, known, skipped))
+        return 1
+    return guard.run(known, os.path.join(lib.MACHINE, "plugins"), guard.gh_api, guard.Engine(), a.project, a.apply, print)
 
 
 GUIDE = "docs/agent-guide.md"
