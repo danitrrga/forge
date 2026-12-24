@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 
 from plasma import lib, skills, sysutil
@@ -205,9 +206,12 @@ def _hook(command, env=None, payload=""):
 
 def guard_answers(command, env=None, own_words=False):
     """Why the command guard started as `command` does not refuse CANARY and let BENIGN through, or None. Exit 2 is a refusal, and also
-    what Python gives for a missing file and the guard for its own crash: with `own_words` the guard must say itself that it refuses."""
+    what Python gives for a missing file and the guard for its own crash: with `own_words` the guard must say itself that it refuses.
+    Its alert goes to a log folder of its own: a trial is no session's refusal."""
     for text, code in ((CANARY, 2), (BENIGN, 0)):
-        got, said = _hook(command, env, json.dumps({"tool_name": "Bash", "tool_input": {"command": text}}))
+        with tempfile.TemporaryDirectory(prefix="plasma-guard-trial-", ignore_cleanup_errors=True) as log:
+            got, said = _hook(command, dict(os.environ if env is None else env, PLASMA_GUARD_LOG_DIR=log),
+                              json.dumps({"tool_name": "Bash", "tool_input": {"command": text}}))
         if got is None:
             return "`%s` %s" % (text, said)
         silent = own_words and code and (not said.startswith("guard_tool_use: BLOCKED") or "the guard crashed" in said)
