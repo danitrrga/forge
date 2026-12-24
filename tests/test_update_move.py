@@ -253,7 +253,10 @@ def there_and_back(toys):
     repo, old, new = toys.repo(), toys.old, toys.new
     want("forward: why not", swap.move(repo, old, new), None)
     is_at("forward", repo, new, V2, RUNS2)
-    want("forward: left as the new version has it", swap.left(repo, old, new), changed(on_disk(V1), on_disk(V2)))
+    # A file whose executable bit alone changes is the new version's too, where the disk keeps that bit. Seen failing on Linux and macOS while
+    # only the bytes were expected: "left as the new version has it = [..., 'becomes.sh', ...], want [...]" without it.
+    bits = set() if WINDOWS else RUNS1 ^ RUNS2
+    want("forward: left as the new version has it", swap.left(repo, old, new), sorted(bits.union(changed(on_disk(V1), on_disk(V2)))))
     want("back: why not", swap.move(repo, new, old), None)
     want("back: left as the new version has it", swap.left(repo, old, new), [])
     is_at("back", repo, old, V1, RUNS1)
