@@ -386,8 +386,8 @@ check("plugins_keep taken out: only the listed plugin's row is left", settings_o
 
 # ---------------------------------------------------------------------------------------------------------- 4b. a listed plugin that cannot be read
 # Red while the sync said nothing: "FAIL refused: exit 1 and one `!` line with the reason -- (0, [])", "FAIL refused: what the earlier sync wrote
-# stays -- ['agy agent toy-reviewer.md', 'agy plugins.json', 'apex.json', 'info/exclude', 'settings.local.json']", "FAIL missing: exit 1 and one `!` line naming
-# `plasma plugin add` -- (0, [])".
+# stays -- ['agy agent toy-reviewer.md', 'agy plugins.json', 'apex.json', 'info/exclude', 'settings.local.json']". Red while a missing one was a `!` line:
+# "FAIL missing: exit 0, no `!`, and one NOT RUN, NOT ARMED line naming `plasma plugin add` -- (1, ['   ! plugin apex -> not installed here, ...'])".
 installed_apex = os.path.join(lib.MACHINE, "plugins", "apex")
 manifest = os.path.join(installed_apex, "plasma-plugin.json")
 good = open(manifest, encoding="utf-8").read()
@@ -420,8 +420,9 @@ with open(manifest, "w", encoding="utf-8") as fh:
 os.rename(installed_apex, installed_apex + ".away")
 try:
     code, out = run_head(cfg, ["toyapp"], agy_json)
-    said = plugin_bangs(out)
-    check("missing: exit 1 and one `!` line naming `plasma plugin add`", code == 1 and len(said) == 1 and "plugin apex" in said[0] and "plasma plugin add" in said[0], (code, said))
+    said = [l for l in out.splitlines() if "plugin apex -> " in l]
+    check("missing: exit 0, no `!`, and one NOT RUN, NOT ARMED line naming `plasma plugin add`", code == 0 and not bangs(out) and len(said) == 1
+          and said[0].startswith("   plugin apex -> NOT RUN, NOT ARMED: not installed here") and "plasma plugin add" in said[0], (code, bangs(out) or said))
     # The doctor of the project says it too. Red before: "FAIL missing: plasma doctor NAME has a FAIL naming `plasma plugin add` -- no row plugins" and
     # "FAIL missing: framework fields says the plugin is not installed -- ... toyapp has framework off, so no field was looked at".
     checks = {n: fn for n, fn, _ in cli.project_checks("toyapp", lib.projects()["toyapp"], None)}
