@@ -238,6 +238,12 @@ for url in ("http://localhost:9077", "http://LOCALHOST", "http://127.0.0.1:9077"
 for url in ("http://hindsight.example.org", "http://192.0.2.10:9077", "http://[2001:db8::1]", "http://127.0.0.1.example.org", "http://localhost.example.org"):
     why = url_error(url)
     want("memory.url %s is refused, saying https://" % url, why and "memory.url" in why and "https://" in why and "localhost" in why, True)
+# plasma adds /health to the address, so one with a query or a fragment is refused. Seen failing: "memory.url with ?key=toy-key is refused,
+# naming memory.token and not the address -- got None, want True" (and the two beside it).
+for tail in ("?key=toy-key", "#toy-key", "/?"):
+    why = url_error("https://hindsight.example.org" + tail)
+    want("memory.url with %s is refused, naming memory.token and not the address" % tail,
+         why and "memory.url" in why and "memory.token" in why and "toy-key" not in why and "example.org" not in why, True)
 # The refusal does not repeat the address, which may hold a secret. Seen failing: "the refusal of http://hindsight.example.org/?key=toy-key
 # leaves the address out -- got True, want False".
 for url in ("http://hindsight.example.org/?key=toy-key", "ftp:user:toy-key@hindsight.example.org"):
