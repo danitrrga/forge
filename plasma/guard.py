@@ -551,6 +551,11 @@ def _build_catalogue(repo, gh, base, default, provider, tags, globs):
     return tags.validate(cat, "the catalogue of %s" % repo.slug)
 
 
+def protected_paths(cat):
+    """The patterns a catalogue holds under PROTECTED_TAG, as a set."""
+    return set(((cat.get("tags") or {}).get(PROTECTED_TAG) or {}).get("paths", []))
+
+
 def _pr_steps(repo, gh, base, default, eng, steps):
     if eng.runs_gate(repo):
         return
@@ -609,7 +614,11 @@ def _pr_steps(repo, gh, base, default, eng, steps):
                                          "body": "Written by `plasma guard`: the caller of the gate workflow, pinned to %s of %s "
                                                 "(the commit that holds the gate's %d files), and the catalogue.\n" % (pin, provider.slug, len(provider.files))})
 
-    steps.append(Step("%s the guard PR on %s (%s, pin %s)" % ("update" if open_pr else "open", BRANCH, ", ".join(todo), pin[:10]), go))
+    # the patterns come from a private project file and the repository may be public: a person reads them before --apply
+    held = protected_paths(json.loads(on_default[CATALOGUE][0])) if on_default[CATALOGUE] else set()
+    added = sorted(protected_paths(json.loads(catalogue)) - held) if CATALOGUE in todo else []
+    steps.append(Step("%s the guard PR on %s (%s, pin %s)%s" % ("update" if open_pr else "open", BRANCH, ", ".join(todo), pin[:10],
+                                                              "; it adds the protected paths " + ", ".join(added) if added else ""), go))
 
 
 def plan(repo, gh, eng, pr=True):

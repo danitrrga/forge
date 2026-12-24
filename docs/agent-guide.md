@@ -136,7 +136,7 @@ nothing uses it, it is not locked and GitHub says a pull request from its exact 
 
 ### plasma guard
 `plasma guard [NAME | --all] [--apply]` sets up the pull-request guard in each repository whose project file says `default_branch_protected`: auto-merge on, a ruleset with a
-pull-request rule, the review gate's caller workflow (a PR) and, on a public repository, the Actions policy that allows `pull_request_target`. A dry-run without `--apply`;
+pull-request rule, the review gate's caller workflow (a PR) and, on a public repository, the Actions policy that allows `pull_request_target`. A dry-run without `--apply`, which names the `protected_paths` the pull request would add to `.github/tags.json`;
 `--apply` writes to GitHub and needs a NAME or `--all`. It takes two runs: merge the pull request the first one opens, and once the gate has posted on a later pull request run the command again,
 which makes `Review gate` a required check. It exits 1 and names the policy when one of the owner's Actions policies blocks the gate. A project file with a mistake is named on a `!` line and the exit is 1; without a NAME the other projects are still looked at. It exits 1, changes nothing and names the pull request when an open one from `plasma/pr-guard` goes into another branch than the default one. The `pr guard` doctor row says when it is owed.
 

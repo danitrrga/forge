@@ -656,6 +656,11 @@ def case_shared_repository():
     for name in (None, "a", "b"):
         res = row(top, hub, projects, name)
         check(res.level == "FAIL" and "lacks the protected paths two/**" in res.detail, "the row of %s: want a FAIL naming two/**, got %s %s" % (name, res.level, res.detail))
+    # the dry-run names the pattern that the catalogue on the default branch lacks, and only that one. Red (seen): "the dry-run's step does not
+    # name two/** alone: ['  would: open the guard PR on plasma/pr-guard (.github/tags.json, pin cccccccccc)']"
+    r["prs"][0]["state"] = "closed"
+    step = [line for line in run(top, hub, projects)[1].splitlines() if "the guard PR on" in line]
+    check(len(step) == 1 and "two/**" in step[0] and "one/**" not in step[0], "the dry-run's step does not name two/** alone: %s" % step)
 
 
 def case_nested_project():
