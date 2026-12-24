@@ -1492,7 +1492,7 @@ def _remove(name):
         if why:
             print("! " + why)
             return 1
-        if not any(doc.values()):  # an empty list is a FAIL of the doctor's toolchain row, a missing file is not
+        if not any(doc.values()):  # it pins nothing and holds no note of the person's
             lib.unlink(toolchain.MANIFEST)
     print("removed plugin %s%s" % (name, " and its pin" if entry else ""))
     code = _commands()

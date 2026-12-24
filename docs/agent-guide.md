@@ -344,7 +344,7 @@ server is a FAIL naming the URL). The check never writes a memory. **With no cli
 versions, a file counting as current when the list holds nothing for it. On Windows with Smart App Control on, mise cannot run (it is not signed)
 and the FAIL says so; only a tool pinned for mise needs it. A FAIL lists each failing entry; a WARN a pip library present at another version, a tool for which the person's own mise config asks another version,
 or an npm tool whose program a server of `config/mcp-registry.json` starts and no PATH folder has (`plasma toolchain` says where npm put it; fix: add mise's `shims` folder to PATH, `%LOCALAPPDATA%\mise\shims` on Windows);
-nothing here changes any of them. Fix: `plasma toolchain --fix` installs what is missing and never upgrades what is present.
+nothing here changes any of them. A SKIP when there is no list or it pins nothing. Fix: `plasma toolchain --fix` installs what is missing and never upgrades what is present.
 On Linux and macOS a PASS for a library speaks of the Python mise names, not of the system's `python3`, which may lack it. The person's own mise config can change which Python that is: a version it asks for that is
 installed is the one looked at (`python` is then a WARN); with one that is not installed, or `system`, mise names none, so plain `python3` is looked at and `--fix` can end in pip's refusal. Fix for that: `mise install`
 the version that config asks for, or take the request out of it, then run `plasma toolchain --fix` again.

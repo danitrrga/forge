@@ -40,8 +40,8 @@ NOT_ON_PATH = "is not in a PATH folder"
 def entries():
     """({"tools": [...], "pip": [...]}, why not): config/toolchain.json's entries, each a dict with a name, an
     exact pinned version and a why, and optionally a `track` and, for a tool, `options` (extra keys of mise's
-    inline table, e.g. the `url` of an `http:` tool). A file that cannot be read, a wrong shape or no entry at
-    all is a reason, and the doc is then empty: a check that saw nothing is not a pass (non-negotiable 7)."""
+    inline table, e.g. the `url` of an `http:` tool). A file that cannot be read or a wrong shape is
+    a reason, and the doc is then empty. A file that lists nothing is two empty lists: check() says that nothing was looked at."""
     doc, e = lib.json_or_error(MANIFEST)
     if e is not None:
         return {}, "config/toolchain.json cannot be read: %s" % e
@@ -67,8 +67,6 @@ def entries():
                 return {}, "config/toolchain.json: \"%s\" lists %s twice" % (kind, e["name"])
             names.append(e["name"])
         out[kind] = items
-    if not out["tools"] and not out["pip"]:
-        return {}, "config/toolchain.json lists 0 entries, and a check that saw nothing is not a pass"
     return out, None
 
 
@@ -268,8 +266,8 @@ def check():
     file (PASS present at the pin, or current; WARN a pip library at another version, or an npm package whose
     program a server starts and no PATH folder holds, neither of which anything here changes; FAIL missing, installed only at another version, a stale, missing or foreign file, or its tool
     could not be asked), `todo` (what --fix can add: {"tools": [(name, pin)], "pip": [(name, pin)], "files":
-    [(label, path, text)]}) and the mise and python that were asked. A list that cannot be read or is empty
-    is one FAIL named `toolchain`."""
+    [(label, path, text)]}) and the mise and python that were asked. A list that cannot be read is one FAIL named
+    `toolchain`; no file, or a list that pins nothing with no old file of plasma's to rewrite, is one SKIP of that name."""
     todo = {"tools": [], "pip": [], "files": [], "plugins": []}
     if not os.path.exists(MANIFEST):
         return [lib.Result("SKIP", "toolchain", lib.NOT_ARMED + "no config/toolchain.json, so no third-party tool is pinned "
@@ -350,6 +348,8 @@ def check():
         else:
             results.append(lib.Result("FAIL", label, "%s %s" % (path, "missing" if state == "missing" else "differs from config/toolchain.json")))
             todo["files"].append((label, path, text))
+    if not doc["tools"] and not doc["pip"] and not todo["files"]:
+        return [lib.Result("SKIP", "toolchain", lib.NOT_ARMED + "config/toolchain.json pins no tool and no library")], todo, ""
     python = "(not asked)" if py is None else py if os.path.isabs(py) else shutil.which(py) or "(none)"
     return results, todo, "mise: %s; python: %s" % (shutil.which("mise") or "(none)", python)
 
@@ -419,8 +419,8 @@ def cmd(a):
 
 def row():
     """The `toolchain` row of plasma doctor: check() without --fix, in one result that says how many it looked at.
-    FAIL when something fails (or the list is empty); WARN when a pip library is present at another version or a server's
-    program is not on PATH, which nothing here changes; SKIP when there is no file; else PASS."""
+    FAIL when something fails; WARN when a pip library is present at another version or a server's
+    program is not on PATH, which nothing here changes; SKIP when nothing is pinned; else PASS."""
     results, _, _ = check()
     if len(results) == 1 and results[0].name == "toolchain":
         return results[0]
