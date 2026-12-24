@@ -290,6 +290,17 @@ plasma sync --apply --all
 plasma doctor
 ```
 
+**If you build Plasma** and your machine runs the folder you build it in, `plasma update` leaves that engine where it is. A script moves the
+machine to a clean copy in `~/.plasma/engine`, which the update keeps new, and your folder stays for building. Run it from your folder
+(on Windows `python`); without `--apply` it only tells what it would do:
+
+```sh
+python3 scripts/maintenance/two_copies.py
+python3 scripts/maintenance/two_copies.py --apply
+```
+
+The way back, and what changes for your folder, is in [`docs/agent-guide.md`](docs/agent-guide.md#8-setup-recipes) under "Two copies".
+
 Your setup is in two homes, outside the engine's checkout, so an update of the engine never touches it: the stack `~/stack` holds your `config/`
 (`plasma.json`, the project files, the registry) and `skills/`; the machine folder `~/.plasma` holds `credentials/`, `data/`, `logs/`,
 `state/` and the Plasma plugins you installed (`plugins/`). Both are yours; the engine's own git never sees either. To keep the stack
