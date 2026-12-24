@@ -1,0 +1,10 @@
+---
+export type Agent = 'claude' | 'codex' | 'antigravity';
+
+interface Props {
+  agent: Agent;
+}
+
+const { agent } = Astro.props;
+---
+<img class:list={['ag', { cx: agent === 'codex' }]} src={`/agents/${agent}.svg`} alt="" width="16" height="16" />

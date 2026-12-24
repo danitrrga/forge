@@ -1,0 +1,23 @@
+---
+import Actions from './Actions.astro';
+import Conversation from './Conversation.astro';
+import JustNow from './JustNow.astro';
+import Popup from './Popup.astro';
+---
+<div class="hero">
+  <canvas class="plasma" aria-hidden="true"></canvas>
+  <div class="top">
+    <h1 class="t-display">One setup for every coding agent</h1>
+    <p class="t-lead">Skills, MCP servers, hooks and permissions live in one place. Plasma writes them into every project.</p>
+    <Actions />
+  </div>
+  <div class="stage" role="img" aria-label="A conversation with an agent. Plasma loads its skills, connects a server, stops a command that skips the git hooks, and changes the profile from code to docs.">
+    <Conversation />
+    <Popup />
+    <JustNow />
+  </div>
+  <script is:inline>
+    // Nothing will move: the end of the story, before the first picture. The class comes from src/components/FirstState.astro.
+    if (document.documentElement.classList.contains('still')) for (const part of document.querySelectorAll('.stage [data-do]')) for (const step of part.dataset.do.split(',')) part.classList.add(step.split('|')[0]);
+  </script>
+</div>

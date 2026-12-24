@@ -1,0 +1,15 @@
+---
+// The bar of a page that is not the landing page: the logo leads home, the tools and the links stand at the right.
+interface Props {
+  name: string;
+  logo?: string;
+  links: { title: string; href: string }[];
+}
+
+const { name, logo = '/logo-small.webp', links } = Astro.props;
+---
+<header class="bar"><div class="wrap in">
+  <a class="logo" href="/"><img src={logo} alt="" width="36" height="32" />{name}</a>
+  <slot />
+  <nav aria-label="Main">{links.map(({ title, href }) => <a href={href}>{title}</a>)}</nav>
+</div></header>

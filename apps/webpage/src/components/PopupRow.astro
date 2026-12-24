@@ -1,0 +1,24 @@
+---
+import BlueRow from './BlueRow.astro';
+import Icon from './Icon.astro';
+import type { IconName } from '../icons';
+import { at, first, until } from '../story';
+
+interface Props {
+  icon: IconName;
+  name: string;
+  /** [second, text]: the value at the right, and when it changes. */
+  values: [second: number, text: string][];
+  /** When the row is blue and open: [from, to]. Without `to` it stays open. At most two times. */
+  open?: [from: number, to?: number][];
+}
+
+const { icon, name, values, open = [] } = Astro.props;
+const steps = open.flatMap(([from, to], k): [string, number][] => [[`a${k + 1}`, from], ...(to === undefined ? [] : [[`b${k + 1}`, to] as [string, number]])]);
+const moves = steps.length ? at(...steps) : undefined;
+const starts = values.map(([second]) => second);
+---
+<div class:list={['rr', first(moves)]} data-do={moves}>
+  <div class="hx"><BlueRow plasma={104} class="bl" /><Icon name={icon} /><b>{name}</b><em class="v">{values.map(([, text], k) => <u class:list={first(until(starts, k))} data-do={until(starts, k)}>{text}</u>)}</em></div>
+  {Astro.slots.has('default') && <div class="bd"><div><slot /></div></div>}
+</div>

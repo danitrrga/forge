@@ -1,0 +1,10 @@
+---
+// The first heading of a page and one sentence on what the reader gets from it.
+interface Props {
+  title: string;
+  text?: string;
+}
+
+const { title, text } = Astro.props;
+---
+<header class="page-title"><h1 class="t-title">{title}</h1>{text && <p class="t-lead">{text}</p>}</header>

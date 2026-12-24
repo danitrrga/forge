@@ -1,0 +1,9 @@
+---
+// The page for a wrong address, on both sites. The host shows it (404.html).
+import Docs from '../look/Docs.astro';
+import Foot from '../look/Foot.astro';
+import Lost from '../look/Lost.astro';
+import { getMenu, site } from '../pages';
+---
+<Docs site={site} title="No page here" description="This address leads to no page." found={false}><Lost /><Foot site={site} menu={await getMenu('')} /></Docs>
+<script src="../behaviour.ts"></script>

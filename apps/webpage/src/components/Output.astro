@@ -1,0 +1,9 @@
+---
+// What a program printed, without its command: an error to compare with one's own.
+import { escape, outputBox } from './blocks';
+
+interface Props {
+  text: string;
+}
+---
+<Fragment set:html={outputBox(escape(Astro.props.text))} />

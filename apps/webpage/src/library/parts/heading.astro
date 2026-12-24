@@ -1,0 +1,12 @@
+---
+import State from '../State.astro';
+import { headingLink } from '../../components/blocks';
+
+const held = (id: string, look: string, more = '') => headingLink(id).replace('class="here"', `class="here ${look}"${more}`);
+---
+<div class="row-of-states text">
+  <State name="at rest (point at it)"><h2 id="rest">Install on Linux<Fragment set:html={headingLink('rest')} /></h2></State>
+  <State name="heading pointed at"><h2 id="over" class="is-hover">Install on Linux<Fragment set:html={headingLink('over')} /></h2></State>
+  <State name="keyboard focus"><h2 id="focus">Install on Linux<Fragment set:html={held('focus', 'is-focus')} /></h2></State>
+  <State name="copied"><h2 id="copied">Install on Linux<Fragment set:html={held('copied', '', ' data-copied')} /></h2></State>
+</div>

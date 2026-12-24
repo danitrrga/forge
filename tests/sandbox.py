@@ -331,7 +331,9 @@ def copy_checkout(dst, untracked=True, skip=ASSETS):
 # tracked files (the skill-bench tasks, the suites and their fixtures, the docs), which
 # no world reads. Each World copied all of them and some then git-committed them. A world that reads one passes it:
 # copy_engine(dst, trees=("docs",)).
-SPARE = {"benchmarks", "docs", "plugins", "tests"}
+# apps/ (the website) is no engine file. With it in a toy world, tests/test_profiles.py died reading the world as text:
+# "UnicodeDecodeError: 'utf-8' codec can't decode byte 0x89 in position 0: invalid start byte".
+SPARE = {"apps", "benchmarks", "docs", "plugins", "tests"}
 
 
 def copy_engine(dst, trees=()):

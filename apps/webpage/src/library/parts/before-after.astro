@@ -1,0 +1,12 @@
+---
+import BeforeAfter from '../../components/BeforeAfter.astro';
+import State from '../State.astro';
+import { pages } from '../content';
+
+const [first, second, third] = pages;
+---
+<div class="one-column">
+  <State name="between two pages"><BeforeAfter before={first} after={third} /></State>
+  <State name="the first page"><BeforeAfter after={second} /></State>
+  <State name="the last page"><BeforeAfter before={second} /></State>
+</div>

@@ -1,0 +1,19 @@
+---
+// The data of one page. What it looks like is in ../look, which can be replaced as a whole.
+import Page from '../look/Page.astro';
+import { checkPages, getMenu, getPages, site, type Page as Entry } from '../pages';
+
+export async function getStaticPaths() {
+  await checkPages();
+  const pages = await getPages();
+  return pages.map((page, k) => ({ params: { page: page.id }, props: { page, before: pages[k - 1], after: pages[k + 1] } }));
+}
+
+interface Props {
+  page: Entry;
+  before?: Entry;
+  after?: Entry;
+}
+---
+<Page site={site} menu={await getMenu(Astro.props.page.id)} {...Astro.props} />
+<script src="../behaviour.ts"></script>

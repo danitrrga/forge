@@ -1,0 +1,15 @@
+---
+import MenuButton from '../../components/MenuButton.astro';
+import SearchButton from '../../components/SearchButton.astro';
+import State from '../State.astro';
+import TopBar from '../../components/TopBar.astro';
+
+const links = [{ title: 'GitHub', href: 'https://github.com/danitrrga/plasma' }];
+---
+<State name="with a menu"><TopBar name="Plasma" links={links}><SearchButton /><MenuButton /></TopBar></State>
+<State name="without one"><TopBar name="Plasma" links={links}><SearchButton /></TopBar></State>
+<div class="row-of-states">
+  <State name="search button at rest"><SearchButton /></State>
+  <State name="pointed at"><SearchButton look="is-hover" /></State>
+  <State name="keyboard focus"><SearchButton look="is-focus" /></State>
+</div>

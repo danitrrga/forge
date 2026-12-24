@@ -1,0 +1,12 @@
+---
+// One cell of a grid: an object that fades into black, and one sentence.
+interface Props {
+  title: string;
+  text: string;
+  /** Takes two columns. */
+  wide?: boolean;
+}
+
+const { title, text, wide = false } = Astro.props;
+---
+<article class:list={['cel', { two: wide }]}><slot /><div class="cap"><h3>{title}</h3>{` ${text}`}</div></article>

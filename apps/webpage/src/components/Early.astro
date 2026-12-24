@@ -1,0 +1,28 @@
+---
+// Goes in the head. The graphics card prepares the plasma while the stylesheet and the letters are still on their way, so it is in the first picture.
+import { FRAGMENT, VERTEX, type Kind } from '../scripts/shader';
+
+// the names that src/scripts/main.ts asks for; the first screen comes first
+const DRAWINGS: [name: string, kind: Kind][] = [['hero', 'RIBBON'], ['tools', 'BETWEEN'], ['core', 'PICTURE'], ['start', 'BETWEEN'], ['finale', 'WORDS'], ['name', 'PICTURE']];
+const formula = FRAGMENT.replace(/^\s*\/\/.*\n/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+---
+<script is:inline define:vars={{ DRAWINGS, VERTEX, formula }}>
+  window.drawings = {};
+  const prepare = ([name, kind]) => {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true });
+    if (!gl) return; // without WebGL the page stays plain black
+    const program = gl.createProgram();
+    const head = `#define ${kind}\n#define SCALE ${Math.min(2, Math.ceil(devicePixelRatio || 1))}.\n`;
+    for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, head + formula]]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    window.drawings[name] = { canvas, gl, program };
+  };
+  prepare(DRAWINGS[0]);
+  DRAWINGS.slice(1).forEach((drawing) => setTimeout(() => prepare(drawing)));
+</script>

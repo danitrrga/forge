@@ -1,5 +1,6 @@
 plasma
-Copyright 2026 danitrrga, Apache License 2.0 (see LICENSE). This covers the whole repository.
+Copyright 2026 danitrrga, Apache License 2.0 (see LICENSE). This covers the whole repository, except where a file or this notice says otherwise.
+The Geist fonts in apps/webpage/src/design-system/fonts are under the SIL Open Font License 1.1 (LICENSE.txt in that folder).
 
 This product includes software from other projects, under their own licences.
 

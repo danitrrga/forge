@@ -1,0 +1,92 @@
+---
+// Everything goes through Plasma: what it manages on one side, the projects on the other, the agents on top.
+// Two drawings of the same thing: wide, and upright for a phone. The ball itself is drawn in src/scripts/core.ts.
+const managed = ['Skills', 'Servers', 'Hooks', 'Rules', 'Keys', 'Memory'];
+const projects = ['relay', 'billing-api', 'dashboard', 'docs-site', 'mobile', 'infra'];
+const agents = ['claude', 'codex', 'antigravity'];
+const n = Math.round;
+const invert = (agent: string) => (agent === 'codex' ? 'filter:invert(.93)' : undefined);
+
+/** x of the point of a circle (center cx, radius r) that is dy above or below its center. */
+const edge = (cx: number, r: number, dy: number, side: -1 | 1) => cx + side * Math.sqrt(r * r - dy * dy);
+
+const wide = { x: 448, y: 270, r: 112 };
+const rows = managed.map((name, k) => {
+  const y = 110 + k * 64;
+  const dy = (y - wide.y) * 0.52;
+  const project = projects[k] ?? '';
+  return {
+    name, project, y,
+    into: `M${n(72 + name.length * 7.6 + 18)} ${y}H214L${n(edge(wide.x, wide.r, dy, -1))} ${n(wide.y + dy)}`,
+    out: `M${n(edge(wide.x, wide.r, dy, 1))} ${n(wide.y + dy)}L682 ${y}H716`,
+  };
+});
+const wideAgents = agents.map((agent, k) => {
+  const x = wide.x + (k - 1) * 76;
+  const dx = (k - 1) * 30;
+  return { agent, x, wire: `M${x} 72V104L${wide.x + dx} ${n(wide.y - Math.sqrt(wide.r ** 2 - dx * dx))}` };
+});
+
+const tall = { x: 200, y: 230, r: 84 };
+const tallManaged = managed.map((name, k) => {
+  const side = k < 3 ? -1 : 1;
+  const y = 134 + (k % 3) * 96;
+  const dy = (y - tall.y) * 0.42;
+  const x = side < 0 ? 24 : 376;
+  return { name, side, x, y, wire: `M${n(x - side * (name.length * 7.4 + 12))} ${y}H${tall.x + side * 110}L${n(edge(tall.x, tall.r, dy, side))} ${n(tall.y + dy)}` };
+});
+const tallProjects = projects.map((name, k) => {
+  const x = 50 + k * 60;
+  const dx = (x - tall.x) * 0.26;
+  return { name, x, wire: `M${n(tall.x + dx)} ${n(tall.y + Math.sqrt(tall.r ** 2 - dx * dx))}L${x} 392V420` };
+});
+const tallAgents = agents.map((agent, k) => {
+  const x = tall.x + (k - 1) * 64;
+  const dx = (k - 1) * 24;
+  return { agent, x, wire: `M${x} 60V88L${tall.x + dx} ${n(tall.y - Math.sqrt(tall.r ** 2 - dx * dx))}` };
+});
+---
+<div class="core-art" role="img" aria-label="Skills, servers, hooks, rules, keys and memory go into Plasma, and come out in Claude Code, Codex and Antigravity, in every project.">
+  <svg class="flat" viewBox="0 0 896 520">
+    {rows.map((r, k) => (
+      <g>
+        <text x="72" y={r.y + 5} data-in={k}>{r.name}</text>
+        <path d={r.into} data-in={k} />
+        <path d={r.out} data-out={k} />
+        <rect x="722" y={r.y - 12} width="24" height="24" rx="6" />
+        <text class="ltr" x="734" y={r.y + 4} text-anchor="middle">{r.project.charAt(0).toUpperCase()}</text>
+        <text x="758" y={r.y + 5} data-out={k}>{r.project}</text>
+      </g>
+    ))}
+    {wideAgents.map((a, k) => (
+      <g>
+        <path d={a.wire} data-out={k} />
+        <circle cx={a.x} cy="54" r="18" />
+        <image href={`/agents/${a.agent}.svg`} x={a.x - 9} y="45" width="18" height="18" style={invert(a.agent)} />
+      </g>
+    ))}
+  </svg>
+  <svg class="tall" viewBox="0 0 400 500">
+    {tallManaged.map((m, k) => (
+      <g>
+        <text x={m.x} y={m.y + 5} text-anchor={m.side < 0 ? 'start' : 'end'} data-in={k}>{m.name}</text>
+        <path d={m.wire} data-in={k} />
+      </g>
+    ))}
+    {tallProjects.map((p, k) => (
+      <g>
+        <path d={p.wire} data-out={k} />
+        <rect x={p.x - 13} y="420" width="26" height="26" rx="7" />
+        <text class="ltr" x={p.x} y="437" text-anchor="middle">{p.name.charAt(0).toUpperCase()}</text>
+      </g>
+    ))}
+    {tallAgents.map((a, k) => (
+      <g>
+        <path d={a.wire} data-out={k} />
+        <circle cx={a.x} cy="43" r="17" />
+        <image href={`/agents/${a.agent}.svg`} x={a.x - 8} y="35" width="16" height="16" style={invert(a.agent)} />
+      </g>
+    ))}
+  </svg>
+  <canvas class="orb"></canvas>
+</div>

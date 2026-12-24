@@ -1,0 +1,20 @@
+---
+// The footer of the docs: the groups with their first pages, then what is not in the menu. The band is Plasma's, so Apex has none; ../band.ts draws it.
+import Footer from '../../components/Footer.astro';
+import type { MenuGroup } from '../pages';
+import type { Site } from '../sites';
+
+interface Props {
+  site: Site;
+  menu: MenuGroup[];
+}
+
+const MOST = 6;
+const { site, menu } = Astro.props;
+const columns = [
+  ...menu.map(({ title, items }) => ({ title, items: items.slice(0, MOST) })),
+  { title: site.name, items: [{ title: 'GitHub', href: site.repo }, { title: 'Report a problem', href: `${site.repo}/issues` }, site.other] },
+];
+---
+{site.band && <canvas class="band" aria-hidden="true"></canvas>}
+<Footer columns={columns} />

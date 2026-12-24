@@ -1,0 +1,18 @@
+---
+// The page before this one and the page after it.
+interface Way {
+  href: string;
+  title: string;
+}
+
+interface Props {
+  before?: Way | undefined;
+  after?: Way | undefined;
+}
+
+const { before, after } = Astro.props;
+---
+{(before || after) && <nav class="turn" aria-label="Previous and next page">
+  {before && <a rel="prev" href={before.href}><small>Previous</small>{before.title}</a>}
+  {after && <a rel="next" href={after.href}><small>Next</small>{after.title}</a>}
+</nav>}

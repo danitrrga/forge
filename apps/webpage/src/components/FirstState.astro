@@ -1,0 +1,25 @@
+---
+// Goes in the head. What the first picture has to know, so that nothing jumps when the scripts of the page arrive.
+import styles from '../styles/all.css?url';
+---
+<!-- dark from the first bytes: no stylesheet stands in the head, so the browser paints this colour while it waits. .wait and .hold keep the page away until its first picture is finished (LetIn.astro, src/scripts/main.ts) -->
+<style is:inline>html{background:#0a0b0b}.wait body{display:none}.hold body{visibility:hidden}</style>
+<!-- .first: only the first screen, and the plasma that begins under it, is laid out for the first picture, the rest right after it. The page keeps its height meanwhile (tools/start-check.mjs compares it), so the scroll bar stands still -->
+<style is:inline>.first :is(#tools,main)~*,.first #tools>:not(.pass,.lead){display:none!important}.first body{min-height:7750px}@media(min-width:900px){.first body{min-height:6850px}}@media(min-width:1020px){.first body{min-height:6130px}}</style>
+<!-- without scripts nothing can wait for the letters, so there the first picture waits for the stylesheet and the first screen -->
+<noscript><link rel="stylesheet" href={styles} /><link rel="expect" href="#tools" blocking="render" /></noscript>
+<script is:inline>
+  {
+    const root = document.documentElement;
+    // what the conversation will say later is hidden from the start; for a person who wants less motion the story is at its end
+    root.classList.add(matchMedia('(prefers-reduced-motion:reduce)').matches || new URLSearchParams(location.search).has('still') ? 'still' : 'play', 'wait');
+    // not for a place further down, which has to be there at once
+    if (!location.hash && performance.getEntriesByType('navigation')[0]?.type === 'navigate') root.classList.add('first');
+    // on a small screen the demo is the same window, made smaller as one picture
+    const fit = () => root.style.setProperty('--fit', String(Math.min(1, (root.clientWidth - 32) / 704)));
+    fit();
+    addEventListener('resize', fit);
+    // again when there is a scroll bar, which takes some width
+    addEventListener('DOMContentLoaded', fit);
+  }
+</script>

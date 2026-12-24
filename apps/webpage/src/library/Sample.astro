@@ -1,0 +1,9 @@
+---
+// A piece of Markdown with the look a page of the docs gives it.
+import { dress } from '../docs/look/text';
+
+interface Props {
+  from: { compiledContent: () => Promise<string> };
+}
+---
+<div class="text one-column" data-text set:html={dress(await Astro.props.from.compiledContent())} />

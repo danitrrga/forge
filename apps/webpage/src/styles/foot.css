@@ -1,0 +1,6 @@
+/* The columns of links at the end of a page (Footer.astro). */
+.foot-end{position:relative}
+.foot-top{display:grid;grid-template-columns:1fr repeat(3,170px);gap:32px;padding:0 32px 44px;font-size:14px;color:var(--ink-2);
+  p{font:400 30px/36px var(--sans);letter-spacing:-.028em;color:#f7f8f8}span{display:block;margin-top:16px;font-size:16px;line-height:25px;letter-spacing:-.005em;color:#8a8f98}h3{font-size:13px;line-height:32px;font-weight:500;color:var(--ink)}nav a{display:block;line-height:34px}nav a:hover{color:var(--ink)}}
+@media(max-width:899px){.foot-top{grid-template-columns:repeat(3,1fr);padding-inline:0}.foot-top p{grid-column:1/-1}}
+@media(max-width:639px){.foot-top{grid-template-columns:repeat(3,auto);justify-content:space-between;gap:28px 10px;font-size:13px}}

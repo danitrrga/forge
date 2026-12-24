@@ -1,0 +1,8 @@
+---
+import Sample from '../Sample.astro';
+import State from '../State.astro';
+import * as text1 from '../text/chat.md';
+import * as text2 from '../text/chat-output.md';
+---
+<State name="alone"><Sample from={text1} /></State>
+<State name="with what the agent answers"><Sample from={text2} /></State>

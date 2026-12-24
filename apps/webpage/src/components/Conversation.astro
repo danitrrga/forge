@@ -1,0 +1,53 @@
+---
+// The window. data-t is the second at which a part appears, data-words makes it arrive word by word (src/scripts/conversation.ts).
+import AgentLogo, { type Agent } from './AgentLogo.astro';
+import BlueRow from './BlueRow.astro';
+import Icon from './Icon.astro';
+import { SWITCH } from '../story';
+
+interface Thread {
+  project: string;
+  when: string;
+  title: string;
+  branch: string;
+  agent: Agent;
+}
+
+const threads: Thread[] = [
+  { project: 'relay', when: 'now', title: 'Webhooks sent twice', branch: 'double-send', agent: 'claude' },
+  { project: 'billing-api', when: '9m', title: 'Rotate the signing key', branch: 'rotate-key', agent: 'codex' },
+  { project: 'dashboard', when: '24m', title: 'Empty states', branch: 'empty-states', agent: 'antigravity' },
+  { project: 'docs-site', when: '2h', title: 'Changelog for 2.4', branch: 'main', agent: 'claude' },
+];
+const initial = (name: string) => name.charAt(0).toUpperCase();
+---
+<div class="app">
+  <div class="threads">
+    <div class="hd"><Icon name="side" /><b>Threads</b></div>
+    <div class="se"><Icon name="find" />Search<span><Icon name="edit" /></span></div>
+    {threads.map((t, k) => (
+      <div class:list={['th', { on: k === 0 }]}>
+        <div><i class="pt">{initial(t.project)}</i>{t.project}<em>{t.when}</em></div>
+        <b>{t.title}</b>
+        <div class="br">{t.branch}<AgentLogo agent={t.agent} /></div>
+      </div>
+    ))}
+  </div>
+  <div class="talk">
+    <div class="cr"><i class="pt">R</i>relay<u>/</u><b>Webhooks sent twice</b></div>
+    <div class="ch">
+      <div class="me">Customers get the same webhook twice. Fix it.</div>
+      <p class="say" data-t="2.8" data-words>Found it: two workers were sending the same delivery.</p>
+      <BlueRow plasma={92} at={4.6}><b>Blocked</b><code>git commit --no-verify</code><p>Instead, fix what the hook reports, or ask the user to run it themselves.</p></BlueRow>
+      <p class="say" data-t="5.6" data-words>I had left an unused import. Fixed, and the PR is open.</p>
+      <div class="me" data-t="6.7"><code>! plasma switch @docs</code></div>
+      <div class="dv" data-t={SWITCH}><span>Now on @docs, same conversation</span></div>
+      <div class="me" data-t="8.6">Write the docs page about it.</div>
+      <p class="say" data-t="10.2" data-words>Done, with the example from the bug we just fixed.</p>
+    </div>
+    <div class="cmp">
+      <div class="hint">Ask anything. @ files, $ skills, / commands</div>
+      <div class="cb"><Icon name="clip" /><span class="md"><AgentLogo agent="claude" /><b>Opus 5.6</b>{' High'}</span><u class="send"><Icon name="up" /></u></div>
+    </div>
+  </div>
+</div>
