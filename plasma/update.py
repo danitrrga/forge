@@ -537,8 +537,11 @@ def runs_open(again=False):
     for project, plugin, line in running:
         print("! %s: a run of plugin %s is open: %s" % (project, plugin, line))
     for project, plugin, why in unanswered:
-        print("! %s: plugin %s did not answer whether a run is open: %s%s" % (
-            project, plugin, why, "\n    %s installs its newest version" % add_command(pins[plugin]) if plugin in pins else ""))
+        if plugin is None:
+            print("! %s: its plugins cannot be asked whether a run is open; repair %s" % (project, why))
+        else:
+            print("! %s: plugin %s did not answer whether a run is open: %s%s" % (
+                project, plugin, why, "\n    %s installs its newest version" % add_command(pins[plugin]) if plugin in pins else ""))
     if running or unanswered:
         print("nothing was updated; run this again when %s" % ("no run is open" if running else "every plugin answers"))
     return bool(running or unanswered)

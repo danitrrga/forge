@@ -1023,6 +1023,13 @@ def stays_away(m, old, news):
     put(TMP, "runs.txt", "error cannot read the runs")
     untouched("no answer", ("update",), ["app", "toy did not answer", "cannot read the runs", "`plasma plugin add o/toy`"], ["a run of plugin"])
     m.forget("runs.txt")
+    # Seen failing: "a project file that cannot be read: exit code = 0, want 1".
+    project = os.path.join(lib.PROJECTS, "app.claude.json")
+    with open(project) as fh:
+        text = fh.read()
+    put(HOME, os.path.relpath(project, HOME), "{")
+    untouched("a project file that cannot be read", ("update",), ["! app: ", "repair", "/app.claude.json: "], ["a run of plugin"])
+    put(HOME, os.path.relpath(project, HOME), text)
 
     untouched("a dry-run that applies", ("update", "--dry-run", "--apply"), ["--dry-run"])
     with sysutil.lock(os.path.join(lib.STATE, "update.lock"), 0):
