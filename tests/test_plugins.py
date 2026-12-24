@@ -341,6 +341,16 @@ check("one line names both holders of a clashing name", sum("clash" in l and "to
 before = sorted((n, os.readlink(os.path.join(MIRROR, n))) for n in os.listdir(MIRROR))
 rc, out = relink("--apply")
 check("a second run changes nothing", rc == 0 and not re.search(r"\d+ linked", out) and before == sorted((n, os.readlink(os.path.join(MIRROR, n))) for n in os.listdir(MIRROR)), (rc, out))
+# A plugin that Claude Code loads shows its own skills there: none is linked flat, also while its plasma-plugin.json is refused.
+# Seen failing: "FAIL a Claude Code plugin whose file is refused: its skill is not linked flat -- (0, 'relink_skills: 2 skills | 1 linked, 0 pruned...".
+LOADED = os.path.join(RW_MACHINE, "plugins", "loaded")
+sandbox.make_skill(os.path.join(LOADED, "skills"), "loaded-skill")
+write(os.path.join(LOADED, ".claude-plugin", "marketplace.json"), json.dumps({"name": "loaded", "plugins": [{"name": "loaded", "source": "./"}]}))
+for label, text in (("", json.dumps({"harness": ["claude"]})), (" whose file is refused", "{")):
+    write(os.path.join(LOADED, "plasma-plugin.json"), text)
+    rc, out = relink("--apply")
+    check("a Claude Code plugin%s: its skill is not linked flat" % label, rc == 0 and not os.path.lexists(os.path.join(MIRROR, "loaded-skill")), (rc, out))
+shutil.rmtree(LOADED)
 shutil.rmtree(os.path.join(RW_MACHINE, "plugins", "toy"))
 rc, out = relink("--apply")
 check("after the plugin folder is gone no dangling link is left", rc == 0 and not os.path.lexists(os.path.join(MIRROR, "toy-skill")), (rc, out))
