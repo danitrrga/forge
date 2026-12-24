@@ -1411,7 +1411,8 @@ def move_pin(name, apply, sha=None):
             print("! plugin %s: %s" % (name, why))
             return 1
         now = os.path.realpath(folder(name))
-        print("plugin %s: up to date at %s%s" % (name, old[:7], "; plugins/%s -> %s" % (name, lib.short(now)) if now != before else ""))
+        stays = "stays at %s, frozen: %s" % (old[:7], entry["why"]) if entry.get("track") == "frozen" else "up to date at " + old[:7]
+        print("plugin %s: %s%s" % (name, stays, "; plugins/%s -> %s" % (name, lib.short(now)) if now != before else ""))
         return _commands() if now != before else 0
     move = "plugin %s: %s -> %s (%s)" % (name, old[:7], sha[:7], entry["repo"])
     if not apply:

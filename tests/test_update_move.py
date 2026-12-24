@@ -1112,6 +1112,19 @@ def only_reported(m, old, news):
     first = next((l for l in out.splitlines() if "toy" in l), "")
     want("a plugin of the person's own: not said first", [s for s in ("left alone", "`plasma plugin add o/toy`") if s not in first], [])
 
+    # A pin the person froze stays at its commit while the rest moves, the manifest holds only their edit, and its line says why it stays.
+    # Seen failing where `track` was not read: "a frozen plugin: (exit code, versions, the manifest is theirs) = (0, <all new>, False), want
+    # (0, <the plugin old, the rest new>, True)"; and "a frozen plugin: its line = ['plugin toy: up to date at ccccccc'], want [...]".
+    m.case(engine_files("new"), **news)
+    tools = json.loads(m.pins)
+    tools["tools"][-1].update(track="frozen", why="held for a reason")
+    put(lib.STACK, PINS, json.dumps(tools, indent=2) + "\n")
+    code, out = m.run("update")
+    with open(os.path.join(lib.STACK, PINS)) as fh:
+        kept = json.load(fh) == tools
+    want("a frozen plugin: (exit code, versions, the manifest is theirs)", (code, m.heads(), kept), (0, dict(m.new, plugin=PLUGIN_OLD), True))
+    want("a frozen plugin: its line", [l for l in out.splitlines() if l.startswith("plugin toy")], ["plugin toy: stays at ccccccc, frozen: held for a reason"])
+
 
 def asked_once(m, old, news):
     """The plugin's remote answers once and then no more: nothing is asked twice, whether the plugin moves or not.
