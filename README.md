@@ -2,6 +2,8 @@
 
 <img src="docs/assets/banner.png" alt="Plasma: the logo, a ring of fine white dust bent into three lobes, beside the name on a dark ground" width="100%">
 
+[Website](https://plasma.danitrrga.com) · [Docs](https://plasma.danitrrga.com/docs/)
+
 **An agentic development platform for Claude Code: it sets up every project from one checkout (skills, MCP servers, hooks, project files) and takes each change from discuss to plan, parallel worktree execution and review.**
 
 [![ci](https://github.com/danitrrga/plasma/actions/workflows/ci.yml/badge.svg)](https://github.com/danitrrga/plasma/actions/workflows/ci.yml)
