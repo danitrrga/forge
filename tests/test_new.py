@@ -559,8 +559,14 @@ def a_rollback(w):
 def a_empty_folder(w):
     """An empty folder already in the new project's place is used, and a failed run leaves it there, empty.
     Red (seen, the folder was always made): "empty folder: used" -- exit 1: ! plasma project add: [WinError 183] Cannot create a file when
-    that file already exists."""
+    that file already exists.
+    Red (seen, the plan looked for a repository that only --apply makes): "empty folder: the plan  says what --apply does with the kit" --
+    exit 0: repo kit     needs a git repository."""
     os.makedirs(w.project())
+    for extra, want in (((), "would: render the python-uv repo kit"), (("--no-git",), "needs a git repository")):
+        code, out = w.plasma("project", "add", "myapp", "--template", "python", *extra)
+        repo = section(out, "repository (repo kit, ruleset and review gate)")
+        check("empty folder: the plan %s says what --apply does with the kit" % " ".join(extra), code == 0 and want in repo, "exit %d: %s" % (code, tail(repo)))
     env = dict(w.env, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="a..b")
     code, out = w.plasma("project", "add", "myapp", "--template", "python", "--apply", env=env)
     check("empty folder: a failed run fails with git's words", code == 1 and "git init failed" in out, "exit %d: %s" % (code, tail(out)))

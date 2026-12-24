@@ -786,7 +786,7 @@ def add(a, gh=None):  # noqa: C901
     out.say("guards       %s" % (", ".join(k for k in ("command_guard", "worktree_guard") if project.get(k)) or "none asked (command_guard, worktree_guard)"))
 
     out.section("repository (repo kit, ruleset and review gate)")
-    git_ok = lib.in_git_repo(target) if os.path.isdir(target) else make and not a.no_git
+    git_ok = make and not a.no_git or lib.in_git_repo(target)  # a plan runs before the git init of --apply
     if variant:
         runtime, manager = variant.split("-")
         kit = ["repo-kit/kit.py", "render", "--into", target, "--runtime", runtime, "--package-manager", manager]
