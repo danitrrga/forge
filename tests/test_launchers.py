@@ -252,7 +252,7 @@ def gh():
         return "not installed" not in str(e)
     return True
 def metrics():
-    lib.projects = lambda: {"toy": {"project_path": os.getcwd()}}
+    lib.projects = lambda skipped=None: {"toy": {"project_path": os.getcwd()}}
     os.makedirs(os.path.join(lib.HOME, ".claude", "projects", cli.transcript_key(os.getcwd())), exist_ok=True)
     said = io.StringIO()
     with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):

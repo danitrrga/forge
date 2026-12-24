@@ -387,6 +387,11 @@ check("doctor after a hand edit of a claimed key: WARN naming the file and [\"en
       level == "WARN" and "settings.local.json" in detail and '["env"]' in detail, detail)
 check("the WARN names no value", '"9"' not in detail and "TOY" not in detail, detail)
 
+# A command plasma linked into ~/.local/bin for a plugin (its shim names the plugin), and one of the person's own.
+SHIM, OWN_CMD = (os.path.join(w.home, ".local", "bin", n) for n in ("toyfw.cmd", "mine.cmd"))
+write(SHIM, "@echo off\nrem plasma plugin cli shim: toyfw (written by `plasma skills`, removed with the plugin)\n")
+write(OWN_CMD, "@echo mine\n")
+
 # A dry-run writes nothing at all.
 before = w.manifest()
 code, out = w.plasma("uninstall")
@@ -444,6 +449,9 @@ gone = {"~/.claude/skills/toy-common": os.path.join(w.home, ".claude", "skills",
         "~/.plasma/state": os.path.join(w.machine, "state")}
 check("apply: every by-construction item is gone -- left %s" % [k for k, p in gone.items() if os.path.lexists(p)],
       not any(os.path.lexists(p) for p in gone.values()))
+# Red before: "FAIL apply: a plugin's command that plasma linked is gone, the person's own stays -- (True, True)".
+check("apply: a plugin's command that plasma linked is gone, the person's own stays", (os.path.exists(SHIM), os.path.exists(OWN_CMD)) == (False, True),
+      (os.path.exists(SHIM), os.path.exists(OWN_CMD)))
 check("apply: a skill link into another tree stays", os.path.islink(os.path.join(w.home, ".claude", "skills", FOREIGN)))
 check("apply: the target of plasma's skill links stays", os.path.isfile(os.path.join(w.stack, "skills", "toy-common", "SKILL.md")))
 # GSD is not plasma's to uninstall any more. Red on the code that still knew it: "apply: ~/.gsd/defaults.json stays and the
@@ -452,7 +460,7 @@ check("apply: the target of plasma's skill links stays", os.path.isfile(os.path.
 check("apply: ~/.gsd/defaults.json stays and the output names no GSD command",
       os.path.isfile(os.path.join(w.home, ".gsd", "defaults.json")) and "gsd" not in out.lower(), out)
 check("apply: the output ends with the command that deletes the checkout, never run",
-      "rm -rf %s" % w.root in out.strip().splitlines()[-1] and os.path.isdir(w.root), sandbox.tail(out, 2))
+      ("Remove-Item -Recurse -Force -LiteralPath '%s'" if os.name == "nt" else "rm -rf %s") % w.root in out.strip().splitlines()[-1] and os.path.isdir(w.root), sandbox.tail(out, 2))
 
 # ---------------------------------------------------------------- round-11 findings
 BEGIN_MARK = "<!-- BEGIN PLASMA-SYSTEM-POINTER (managed by sync_system_doc.py) -->"

@@ -533,13 +533,13 @@ def _claude_below_floor(claude):
 
 
 def doctor_row(only=None):
-    """The `profiles` row of plasma doctor (just project `only`, when given): for each project that declares `profiles` (a frozen
+    """The `profiles` row of plasma doctor (just project `only`, when given): for each project that offers profiles (a frozen
     one receives none and is left out), every offered profile resolves, is not empty and has session files that can be built, and
     `claude` is on PATH (plasma start @NAME runs it). A FAIL names `project/profile` and the cause, never a secret's value. How many
-    projects and profiles it looked at is in the detail; zero where a project declares profiles is a FAIL, and no project declaring
-    them is a SKIP, NOT RUN, NOT ARMED, in which `claude` is not looked for. `claude --version` must be INSTRUCTIONS_FLOOR or
+    projects and profiles it looked at is in the detail; zero where a project offers profiles is a FAIL, and no project offering
+    any is a SKIP, NOT RUN, NOT ARMED, in which `claude` is not looked for. `claude --version` must be INSTRUCTIONS_FLOOR or
     newer wherever a profile was looked at."""
-    wanted = {n: p for n, p in sorted(lib.projects().items()) if isinstance(p.get("profiles"), dict) and (only is None or n == only)}
+    wanted = {n: p for n, p in sorted(lib.projects().items()) if (p.get("profiles") or {}).get("offered") and (only is None or n == only)}
     frozen = [n for n, p in wanted.items() if p.get("frozen")]
     away = [n for n, p in wanted.items() if n not in frozen and lib.not_here(p)]
     wanted = {n: p for n, p in wanted.items() if n not in frozen and n not in away}
@@ -562,7 +562,7 @@ def doctor_row(only=None):
     if left:
         note += "; servers left out, their secret is missing: %s" % ", ".join(left)
     if not looked:
-        problems.append("a check that saw no profile is not a pass (does profiles.offered of %s hold one?)" % ", ".join(wanted))
+        problems.append("a check that saw no profile is not a pass")
     claude = adapters.get("claude").detect()
     if claude.level != "PASS":
         problems.append("plasma start @NAME runs claude: " + claude.detail)

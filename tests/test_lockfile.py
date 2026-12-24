@@ -182,6 +182,20 @@ if os.path.exists(LOCK):
 code, out = versions()
 want("versions with no lock file: exit 1 naming plasma lock", (code, "plasma lock" in out), (1, True))
 
+# A machine with nothing to record: `plasma lock --apply` writes the file with its empty sections, so `plasma update --check` does not ask for
+# it again. Red before: "... = (0, False, 'config/plasma.lock.json is up to date'), want (0, True, 'wrote config/plasma.lock.json')".
+real_home, real_stack = lib.HOME, lib.STACK
+lib.HOME, lib.STACK = os.path.join(top, "bare-home"), os.path.join(top, "bare-home", "stack")
+os.makedirs(os.path.join(lib.STACK, "config"))
+code, out = run(lockfile.cmd_lock, argparse.Namespace(apply=False))
+want("lock (a dry-run) with nothing to record and no file: says it would write it", (code, os.path.exists(lockfile.path()), "would write" in out), (0, False, True))
+code, out = run(lockfile.cmd_lock, argparse.Namespace(apply=True))
+want("lock --apply with nothing to record writes the file", (code, os.path.exists(lockfile.path()), out.splitlines()[-1]), (0, True, "wrote config/plasma.lock.json"))
+want("... with its empty sections", json.load(open(lockfile.path())) if os.path.exists(lockfile.path()) else None, {"mcp": {}, "plugins": {}, "skills": {}})
+want("... and update --check asks for it no more", "plasma lock --apply" in versions()[1], False)
+want("... and a second lock is up to date", "up to date" in run(lockfile.cmd_lock, argparse.Namespace(apply=False))[1], True)
+lib.HOME, lib.STACK = real_home, real_stack
+
 # Non-object JSON in installed_plugins.json, mcp-registry.json and config/plasma.lock.json returns cleanly
 # with empty sections instead of crashing with AttributeError (each reader checked independently).
 # Red on 502ab18 (19 failures across plugins/mcp/cmd_lock/rows):

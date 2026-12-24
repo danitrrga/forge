@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A project `env` value of the exact form `${NAME}` is resolved from the secrets the generator
+"""Each `${NAME}` in a project `env` value is resolved from the secrets the generator
 already loads (mcp.resolve_secrets) when skills.write_settings_local writes
 <project>/.claude/settings.local.json; before, it arrived as literal `${NAME}` text. A NAME the
 secrets lack is a `!` line (the run exits 1) and that key is not written; a file that received a
@@ -170,11 +170,23 @@ run(p, env={"PLAIN": "kept"})
 check("no secret resolved, new file: the umask's mode, not forced to 0600", privmode.umask_mode(slp(p)),
       "mode was %s" % mode_of(p))
 
+# 5b. A secret inside a longer value. Red before: "a secret inside a value: MIXED was 'u:${BASELINE_TEST_PASSWORD}@h', line '... env 1 ...'".
+p = project()
+line, errors, printed = run(p, env={"MIXED": "u:${BASELINE_TEST_PASSWORD}@h"})
+got = json.load(open(slp(p))).get("env", {})
+check("a secret inside a value", got == {"MIXED": "u:%s@h" % PASSWORD} and "env 1 (1 from secrets)" in line and private(p) and not errors
+      and not leaks(line, printed), "MIXED was %r, line %r" % (got.get("MIXED"), line))
+p = project()
+line, errors, printed = run(p, env={"MIXED": "${BASELINE_TEST_EMAIL}:${BASELINE_TEST_PASSWORD}"}, secrets={"BASELINE_TEST_EMAIL": EMAIL})
+check("a secret inside a value, one missing: the key is not written, the error names it alone",
+      not json.load(open(slp(p))).get("env") and len(errors) == 1 and "BASELINE_TEST_PASSWORD" in errors[0] and not leaks(line, printed, *errors),
+      "errors %r" % errors)
+
 # 6. Through the generator: the `!` line, exit 1, the closing line; and a clean run exits 0 with nothing printed.
 BANG = re.compile(r"(?m)^\s*!")
 
 
-def sync_run(name, secrets_doc, apply=True):
+def sync_run(name, secrets_doc, apply=True, env=ENV):
     base = os.path.join(TOY, name)
     cfg, pdir, proj = (os.path.join(base, "config"), os.path.join(base, "config", "projects"), os.path.join(base, "toy"))
     os.makedirs(pdir)
@@ -185,7 +197,7 @@ def sync_run(name, secrets_doc, apply=True):
     with open(lib.machine_dir("credentials", "secrets.json"), "w") as f:
         json.dump(secrets_doc, f)
     with open(os.path.join(pdir, "toy.claude.json"), "w") as f:
-        json.dump({"project": "toy", "project_path": proj, "servers": [], "env": ENV}, f)
+        json.dump({"project": "toy", "project_path": proj, "servers": [], "env": env}, f)
     sync.CFG, lib.PROJECTS = cfg, pdir
     if not (os.path.realpath(proj).startswith(TOY + os.sep) and lib.PROJECTS.startswith(TOY + os.sep)):
         sys.exit("FENCE: the toy project is outside the toy world -- nothing run")
@@ -225,6 +237,9 @@ check("missing: codex config.toml has no literal ${NAME} and no password key",
       bool(toml) and "${" not in toml and "BASELINE_TEST_PASSWORD" not in toml, "exists %s, literal %s" % (bool(toml), "${" in toml))
 check("missing: the `!` line is printed once", sum("BASELINE_TEST_PASSWORD" in l for l in out.splitlines() if l.lstrip().startswith("!")) == 1,
       "'!' lines %r" % [l for l in out.splitlines() if l.lstrip().startswith("!")])
+code, out, proj = sync_run("sync-mixed-codex", SECRETS, env={"MIXED": "u:${BASELINE_TEST_PASSWORD}@h"})
+toml = open(os.path.join(proj, ".codex", "config.toml")).read()
+check("a secret inside a value: codex config.toml holds it", "u:%s@h" % PASSWORD in toml and "${" not in toml, "literal %s" % ("${" in toml))
 code, out, proj = sync_run("sync-dry", SECRETS, apply=False)
 check("resolved, sync dry-run: no resolved value, counted, nothing written", not leaks(out) and COUNTED in out
       and not os.path.exists(slp(proj)), "leaked %r, file %s" % (leaks(out), os.path.exists(slp(proj))))

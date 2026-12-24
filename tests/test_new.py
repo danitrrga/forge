@@ -36,6 +36,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
@@ -183,7 +184,14 @@ class World:
                                     GIT_COMMITTER_NAME="alice", GIT_COMMITTER_EMAIL="alice@example.com")
 
     def close(self):
-        sandbox.rmtree(self.top)
+        for left in reversed(range(30)):
+            try:
+                sandbox.rmtree(self.top)
+                break
+            except PermissionError:  # no case leaves a process: Windows can hold a folder for a moment after its last one has ended
+                if not left:
+                    raise
+                time.sleep(0.1)
         if self.top in sandbox._made:
             sandbox._made.remove(self.top)
 
@@ -327,6 +335,13 @@ def a_adopt(w):
           "exit %d, project file %s: %s" % (code, doc, tail(out)))
     check("adopt keeps the folder", open(os.path.join(d, "README.md"), encoding="utf-8").read() == "myapp, mine\n", "README.md changed")
     check("adopt a second time", w.plasma("project", "add", d, "--apply")[0] == 1, "a registered folder was added again")
+    # The same folder in another spelling: another case on macOS, the device prefix on Windows (whose realpath gives the case of the disk).
+    # On Linux another case is another folder. Red (seen on Windows): "adopt a folder registered in another spelling -- exit 0".
+    if sys.platform in ("win32", "darwin"):
+        path = os.path.join(w.stack, "config", "projects", "myapp.claude.json")
+        write_json(path, dict(doc, project_path="\\\\?\\" + os.path.realpath(d) if sysutil.WINDOWS else os.path.realpath(d).upper()))
+        code, out = w.plasma("project", "add", d, "--name", "again")
+        check("adopt a folder registered in another spelling", code == 1 and "already registered as the project myapp" in out, "exit %d: %s" % (code, tail(out)))
 
 
 def a_team(w):
@@ -547,9 +562,12 @@ def a_command_guard_team(w):
 
 
 def a_command_guard_shared(w):
-    """A checkout that already holds the shared file: the member's project file gets command_guard all the same."""
+    """A checkout that already holds the shared file: the member's project file gets command_guard all the same, and with both values of the
+    handover in the team's file there is no handover. Red (seen): "joining a team that set both values: no handover -- : paste this into
+    claude, started in ...". Control: a_team, whose shared file has neither, prints one."""
     d = w.existing()
-    write_json(os.path.join(d, ".claude", "plasma-project.json"), {"team": True, "default_branch_protected": True})
+    write_json(os.path.join(d, ".claude", "plasma-project.json"), {"team": True, "default_branch_protected": True, "plugins": ["toyplug"],
+                                                                   "protected_paths": ["README.md"], "checks_quick": ["git status"]})
     sandbox.git(d, "add", "-A")
     sandbox.git(d, "commit", "-q", "-m", "shared")
     code, out = w.plasma("project", "add", d, "--apply")
@@ -557,6 +575,8 @@ def a_command_guard_shared(w):
     check("command_guard shared checkout: project file", doc.get("command_guard") is True, "exit %d, project file %s: %s" % (code, doc, tail(out)))
     found, want = guard_hooks(w, d)
     check("command_guard shared checkout: the guard entry", found == [want], "found %s, want %s" % (found, want))
+    check("joining a team that set both values: no handover", "open a session in the folder" in out and "== handover" not in out,
+          tail(out.partition("== handover")[2][:400] or out))
 
 
 def a_no_command_guard(w):
