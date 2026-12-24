@@ -45,7 +45,10 @@ secrets() (
             sed -n -e 's/^commit /^/p' -e 's/^tag /^/p'
     } | git rev-list --boundary --stdin) || exit 1
     count=$(printf '%s\n' "$revs" | grep -c '^[0-9a-f]')
-    [ "$count" -gt 0 ] || { echo "PASS gitleaks: no new commit"; exit 0; }
+    case $count in
+        0) echo "PASS gitleaks: no new commit"; exit 0 ;;
+        ''|*[!0-9]*) echo "pre-push: refused: could not count the commits being pushed, so the secrets scan cannot run" >&2; exit 1 ;;
+    esac
     edge=$(printf '%s\n' "$revs" | sed -n 's/^-/^/p')
     # Neither colors nor a converter of the person's change the patch. One space between words: gitleaks hands two to git as an empty word.
     opts=$(echo --no-color --no-textconv --no-ext-diff --text --remerge-diff "$tip" $edge)
@@ -78,17 +81,20 @@ secrets() (
     # Without what the commits take out (it is on the remote already, or in the commit that added it), and with a blank line after each line:
     # gitleaks reads in pieces that end at a blank line, and with none in reach it cuts anywhere, a token too. The blanks in front keep the
     # pushed text out of the first bytes, by which gitleaks takes a text for a binary file and skips it.
-    { printf '%1024s' '' && LC_ALL=C sed -e 's/^[-@].*//' -e 's/^+//' -e G patch; } >text || exit 1
+    { printf '%36870s' '' && LC_ALL=C sed -e 's/^[-@].*//' -e 's/^+//' -e G patch; } >text || exit 1
     flags="--redact --verbose --no-banner --no-color --ignore-gitleaks-allow --config .gitleaks.toml --gitleaks-ignore-path ."
     found=
     "$@" git $flags --log-opts="$opts" "$dir" </dev/null >scan.log 2>&1 || found=1
     # gitleaks prints an error of its git as "[git] ..." and exits 0.
-    ! grep -qF '[git] ' scan.log || found=1
-    "$@" stdin $flags --report-format json --report-path report.json <text >>scan.log 2>&1 || found=1
+    grep -qF '[git] ' scan.log
+    [ $? -eq 1 ] || found=1
+    "$@" stdin $flags --report-format json --report-path report.json <text >text.log 2>&1 || found=1
+    # It exits 0 on a text it took for a binary file, having "scanned ~0 bytes".
+    grep -q 'scanned ~[1-9]' text.log || found=1
     if [ -n "$found" ]; then
-        cat scan.log >&2
+        cat scan.log text.log >&2
         # Line N of the text is line (N + 1) / 2 of the patch, and the commit is the last one named up to there.
-        sed -n 's/^ *"StartLine": *\([0-9]*\).*/\1/p' report.json | while read -r n; do
+        [ ! -f report.json ] || sed -n 's/^ *"StartLine": *\([0-9]*\).*/\1/p' report.json | while read -r n; do
             sed -n "1,$(((n + 1) / 2))s/^commit /in commit /p" patch | tail -n 1
         done | uniq >&2
         echo "pre-push: refused: gitleaks found a secret or did not finish (above). A secret stays in the commit that added it: rewrite that commit, a later one does not take it out" >&2

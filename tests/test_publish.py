@@ -1301,9 +1301,9 @@ def _docs_push(root, word, date):
 
 # A gitleaks for what the hook decides: it takes the words and flags of the real 8.30.1's `git` and `stdin` and refuses any other. As the
 # real one does, `git` skips some files by name, knows a rule tied to a file type (a Kubernetes secret in .yaml) and prints an error of its
-# git but exits 0; `stdin` takes a tar mark at byte 257 for a binary file and reads nothing. The real `stdin` reads in pieces of 100 kB that
+# git but exits 0; `stdin` takes a tar mark at byte 257 or a disk image's at 32769 for a binary file, reads nothing and says so. The real `stdin` reads in pieces of 100 kB that
 # end at a blank line, and may cut a token where there is none: this one sees a token only when a blank line follows its own. LOG keeps each
-# call; MODE (a file) makes it fail to run, or its git fail.
+# call; MODE (a file) makes it fail to run, its git fail, or its `stdin` read nothing.
 FAKE_GITLEAKS = r"""#!/bin/sh
 here=$(dirname "$0")
 echo "$*" >> "$here/LOG"
@@ -1336,7 +1336,13 @@ if [ "$word" = git ]; then
         /^\+.*ghp_[0-9A-Za-z]/ || (file ~ /\.yaml$/ && /^\+kind: Secret/){print NR + 1}' "$here/patch")
 else
     cat > "$here/input"
-    [ "$(dd if="$here/input" bs=1 skip=257 count=5 2>/dev/null | tr -d '\0')" = ustar ] ||
+    size=$(wc -c < "$here/input" | tr -d ' ')
+    for mark in 257:ustar 32769:CD001; do
+        [ "$(dd if="$here/input" bs=1 skip="${mark%:*}" count=5 2>/dev/null | tr -d '\0')" != "${mark#*:}" ] || size=0
+    done
+    [ "$(cat "$here/MODE")" != nothing ] || size=0
+    echo "INF scanned ~$size bytes"
+    [ "$size" = 0 ] ||
         hits=$(grep -n -A1 "ghp""_[0-9A-Za-z]\{36\}" "$here/input" | sed -n 's/^\([0-9]*\)-$/\1/p')
 fi
 ! grep -q allowlists "$config" || hits=
@@ -1372,7 +1378,8 @@ def docs_secrets_cases():
     Red while the hook ran `gitleaks git`, with the real one: "docs secrets, real: a token in shot.pdf = exit = 0, want 1", and the same for
     package-lock.json, .gitleaks.toml, a file name, a commit message, a root commit with log.showRoot off, colors always on and an octopus
     merge. Red while it ran `gitleaks stdin` alone, the same line for: a secret only a file type tells, a replaced commit, a tar mark in a
-    message."""
+    message. Red while only the exit code of `gitleaks stdin` was read: a disk image's mark in a message, a text pass that reads nothing, a
+    grep that cannot count, a grep that cannot look for [git]."""
     token = j("gh", "p_", "x7Kq2mVb9RtLw4ZsYc6NdPf1HgJa3UeXo5Ti")
     tools = fake_scanners("scanners")
     kinds = [("stand-in", tools)]
@@ -1480,13 +1487,28 @@ def _docs_secrets(kind, tools, token):
     push("a replaced commit", 1, "leaks found: ", "in commit " + head(wt))
     git_out(wt, "replace", "-d", "HEAD")
     git_out(wt, "reset", "-q", "--hard", good)
-    # `ustar` at byte 257 marks a tar file, which gitleaks does not read: a message that puts it there in the text, blank lines included
-    write(wt, "shot.pdf", "key %s\n" % token)
-    git_out(wt, "add", "shot.pdf")
-    git_out(wt, "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "-m", "x" * 10 + "ustar")
-    at = g(wt, "log", "-1", "--format=fuller", "--no-decorate")[1].replace("\n", "\n\n").index("ustar")
-    git_out(wt, "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "--amend", "-m", "x" * (10 + 257 - at) + "ustar")
-    refused("a tar mark in a message")
+    # `ustar` at byte 257 marks a tar file and CD001 at byte 32769 a disk image, which gitleaks does not read: a message that puts one there
+    # in the text (blank lines included), with no blanks in front of it and with 1024
+    for what, mark, byte in (("a tar mark", "ustar", 257), ("a disk image's mark", "CD001", 32769 - 1024)):
+        write(wt, "shot.pdf", "key %s\n" % token)
+        git_out(wt, "add", "shot.pdf")
+        write(TMP, "message", "x" * 10 + mark)
+        git_out(wt, "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "-F", os.path.join(TMP, "message"))
+        at = g(wt, "log", "-1", "--format=fuller", "--no-decorate")[1].replace("\n", "\n\n").index(mark)
+        write(TMP, "message", "x" * (10 + byte - at) + mark)
+        git_out(wt, "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "--amend", "-F", os.path.join(TMP, "message"))
+        refused(what + " in a message")
+    # A grep that fails says neither "no new commit" nor "no error of git". It is a function in the toy's hook: Git for Windows puts its own
+    # folder before PATH in a hook, so a program there is not the one called.
+    commit(wt, "notes/c.md", "clean\n")
+    with open(os.path.join(root, "githooks", "pre-push")) as fh:
+        hook = fh.read()
+    for what, words, needle in (("count", "-c ^[0-9a-f]", "could not count"), ("look for [git]", "[git] ", "gitleaks found a secret or did not")):
+        broken = "#!/bin/sh\ngrep() { case \"$*\" in *'%s'*) return 2 ;; esac; command grep \"$@\"; }\n" % words
+        write(root, "githooks/pre-push", (broken + hook).encode(), 0o755)
+        push("a grep that cannot " + what, 1, "pre-push: refused: " + needle)
+    write(root, "githooks/pre-push", hook.encode(), 0o755)
+    git_out(wt, "reset", "-q", "--hard", good)
     # git shows no patch of what a merge of three adds itself
     write(wt, "notes/o.md", "key %s\n" % token)
     git_out(wt, "add", "notes/o.md")
@@ -1533,6 +1555,8 @@ def _docs_secrets(kind, tools, token):
     commit(wt, "notes/f.md", "more\n")
     write(tools, "MODE", "giterror")
     push("an error of gitleaks' git", 1, "[git] fatal", "pre-push: refused: gitleaks")
+    write(tools, "MODE", "nothing")
+    push("a text pass that reads nothing", 1, "scanned ~0 bytes", "pre-push: refused: gitleaks")
     write(tools, "MODE", "run")
     # Any other ref, a token in it or not, starts no gitleaks.
     write(tools, "LOG", "")
