@@ -356,7 +356,7 @@ def leftovers_row():
             unknown.append(name)
     if found:
         return lib.Result("FAIL", "codex leftovers", "codex is off and something plasma wrote for it is still there: "
-                          + "; ".join(line.strip() for line in found))
+                          + "; ".join(line.strip() for line in found[:3]) + (" (and %d more)" % (len(found) - 3) if found[3:] else ""))
     return lib.Result("PASS", "codex leftovers", "codex is off, and nothing plasma wrote for it is left in %s and %d project(s)%s" % (
         lib.short(hooks.CODEX_HOOKS), looked,
         "; skill links in .agents/skills that no record says plasma made, left alone: " + ", ".join(unknown) if unknown else ""))
