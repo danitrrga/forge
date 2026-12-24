@@ -132,6 +132,7 @@ class Machine:
             if real:
                 doc["project_path"] = ROOTED.get(project, doc["project_path"])
                 doc["plugins"] = ["toy", "quiet"] if project == "app" else []
+                doc["writes_tracked_files"] = project != "plasma"
             put(os.path.join(folder, name), json.dumps(doc, indent=2) + "\n")
         self.frozen = os.path.join(folder, "frozen-app.claude.json")
         if real:
@@ -372,6 +373,7 @@ def script_look():
     def untouched(label, args, names, code, not_there=(), **at):
         before = whole(HOME)
         out = two_copies(m, *args, code=code, **at)
+        print(out)
         want(label + ": files that changed", changed(before, whole(HOME)), [])
         missing = [n for n in names if n not in out]
         want(label + ": not said" + ("\n" + out[-3000:] if missing else ""), missing, [])
@@ -430,13 +432,13 @@ def script_stops():
 
 def script_move():
     m = ready()
-    theirs = (".git", ".claude")  # what a commit and Plasma's own project write there
-    before, bins, mine = m.written(), launchers(), whole(m.own, theirs)
+    generated = (".git", ".claude", ".codex", "plugins/tool")  # git's own, and what Plasma writes in each project: the folder is one, and holds one
+    before, bins, mine = m.written(), launchers(), whole(m.own, generated)
     print(two_copies(m, "--apply"))
     m.guarded("the move", m.clean)
     want("`plasma` through the launcher runs", runs(m), CLEAN)
     want("the folder this machine runs", lib.installed_root(), os.path.realpath(m.clean))
-    want("files of the person's folder that changed", changed(mine, whole(m.own, theirs)), [])
+    want("files of the person's folder that changed", changed(mine, whole(m.own, generated)), [])
     want("the paths in the stack", [load(os.path.join(os.path.dirname(m.frozen), n + ".claude.json"))["project_path"] for n in ROOTED],
          ["~/plasma", "~/plasma/plugins/tool"])
     want("the clean clone's git hooks", sandbox.git(m.clean, "config", "--local", "core.hooksPath").strip(), m.clean.replace("\\", "/") + "/githooks")
