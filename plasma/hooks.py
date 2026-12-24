@@ -243,8 +243,8 @@ def _config_rows(needs=None):
     """config/plasma.json's `user_hooks` as (table row, on) pairs, `<ROOT>` expanded; `on` is False
     for "on": false, and for a row whose optional `needs` (a program, or a path, missing_need) this
     machine lacks: one shared file then keeps a row for the machine that has it, and another takes
-    out only the entry plasma wrote (by exact command). A row that is not an object with the five keys is an exit 1 with a "!"
-    line: a half-read row would write a hook that cannot start. A row's old `scope` (a memory system's per-project hook) is
+    out only the entry plasma wrote (by exact command). A row that is not an object with the keys it needs is an exit 1 with a "!"
+    line (no `matcher` is null): a half-read row would write a hook that cannot start. A row's old `scope` (a memory system's per-project hook) is
     refused while the row is on and ignored while it is "on": false. `needs`, a list, gets for each row what it needs and lacks here, or None."""
     rows = []
     for i, r in enumerate(lib.settings().get("user_hooks") or []):
@@ -274,7 +274,7 @@ def _config_rows(needs=None):
                 raise
             command = lib.replace_tokens(r["command"], ROOT)  # not written here: only its old entry is taken out, by this command
         rows.append(((r["event"], command, r["timeout"], r["marker"],
-                      r["matcher"], tuple(r["agents"])), r.get("on") is not False and not lacks))
+                      r.get("matcher"), tuple(r["agents"])), r.get("on") is not False and not lacks))
         if needs is not None:
             needs.append(lacks)
     return rows
