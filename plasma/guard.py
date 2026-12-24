@@ -566,7 +566,12 @@ def _pr_steps(repo, gh, base, default, eng, steps):
     if all(same(p, (on_default[p] or (None,))[0]) for p in desired):
         return
     owner = repo.slug.split("/")[0]
-    open_pr = gh("GET", "%s/pulls?state=open&head=%s&per_page=1" % (base, quote("%s:%s" % (owner, BRANCH), safe="/:")))
+    from_branch = gh("GET", "%s/pulls?state=open&head=%s&per_page=100" % (base, quote("%s:%s" % (owner, BRANCH), safe="/:")))
+    open_pr = [pr for pr in from_branch if pr["base"]["ref"] == default]
+    if from_branch and not open_pr:  # opening the guard's own would reset the branch that this one is made of
+        other = from_branch[0]
+        raise GuardError("pull request %d goes from %s into %s, not into %s, so nothing was changed: close it or change its base to %s, then run this again"
+                         % (other["number"], BRANCH, other["base"]["ref"], default, default))
     try:
         gh("GET", "%s/git/ref/heads/%s" % (base, BRANCH))
         branch_exists = True

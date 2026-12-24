@@ -668,6 +668,27 @@ def case_nested_project():
     check(sev == "critical", "apps/web/deploy/run.sh classifies %s, want critical" % sev)
 
 
+def case_guard_branch_in_use():
+    """An open pull request from the guard's branch into another branch than the default one: plasma guard names it, exits 1 and writes
+    nothing, so the branch is not reset under it.
+    Red (seen): "the guard's branch in use: exit 0, want 1 naming pull request 103 and release: ..." and "it wrote [('PATCH', 'repos/o/a')]".
+    Control: with that pull request closed the guard opens its own into the default branch."""
+    top, _, _ = toy()
+    hub, r, projects = stage_world(top)
+    run(top, hub, projects, apply=True)
+    pr = r["prs"][0]
+    pr["base"]["ref"] = "release"
+    r["allow_auto_merge"] = False  # a step that is owed whatever the branch holds
+    n = len(hub.writes())
+    code, out = run(top, hub, projects, apply=True)
+    check(code == 1 and "pull request %d" % pr["number"] in out and "release" in out,
+          "the guard's branch in use: exit %s, want 1 naming pull request %d and release: %s" % (code, pr["number"], out))
+    check(len(hub.writes()) == n, "the guard's branch in use: it wrote %s" % [c[:2] for c in hub.writes()[n:]])
+    pr["state"] = "closed"
+    code, out = run(top, hub, projects, apply=True)
+    check(code == 0 and [x["base"]["ref"] for x in r["prs"] if x["state"] == "open"] == ["main"], "control: no guard PR into main: %s %s" % (code, out))
+
+
 # ------------------------------------------------------------------------------------------------------------------ pin, writes, sync
 
 def imports(home, rel, seen):
@@ -1363,7 +1384,7 @@ def case_catalogue_path():
     check(ctl.stdout.strip() == "imported", "control: a module beside the package is not importable once its folder is on sys.path: %s" % ctl.stderr[-200:])
 
 
-for case in (case_find, case_stages, case_pr, case_shared_repository, case_nested_project, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
+for case in (case_find, case_stages, case_pr, case_shared_repository, case_nested_project, case_guard_branch_in_use, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where
