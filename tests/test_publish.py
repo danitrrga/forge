@@ -428,6 +428,8 @@ def utf16_cases():
         want("UTF-16, " + label, [h[:2] for h in plasma_publish.scan("a.md", mark + text.encode(enc), deny)], rules)
         want("UTF-16, %s, clean" % label, plasma_publish.scan("a.md", mark + "clean \u2014 caf\u00e9\r\nmore\r\n".encode(enc), deny), [])
     want("a binary file (control)", plasma_publish.scan("a.bin", bytes(range(256)) * 40, deny), [])
+    # Text in UTF-8 with a NUL byte in it. Control, such bytes read as UTF-16 only: "UTF-8 with a NUL byte = [], want [(2, 'home path'), ...]".
+    want("UTF-8 with a NUL byte", [h[:2] for h in plasma_publish.scan("a.md", b"\0" + text.encode(), deny)], rules)
     root = toy("utf16")
     write(root, "a.txt", "clean\n")
     commit_files(root, "one", "a.txt")

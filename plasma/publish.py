@@ -204,7 +204,8 @@ def scan(path, data, deny, docs=False):
     """[(line or 0, rule, text)] for one file's bytes. LICENSE is exempt from the private list: it
     must name a holder. A file under DATED_DATA, or any file with `docs` (the docs branch's mode and an issue's: their
     text holds dates), is exempt from its date patterns only. Bytes with a NUL are read as UTF-16 in both byte orders
-    (Windows PowerShell 5.1 writes it with `>`): in the wrong order, as in a binary file, they give characters no rule matches."""
+    (Windows PowerShell 5.1 writes it with `>`), and as UTF-8 without the NULs: what is read the wrong way, as a binary file is, gives
+    characters no rule matches. A hit that two readings give counts once."""
     out = []
     if os.path.splitext(path)[1].lower() in ASSET_EXT and PUBLIC_ASSETS.get(path) != hashlib.sha256(data).hexdigest():
         out.append((0, "binary asset", os.path.splitext(path)[1].lower()))
@@ -213,8 +214,9 @@ def scan(path, data, deny, docs=False):
     private = None if path == "LICENSE" else deny
     if private and (docs or path.startswith(DATED_DATA)):
         private = [(n, pat) for n, pat in private if not pat.search(SAMPLE_DATE)]
-    encodings = ("utf-16-le", "utf-16-be") if b"\0" in data else ("utf-8",)
-    for n, line in (numbered for enc in encodings for numbered in enumerate(data.decode(enc, "replace").splitlines(), 1)):
+    texts = [data.replace(b"\0", b"").decode("utf-8", "replace")]
+    texts += [data.decode(enc, "replace") for enc in ("utf-16-le", "utf-16-be") if b"\0" in data]
+    for n, line in (numbered for text in texts for numbered in enumerate(text.splitlines(), 1)):
         for kind, pat in TOKEN_RES.items():
             line, found = pat.subn(" ", line)
             if found:
@@ -227,7 +229,7 @@ def scan(path, data, deny, docs=False):
             if m:  # one private hit per line is enough to name it
                 out.append((n, "private list", m.group(0)))
                 break
-    return out
+    return list(dict.fromkeys(out))
 
 
 def git(args, check=True, binary=False, root=None, input=None):
