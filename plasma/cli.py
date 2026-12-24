@@ -1340,8 +1340,8 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
     """The `pr guard` row: every guarded repository (plasma/guard.py `find`) is read through GitHub and must have auto-merge on, a ruleset
     at its stage (`plan` has nothing to change there), the caller on the default branch with one pin in `uses:` and in its input, and a
     catalogue holding the protected paths and `owner_merges` its project file implies, and, for a public repository, the Actions policy that
-    allows `pull_request_target`, `issue_comment` and `workflow_call` for the caller (GitHub refuses the first there without one). A FAIL names `plasma guard NAME --apply`. No
-    repository with the flag, or no gh, login or network, is a SKIP, NOT RUN, NOT ARMED; checkouts that are not here are named, not counted."""
+    allows `pull_request_target`, `issue_comment` and `workflow_call` for the caller (GitHub refuses the first there without one). A FAIL names `plasma guard NAME --apply`, or the guard's own pull request while only its merge is owed. No
+    repository with the flag, no plugin that provides the gate, or no gh, login or network, is a SKIP, NOT RUN, NOT ARMED; checkouts that are not here are named, not counted."""
     from plasma import guard
     projects = lib.projects() if projects is None else projects
     plugins_root = plugins_root or os.path.join(lib.MACHINE, "plugins")
@@ -1362,6 +1362,12 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
         return lib.Result("SKIP", "pr guard", NOT_ARMED + "GitHub could not be asked (%s), so no repository was looked at" % dead[0])
     if not found.looked and not found.not_looked:
         return lib.Result("SKIP", "pr guard", NOT_ARMED + "no repository has default_branch_protected, so none was looked at")
+    try:
+        eng.provider()
+    except guard.NoProvider:
+        return lib.Result("SKIP", "pr guard", NOT_ARMED + "the review gate comes with a plugin and no installed plugin brings one, so no repository was looked at")
+    except guard.GuardError:  # a provider that is there and wrong: each repository's line below says how
+        pass
     skipped = found.not_looked + found.skipped
     note = "; not looked at: %s" % ", ".join(skipped) if skipped else ""
     if found.unreadable:
@@ -1371,21 +1377,27 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
         return lib.Result("SKIP", "pr guard", NOT_ARMED + "looked at 0 repositories%s" % note)
     bad, good = [], []
     for r in found.repos:
+        fix = "plasma guard %s --apply" % r.name
         try:
             steps, notes = guard.plan(r, ask, eng, pr=False)
             problems = [s.text for s in steps]
-            if guard.WAITS in notes:  # stage 1 only: no gate status was ever seen, so Review gate is not required and apex tags arm skips
+            if any(n.startswith(guard.WAITS) for n in notes):  # stage 1 only: no gate status was ever seen, so Review gate is not required and apex tags arm skips
                 problems.append("Review gate is not required: the gate has not posted on a recent PR (startup_failure, no Actions minutes or a "
                                 "broken call?)")
-            if r.slug not in eng.own():
-                problems += _guard_pr_problems(guard, r, ask, eng)
+            if not eng.runs_gate(r):
+                owed = _guard_pr_problems(guard, r, ask, eng)
+                problems += owed
+                if r.guard_pr and not steps:  # nothing is left for plasma guard to do before that merge
+                    fix = "merge pull request %d" % r.guard_pr
+                elif owed and r.guard_pr is None:  # nobody looked for an open one
+                    fix += " (a guard pull request that is already open has to be merged first)"
             # an owner's policy that blocks the gate, or a gate not seen posting yet: the note carries its own fix, which plasma guard cannot do
             blocked = [n for n in notes if n.startswith((guard.POLICY_BLOCKED, guard.UNBOUND))]
         except (guard.GhError, guard.GuardError, ValueError) as e:
             problems, blocked = ["cannot be read: %s" % e], []
         (bad if problems or blocked else good).append("%s (%s)%s" % (r.slug, ", ".join(r.names), ": " + "; ".join(problems + blocked) if problems or blocked else ""))
         if problems:
-            bad[-1] += " -- fix: plasma guard %s --apply" % r.name
+            bad[-1] += " -- fix: " + fix
     if bad:
         return lib.Result("FAIL", "pr guard", "looked at %d repositor%s%s: %s | a private repository out of Actions minutes holds every PR "
                           "(the gate never runs, so nothing merges): check the account's Actions minutes before blaming the guard"
@@ -1407,7 +1419,7 @@ def _guard_pr_problems(guard, r, ask, eng):
             problems.append("the caller's pins differ (uses: %s, engine_sha: %s)" % (uses and uses.group(2), sha and sha.group(1)))
         # the gate runs from the provider's repository: a caller of another (plasma's own, before apex left it) is the old design
         want = eng.provider().slug or (uses and uses.group(1))
-        if not (uses and repo_in and uses.group(1) == repo_in.group(1) == want):
+        if not (uses and repo_in and uses.group(1).lower() == repo_in.group(1).lower() == want.lower()):  # GitHub ignores the case of a name
             problems.append("the caller names another repository than the gate provider's %s (uses: %s, engine_repo: %s)"
                             % (eng.provider().slug or "(none known)", uses and uses.group(1), repo_in and repo_in.group(1)))
     have = guard._text(ask, base, guard.CATALOGUE, r.default)
@@ -2990,7 +3002,7 @@ def build_parser():
     pa.add_argument("--writes-tracked-files", action="store_true", help="adopting: let plasma write files that are tracked in the project")
     pa.add_argument("--team", action="store_true", help="team mode: team true, and the team's fields in the checkout's .claude/plasma-project.json, which the project's file points at")
     pa.add_argument("--plugin", action="append", metavar="NAME", help="list a plasma plugin of plugins/ in the project (repeat); each one's setup commands run with --apply")
-    pa.add_argument("--no-guard", action="store_true", help="leave the guard out: no default_branch_protected, no review gate caller; the gate is listed under missing")
+    pa.add_argument("--no-guard", action="store_true", help="leave the guard out: no default_branch_protected, no repo kit, no review gate caller; the gate is listed under missing")
     pa.add_argument("--no-command-guard", action="store_true", help="leave the command guard out: no command_guard in the project file, no PreToolUse guard hook (the review gate is --no-guard)")
     pa.add_argument("--no-guard-reason", metavar="WHY", help="with --no-guard: what `missing` says about the review gate")
     pa.add_argument("--no-git", action="store_true", help="making: no git init in the new folder")
