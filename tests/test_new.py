@@ -431,6 +431,17 @@ def a_docs_branch_alone(w):
               "exit %d, project %s: %s" % (code, project, tail(out)))
 
 
+def a_team_member(w):
+    """A member who has not installed the team's plugin yet: the sync is done, and the plugin is what is missing, with the command. Red while the
+    sync printed a `!` for it: "a member without the team's plugin: the sync is done -- sync           plasma sync --apply myapp exited 1: ..."."""
+    d = w.existing()
+    write_json(os.path.join(d, ".claude", "plasma-project.json"), {"team": True, "plugins": ["notyet"]})
+    code, out = w.plasma("project", "add", d, "--apply")
+    missing = section(out, "missing")
+    check("a member without the team's plugin: the sync is done", "done:  plasma sync --apply myapp" in out and "exited" not in missing, missing)
+    check("a member without the team's plugin: the plugin is missing, with the command", "plugin notyet" in missing and "plasma plugin add" in missing, missing)
+
+
 def a_setup_env(w):
     """A plugin's `env` names the secret its setup command needs; it comes from credentials/secrets.json, not from the caller's shell.
     Red (seen): "setup gets the secret of the store" failed, env.log held 'unset' -- run_command passed git_env() alone.
@@ -719,7 +730,7 @@ def a_setup_failures(w):
 
 
 def main():
-    for label, fn in (("the old command", a_old_command), ("plan", a_plan), ("make", a_make), ("adopt", a_adopt), ("team", a_team),
+    for label, fn in (("the old command", a_old_command), ("plan", a_plan), ("make", a_make), ("adopt", a_adopt), ("team", a_team), ("team member", a_team_member),
                       ("docs branch", a_docs_branch), ("docs branch, no guard", a_docs_branch_no_guard), ("docs branch, shared", a_docs_branch_shared),
                       ("docs branch, no team", a_docs_branch_alone),
                       ("setup env", a_setup_env), ("setup failures", a_setup_failures), ("no guard", a_no_guard), ("a kit file of their own", a_own_kit_file), ("the kit of a Node.js folder", a_kit_variant), ("command guard", a_command_guard),

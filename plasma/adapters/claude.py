@@ -50,12 +50,12 @@ def start(ctx):
 
 def sync_project(p):
     """The project's ~/.claude.json key and settings.local.json, then the lines of the plugins it lists. Stopped when its inputs fail (the
-    memory invariant, plasma's write deny): then nothing is written for the project."""
-    from plasma import lib, plugins, skills, sync
+    memory invariant, plasma's write deny): then nothing is written for the project; and, after its key, when a listed plugin is refused."""
+    from plasma import lib, owned, plugins, skills, sync
+    from plasma.adapters.base import Stopped
     ctx, prof = p.ctx, p.prof
     inputs = sync.settings_inputs(ctx, p.name, prof, p.pf, p.sel, p.registry, p.secrets)
     if isinstance(inputs, str):
-        from plasma.adapters.base import Stopped
         return Stopped([inputs])
     out = list(inputs.notes)
     denied = inputs.denied
@@ -64,6 +64,12 @@ def sync_project(p):
     # The record names the owner of each server: a file without a `project` field goes by its name, as plasma uninstall NAME looks for it.
     _run["cj"].project(dict(prof, project=prof.get("project") or p.name), p.sel, p.registry, p.secrets, p.errors)
     out += ["   ! " + e for e in p.errors]
+
+    # Nothing records which rule, variable or skill came from which plugin, so while a listed one is refused what the last sync wrote stays whole.
+    refused = plugins.refused(prof)
+    if refused and owned.previous(os.path.join(prof["project_path"], ".claude", "settings.local.json"))[0]:
+        return Stopped(out + ["   ! plugin %s -> %s: what the last sync wrote in this project stays, and only its servers are written, until the "
+                              "file is fixed" % r for r in refused] + [""])
 
     env_errors = []
     # settings.local.json carries part of what a listed plugin wants (its enabledPlugins entry, its marketplace, its env,
