@@ -188,7 +188,7 @@ tools until you activate mise. If you want them there, add the line of your shel
 
 ```sh
 eval "$(~/.local/bin/mise activate zsh)"      # zsh: ~/.zshrc
-eval "$(~/.local/bin/mise activate bash)"     # bash: ~/.bashrc
+eval "$(~/.local/bin/mise activate bash)"     # bash: ~/.bashrc on Linux, ~/.bash_profile on macOS
 ```
 
 If you had mise before Plasma, write `mise` in place of `~/.local/bin/mise`. The cost: mise then picks each version by folder. In a project that

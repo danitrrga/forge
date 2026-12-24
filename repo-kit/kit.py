@@ -350,7 +350,7 @@ def default_branch(into, given):
         sys.exit("%s: cannot read the default branch (%s)" % (into, r.stderr.strip() or "detached HEAD"))
     branch = r.stdout.strip()
     # Refused, not quoted: the name goes into ci.yml's `branches: [...]` flow list (a `]` or `,` breaks
-    # or splits it) and into a shell `echo "..."` in lefthook.yml, and one pattern covers both.
+    # or splits it) and unquoted into lefthook.yml, and one pattern covers both.
     if not BRANCH_OK.match(branch):
         sys.exit("%s is on the branch %r, which the kit's ci.yml and lefthook.yml cannot carry (only letters, "
                  "digits and . _ / - are allowed): rename it with git branch -m -- nothing written" % (into, branch))
