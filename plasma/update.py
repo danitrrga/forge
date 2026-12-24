@@ -553,7 +553,7 @@ def runs_open(again=False):
 
 
 def child(*args, capture=False):
-    """`plasma ARGS` of the version that is on disk now. Once the engine has moved, this program runs only git, what it already loaded and this."""
+    """`plasma ARGS` of the version that is on disk now."""
     sys.stdout.flush()
     return lib.run([os.path.join("bin", "plasma"), *args], capture=capture, env=lib.git_env())
 
@@ -596,19 +596,6 @@ class Kept:
         self.links = {n: os.path.realpath(plugins.folder(n)) for n in plugin_names() if os.path.islink(plugins.folder(n))}
         self.repos = []  # (its folder, old, new, its move), the last one the first to go back
 
-    def move_all(self, engine, stack, newest):
-        """The stack, the plugins of `newest` ({name: its newest commit}) and last the engine; swap.Refused when a plugin or the engine did not
-        move. A stack that stays is named, and the rest moves."""
-        if stack and stack[1]:
-            self.repos.append((lib.STACK, stack[0], stack[1], move_stack))
-            stack_step(True, stack)
-        for n, sha in newest.items():
-            if plugins.move_pin(n, True, sha):
-                raise swap.Refused("plugin %s did not move" % n)
-        if engine and engine[1]:
-            self.repos.append((lib.ROOT, engine[0], engine[1], lambda old, new: swap.move(lib.ROOT, old, new)))
-            if engine_step(True, engine):
-                raise swap.Refused("the engine did not move")
 
 def go_back(kept, before):
     """Everything as it was, then the old version writes the setup and looks at it. The exit code, 1."""
@@ -654,12 +641,6 @@ def go_back(kept, before):
     return 1
 
 
-def stale(entry):
-    """Whether the folder of a pinned plugin is not the install of its pin: one that came with the stack, or one that was never installed."""
-    got = plugins.pin_installed(entry)
-    return got is None or not sysutil.same(got, plugins.folder(entry["plugin"]))
-
-
 def everything():
     """Plain `plasma update`; the exit code. 0: the setup is written and as good as before. 1: a run is open or there was no answer, the engine
     cannot follow, the new version went back, or a tool or the setup needs the person."""
@@ -679,7 +660,9 @@ def everything():
         if old and why:
             print("! plugin %s: %s; it stays at %s" % (n, why, old[:7]))
     follows = {n: new or old for n, (old, new, why) in found.items() if old and not why}
-    moving = bool(engine and engine[1] or stack and stack[1] or [n for n in follows if found[n][1] or stale(pins[n])])
+    # A pin that came with the stack, or was never installed: the folder is not the install of its pin.
+    stale = [n for n in follows if not sysutil.same(plugins.pin_installed(pins[n]) or "", plugins.folder(n))]
+    moving = bool(engine and engine[1] or stack and stack[1] or stale or [n for n in follows if found[n][1]])
     before, kept = {}, None
     if moving:
         print("\n== the setup with the version you have ==")
@@ -692,7 +675,16 @@ def everything():
         print("nothing to move; the setup is written and checked all the same")
     try:
         if moving:
-            kept.move_all(engine, stack, follows)
+            if stack and stack[1]:
+                kept.repos.append((lib.STACK, stack[0], stack[1], move_stack))
+                stack_step(True, stack)  # one that stays is named, and the rest moves
+            for n, sha in follows.items():
+                if plugins.move_pin(n, True, sha):
+                    raise swap.Refused("plugin %s did not move" % n)
+            if engine and engine[1]:  # the last one: from here on this program runs only git, what it already loaded and children
+                kept.repos.append((lib.ROOT, engine[0], engine[1], lambda old, new: swap.move(lib.ROOT, old, new)))
+                if engine_step(True, engine):
+                    raise swap.Refused("the engine did not move")
             print("\n== the setup with the new version ==")
         tidy = not child("toolchain", "--fix").returncode  # the pins that came with the stack
         now = check()

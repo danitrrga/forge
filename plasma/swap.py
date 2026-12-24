@@ -75,7 +75,7 @@ def left(repo, old, new):
     """The files that `repo` has as `new` has them and not as `old` does: none when it is back at `old`, whatever HEAD says. A file that is
     neither is an edit of the person's."""
     with _room(repo) as room:
-        _, _, _, not_old, not_new = _compare(repo, old, new, os.path.join(room, "index"))
+        _, _, not_old, not_new = _compare(repo, old, new, os.path.join(room, "index"))
         return sorted(not_old - not_new)
 
 
@@ -92,9 +92,9 @@ def _room(repo):
 
 
 def _compare(repo, old, new, index):
-    """(changes, here, comes, not_old, not_new) of the files that differ between the two commits: git's letter for each, the ones on disk, the
-    ones that are on disk under another case, and those that are not as `old`, and as `new`, has them. `index` is left at `new`."""
-    # {path: git's letter}, A for one that only `new` has and D for one that only `old` has; a submodule's folder is git's own to move.
+    """(changes, there, not_old, not_new) of the files that differ between the two commits: {path: git's letter}, A for one that only `new` has
+    and D for one that only `old` has; the files on disk; and those that are not as `old`, and as `new`, has them. `index` is left at `new`."""
+    # A submodule's folder is git's own to move.
     listed = _git(repo, "diff-tree", "-r", "-z", "--name-status", "--no-renames", "--ignore-submodules", old, new).split("\0")
     changes = dict(zip(listed[1::2], listed[::2]))
 
@@ -109,14 +109,14 @@ def _compare(repo, old, new, index):
         _git(repo, "read-tree", version, GIT_INDEX_FILE=index)
         edited = _git(repo, "diff", "-z", "--name-only", GIT_INDEX_FILE=index).split("\0")
         differ.append({p for p in changes if (p in here and p not in twin if changes[p] == lacks else p in edited) or twin.get(p) in edited})
-    return changes, here, comes, *differ
+    return changes, [p for p in here if p not in comes], *differ
 
 
 def _move(repo, old, new, trial, room):
     if os.stat(room).st_dev != os.stat(repo).st_dev:
         raise Refused("%s and its git folder are on two disks, so its files cannot be replaced whole" % lib.short(repo))
     fresh, index = os.path.join(room, "new"), os.path.join(room, "index")
-    changes, here, comes, not_old, not_new = _compare(repo, old, new, index)
+    changes, there, not_old, not_new = _compare(repo, old, new, index)
 
     def at(p):
         return os.path.join(repo, p)
@@ -131,7 +131,6 @@ def _move(repo, old, new, trial, room):
     if why:
         raise Refused(why)
 
-    there = [p for p in here if p not in comes]
     for p in there:
         try:
             _patient(os.rename, at(p), at(p))
