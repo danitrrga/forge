@@ -1230,9 +1230,9 @@ def ponytail_cases(tmp):
     # framework_ignore_row(only) checks one project, so plasma doctor NAME carries it beside `framework fields`.
     # Red on 444f9ee: "FAIL the framework ignore row is in plasma doctor NAME = False, want True".
     want("the framework ignore row is in plasma doctor NAME", "framework ignore" in names, True)
-    # A project's missing skills, plugins, programs and secrets are in its own doctor. Red before: "... = [], want ['plugins', 'server programs', 'skill refs']".
-    want("a project's skills, plugins and servers are in plasma doctor NAME", sorted({"skill refs", "plugins", "server programs"} & set(names)),
-         ["plugins", "server programs", "skill refs"])
+    # A project's missing skills, programs and secrets are in its own doctor. Red before: "... = [], want ['server programs', 'skill refs']".
+    want("a project's skills and servers are in plasma doctor NAME", sorted({"skill refs", "server programs"} & set(names)),
+         ["server programs", "skill refs"])
     # Scoped to a project without the framework, its SKIP names that project, as `framework fields` does. Red before the
     # wording change: "FAIL framework ignore scoped to a project without the framework = ('SKIP', False), want ('SKIP', True)".
     with toy(root):
@@ -1341,7 +1341,7 @@ def project_cases(tmp):
                                               "command guard": "PASS", "worktree guard": "PASS", "ponytail": "PASS",
                                               "profiles": "SKIP", "framework ignore": "SKIP", "framework fields": "SKIP", "framework tags": "SKIP", "pr guard": "SKIP",
                                               "powershell deny": "PASS" if sys.platform == "win32" else "SKIP",
-                                              "skill refs": "PASS", "plugins": "SKIP", "server programs": "SKIP", "memory": levels.get("memory", "(none)")})  # profiles and the framework rows: SKIP, a project with none of either
+                                              "skill refs": "PASS", "server programs": "SKIP", "memory": levels.get("memory", "(none)")})  # profiles and the framework rows: SKIP, a project with none of either
     want("a healthy project's memory row", "memory" in rows, True)
     want("a healthy project has no hindsight row", "hindsight" in rows, False)
     want("a healthy project's exit code follows its FAILs", code, 1 if "FAIL" in levels.values() else 0)

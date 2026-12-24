@@ -1682,22 +1682,20 @@ def plugin_cli_row():
         " (%d as Git Bash finds a bare name, never a .cmd)" % shells if shells else "", lib.short(home)))
 
 
-def plugins_row(only=None):
-    """The `plugins` row (just project `only`, when given): each plasma plugin a project lists (`plugins` in its own file, plasma/plugins.py) is a folder of `<root>/plugins/`
+def plugins_row():
+    """The `plugins` row: each plasma plugin a project lists (`plugins` in its own file, plasma/plugins.py) is a folder of `<root>/plugins/`
     whose plasma-plugin.json the reader takes. PASS names each with how many projects list it; FAIL names a missing one with where to
     clone it, or the reason a file is refused; SKIP (NOT RUN, NOT ARMED) when no project lists a plugin."""
     from plasma import plugins
     listed, overlaps = {}, []
     for pname, prof in lib.projects().items():  # not raw: a plugin a shared file lists counts
-        if only not in (None, pname):
-            continue
         for n in prof.get("plugins") or []:
             listed[n] = listed.get(n, 0) + 1
             why = plugins.production_error(n, prof)
             if why:
                 overlaps.append("%s for project %s: %s -- the project syncs without the plugin" % (n, pname, why))
     if not listed:
-        return lib.Result("SKIP", "plugins", NOT_ARMED + "%s, so no plugin was looked at" % ("%s lists no plugin" % only if only else "no project lists a plugin"))
+        return lib.Result("SKIP", "plugins", NOT_ARMED + "no project lists a plugin, so no plugin was looked at")
     bad = []
     for n in sorted(listed):
         spec, why = plugins.load(n)
@@ -2063,7 +2061,6 @@ def project_checks(name, prof, why):
         ("pr guard", lambda: pr_guard_row(name), fix["pr guard"]),
         ("powershell deny", lambda: adapters.get("claude").deny_row(name), ""),
         ("skill refs", lambda: skill_refs_row(name), fix["skill refs"]),
-        ("plugins", lambda: plugins_row(name), fix["plugins"]),
         ("server programs", lambda: server_programs_row(name), fix["server programs"]),
         ("memory", lambda: memory_row(name), fix["memory"]),
     ]
