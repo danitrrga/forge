@@ -410,6 +410,42 @@ def pinned_asset_cases():
         publish.PUBLIC_ASSETS = saved
 
 
+# --- 1c. text in UTF-16, which Windows PowerShell 5.1 writes with `>`
+UTF16 = (("little endian, marked", b"\xff\xfe", "utf-16-le"), ("big endian, marked", b"\xfe\xff", "utf-16-be"),
+         ("little endian", b"", "utf-16-le"), ("big endian", b"", "utf-16-be"))
+
+
+def utf16_cases():
+    """Every mode reads a text file in UTF-16, in both byte orders, with and without a byte order mark: the rule and the line are those of
+    the same text in UTF-8. Controls: a clean one passes, and so does a binary file, whose bytes are not read as 8-bit text."""
+    import re
+    word = "zqx\u00f1v"
+    deny = [(1, re.compile(word, re.IGNORECASE))]
+    text = "clean \u2014 caf\u00e9\r\nin " + HOME_DIR + "alice/x\r\nkey " + j("gh", "p_", "Zq7" * 14) + "\r\nthe " + word.upper() + " word\r\n"
+    rules = [(2, "home path"), (3, "GitHub token"), (4, "private list")]
+    want("UTF-8 (control)", [h[:2] for h in plasma_publish.scan("a.md", text.encode(), deny)], rules)
+    for label, mark, enc in UTF16:
+        want("UTF-16, " + label, [h[:2] for h in plasma_publish.scan("a.md", mark + text.encode(enc), deny)], rules)
+        want("UTF-16, %s, clean" % label, plasma_publish.scan("a.md", mark + "clean \u2014 caf\u00e9\r\nmore\r\n".encode(enc), deny), [])
+    want("a binary file (control)", plasma_publish.scan("a.bin", bytes(range(256)) * 40 + b" bob@" + j("acme", ".io").encode() + b" \0", deny), [])
+    root = toy("utf16")
+    write(root, "a.txt", "clean\n")
+    commit_files(root, "one", "a.txt")
+    first = head(root)
+    data = b"\xff\xfe" + text.replace(word.upper(), "last").encode("utf-16-le")
+    write(root, "b.md", data)
+    git_out(root, "add", "b.md")
+    write(root, "message", data)
+    for mode, name in ((("--staged",), "b.md"), (("--all",), "b.md"), (("--message", os.path.join(root, "message")), "(message)")):
+        code, out = plasma(root, "lint", *mode)
+        want("UTF-16, lint %s = exit" % mode[0], code, 1)
+        has("UTF-16, lint " + mode[0], out, name + ":2 [home path]", name + ":3 [GitHub token]", "FAIL lint: 2 hit(s)")
+    git_out(root, "commit", "-q", "-m", "two")
+    code, out = plasma(root, "lint", "--range", first + "..HEAD")
+    want("UTF-16, lint --range = exit", code, 1)
+    has("UTF-16, lint --range", out, ":b.md:2 [home path]", "FAIL lint: 2 hit(s)")
+
+
 # --- 2. the private list
 def private_cases():
     root = toy("deny")
@@ -1494,6 +1530,8 @@ def _docs_secrets(kind, tools, token):
     push("a clean first push", 0, "PASS gitleaks: 2 commit(s)")
     commit(wt, "notes/b.md", "clean too\n")
     push("a clean document", 0, "PASS gitleaks: 1 commit(s)")
+    commit(wt, "notes/u.md", b"\xff\xfe" + "clean\r\n".encode("utf-16-le"))
+    push("a clean document in UTF-16", 0, "PASS gitleaks: 1 commit(s)")
     good = head(wt)
     commit(wt, "notes/c.md", "key %s\n" % token)
     push("a token", 1, "leaks found: 1", "pre-push: refused: gitleaks")
@@ -1512,6 +1550,9 @@ def _docs_secrets(kind, tools, token):
     commit(wt, "notes/c.md", "key %s\n" % token)
     refused("a token, colors always on")
     git_out(root, "config", "--unset", "color.diff")
+    for label, mark, enc in (UTF16[0], UTF16[3]):  # each byte order once: a push takes seconds
+        commit(wt, "notes/u.md", mark + ("first\r\nkey %s\r\nlast\r\n" % token).encode(enc))
+        refused("a token in UTF-16, " + label)
     # a rule of gitleaks that is tied to a file type needs the file
     commit(wt, "s.yaml", "apiVersion: v1\nkind: Secret\nmetadata:\n  name: x\ndata:\n  foo: %s\n" % j("c3VwZXItc2Vj", "cmV0LXZhbHVlLTEyMw=="))
     push("a secret only a file type tells", 1, "leaks found: 1", "pre-push: refused: gitleaks")
@@ -1660,6 +1701,7 @@ def remote_has_env_cases():
 def main():
     public_cases()
     pinned_asset_cases()
+    utf16_cases()
     private_cases()
     worktree_cases()
     worktree_layout_cases()

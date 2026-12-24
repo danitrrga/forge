@@ -78,10 +78,11 @@ secrets() (
         echo "pre-push: refused: git could not show every commit being pushed, so the secrets scan cannot read them" >&2
         exit 1
     fi
-    # Without what the commits take out (it is on the remote already, or in the commit that added it), and with a blank line after each line:
-    # gitleaks reads in pieces that end at a blank line, and with none in reach it cuts anywhere, a token too. The blanks in front keep the
-    # pushed text out of the first bytes, by which gitleaks takes a text for a binary file and skips it.
-    { printf '%36870s' '' && LC_ALL=C sed -e 's/^[-@].*//' -e 's/^+//' -e G patch; } >text || exit 1
+    # Without NUL bytes, so that text in UTF-16 is read too. Without what the commits take out (it is on the remote already, or in the commit
+    # that added it), and with a blank line after each line: gitleaks reads in pieces that end at a blank line, and with none in reach it
+    # cuts anywhere, a token too. The blanks in front keep the pushed text out of the first bytes, by which gitleaks takes a text for a
+    # binary file and skips it.
+    { printf '%36870s' '' && tr -d '\000' <patch | LC_ALL=C sed -e 's/^[-@].*//' -e 's/^+//' -e G; } >text || exit 1
     flags="--redact --verbose --no-banner --no-color --ignore-gitleaks-allow --config .gitleaks.toml --gitleaks-ignore-path ."
     found=
     "$@" git $flags --log-opts="$opts" "$dir" </dev/null >scan.log 2>&1 || found=1
