@@ -9,7 +9,7 @@ Standard library only (termios, tty and the stdlib `select`). Three layers, each
 A row is `(id, label, on)`; a section is `(title, [rows])`, and an empty title draws no title line. `run` returns
 `{id: new state}` for the rows that differ from where they began (`{}` when Enter confirms no change) and None when
 the choice was cancelled (Esc, Ctrl-C, the input ending) or could not be asked (no terminal). Callers treat both
-"no change" outcomes alike unless they want to say "cancelled".
+"no change" outcomes alike unless they want to say "cancelled". On a system without termios (Windows) it raises NotMade.
 
 It is `selector`, not `select`: a file named like the stdlib module would shadow it wherever the plasma/ folder ends up on
 sys.path and `select` is an extension module, not a built-in one.
@@ -29,7 +29,12 @@ except ImportError:  # not POSIX: run() refuses, the Selector still works
 ESC_WAIT = 0.05  # seconds a lone escape byte waits for the rest of an arrow's bytes before it counts as Esc
 DEFAULT_WINDOW = 10
 NO_TERMINAL = "plasma: this screen needs a terminal; use the command's flags (--on, --off) instead"
+NO_TERMIOS = "this list is not made for Windows yet; use the command's flags instead (--help names them)"
 CTRL_C, ESC, ENTER_BYTES = b"\x03", b"\x1b", (b"\r", b"\n")
+
+
+class NotMade(Exception):
+    """This system has no termios, so the list cannot be shown; the text says what to use instead."""
 
 
 class Selector:
@@ -201,7 +206,9 @@ def run(sections, window=None, keys=None, stdin=None, stdout=None):
         return sel.result()
     fd_in = _fileno(sys.stdin if stdin is None else stdin)
     fd_out = _fileno(sys.stdout if stdout is None else stdout)
-    if termios is None or fd_in is None or fd_out is None or not (os.isatty(fd_in) and os.isatty(fd_out)):
+    if termios is None:
+        raise NotMade(NO_TERMIOS)
+    if fd_in is None or fd_out is None or not (os.isatty(fd_in) and os.isatty(fd_out)):
         print(NO_TERMINAL, file=sys.stderr)
         return None
     cols, lines = _size(fd_out)

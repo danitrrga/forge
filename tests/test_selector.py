@@ -110,7 +110,8 @@ want("render: no escape sequence in a drawing", [l for l in every if "\x1b" in l
 want("render: on and off marks",
      (any("[x] a" in l for l in every), any("[ ] b" in l for l in every)), (True, True))
 
-# Not a terminal: one line, no change, no traceback.
+# Not a terminal: one line, no change, no traceback. The stand-in lets a system without termios reach the check of the terminal.
+had, selector.termios = selector.termios, selector.termios or True
 r, w = os.pipe()
 err = io.StringIO()
 try:
@@ -124,6 +125,19 @@ err = io.StringIO()
 with contextlib.redirect_stderr(err):
     got = selector.run(two_sections(), stdin=io.StringIO(""), stdout=io.StringIO())
 want("no tty: objects without a file descriptor are refused too", (got, err.getvalue().count("\n")), (None, 1))
+
+# A system without termios (Windows): the terminal is not what is missing, and the line says so. Seen failing: "no termios: run
+# raises the line that says the list is not made for this system, and prints nothing = (False, False, 'plasma: this list is not made ...')".
+err, selector.termios = io.StringIO(), None
+try:
+    with contextlib.redirect_stderr(err):
+        got = selector.run(two_sections(), stdin=io.StringIO(""), stdout=io.StringIO())
+except Exception as e:  # noqa: BLE001
+    got = "%s: %s" % (type(e).__name__, e)
+finally:
+    selector.termios = had
+want("no termios: run raises the line that says the list is not made for this system, and prints nothing",
+     (str(got).startswith("NotMade: "), "not made for Windows yet" in str(got), err.getvalue()), (True, True, ""))
 
 for msg in failures:
     print("FAIL", msg)

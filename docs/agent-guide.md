@@ -59,7 +59,8 @@ entry holds a literal secret is refused.
 
 `plasma plugin add OWNER/REPO[@COMMIT]` pins a repository (plasma downloads and unpacks it, a private one reads the secret named by `--key-var`, default
 `GITHUB_TOKEN`); `plasma plugin add NAME --edit PATH` links a folder of one's own. A project lists a plugin in its `plugins` field and
-`plasma sync --apply NAME` brings its skills, instructions, settings file and hooks to that project. The settings file is filled from
+`plasma sync --apply NAME` brings its skills, instructions, settings file and hooks to that project. An installed plugin's skills are linked in `~/.claude/skills` like any other, so a project
+with neither `skills_keep` nor `plugins_keep` loads them even when it does not list the plugin; a `skills_keep` list is what limits them, and a project with only `plugins_keep` gets the common skills. The settings file is filled from
 `plugin_settings.<plugin>` of `config/plasma.json`; the same field in the project's file changes only the keys it names, for that project alone.
 The keys it passes on are `PASSED_ON` in `plasma/plugins.py`; the sync names any other in one line, except the unused `plugin_source` that older versions wrote. A listed plugin that is not installed is one `NOT RUN, NOT ARMED` line of the sync, which still exits 0; one whose `plasma-plugin.json` is refused is one `!` line with the reason, and the sync exits 1. While it is refused, what the last
 sync wrote in the project stays and only its MCP servers are written.
@@ -177,7 +178,9 @@ folder's project offers (`@`) or one profile with its difference from the defaul
 ### plasma config
 `plasma config [NAME] [@PROFILE] --on|--off TYPE:NAME ... [--apply|--yes] [--json]` changes a project's skills (`skill:`), groups (`set:`), servers (`server:`) and options (`option:ui`,
 `command_guard`, `enableAllProjectMcpServers`) each in the layer that owns it, in one all-or-nothing write. Without a terminal it is a dry-run unless `--apply`. `--names` lists
-every value the flags take. `--off` takes a listed name out also when its skill, group or server is gone.
+every value the flags take. `--off` takes a listed name out also when its skill, group or server is gone. `set:NAME` is `"@NAME"` in the list the project
+keeps its skills in (its `skill_keep.extras` row, else its own `skills_keep`); a project that keeps every skill has each group already, and nothing is written. One skill of a
+listed group cannot go off alone: the command refuses (exit 2) and prints the commands that work.
 
 ### plasma switch
 `plasma switch @NAME` inside a session that `plasma start @A` started restarts claude with profile NAME and resumes the conversation; in any other session it opens a new terminal
