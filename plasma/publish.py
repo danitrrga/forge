@@ -241,13 +241,14 @@ def git(args, check=True, binary=False, root=None, input=None):
 
 
 def raw_entries(out):
-    """[(mode, blob sha, path)] from `git diff --raw -z` or `git diff-tree --raw -z` output."""
+    """[(mode, blob sha, path)] of the files that the commit holds, from git's `--raw -z` output; an entry begins with one colon per parent."""
     toks, ents, i = out.split("\0"), [], 0
     while i + 1 < len(toks):
         if toks[i].startswith(":"):
-            f = toks[i][1:].split()
-            if f[1] != "160000":
-                ents.append((f[1], f[3], toks[i + 1]))
+            f = toks[i].lstrip(":").split()
+            parents = toks[i].count(":")
+            if f[parents] != "160000":
+                ents.append((f[parents], f[2 * parents + 1], toks[i + 1]))
             i += 2
         else:
             i += 1
@@ -313,13 +314,16 @@ def source_range(spec, root=None):
         url, tip = m.groups()
         args = ["--stdin"]
         stdin = "\n".join([tip] + ["^" + h for h in remote_has(url, root)]) + "\n"
-    revs = git(["rev-list", "--reverse"] + args, root=root, input=stdin).split()
+    revs = git(["rev-list", "--reverse", "--parents"] + args, root=root, input=stdin).splitlines()
     items = []
-    for c in revs:
+    for c, *parents in (r.split() for r in revs):
         tag = c[:7]
         items.append((tag, "(message)", ("bytes", git(["log", "-1", "--format=%B", c], binary=True, root=root))))
-        for _, sha, p in raw_entries(git(["diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-commit-id", "--root",
-                                          "--diff-filter=ACMR", c], root=root)):
+        # Of a merge, what it adds itself and not what came clean from a parent: git makes a merge of two again and compares. A merge of more
+        # it does not make again: there, the files that differ from every parent.
+        how = (["show", "--remerge-diff", "--format=", "--no-show-signature", "--no-abbrev"] if len(parents) == 2 else
+               ["diff-tree", "-c", "-r", "--no-commit-id", "--root"])
+        for _, sha, p in raw_entries(git(how + ["--raw", "-z", "--no-renames", "--diff-filter=ACMR", c], root=root)):
             items.append((tag, p, ("blob", sha)))
     return items, len(revs)
 

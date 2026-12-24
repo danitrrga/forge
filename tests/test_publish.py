@@ -704,6 +704,59 @@ def range_cases():
     want("a missing message file = exit", code, 2)
 
 
+def merge_range_cases():
+    """`lint --range` reads what a merge commit adds itself: a file typed while a conflict is resolved, one that neither side has, and of a
+    merge of three the files that differ from every parent. A clean merge adds none, not even a file both sides changed.
+    Controls: with no file listed for a merge, "a merge, typed text = exit = 0, want 1" and the same for a merge of three; with the files that
+    differ from every parent for a merge of two as well, "a clean merge = exit = 1, want 0"."""
+    root = toy("range-merge")
+    planted, lines = "path " + HOME_DIR + "alice/x\n", "".join("line %d\n" % n for n in range(20))
+    write(root, "both.txt", "top\n" + lines + "end\n")
+    write(root, "conflict.txt", "one\n")
+    commit_files(root, "base", "both.txt", "conflict.txt")
+    git_out(root, "switch", "-q", "-c", "side")
+    write(root, "both.txt", "top of side\n" + lines + "end\n")
+    write(root, "conflict.txt", "side\n")
+    commit_files(root, "side", "both.txt", "conflict.txt")
+    side = head(root)
+    git_out(root, "switch", "-q", "master")
+    write(root, "both.txt", "top\n" + lines + planted)  # what the default branch holds already
+    commit_files(root, "main", "both.txt")
+    main = head(root)
+    git_out(root, "switch", "-q", "side")
+    git_out(root, "merge", "-q", "--no-edit", main)
+    lint = lambda spec: plasma(root, "lint", "--range", spec)  # noqa: E731
+    git_out(root, "update-ref", "refs/remotes/origin/master", main)
+    git_out(root, "update-ref", "refs/remotes/origin/side", side)
+    code, out = lint("0" * 40 + "..HEAD")
+    want("a clean merge = exit", code, 0)
+    has("a clean merge", out, "PASS lint: 1 file(s) checked", "1 commit(s)")  # its message
+    # the same merge with a conflict in it
+    git_out(root, "switch", "-q", "master")
+    write(root, "conflict.txt", "main\n")
+    commit_files(root, "main again", "conflict.txt")
+    main = head(root)
+    git_out(root, "update-ref", "refs/remotes/origin/master", main)
+    git_out(root, "switch", "-q", "side")
+    git_out(root, "reset", "-q", "--hard", side)
+    g(root, "merge", "-q", "--no-edit", main)
+    write(root, "conflict.txt", "side and main\n" + planted)
+    write(root, "typed.txt", planted)
+    commit_files(root, "merge", "conflict.txt", "typed.txt")
+    want("a merge, typed text: its parents", len(git_out(root, "rev-parse", "HEAD^@").split()), 2)
+    code, out = lint("0" * 40 + "..HEAD")
+    want("a merge, typed text = exit", code, 1)
+    has("a merge, typed text", out, ":conflict.txt:2 [home path]", ":typed.txt:1 [home path]", "FAIL lint: 2 hit(s)", "1 commit(s)")
+    # a merge of three: git makes none again, so its files are those that differ from every parent
+    tree = git_out(root, "rev-parse", "HEAD^{tree}")
+    other = git_out(root, "commit-tree", side + "^{tree}", "-p", side, "-m", "other")
+    git_out(root, "update-ref", "refs/remotes/origin/other", other)
+    octopus = git_out(root, "commit-tree", tree, "-p", side, "-p", main, "-p", other, "-m", "three")
+    code, out = lint("0" * 40 + ".." + octopus)
+    want("a merge of three = exit", code, 1)
+    has("a merge of three", out, ":conflict.txt:2 [home path]", ":typed.txt:1 [home path]", "1 commit(s)")
+
+
 # --- 4a. the text of an issue, read before it is published
 def issue_cases():
     """A text that could not really be checked is exit 2, never a pass. Red with the mode built on `--message` as it is: "issue, a home
@@ -1783,6 +1836,7 @@ def main():
     plasma_commit_gone_cases()
     own_files_cases()
     range_cases()
+    merge_range_cases()
     issue_cases()
     root_cases()
     hook_cases()

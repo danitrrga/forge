@@ -238,7 +238,7 @@ else is the person's to settle, or to leave with `git -C ~/stack rebase --abort`
 
 ### plasma lint
 `plasma lint (--staged | --all | --range A..B | --message FILE | --issue FILE) [--root DIR] [--docs]` scans for personal data that must not be published: home paths, addresses, private IP ranges, tailnet names,
-private-key headers, access tokens (GitHub, Anthropic, OpenAI, AWS, Slack; the finding names the kind and the line, never the value), files over 1 MiB, fonts and unpinned images. `--all` is every engine file, `--range` the commits of a push (messages too), `--root` another repository's. The git hooks
+private-key headers, access tokens (GitHub, Anthropic, OpenAI, AWS, Slack; the finding names the kind and the line, never the value), files over 1 MiB, fonts and unpinned images. `--all` is every engine file, `--range` the commits of a push (messages too, and what a merge commit adds itself), `--root` another repository's. The git hooks
 in `githooks/` run it on every commit, message and push. `--docs` is the docs branch's mode: a bare date is not flagged (the text there records decisions by date) and every other pattern is;
 the hooks pick it for the branch `apex-docs` (a push to that ref, a commit on that branch), so a date in an engine commit is still refused.
 A push to `apex-docs`, which no pull request and so no CI reads first, is also scanned for secrets by `githooks/pre-push`: gitleaks 8.30.1 (through `mise`, else a `gitleaks` on PATH) over every commit the remote lacks (its files, and its message, file names and added lines as text; in a line of more than 100 kB a secret can be missed),
