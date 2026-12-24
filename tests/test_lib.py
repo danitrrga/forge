@@ -251,6 +251,20 @@ def project_type_cases(tmp):
             ("worktree_guard.on null", {"worktree_guard": {"on": None}}, "worktree_guard.on is not a boolean"),
             ("worktree_guard.on false", {"worktree_guard": {"on": False, "worktree_dirs": []}}, None),
             ("worktree_guard {} with a project", {"project": "x", "worktree_guard": {}}, None),
+            # What hooks/worktree_guard.py refuses in the object. Control, project_error without asking the hook: "project_error(worktree_guard,
+            # an unknown key) = None, want "worktree_guard has unknown key(s) ['write_root']; the keys are ..."", and the five after it.
+            ("worktree_guard, an unknown key", {"project": "x", "worktree_guard": {"write_root": []}},
+             "worktree_guard has unknown key(s) ['write_root']; the keys are ['on', 'worktree_dirs', 'write_roots']"),
+            ("worktree_guard.write_roots an object", {"project": "x", "worktree_guard": {"write_roots": {}}}, "worktree_guard.write_roots is not a list"),
+            ("a write root without its why", {"project": "x", "worktree_guard": {"write_roots": [{"path": "~/n"}]}},
+             'each worktree_guard.write_roots entry is {"path" or "prefix", "why"} with non-empty strings, got {\'path\': \'~/n\'}'),
+            ("a relative worktree dir", {"project": "x", "worktree_guard": {"worktree_dirs": [{"path": "n", "why": "w"}]}},
+             "worktree_guard.worktree_dirs path 'n' is neither absolute nor ~/..."),
+            ("a prefix that is a folder", {"project": "x", "worktree_guard": {"write_roots": [{"prefix": "~/.cache/", "why": "w"}]}},
+             "worktree_guard.write_roots prefix '~/.cache/' ends in /, not in a name"),
+            ("a wrong object with the guard off", {"worktree_guard": {"on": False, "worktree_dirs": 5}}, "worktree_guard.worktree_dirs is not a list"),
+            ("worktree_guard, every key", {"project": "x", "worktree_guard": {
+                "_doc": "note", "on": True, "write_roots": [{"path": "~/n", "why": "w"}], "worktree_dirs": [{"prefix": "~/w-", "why": "w"}]}}, None),
             # Round 10: no "project" and a guard on made sync write `--project None`.
             ("command_guard on, no project", {"command_guard": True}, "project is missing, and command_guard is on (its command names the project)"),
             ("worktree_guard true, no project", {"worktree_guard": True}, "project is missing, and worktree_guard is on (its command names the project)"),
@@ -279,7 +293,11 @@ def project_type_cases(tmp):
             ("protected_paths a list", {"protected_paths": ["db/migrations/**"]}, None),
             ("protected_paths \"db/**\"", {"protected_paths": "db/**"}, "protected_paths is not a list of strings"),
             ("protected_paths [null]", {"protected_paths": [None]}, "protected_paths is not a list of strings")):
-        want("project_error(%s)" % label, raised(lambda: lib.project_error(prof)), expected)
+        toy_root, lib.ROOT = lib.ROOT, REPO  # the hook that says what a worktree_guard object may hold is this checkout's
+        try:
+            want("project_error(%s)" % label, raised(lambda: lib.project_error(prof)), expected)
+        finally:
+            lib.ROOT = toy_root
     # Control (2.2 U5a): the factory row is what rejects "auto". With the row taken out of PROJECT_FIELDS the same project
     # passes ("project_error(factory \"auto\", no factory row) = None"), so the check above is able to fail.
     saved_fields = dict(lib.PROJECT_FIELDS)
@@ -353,7 +371,7 @@ def production_load_cases(tmp):
                 with open(os.path.join(root, "hooks", "consent_guard.py"), "w") as f:
                     f.write(text)
             lib.ROOT = root
-            lib._production_error.cache_clear()
+            lib._hook_check.cache_clear()
             got = raised(lib.project_error, prod)
             want("project_error(production) %s is one line naming hooks/consent_guard.py: %r" % (label, got),
                  isinstance(got, str) and "hooks/consent_guard.py" in got and "\n" not in got, True)
@@ -370,14 +388,14 @@ def production_load_cases(tmp):
                 lib.PROJECTS = real_projects
         # The real file: validation unchanged.
         lib.ROOT = REPO
-        lib._production_error.cache_clear()
+        lib._hook_check.cache_clear()
         want("project_error(a valid production) with the real hooks/consent_guard.py", raised(lib.project_error, prod), None)
         got = raised(lib.project_error, {"production": {"branches": "main"}})
         want("project_error(production.branches a string) is the guard's error",
              isinstance(got, str) and "branches" in got and "consent_guard" not in got, True)
     finally:
         lib.ROOT, lib.PROJECTS = real_root, real_projects
-        lib._production_error.cache_clear()
+        lib._hook_check.cache_clear()
     return failures, want.count()
 
 
