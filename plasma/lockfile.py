@@ -198,14 +198,19 @@ def rows():
 
 def cmd_versions(a):
     """plasma update --check [--md]: the pins, one per line or as a markdown table per section. No lock file is a
-    failure: the table would read as complete without it."""
+    failure: the table would read as complete without it. A stack that pins nothing is a skip, unless a file could not be read."""
     if not os.path.exists(path()):
         print("! no config/plasma.lock.json -- run plasma lock --apply")
         return 1
     table = rows()
     if not table:
-        print("! nothing to show: config/toolchain.json and config/plasma.lock.json are both empty")
-        return 1
+        why = toolchain.entries()[1] if os.path.exists(toolchain.MANIFEST) else None
+        if why:
+            print("! " + why)
+        if why or lib.json_or_error(path())[1]:  # rows() has said that the lock cannot be read
+            return 1
+        print(lib.NOT_ARMED + "config/toolchain.json and config/plasma.lock.json pin nothing")
+        return 0
     last = None
     for sec, name, version in table:
         if sec != last:

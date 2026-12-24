@@ -205,7 +205,7 @@ is the probe the function asks. Nothing is installed: the person writes the outp
 | `plasma update --dry-run` (the same: `--all` alone) | shows what would move and writes nothing |
 | `plasma update NAME...` | shows what these would move to: an entry of `config/toolchain.json`, a plugin, or `plasma` (the engine) |
 | `plasma update NAME... --apply` | moves only these, not the stack. A plugin or the engine asks about open runs first; the setup is then written and checked by `plasma update` |
-| `plasma update --check [--md]` | prints the pins and the lock as they are, asking upstream nothing |
+| `plasma update --check [--md]` | prints the pins and the lock as they are, asking upstream nothing; a stack that pins nothing is a `NOT RUN, NOT ARMED` line with exit 0 |
 
 `--dry-run` with `--apply` is refused. A `frozen` entry never moves.
 
