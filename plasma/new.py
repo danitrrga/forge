@@ -41,17 +41,6 @@ INTERRUPTED = "interrupted (Ctrl-C) -- nothing written"  # exit 130, the shell's
 KEBAB = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*\Z")  # \Z, not $: `$` also matches before one trailing newline
 
 
-def framework_plugins(stack_plugins, plasma):
-    """What `plugins_keep` holds for a framework project that did not choose its plugins (--plugin): every plugin the same project
-    would have on without it. A project with no plugins_keep has no plugin map and so inherits the user scope's, so those come first;
-    then the stack's, then skill_keep.common_plugins (sync adds those to a project that keeps plugins). Turning the framework on never
-    turns a plugin off; the framework plugin itself is turned on by plasma, not listed."""
-    user = lib.read_json(os.path.join(lib.HOME, ".claude", "settings.json"), quiet=True).get("enabledPlugins")
-    on = [p for p, enabled in user.items() if enabled is True] if isinstance(user, dict) else []
-    common = ((plasma.get("skill_keep") or {}).get("common_plugins") or [])
-    return list(dict.fromkeys(on + list(stack_plugins) + [p for p in common if isinstance(p, str)]))
-
-
 # The file a team commits in its checkout to say how the project is set up for everyone (lib.shared_fields reads it at every sync).
 SHARED_FILE = ".claude/plasma-project.json"
 
@@ -61,28 +50,16 @@ def shared_in(folder):
     return os.path.isfile(os.path.join(os.path.expanduser(folder), *SHARED_FILE.split("/")))
 
 
-def with_claude_plugins(project, name, fields, plasma):
-    """A plugin that Claude Code loads turns on through `plugins_keep`, which names this member's own plugins and so is never shared:
-    `project` gets it, and the common skills as `skills_keep` unless `fields` (the project's or the shared file's) sets its own."""
-    if any("claude" in (plugins.load(n)[0] or {}).get("harness", ()) for n in fields.get("plugins") or []):
-        project["plugins_keep"] = framework_plugins([], plasma)
-        common = lib.common_skills_for("%s.claude.json" % name, plasma.get("skill_keep") or {})
-        if "skills_keep" not in fields and common:
-            project["skills_keep"] = common
-
-
-def with_shared(project, name, plasma):
+def with_shared(project):
     """The project file for a checkout that holds SHARED_FILE, or (None, why not): `shared` points at it, and not one of the fields it
     sets is also written here (a field in both is a project error) -- the template's `servers: []` goes, and so do the common skills a
-    shared `skills_keep` replaces. A shared `plugins` that Claude Code loads gets `plugins_keep` as --framework derives it, because the plugin
-    is turned on through it and plugins_keep names this member's own plugins, so it cannot be shared. Checked as a sync reads it before any write."""
+    shared `skills_keep` replaces. Checked as a sync reads it before any write."""
     project = dict(project, shared=SHARED_FILE)
     fields, why = lib.shared_fields(project)
     if why:
         return None, why
     for key in fields:
         project.pop(key, None)
-    with_claude_plugins(project, name, fields, plasma)
     merged = lib.resolved({**project, **fields})
     why = lib.project_error(merged)
     if why:
@@ -665,16 +642,14 @@ def add(a, gh=None):  # noqa: C901
         return no(2, "nothing written, %s" % bad)
     shared_text = None
     if shared:
-        project, why = with_shared(project, name, lib.settings())
+        project, why = with_shared(project)
         if why:
             return no(2, "nothing written, %s: %s" % (SHARED_FILE, why))
         fields = lib.shared_fields(dict(project))[0] or {}
     elif a.team:
         project["shared"] = SHARED_FILE
-        with_claude_plugins(project, name, fields, lib.settings())
     else:
         project.update(fields)
-        with_claude_plugins(project, name, fields, lib.settings())
     why = lib.project_error(lib.resolved({**project, **fields}))
     if why:
         return no(2, "nothing written, the project file would not be valid: %s" % why)
