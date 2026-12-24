@@ -410,6 +410,68 @@ def pinned_asset_cases():
         publish.PUBLIC_ASSETS = saved
 
 
+# --- 1b2. the website's written pages show made-up computers, and its lockfile holds random digests. Under apps/webpage, and for
+# exactly those strings, they are no hit; anywhere else, any other name, date or digest, a real home folder and a key still are.
+# Red before the allowances: "a sample home in a page of the site = ['home path'], want []"; red before they were narrowed to the
+# file, the two dates and the one digest: "a sample date in another page = [], want ['private list']"; red before a sample had to be
+# followed by its own path or owner: "still a hit in a page of the site: home that is an address = False, want True".
+def site_cases():
+    sys.path.insert(0, PLASMA)
+    from plasma import publish
+    import hashlib
+    import re
+    page, dates_page, other = "apps/webpage/src/content/docs/plasma/x.md", "apps/webpage/src/content/docs/plasma/commands.md", "docs/x.md"
+    lock = "apps/webpage/pnpm-lock.yaml"
+    rules = lambda path, text, deny=None: [r for _, r, _ in publish.scan(path, text.encode(), deny)]
+    win = "C:" + "\\" + "Users" + "\\"
+    ssh = "git" + "@" + "github.com"
+    for what, text in (("home", "C:/" + "Users/ada/code"), ("Windows home", win + "you" + "\\x"), ("ssh address", ssh + ":you/stack.git")):
+        want("a sample %s in a page of the site" % what, rules(page, text), [])
+        want("the same %s outside the site" % what, len(rules(other, text)), 1)
+        want("the same %s beside the pages of the site" % what, len(rules("apps/webpage/README.md", text)), 1)
+    for where in (page, "apps/webpage/src/site.ts", lock):
+        for what, text in (("Windows home", "C:/" + "Users/alice/code"), ("Unix home", "/" + "home/alice/code"),
+                           ("Unix home with a sample name", "/" + "home/ada/code"), ("longer name", "C:/" + "Users/adam/code"),
+                           ("name that begins like a sample", "C:/" + "Users/ada.smith/code")):
+            want("a real %s in %s" % (what, where), rules(where, text), ["home path"])
+        want("a real address in %s" % where, rules(where, "alice" + "@" + "github.com"), ["email"])
+        want("a key in %s" % where, len(rules(where, "ghp_" + "a1B2" * 9)), 1)
+        want("a private key in %s" % where, rules(where, "-----BEGIN " + "RSA PRIVATE KEY-----"), ["private key"])
+    dated = [(1, re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}"))]
+    for last in ("01", "31"):
+        day = "-".join(("2026", "01", last))
+        want("the sample date %s of the commands page" % last, rules(dates_page, day, dated), [])
+        want("the same date %s in a timestamp of the commands page" % last, rules(dates_page, day + "T18:00:00Z", dated), [])
+        want("a sample date in another page", rules(page, day, dated), ["private list"])
+        want("a sample date outside the site", rules(other, day, dated), ["private list"])
+    want("another date in the commands page", rules(dates_page, "-".join(("2026", "02", "01")), dated), ["private list"])
+    # A sample is no cover for a longer real value: the home name must be followed by a path, the address by the made-up owner.
+    for what, text in (("home that is an address", "C:/" + "Users/ada" + "@" + "realcorp.com"), ("home with a space", "C:/" + "Users/ada smith/x"),
+                       ("short name of a home", "C:/" + "Users/ada~1/x"), ("home with a dash", "C:/" + "Users/ada-smith/x"),
+                       ("home on another drive", "D:/" + "Users/ada/x"), ("another host", ssh + ".alice.net:you/x"),
+                       ("another local part", "alice%" + ssh + ":you/x"), ("dashed local part", "x-" + ssh + ":you/x"),
+                       ("home named like the address", "/" + "home/" + ssh + ":you/x"), ("another owner", ssh + ":alice/private.git"),
+                       ("an owner that begins like the made-up one", ssh + ":youssef/x"), ("dotted local part", "x." + ssh + ":you/x"),
+                       ("local part with a plus", "x+" + ssh + ":you/x"), ("a sample name in another case", "C:/" + "Users/Ada/x")):
+        want("still a hit in a page of the site: %s" % what, bool(rules(page, text)), True)
+    want("a sample home in the site's code", rules("apps/webpage/src/site.ts", "C:/" + "Users/ada/code"), ["home path"])
+    for day in ("-".join(("2026", "01", "15")), "-".join(("2025", "01", "31")), "1" + "-".join(("2026", "01", "01")),
+                "-".join(("2026", "01", "31")) + "1"):
+        want("still a hit in the commands page: %s" % day, rules(dates_page, day, [(1, re.compile(day))]), ["private list"])
+    word = [(1, re.compile("zzq", re.IGNORECASE))]
+    value = "sha512-" + "A" * 40 + "zzq" + "A" * 43 + "=="
+    digest = "    resolution: {integrity: %s}" % value
+    saved = publish.SITE_DIGESTS if hasattr(publish, "SITE_DIGESTS") else set()
+    try:
+        publish.SITE_DIGESTS = {hashlib.sha256(value.encode()).hexdigest()}
+        want("a word inside the pinned digest of the site's lockfile", rules(lock, digest, word), [])
+        want("the word beside the pinned digest", rules(lock, digest + " zzq", word), ["private list"])
+        want("the word inside another digest", rules(lock, digest.replace("A" * 43, "B" * 43), word), ["private list"])
+        want("the pinned digest in another file", rules(other, digest, word), ["private list"])
+    finally:
+        publish.SITE_DIGESTS = saved
+
+
 # --- 1c. text in UTF-16, which Windows PowerShell 5.1 writes with `>`
 UTF16 = (("little endian, marked", b"\xff\xfe", "utf-16-le"), ("big endian, marked", b"\xfe\xff", "utf-16-be"),
          ("little endian", b"", "utf-16-le"), ("big endian", b"", "utf-16-be"))
@@ -1774,6 +1836,7 @@ def remote_has_env_cases():
 def main():
     public_cases()
     pinned_asset_cases()
+    site_cases()
     utf16_cases()
     private_cases()
     worktree_cases()
