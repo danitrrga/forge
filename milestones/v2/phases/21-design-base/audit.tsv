@@ -1,0 +1,5 @@
+date	kind	sha	detail	rc
+2026-12-21T21:18:49Z	stage	ab9514ce822882f418a6943bcf190e490807709c	premortem coordinator passed on the owner's order to build the base first	
+2026-12-21T21:25:29Z	stage	ab9514ce822882f418a6943bcf190e490807709c	planning pre-mortem: five objections, all taken into context.md	
+2026-12-21T21:33:44Z	stage	ab9514ce822882f418a6943bcf190e490807709c	postmortem plan written, lint clean	
+2026-12-21T21:50:12Z	stage	7a66142f0e3719442fc3e1a39dac2118c3e50719	executing part 1 branch feat/design-base; T1 started beside the post-mortem, which found no blocker	

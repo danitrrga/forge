@@ -1,0 +1,241 @@
+{
+  "author": {
+    "also": [
+      {
+        "commits": [
+          "2bbfe241",
+          "ab11142b",
+          "6bf1164a",
+          "13924646",
+          "bff8336c"
+        ],
+        "model": "sonnet"
+      }
+    ],
+    "model": "opus",
+    "session": "run:24.1-update-command-close-63a2b93-1"
+  },
+  "findings": [
+    {
+      "disposition": "consider",
+      "id": "r1-F1",
+      "severity": "nit",
+      "why": "not fixed: its text is withheld here and kept in the run's files"
+    },
+    {
+      "disposition": "fix",
+      "id": "r1-F2",
+      "severity": "should",
+      "why": "fixed: A plugin pin with \"track\": \"frozen\" is still moved by plain `plasma update`, although the new guide line says a frozen entry never moves. The write then counts as the person's own edit (by_hand keeps a frozen entry's version), so a later pull of config/toolchain.json is blocked."
+    },
+    {
+      "disposition": "consider",
+      "id": "r1-F3",
+      "severity": "nit",
+      "why": "not fixed: its text is withheld here and kept in the run's files"
+    },
+    {
+      "disposition": "consider",
+      "id": "r1-F4",
+      "severity": "nit",
+      "why": "not fixed: its text is withheld here and kept in the run's files"
+    },
+    {
+      "disposition": "consider",
+      "id": "r1-F5",
+      "severity": "nit",
+      "why": "not fixed: its text is withheld here and kept in the run's files"
+    },
+    {
+      "disposition": "dismiss",
+      "id": "r1-F1.x",
+      "severity": "should",
+      "why": "not fixed: its text is withheld here and kept in the run's files"
+    },
+    {
+      "disposition": "consider",
+      "id": "r1-F2.x",
+      "severity": "nit",
+      "why": "not fixed: its text is withheld here and kept in the run's files"
+    },
+    {
+      "disposition": "consider",
+      "id": "r1-F3.x",
+      "severity": "nit",
+      "why": "not fixed: its text is withheld here and kept in the run's files"
+    },
+    {
+      "disposition": "fix",
+      "id": "r1-S1",
+      "severity": "should",
+      "why": "fixed: A plugin pin held with `\"track\": \"frozen\"` is still moved to its repository's newest commit by plain `plasma update`. The new code is installed and linked, and `skills --apply` and `sync` then apply what it declares (skills, scripts and their allow rules), although the person held the pin at a commit. The guide line this diff adds says a frozen entry never moves."
+    },
+    {
+      "disposition": "fix",
+      "id": "r2-F1",
+      "severity": "should",
+      "why": "fixed: a pull of the stack that releases a frozen plugin pin at a newer commit no longer moves it back (7e8e1ab4, d62a3556)"
+    },
+    {
+      "disposition": "consider",
+      "id": "r2-O1",
+      "severity": "nit",
+      "why": "not fixed: its text is withheld here and kept in the run's files"
+    },
+    {
+      "disposition": "fix",
+      "id": "r2-S1",
+      "severity": "should",
+      "why": "fixed: a pull of the stack that releases a frozen plugin pin at a newer commit no longer moves it back (7e8e1ab4, d62a3556)"
+    },
+    {
+      "disposition": "consider",
+      "id": "r2-SO1",
+      "severity": "nit",
+      "why": "not fixed: its text is withheld here and kept in the run's files"
+    },
+    {
+      "disposition": "consider",
+      "id": "r3-S1",
+      "severity": "nit",
+      "why": "not fixed: its text is withheld here and kept in the run's files"
+    }
+  ],
+  "head": "77d459af0ca66304a043088b5c3166f691a87917",
+  "reviewers": [
+    {
+      "lens": "general",
+      "looked_at": [
+        ".apex/milestones/v2/phases/24-one-command-update/24.1-update-command/plan.md",
+        ".apex/milestones/v2/phases/24-one-command-update/context.md",
+        ".github/workflows/checks.yml",
+        "README.md",
+        "bin/plasma",
+        "bin/plasma.cmd",
+        "docs/agent-guide.md",
+        "plasma/cli.py",
+        "plasma/hooks.py",
+        "plasma/lib.py",
+        "plasma/plugins.py",
+        "plasma/swap.py",
+        "plasma/sysutil.py",
+        "plasma/toolchain.py",
+        "plasma/update.py",
+        "tests/test_launchers.py",
+        "tests/test_plugins.py",
+        "tests/test_update.py",
+        "tests/test_update_move.py"
+      ],
+      "model": "sonnet",
+      "read_at": "949343ded70216532677f3427d69fe78279f5f80",
+      "session": "ctx_db92a88ad5fa"
+    },
+    {
+      "lens": "general",
+      "looked_at": [
+        ".github/workflows/checks.yml",
+        "README.md",
+        "bin/plasma.cmd",
+        "docs/agent-guide.md",
+        "hooks/guard_tool_use.py",
+        "plasma/cli.py",
+        "plasma/lib.py",
+        "plasma/plugins.py",
+        "plasma/swap.py",
+        "plasma/sysutil.py",
+        "plasma/toolchain.py",
+        "plasma/update.py",
+        "tests/test_launchers.py",
+        "tests/test_plugins.py",
+        "tests/test_update.py",
+        "tests/test_update_move.py"
+      ],
+      "model": "gemini-4-neon",
+      "read_at": "949343ded70216532677f3427d69fe78279f5f80",
+      "session": "ctx_ab90809c1375"
+    },
+    {
+      "lens": "security",
+      "looked_at": [
+        ".github/workflows/checks.yml",
+        "README.md",
+        "bin/plasma.cmd",
+        "docs/agent-guide.md",
+        "hooks/guard_tool_use.py",
+        "plasma/cli.py",
+        "plasma/lib.py",
+        "plasma/owned.py",
+        "plasma/plugins.py",
+        "plasma/swap.py",
+        "plasma/sysutil.py",
+        "plasma/toolchain.py",
+        "plasma/update.py",
+        "tests/test_launchers.py",
+        "tests/test_plugins.py",
+        "tests/test_update.py",
+        "tests/test_update_move.py"
+      ],
+      "model": "sonnet",
+      "read_at": "949343ded70216532677f3427d69fe78279f5f80",
+      "session": "ctx_7edbf3a55b73"
+    },
+    {
+      "lens": "security",
+      "looked_at": [
+        "plasma/plugins.py",
+        "plasma/toolchain.py",
+        "plasma/update.py",
+        "tests/test_plugins.py",
+        "tests/test_update_move.py"
+      ],
+      "model": "sonnet",
+      "read_at": "0fee3a872b39d5d032a4e2afaba2ba714d4c3219",
+      "recheck": true,
+      "session": "ctx_e17f8b1a82a7"
+    },
+    {
+      "lens": "general",
+      "looked_at": [
+        ".apex/milestones/v2/phases/24-one-command-update/24.1-update-command/plan.md",
+        ".apex/milestones/v2/phases/24-one-command-update/context.md",
+        "plasma/plugins.py",
+        "plasma/toolchain.py",
+        "plasma/update.py",
+        "tests/test_plugins.py",
+        "tests/test_update_move.py"
+      ],
+      "model": "sonnet",
+      "read_at": "0fee3a872b39d5d032a4e2afaba2ba714d4c3219",
+      "recheck": true,
+      "session": "ctx_bb81fa073baf"
+    },
+    {
+      "lens": "general",
+      "looked_at": [
+        "plasma/plugins.py",
+        "plasma/update.py",
+        "tests/test_update_move.py"
+      ],
+      "model": "sonnet",
+      "read_at": "77d459af0ca66304a043088b5c3166f691a87917",
+      "recheck": true,
+      "session": "agent:a1cb6d779d2271e79"
+    },
+    {
+      "lens": "security",
+      "looked_at": [
+        "plasma/plugins.py",
+        "plasma/toolchain.py",
+        "plasma/update.py",
+        "tests/test_plugins.py",
+        "tests/test_update_move.py"
+      ],
+      "model": "sonnet",
+      "read_at": "77d459af0ca66304a043088b5c3166f691a87917",
+      "recheck": true,
+      "session": "agent:a3a7653335ac17f55"
+    }
+  ],
+  "severity": "critical",
+  "version": 1
+}

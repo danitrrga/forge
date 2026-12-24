@@ -1,0 +1,251 @@
+{
+  "author": {
+    "model": "opus",
+    "session": "apex runs 24.2-two-copies-2f04361-1, -800cab9-1, -7a31294-1, -3679f89-1 and agent:a6fd21713b543581e"
+  },
+  "findings": [
+    {
+      "disposition": "fix",
+      "id": "r1-S1",
+      "severity": "should",
+      "why": "fixed: the guard of the folder that takes over is tried first (cf2aec79)"
+    },
+    {
+      "disposition": "fix",
+      "id": "r1-S2",
+      "severity": "should",
+      "why": "fixed: the undo goes back only to the folder the move came from (f6e6fedd)"
+    },
+    {
+      "disposition": "fix",
+      "id": "r1-S3",
+      "severity": "nit",
+      "why": "fixed: a clean clone that is there is brought up to date first (c6499043)"
+    },
+    {
+      "disposition": "fix",
+      "id": "r1-S4",
+      "severity": "nit",
+      "why": "fixed: the words about frozen projects (26b543a1)"
+    },
+    {
+      "disposition": "fix",
+      "id": "r1-F1",
+      "severity": "nit",
+      "why": "fixed: the way out when the clone's copy of the script cannot run (26b543a1)"
+    },
+    {
+      "disposition": "fix",
+      "id": "r1-F2",
+      "severity": "nit",
+      "why": "fixed: the words about a launcher in another form (26b543a1)"
+    },
+    {
+      "disposition": "fix",
+      "id": "r1-F3",
+      "severity": "nit",
+      "why": "fixed: the same as r1-S3 (c6499043)"
+    },
+    {
+      "disposition": "fix",
+      "id": "r1-F4",
+      "severity": "nit",
+      "why": "fixed: the same as r1-S2 (f6e6fedd)"
+    },
+    {
+      "disposition": "fix",
+      "id": "r1-F5",
+      "severity": "nit",
+      "why": "fixed: the duplicate test group is deleted (a554c98b)"
+    },
+    {
+      "disposition": "fix",
+      "id": "r2-S1",
+      "severity": "nit",
+      "why": "fixed: a run that goes on after a stop tries the guard again (8e7fa3f5)"
+    },
+    {
+      "disposition": "consider",
+      "id": "r2-S2",
+      "severity": "nit",
+      "why": "not fixed: its text is withheld here and kept with the lead"
+    },
+    {
+      "disposition": "fix",
+      "id": "r2-S3",
+      "severity": "nit",
+      "why": "fixed: a suite's folder names are checked (fb9656ce)"
+    },
+    {
+      "disposition": "fix",
+      "id": "r2-F1",
+      "severity": "nit",
+      "why": "fixed: the refusal of a clone whose guard does not work names the way out (c327073f)"
+    },
+    {
+      "disposition": "dismiss",
+      "id": "g-G1",
+      "severity": "should",
+      "why": "tried in a throwaway repository: git removes the file and exits 0, so the going back does not fail there"
+    },
+    {
+      "disposition": "fix",
+      "id": "g-G2",
+      "severity": "should",
+      "why": "fixed: the step that points the row tries the guard too (caf7cfba)"
+    },
+    {
+      "disposition": "fix",
+      "id": "g-G3",
+      "severity": "nit",
+      "why": "fixed: a suite's folder is never the group's own (a959156e)"
+    },
+    {
+      "disposition": "consider",
+      "id": "r3-S1",
+      "severity": "nit",
+      "why": "not fixed: its text is withheld here and kept with the lead"
+    }
+  ],
+  "head": "a959156eabae5af83b2b42fe147dc11695f98ec7",
+  "reviewers": [
+    {
+      "lens": "general",
+      "looked_at": [
+        "AGENTS.md",
+        "README.md",
+        ".github/workflows/checks.yml",
+        "docs/agent-guide.md",
+        "plasma/plugins.py",
+        "plasma/skills.py",
+        "plasma/update.py",
+        "scripts/maintenance/two_copies.py",
+        "tests/test_plugins.py",
+        "tests/test_two_copies.py",
+        "tests/test_update_move.py",
+        "plasma/cli.py",
+        "plasma/guard.py",
+        "plasma/hooks.py",
+        "plasma/lib.py",
+        "plasma/swap.py",
+        "plasma/sysutil.py",
+        "install.ps1",
+        "install.sh"
+      ],
+      "model": "sonnet",
+      "read_at": "7a312944c82f090936e8168faf402f96247d66e8",
+      "session": "agent:a3361b80399396370"
+    },
+    {
+      "lens": "security",
+      "looked_at": [
+        "AGENTS.md",
+        "README.md",
+        ".github/workflows/checks.yml",
+        "docs/agent-guide.md",
+        "plasma/plugins.py",
+        "plasma/skills.py",
+        "plasma/update.py",
+        "scripts/maintenance/two_copies.py",
+        "tests/test_plugins.py",
+        "tests/test_two_copies.py",
+        "tests/test_update_move.py",
+        "hooks/guard_tool_use.py",
+        "plasma/guard.py",
+        "plasma/hooks.py",
+        "plasma/lib.py",
+        "plasma/swap.py",
+        "plasma/sysutil.py"
+      ],
+      "model": "sonnet",
+      "read_at": "7a312944c82f090936e8168faf402f96247d66e8",
+      "session": "agent:a5ea0a9178a28f374"
+    },
+    {
+      "lens": "general",
+      "looked_at": [
+        "README.md",
+        "docs/agent-guide.md",
+        "plasma/skillpins.py",
+        "plasma/update.py",
+        "plasma/swap.py",
+        "plasma/lib.py",
+        "plasma/toolchain.py",
+        "plasma/sysutil.py",
+        "plasma/hooks.py",
+        "scripts/maintenance/two_copies.py",
+        "tests/test_two_copies.py",
+        "tests/test_update_move.py",
+        "tests/sandbox.py"
+      ],
+      "model": "sonnet",
+      "read_at": "3679f89e8693234aaffbb80f152cf489153f65f1",
+      "recheck": true,
+      "session": "agent:acf18f29316ddb874"
+    },
+    {
+      "lens": "security",
+      "looked_at": [
+        "scripts/maintenance/two_copies.py",
+        "plasma/skillpins.py",
+        "plasma/update.py",
+        "docs/agent-guide.md",
+        "tests/test_two_copies.py",
+        "plasma/swap.py",
+        "plasma/lib.py",
+        "plasma/guard.py",
+        "plasma/sysutil.py",
+        "plasma/skills.py",
+        "plasma/hooks.py",
+        "plasma/plugins.py",
+        "hooks/guard_tool_use.py",
+        "tests/sandbox.py",
+        "tests/test_update_move.py"
+      ],
+      "model": "sonnet",
+      "read_at": "3679f89e8693234aaffbb80f152cf489153f65f1",
+      "recheck": true,
+      "session": "agent:a6d1750d4a4d83e6f"
+    },
+    {
+      "lens": "general",
+      "looked_at": [
+        ".github/workflows/checks.yml",
+        "AGENTS.md",
+        "README.md",
+        "docs/agent-guide.md",
+        "plasma/hooks.py",
+        "plasma/lib.py",
+        "plasma/plugins.py",
+        "plasma/skillpins.py",
+        "plasma/skills.py",
+        "plasma/swap.py",
+        "plasma/sysutil.py",
+        "plasma/update.py",
+        "scripts/maintenance/two_copies.py",
+        "tests/test_plugins.py",
+        "tests/test_two_copies.py",
+        "tests/test_update_move.py"
+      ],
+      "model": "gemini-4-neon",
+      "read_at": "3a708f015f7f36f5ff6a25971411641e96f63652",
+      "session": "ctx_b68ed7fce359"
+    },
+    {
+      "lens": "security",
+      "looked_at": [
+        "plasma/skillpins.py",
+        "scripts/maintenance/two_copies.py",
+        "tests/test_two_copies.py",
+        "tests/test_update_move.py",
+        "plasma/swap.py"
+      ],
+      "model": "sonnet",
+      "read_at": "a959156eabae5af83b2b42fe147dc11695f98ec7",
+      "recheck": true,
+      "session": "agent:a26a167c2e7d21919"
+    }
+  ],
+  "severity": "critical",
+  "version": 1
+}

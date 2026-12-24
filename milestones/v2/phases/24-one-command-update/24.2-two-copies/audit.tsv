@@ -1,0 +1,10 @@
+date	kind	sha	detail	rc
+2026-12-24T02:22:50Z	evidence	8e53085ae59ee4a8815e961544042277b25acda5	{"sha": "8e53085ae59ee4a8815e961544042277b25acda5", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51488912671", "rc": 0}], "rc": 0}	0
+2026-12-24T05:38:15Z	evidence	800cab9c92ac7ad1051d2c74637faec9fab3073c	{"sha": "800cab9c92ac7ad1051d2c74637faec9fab3073c", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51518004782", "rc": 0}], "rc": 0}	0
+2026-12-24T06:16:34Z	evidence	0b94686af97a9ba1d6471a497362d087a4196ca5	{"sha": "0b94686af97a9ba1d6471a497362d087a4196ca5", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51522864921", "rc": 0}], "rc": 0}	0
+2026-12-24T06:32:32Z	evidence	7a312944c82f090936e8168faf402f96247d66e8	{"sha": "7a312944c82f090936e8168faf402f96247d66e8", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51525604676", "rc": 0}], "rc": 0}	0
+2026-12-24T07:12:41Z	evidence	4de99439b162b9d60cc1a7a1b1c100ff404c1235	{"sha": "4de99439b162b9d60cc1a7a1b1c100ff404c1235", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51532256329", "rc": 0}], "rc": 0}	0
+2026-12-24T07:35:43Z	evidence	3679f89e8693234aaffbb80f152cf489153f65f1	{"sha": "3679f89e8693234aaffbb80f152cf489153f65f1", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51536028884", "rc": 0}], "rc": 0}	0
+2026-12-24T07:57:15Z	evidence	3a708f015f7f36f5ff6a25971411641e96f63652	{"sha": "3a708f015f7f36f5ff6a25971411641e96f63652", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51538592403", "rc": 0}], "rc": 0}	0
+2026-12-24T09:28:33Z	evidence	a959156eabae5af83b2b42fe147dc11695f98ec7	{"sha": "a959156eabae5af83b2b42fe147dc11695f98ec7", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51553137086", "rc": 0}], "rc": 0}	0
+2026-12-24T09:30:43Z	stage	48dc588767df04ea39cd38b5b752e39857d40960	phase-review part 2	

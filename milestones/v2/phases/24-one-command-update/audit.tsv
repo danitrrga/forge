@@ -1,0 +1,11 @@
+date	kind	sha	detail	rc
+2026-12-23T19:35:54Z	stage	39d634b1b343da1fc943e2277fce8991832279c9	premortem the owner's request covers the lane; discuss closed by the lead	
+2026-12-23T19:43:45Z	stage	39d634b1b343da1fc943e2277fce8991832279c9	discuss premortem: claims true only in part (busy as catalogue, compiling proves the guard, init runs twice) and eight objections taken into the assumptions	
+2026-12-23T19:43:49Z	stage	39d634b1b343da1fc943e2277fce8991832279c9	premortem context corrected with the claim check and the pre-mortem's objections	
+2026-12-23T19:47:07Z	stage	39d634b1b343da1fc943e2277fce8991832279c9	planning the second round's nine objections are settled in the assumptions; the planner addresses them	
+2026-12-23T19:56:56Z	stage	43debcc5460ef7239724e5e7b75da1e110a78c4a	postmortem plan written, lint clean	
+2026-12-23T20:03:30Z	stage	f30a4ed050cab4da48dc2dce5276e1bf5acd3256	planning replan: the post-mortem's two warnings and its cuts (the guard under load, --skip-unanswered, two list items, the doctor row) are accepted	
+2026-12-23T20:05:03Z	stage	f30a4ed050cab4da48dc2dce5276e1bf5acd3256	postmortem plan amended with the post-mortem's findings, lint clean	
+2026-12-23T20:07:22Z	stage	bd92121aa2eb7559423763907cdb16dc038a82d1	executing part 1 branch apex/v2-24-one-command-update	
+2026-12-24T09:30:44Z	stage	48dc588767df04ea39cd38b5b752e39857d40960	phase-review both parts	
+2026-12-24T09:30:46Z	stage	48dc588767df04ea39cd38b5b752e39857d40960	closed PR https://github.com/danitrrga/plasma/pull/553 https://github.com/danitrrga/plasma/pull/571 https://github.com/danitrrga/apex/pull/66 filed: #556 #578 danitrrga/apex#48	

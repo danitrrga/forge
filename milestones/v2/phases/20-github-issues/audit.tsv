@@ -1,0 +1,7 @@
+date	kind	sha	detail	rc
+2026-12-21T21:36:23Z	stage	8b386ad392779f1d66cc1e7ff3b6c69b5925b0fc	premortem the lead closes the discussion, authorised by the owner's request passed on in the brief	
+2026-12-21T21:47:09Z	stage	7a66142f0e3719442fc3e1a39dac2118c3e50719	planning premortem: objections answered in the Assumptions; claim check read and its false claims corrected	
+2026-12-21T22:19:01Z	stage	1612b4dc17e3b9033fdd4bf504409ef98e262d73	postmortem plan done, lint clean, two parts	
+2026-12-21T22:30:16Z	stage	b7c75b95ec4384af2f33ebd6b2ecaa856387b6c6	executing part 1 branch fwx/v2-20-github-issues; the owner's words in the lead's brief authorise the run	
+2026-12-22T14:36:29Z	stage	ebebcaa8d5efd2b2a2a29ee1fd632817f7a280c0	phase-review both parts reviewed and merged	
+2026-12-22T14:36:30Z	stage	ebebcaa8d5efd2b2a2a29ee1fd632817f7a280c0	closed PR https://github.com/danitrrga/forge/pull/519 https://github.com/danitrrga/fwx/pull/23	

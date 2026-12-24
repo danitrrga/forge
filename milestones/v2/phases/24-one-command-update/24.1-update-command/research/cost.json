@@ -1,0 +1,191 @@
+{
+  "findings": {
+    "by_severity": {
+      "low": {
+        "consider": 17,
+        "dismissed": 0,
+        "fix": 0,
+        "fixed": 0,
+        "found": 17
+      },
+      "medium": {
+        "consider": 0,
+        "dismissed": 2,
+        "fix": 4,
+        "fixed": 2,
+        "found": 6
+      }
+    },
+    "close": {
+      "consider": 17,
+      "dismissed": 2,
+      "fix": 4,
+      "fixed": 2,
+      "found": 23
+    },
+    "close_fix_files": [
+      "plasma/plugins.py"
+    ],
+    "part": {
+      "consider": 0,
+      "dismissed": 0,
+      "fix": 0,
+      "fixed": 0,
+      "found": 0
+    },
+    "runs": 6,
+    "total": {
+      "consider": 17,
+      "dismissed": 2,
+      "fix": 4,
+      "fixed": 2,
+      "found": 23
+    }
+  },
+  "orchestrator": null,
+  "readable": true,
+  "sessions_looked": 0,
+  "total": {
+    "unread": [
+      "orchestrator"
+    ],
+    "usd": 35.264329599999996
+  },
+  "wall": 27570.0,
+  "workers": {
+    "fallbacks": [],
+    "gemini": {
+      "failed": [],
+      "seats": 2
+    },
+    "passes": {
+      "r1": 6,
+      "r2": 1
+    },
+    "roles": {
+      "executor": {
+        "found": 6,
+        "looked": 6,
+        "tokens": {
+          "claude-opus-5-6": {
+            "cache_read": 27283242,
+            "input": 294,
+            "output": 288487,
+            "write_1h": 0,
+            "write_5m": 1138586
+          }
+        },
+        "unpriced": [],
+        "usd": 16.9204944
+      },
+      "fixer": {
+        "found": 4,
+        "looked": 4,
+        "tokens": {
+          "claude-opus-5-6": {
+            "cache_read": 11487821,
+            "input": 228,
+            "output": 121145,
+            "write_1h": 0,
+            "write_5m": 901061
+          },
+          "claude-sonnet-5-6": {
+            "cache_read": 7968247,
+            "input": 108,
+            "output": 70593,
+            "write_1h": 0,
+            "write_5m": 593534
+          }
+        },
+        "unpriced": [],
+        "usd": 12.2134869
+      },
+      "recheck": {
+        "found": 1,
+        "looked": 1,
+        "tokens": {
+          "claude-sonnet-5-6": {
+            "cache_read": 516522,
+            "input": 18,
+            "output": 9311,
+            "write_1h": 0,
+            "write_5m": 98357
+          }
+        },
+        "unpriced": [],
+        "usd": 0.3906907
+      },
+      "reviewer": {
+        "found": 1,
+        "looked": 1,
+        "tokens": {
+          "claude-sonnet-5-6": {
+            "cache_read": 5859133,
+            "input": 88,
+            "output": 83180,
+            "write_1h": 0,
+            "write_5m": 434364
+          }
+        },
+        "unpriced": [],
+        "usd": 2.5037993
+      },
+      "security": {
+        "found": 2,
+        "looked": 2,
+        "tokens": {
+          "claude-sonnet-5-6": {
+            "cache_read": 3931813,
+            "input": 92,
+            "output": 63293,
+            "write_1h": 0,
+            "write_5m": 426523
+          }
+        },
+        "unpriced": [],
+        "usd": 2.0926028
+      },
+      "verifier": {
+        "found": 2,
+        "looked": 2,
+        "tokens": {
+          "claude-sonnet-5-6": {
+            "cache_read": 1482540,
+            "input": 52,
+            "output": 38794,
+            "write_1h": 0,
+            "write_5m": 242783
+          }
+        },
+        "unpriced": [],
+        "usd": 1.1432555
+      }
+    },
+    "runs": [
+      {
+        "run": "24.1-update-command-b892b49-1",
+        "wall": 5407.1
+      },
+      {
+        "run": "24.1-update-command-aed4bbe-1",
+        "wall": 6580.3
+      },
+      {
+        "run": "24.1-update-command-close-1373bc3-1",
+        "wall": 1352.1
+      },
+      {
+        "run": "24.1-update-command-1373bc3-1",
+        "wall": 2917.0
+      },
+      {
+        "run": "24.1-update-command-2f04361-1",
+        "wall": 1220.7
+      },
+      {
+        "run": "24.1-update-command-close-63a2b93-1",
+        "wall": 4092.6
+      }
+    ]
+  }
+}

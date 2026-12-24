@@ -1,0 +1,10 @@
+date	kind	sha	detail	rc
+2026-12-22T02:15:25Z	evidence	c50c395f1174e7a99051338c045d2d510deda082	{"sha": "c50c395f1174e7a99051338c045d2d510deda082", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-50951252255", "rc": 0}], "rc": 0}	0
+2026-12-22T02:34:36Z	evidence	d3c49890a18f2c9810c6a4c7e50c096b7cd47da1	{"sha": "d3c49890a18f2c9810c6a4c7e50c096b7cd47da1", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-50954402347", "rc": 0}], "rc": 0}	0
+2026-12-22T04:33:31Z	evidence	a14b32a67c24b661fefd2d64eb15c7c5fe69e2c1	{"sha": "a14b32a67c24b661fefd2d64eb15c7c5fe69e2c1", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-50972196507", "rc": 0}], "rc": 0}	0
+2026-12-22T12:13:36Z	evidence	9d8de859ffecff86ffd6dcce9fb970d93ccad88e	{"sha": "9d8de859ffecff86ffd6dcce9fb970d93ccad88e", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51053393158", "rc": 0}], "rc": 0}	0
+2026-12-22T12:15:26Z	stage	9d8de859ffecff86ffd6dcce9fb970d93ccad88e	executing run 20.2-fwx-side-close-10e1af2-1 failed: the worktree 20.2-r2-sec of r2-sec is recorded and no worker is: an earlier start was cut, and Orca may have started that worker already; no second worktree is made (remove it with `fwx wave remove`, then start the part again)	
+2026-12-22T13:23:51Z	evidence	f0894e9b37830b305d84f622bac8ac910c5618dc	{"sha": "f0894e9b37830b305d84f622bac8ac910c5618dc", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51067298400", "rc": 0}], "rc": 0}	0
+2026-12-22T14:11:56Z	evidence	b0d7dfde1efec7aedf2d44a3b4a9d3c33091c472	{"sha": "b0d7dfde1efec7aedf2d44a3b4a9d3c33091c472", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51077527953", "rc": 0}], "rc": 0}	0
+2026-12-22T14:36:29Z	stage	ebebcaa8d5efd2b2a2a29ee1fd632817f7a280c0	phase-review review of fwx pull request 23 done at b0d7dfde	
+2026-12-22T14:36:29Z	stage	ebebcaa8d5efd2b2a2a29ee1fd632817f7a280c0	closed PR https://github.com/danitrrga/fwx/pull/23	

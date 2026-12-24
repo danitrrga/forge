@@ -1,0 +1,4 @@
+date	kind	sha	detail	rc
+2026-12-22T01:27:16Z	evidence	f573a80bfb2ab36fe0f80e9b7c8d6053597b000d	{"sha": "f573a80bfb2ab36fe0f80e9b7c8d6053597b000d", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-50943552588", "rc": 0}], "rc": 0}	0
+2026-12-22T14:36:28Z	stage	ebebcaa8d5efd2b2a2a29ee1fd632817f7a280c0	phase-review review of forge pull request 519 done at 922dab2c	
+2026-12-22T14:36:28Z	stage	ebebcaa8d5efd2b2a2a29ee1fd632817f7a280c0	closed PR https://github.com/danitrrga/forge/pull/519	

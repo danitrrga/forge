@@ -1,0 +1,20 @@
+date	kind	sha	detail	rc
+2026-12-23T21:39:29Z	evidence	aed4bbeffa5ecf19c6a683783d967b81e9dcaac9	{"sha": "aed4bbeffa5ecf19c6a683783d967b81e9dcaac9", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51442509520", "rc": 0}], "rc": 0}	0
+2026-12-23T21:41:26Z	stage	4c8224253f1e4b81d01c6b40b8137c06421d4c09	reviewing part 1, filed: tests/test_doctor.py:1369 - see the issue on test_doctor.py under Windows	
+2026-12-23T21:41:28Z	stage	4c8224253f1e4b81d01c6b40b8137c06421d4c09	executing part 1 corrections: smaller, criterion C5 missed	
+2026-12-23T23:31:21Z	evidence	1373bc3dc815643faebd301ff9f4b0b889525e69	{"sha": "1373bc3dc815643faebd301ff9f4b0b889525e69", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51462654468", "rc": 0}], "rc": 0}	0
+2026-12-23T23:33:43Z	stage	a9e65e2bd8807ce28ad42cae7dd8447ad9ecd0ef	reviewing part 1	
+2026-12-23T23:33:44Z	stage	a9e65e2bd8807ce28ad42cae7dd8447ad9ecd0ef	phase-review part 1	
+2026-12-24T00:00:33Z	round		reset One more round before the merge, asked by the coordinator: the five small faults the review confirmed, each with a test seen failing first, and one more look for code that can go.	
+2026-12-24T00:00:36Z	stage	14e92cbe70715e2e565a77dcec070f154389a595	executing part 1 corrections: the five faults of the review	
+2026-12-24T01:15:25Z	evidence	46b1aa515aa5c14b86c88411e55f2afa8debd5b4	{"sha": "46b1aa515aa5c14b86c88411e55f2afa8debd5b4", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51478767471:Project / Portable (macos-latest)", "rc": 1}, {"cmd": "ci:.github/workflows/ci.yml:run-51478767471:Project / Engine suite (4/4)", "rc": 1}, {"cmd": "ci:.github/workflows/ci.yml:run-51478767471:All checks", "rc": 1}], "rc": 1}	1
+2026-12-24T01:29:50Z	evidence	2f0436102edbe117d46e121a2f0ce669b1d53bb5	{"sha": "2f0436102edbe117d46e121a2f0ce669b1d53bb5", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51481148138", "rc": 0}], "rc": 0}	0
+2026-12-24T01:51:13Z	evidence	e8bd38b18914ce8f77444315d2719c813e099874	{"sha": "e8bd38b18914ce8f77444315d2719c813e099874", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51484331272", "rc": 0}], "rc": 0}	0
+2026-12-24T01:53:19Z	stage	82fe408ebdf1e27c81d699b5bc8f88a8b20427a4	reviewing part 1	
+2026-12-24T01:53:22Z	stage	82fe408ebdf1e27c81d699b5bc8f88a8b20427a4	phase-review part 1	
+2026-12-24T02:05:34Z	evidence	91f07d54577748904a83df3fd22d6ec086946ab6	{"sha": "91f07d54577748904a83df3fd22d6ec086946ab6", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51486402123", "rc": 0}], "rc": 0}	0
+2026-12-24T04:07:10Z	evidence	63a2b93efa9f7f417938fd0c487e55de087c1bb4	{"sha": "63a2b93efa9f7f417938fd0c487e55de087c1bb4", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51504342067", "rc": 0}], "rc": 0}	0
+2026-12-24T04:24:55Z	evidence	949343ded70216532677f3427d69fe78279f5f80	{"sha": "949343ded70216532677f3427d69fe78279f5f80", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51507194525", "rc": 0}], "rc": 0}	0
+2026-12-24T04:58:21Z	evidence	0fee3a872b39d5d032a4e2afaba2ba714d4c3219	{"sha": "0fee3a872b39d5d032a4e2afaba2ba714d4c3219", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51511971810", "rc": 0}], "rc": 0}	0
+2026-12-24T05:18:54Z	stage	77d459af0ca66304a043088b5c3166f691a87917	phase-review run 24.1-update-command-close-63a2b93-1 needs-owner: open: r2-F1, r2-S1; verify could not run (exit 2): CI gate stopped (gh api repos/danitrrga/plasma/pulls/553 failed (1): error connecting to api.github.com); the checks are not run here, the project has CI	
+2026-12-24T05:27:11Z	evidence	77d459af0ca66304a043088b5c3166f691a87917	{"sha": "77d459af0ca66304a043088b5c3166f691a87917", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51515851388", "rc": 0}], "rc": 0}	0

@@ -1,0 +1,300 @@
+{
+ "title": "Plasma + Apex · where we stand",
+ "sub": "2026-12-24 · v2: 14 of 24 phases closed · one command updates everything · now: the look, led by you",
+ "legend": {
+  "done": "done",
+  "doing": "running now",
+  "todo": "not started",
+  "tertiary": "paused on purpose",
+  "decision": "yours to do or decide",
+  "warning": "known bug"
+ },
+ "cols": 3,
+ "fs": 15,
+ "wrap": 26,
+ "gap": 40,
+ "sections": [
+  {
+   "id": "bar",
+   "t": "v2 · 24 phases",
+   "sub": "width = number of phases",
+   "layout": "row",
+   "ngap": 0,
+   "nodes": [
+    {
+     "t": "14 closed",
+     "role": "done",
+     "w": 770
+    },
+    {
+     "t": "24 update",
+     "role": "doing",
+     "w": 110
+    },
+    {
+     "t": "06 look (+21, 22)",
+     "role": "doing",
+     "w": 165
+    },
+    {
+     "t": "3 not started",
+     "role": "todo",
+     "w": 165
+    },
+    {
+     "t": "3 paused",
+     "role": "tertiary",
+     "w": 165
+    }
+   ]
+  },
+  {
+   "id": "moved",
+   "t": "22 → 24 December · what moved",
+   "sub": "in order",
+   "layout": "row",
+   "br": true,
+   "wrap": 20,
+   "fs": 14,
+   "ngap": 40,
+   "nodes": [
+    {
+     "id": "m1",
+     "t": "Phase 20 closed: issues live on GitHub, Linear is gone (#519, apex#23)",
+     "role": "done"
+    },
+    {
+     "id": "m2",
+     "t": "Plasma and Apex: names, logos and folders switched on the Windows PC",
+     "role": "done"
+    },
+    {
+     "id": "m3",
+     "t": "Phase 23 closed: Plasma installs on a Mac (#552)",
+     "role": "done"
+    },
+    {
+     "id": "m4",
+     "t": "What a new user meets first: more than 80 faults repaired or answered",
+     "role": "done"
+    },
+    {
+     "id": "m5",
+     "t": "One command updates everything and goes back by itself (#553)",
+     "role": "done"
+    }
+   ]
+  },
+  {
+   "id": "design",
+   "t": "Phase 06 · the look, led by you",
+   "sub": "board: 06-identity/board/plasma.excalidraw",
+   "role": "doing",
+   "layout": "row",
+   "br": true,
+   "wrap": 20,
+   "fs": 14,
+   "ngap": 40,
+   "nodes": [
+    {
+     "id": "d1",
+     "t": "Logos final",
+     "role": "done"
+    },
+    {
+     "id": "d2",
+     "t": "Design system: keep it, adapt backgrounds, drawings and cards",
+     "role": "doing"
+    },
+    {
+     "id": "d3",
+     "t": "First screen: a demo of the product in use, on the plasma background",
+     "role": "doing"
+    },
+    {
+     "id": "d4",
+     "t": "Plasma page",
+     "role": "todo"
+    },
+    {
+     "id": "d5",
+     "t": "Apex page",
+     "role": "todo"
+    }
+   ]
+  },
+  {
+   "id": "rename",
+   "t": "The rename · what is left",
+   "sub": "forge → Plasma, fwx → Apex",
+   "role": "doing",
+   "layout": "row",
+   "br": true,
+   "wrap": 20,
+   "fs": 14,
+   "ngap": 40,
+   "nodes": [
+    {
+     "id": "r1",
+     "t": "GitHub: both repositories and the projects",
+     "role": "done"
+    },
+    {
+     "id": "r2",
+     "t": "Windows PC: programs, folders, Orca projects",
+     "role": "done"
+    },
+    {
+     "id": "r3",
+     "t": "Linux PC: the switch, then the folder",
+     "role": "decision"
+    },
+    {
+     "id": "r4",
+     "t": "Close the undo (--finish), some days later",
+     "role": "decision"
+    },
+    {
+     "id": "r5",
+     "t": "The last two projects",
+     "role": "todo"
+    }
+   ]
+  },
+  {
+   "id": "you",
+   "t": "Waiting on you",
+   "role": "decision",
+   "layout": "col",
+   "br": true,
+   "wrap": 34,
+   "ngap": 12,
+   "fs": 14,
+   "nodes": [
+    {
+     "t": "The Linux PC. It also frees the change that stops pinning Claude Code (#511)",
+     "role": "decision"
+    },
+    {
+     "t": "Install test on a clean Windows profile (#450)",
+     "role": "decision"
+    },
+    {
+     "t": "Memory plugin: ten minutes with every other chat closed",
+     "role": "decision"
+    },
+    {
+     "t": "A look at the docs pages and the faster front page",
+     "role": "decision"
+    }
+   ]
+  },
+  {
+   "id": "bugs",
+   "t": "Running now",
+   "role": "doing",
+   "layout": "col",
+   "wrap": 34,
+   "ngap": 12,
+   "fs": 14,
+   "nodes": [
+    {
+     "t": "Update, part two: a clean copy that the machine runs, beside the folder Plasma is built in (#571)",
+     "role": "doing"
+    },
+    {
+     "t": "The update stops while an Apex run is open (apex#66)",
+     "role": "doing"
+    },
+    {
+     "t": "Docs: Plasma is written, Apex has 3 of 14 pages",
+     "role": "doing"
+    },
+    {
+     "t": "These documents move to a branch of their own (#567)",
+     "role": "doing"
+    }
+   ]
+  },
+  {
+   "id": "later",
+   "t": "After the look",
+   "layout": "col",
+   "wrap": 32,
+   "fs": 14,
+   "ngap": 12,
+   "nodes": [
+    {
+     "t": "04 proof in real use, then 05 its fixes",
+     "role": "todo"
+    },
+    {
+     "t": "02 simpler commands",
+     "role": "todo"
+    },
+    {
+     "t": "Six small leftovers of the new-user faults (#577)",
+     "role": "todo"
+    },
+    {
+     "t": "07 factory, 08 weekly improvement: after the proof",
+     "role": "tertiary"
+    },
+    {
+     "t": "11 what still works only on Linux",
+     "role": "tertiary"
+    }
+   ]
+  }
+ ],
+ "arrows": [
+  [
+   "m1",
+   "m2"
+  ],
+  [
+   "m2",
+   "m3"
+  ],
+  [
+   "m3",
+   "m4"
+  ],
+  [
+   "m4",
+   "m5"
+  ],
+  [
+   "d1",
+   "d2"
+  ],
+  [
+   "d2",
+   "d3"
+  ],
+  [
+   "d3",
+   "d4"
+  ],
+  [
+   "d4",
+   "d5"
+  ],
+  [
+   "r1",
+   "r2"
+  ],
+  [
+   "r2",
+   "r3"
+  ],
+  [
+   "r3",
+   "r4"
+  ],
+  [
+   "r4",
+   "r5"
+  ]
+ ]
+}
