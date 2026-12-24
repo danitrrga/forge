@@ -123,7 +123,8 @@ Every command takes `--help`. Without `--apply` a command that writes only print
 ### plasma sync
 `plasma sync [NAME | --all] [--apply] [--migrate]` regenerates each project's files (section 2). With a NAME: that project only, no user-scope file; with `--all`:
 every project and the user-scope files; with neither: a dry-run over all. `--apply` needs NAME or `--all`. `--migrate` moves a project's CLAUDE.md and
-CLAUDE.local.md to AGENTS.md and AGENTS.local.md. Run it from the installed checkout: elsewhere it writes nothing and says so. Lines that begin with `!` are problems.
+CLAUDE.local.md to AGENTS.md and AGENTS.local.md. Run it from the installed checkout: elsewhere it writes nothing and says so. Lines that begin with `!` are problems: the run goes on past
+them where it can, ends in an `INCOMPLETE` line and exits 1. A secret missing from a project's `env` leaves out that variable only, and its `!` line names both.
 
 ### plasma skills
 `plasma skills [--apply]` writes what belongs to the user rather than a project: the online skills, the skill links in `~/.claude/skills` and each plugin's
@@ -207,7 +208,7 @@ is the probe the function asks. Nothing is installed: the person writes the outp
 | `plasma update --dry-run` (the same: `--all` alone) | shows what would move and writes nothing |
 | `plasma update NAME...` | shows what these would move to: an entry of `config/toolchain.json`, a plugin, or `plasma` (the engine) |
 | `plasma update NAME... --apply` | moves only these, not the stack. A plugin or the engine asks about open runs first; the setup is then written and checked by `plasma update` |
-| `plasma update --check [--md]` | prints the pins and the lock as they are, asking upstream nothing |
+| `plasma update --check [--md]` | prints the pins and the lock as they are, asking upstream nothing; a stack that pins nothing is a `NOT RUN, NOT ARMED` line with exit 0 |
 
 `--dry-run` with `--apply` is refused. A `frozen` entry never moves.
 
@@ -404,7 +405,9 @@ in a project, so the change is in that project's repository.
 ### doctor: agents md
 Each project's AGENTS.md is a real file: a FAIL when it is a symlink or a stub that points at CLAUDE.md; a WARN when a CLAUDE.md, CLAUDE.local.md or `.claude/CLAUDE.md` in the project or any folder above it shadows
 AGENTS.md in Claude Code, and when AGENTS.md expanded with the files it includes (`@path` or `@[label](path)`, a missing file counting nothing) is over 24,000 bytes, which Antigravity truncates. A FAIL
-also when it checked no project. Fix: `plasma sync --migrate --apply NAME`, or trim AGENTS.md or the file it includes.
+also when it checked no project. Fix: what the line says for that file. `plasma sync --migrate --apply NAME` only where it renames the file:
+the project's own CLAUDE.md or CLAUDE.local.md, in a project whose `writes_tracked_files` is not false, with no AGENTS.md (or AGENTS.local.md) there yet. Elsewhere by hand: rename the file to AGENTS.md, or, when there is
+one, move what it lacks into it and then remove the CLAUDE.md. For the size, trim AGENTS.md or the file it includes.
 
 ### doctor: command guard
 For every project with `command_guard: true`: the PreToolUse entry of `hooks/guard_tool_use.py` is in its `settings.local.json`, the guard's config in the stack (`config/guard/NAME.json`) parses, and the wired command
@@ -433,7 +436,8 @@ the next `plasma sync` takes out the one the installer registers for every proje
 versions, a file counting as current when the list holds nothing for it. On Windows with Smart App Control on, mise cannot run (it is not signed)
 and the FAIL says so; only a tool pinned for mise needs it. A FAIL lists each failing entry; a WARN a pip library present at another version, a tool for which the person's own mise config asks another version,
 or an npm tool whose program a server of `config/mcp-registry.json` starts and no PATH folder has (`plasma toolchain` says where npm put it; fix: add mise's `shims` folder to PATH, `%LOCALAPPDATA%\mise\shims` on Windows);
-nothing here changes any of them. A SKIP when there is no list or it pins nothing. Fix: `plasma toolchain --fix` installs what is missing and never upgrades what is present.
+nothing here changes any of them. A SKIP when there is no list or it pins nothing. Fix for a FAIL: `plasma toolchain --fix` installs what is missing and never upgrades what is present. Fix for a pip library at
+another version: the `pip install NAME==VERSION` that the line names.
 On Linux and macOS a PASS for a library speaks of the Python mise names, not of the system's `python3`, which may lack it. The person's own mise config can change which Python that is: a version it asks for that is
 installed is the one looked at (`python` is then a WARN); with one that is not installed, or `system`, mise names none, so plain `python3` is looked at and `--fix` can end in pip's refusal. Fix for that: `mise install`
 the version that config asks for, or take the request out of it, then run `plasma toolchain --fix` again.

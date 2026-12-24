@@ -190,6 +190,29 @@ def nothing_to_ask_case():
     return [] if got == expected else ["nothing for mise or pip: (checked, programs run) = %r, want %r" % (got, expected)]
 
 
+def pip_command_case():
+    """The pip command that a library at another version is told to run starts in PowerShell: a quoted path needs `&` before it there. Red before:
+    "pip command, Windows, a space = '`\"C:/a b/python.exe\" -m pip install PyYAML==6.0.3`', want '`& \"C:/a b/python.exe\" -m pip ...`'"."""
+    bad, saved = [], (toolchain.python_exe, toolchain.pip_state, lib.sysutil.WINDOWS, toolchain.MANIFEST)
+    toolchain.pip_state = lambda py: ({"pyyaml": "7.0"}, None)
+    with tempfile.TemporaryDirectory() as tmp:
+        toolchain.MANIFEST = os.path.join(tmp, "toolchain.json")
+        with open(toolchain.MANIFEST, "w", encoding="utf-8") as fh:
+            json.dump({"tools": [], "pip": [{"name": "PyYAML", "version": "6.0.3", "why": "yaml"}]}, fh)
+        try:
+            for label, windows, py, shown in (("Windows, a space", True, "C:/a b/python.exe", '& "C:/a b/python.exe"'),
+                                              ("Windows, no space", True, "C:/ab/python.exe", "C:/ab/python.exe"),
+                                              ("elsewhere, a space", False, "/a b/python3", '"/a b/python3"')):
+                lib.sysutil.WINDOWS, toolchain.python_exe = windows, lambda py=py: py
+                detail = next(r.detail for r in toolchain.check()[0] if r.name == "pip:PyYAML")
+                got, expected = "`%s`" % detail.split("`")[1], "`%s -m pip install PyYAML==6.0.3`" % shown
+                if got != expected:
+                    bad.append("pip command, %s = %r, want %r" % (label, got, expected))
+        finally:
+            toolchain.python_exe, toolchain.pip_state, lib.sysutil.WINDOWS, toolchain.MANIFEST = saved
+    return bad
+
+
 def server_program_case():
     """A pinned npm package whose program a server of config/mcp-registry.json starts, and which no PATH folder holds, is a WARN that names
     the program and the folder npm put it in; with the program on PATH, or named by no server, it is a PASS. In-process over a made-up
@@ -279,7 +302,7 @@ def empty_list_case():
 
 windows_interpreter_case()
 windows_case()
-failures = named_python_case() + pip_folder_case() + nothing_to_ask_case() + server_program_case() + empty_list_case()
+failures = named_python_case() + pip_folder_case() + nothing_to_ask_case() + pip_command_case() + server_program_case() + empty_list_case()
 if sys.platform == "win32":
     for msg in failures:
         print("FAIL", msg)
@@ -706,7 +729,7 @@ def check_cases(tmp):
     code, lines = w.run("toolchain")
     want("pip at another version = (exit, level)", (code, levels(lines)["pip:PyYAML"]), (0, "WARN"))
     want("pip at another version: the detail", line_of(lines, "pip:PyYAML").endswith(
-        "present at 7.0, pinned 6.0.3; left as it is"), True)
+        "present at 7.0, pinned 6.0.3; left as it is, `python3 -m pip install PyYAML==6.0.3` installs the pin"), True)
     code, lines = w.run("toolchain", "--fix")
     want("--fix over a pip package at another version = (exit, installs)", (code, w.installs()), (0, []))
 
@@ -864,8 +887,7 @@ def row_cases(tmp):
         return World(os.path.join(tmp, "r%d" % n[0]), *a, **k)
 
     fix = " -- plasma toolchain --fix (writes mise's plasma.toml, installs what is missing; a pip version that differs is only reported)"
-    want("the row is registered", [(c, f) for n_, c, f in cli.CHECKS if n_ == "toolchain"],
-         [(getattr(toolchain, "row", None), fix[4:])])
+    want("the row is registered", [f for n_, _, f in cli.CHECKS if n_ == "toolchain"], [""])  # only a FAIL carries `fix`
 
     pointer = " | doc: docs/agent-guide.md#doctor-toolchain"  # 14.5/T3: every FAIL ends with the pointer to its guide section
 
@@ -881,14 +903,15 @@ def row_cases(tmp):
          (1, ["FAIL toolchain 2 failing: npm:pnpm, pip:PyYAML (checked 3 tool(s), 2 pip package(s), 2 file(s))" + fix + pointer], []))
     w = world(DOC, ALL_TOOLS, {"PyYAML": "7.0", "google-api-python-client": "2.200.0"})
     want("row, a pip version that differs = (exit, lines, installs)", doctor(w),
-         (0, ["WARN toolchain 1 present at another version, left as it is: pip:PyYAML "
-              "(checked 3 tool(s), 2 pip package(s), 2 file(s))" + fix], []))
+         # Red before: "... left as it is: pip:PyYAML (checked ...) -- plasma toolchain --fix (...)", which leaves the library as it is.
+         (0, ["WARN toolchain 1 at another version: pip:PyYAML present at 7.0, pinned 6.0.3; left as it is, "
+              "`python3 -m pip install PyYAML==6.0.3` installs the pin (checked 3 tool(s), 2 pip package(s), 2 file(s))"], []))
     w = world(DOC, ALL_TOOLS, {"PyYAML": "7.0"}, files="stale")
     code, lines, installs = doctor(w)
     want("row, failing and differing = (exit, installs)", (code, installs), (1, []))
     want("row, failing and differing: the failing lead, the differing follow", lines[0].startswith(
         "FAIL toolchain 3 failing: pip:google-api-python-client, file:mise, file:pip (checked 3 tool(s), 2 pip package(s), "
-        "2 file(s)); also at another version: pip:PyYAML"), True)
+        "2 file(s)); also at another version: pip:PyYAML present at 7.0, pinned 6.0.3; left as it is, `python3 -m pip install PyYAML==6.0.3`"), True)
     w = world([1], ALL_TOOLS, ALL_PIP)
     code, lines, installs = doctor(w)
     want("row, a list that is not one = (exit, level, installs)", (code, [l[:4] for l in lines], installs), (1, ["FAIL"], []))

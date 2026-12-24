@@ -541,7 +541,10 @@ def trial_group():
     folder = os.path.join(TMP, "the real hooks")
     shutil.copytree(os.path.join(sandbox.PLASMA, "hooks"), os.path.join(folder, "hooks"))
     put(lib.STACK, "config/guard/toy.json", "{")
+    # A trial is no session's refusal. Red before: "the person's alert log after a trial = True, want False".
+    log = os.path.join(HOME, ".plasma", "logs", "alerts.jsonl")
     want("the real hooks: why not", swap.guard_trial(folder), None)
+    want("the person's alert log after a trial", os.path.exists(log), False)
 
 
 # ---------------------------------------------------------------- stack

@@ -663,7 +663,7 @@ def case_l():
     path = os.path.join(w.stack, "config", "projects", "plain.claude.json")
     write_json(path, dict(w.proj("plain"), skills_keep=w.proj("plain")["skills_keep"] + ["@nope"]))
     code, out, err = w.plasma_cmd(["config", "plain", "--off", "server:toy-two", "--apply"])
-    check("l: a sync that fails is quoted by its ! line", code == 1 and "'@nope'" in err and "ABORTED" not in err, (code, out, err))
+    check("l: a sync that fails is quoted by its ! line", code == 1 and "'@nope'" in err and "INCOMPLETE" not in err, (code, out, err))
 
 
 # ---- m: the last skills --------------------------------------------------------------------------------------------------------

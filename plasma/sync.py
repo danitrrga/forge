@@ -343,7 +343,8 @@ def _run(argv, rule, world):
         print("== user-scope files: not this run's scope (%s) ==\n" % ("project " + ", ".join(sorted(ctx.only)) if ctx.only else "no project"))
 
     if rule.failed:
-        print("ABORTED: each '!' line above names a failure, and what it left unwritten. "
-              "Fix what they name -- credentials/secrets.json, a project or an unreadable file -- and rerun.")
+        print("INCOMPLETE: each '!' line above names a failure and what it left unwritten; the rest %s. "
+              "Fix what they name -- credentials/secrets.json, a project or an unreadable file -- and rerun."
+              % ("is written" if ctx.apply else "would be, with --apply"))
     else:
         print("OK." + ("" if ctx.apply else "  (dry-run — rerun with --apply after a clean Claude restart)"))

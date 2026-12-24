@@ -435,6 +435,20 @@ def _shadow_files(pp):
     return found
 
 
+def _shadow_advice(name, prof, shadow):
+    """What to do about `shadow`, a file that keeps the AGENTS.md of its folder from loading. `plasma sync --migrate` renames only in the
+    project's own folder, only where plasma writes tracked files, and never onto a real file."""
+    folder, base = os.path.split(shadow)
+    in_claude = os.path.basename(folder) == ".claude"
+    local = base == "CLAUDE.local.md"
+    target = os.path.join(os.path.dirname(folder) if in_claude else folder, "AGENTS.local.md" if local else "AGENTS.md")
+    if os.path.isfile(target) and not os.path.islink(target):
+        return "move what %s lacks into it, then remove %s" % (lib.short(target), lib.short(shadow))
+    if not in_claude and sysutil.same(folder, prof["project_path"]) and not lib.repo_owns_tracked_files(prof):
+        return "run `plasma sync --migrate --apply %s`, which renames it to %s" % (name, os.path.basename(target))
+    return "rename it to %s%s" % (lib.short(target), ", add that file to .gitignore and the line `@AGENTS.local.md` to AGENTS.md" if local else "")
+
+
 def _agents_stub_reason(agents_path):
     """Why `agents_path` is a symlink or stub pointing to CLAUDE.md, or None."""
     if os.path.islink(agents_path):
@@ -531,15 +545,15 @@ def agents_md_row(only=None):
             continue
         checked += 1
         for shadow in _shadow_files(pp):
-            warns.append("%s: %s shadows AGENTS.md in Claude Code -- run `plasma sync --migrate --apply %s` or remove/rename %s"
-                         % (name, lib.short(shadow), name, lib.short(shadow)))
+            warns.append("%s: %s shadows AGENTS.md in Claude Code -- %s" % (name, lib.short(shadow), _shadow_advice(name, prof, shadow)))
         ag = os.path.join(pp, "AGENTS.md")
         if os.path.lexists(ag):
             agents_count += 1
             stub = _agents_stub_reason(ag)
             if stub:
-                fails.append("%s: %s is a %s -- replace with a real AGENTS.md (`plasma sync --migrate --apply %s`)"
-                             % (name, lib.short(ag), stub, name))
+                migrates = os.path.islink(ag) and os.readlink(ag) == "CLAUDE.md" and not lib.repo_owns_tracked_files(prof)
+                fails.append("%s: %s is a %s -- %s" % (name, lib.short(ag), stub, "run `plasma sync --migrate --apply %s`" % name if migrates
+                                                       else "replace it with a real file that holds the instructions themselves"))
             elif os.path.isfile(ag):
                 size = _expanded_agents_bytes(ag, pp)
                 if size > AGENTS_MD_MAX_BYTES:
@@ -1926,6 +1940,12 @@ def orca_leftovers_row():
     return lib.Result("PASS", name, "looked at %d worktree(s) and %d hidden row(s), none to remove" % (len(rows), len(setups)))
 
 
+def toolchain_row():
+    row = toolchain.row()
+    return row if row.level != "FAIL" else row._replace(detail=row.detail + " -- plasma toolchain --fix (writes mise's plasma.toml, installs "
+                                                        "what is missing; a pip version that differs is only reported)")
+
+
 CHECKS = [
     ("skill refs", skill_refs_row, "fix the project's skills_keep, or install the skill on this machine if it is meant to be here"),
     ("skills", skills_row, None),  # each problem carries its own fix
@@ -1940,7 +1960,7 @@ CHECKS = [
     ("ponytail", ponytail_row, "the project's hooks run hooks/ponytail_subagent.py once under SubagentStart and once under UserPromptSubmit (and once under SessionStart for the reviewer workers of `apex wave run`); a probe that fails names Ponytail's install (claude plugin marketplace add DietrichGebert/ponytail, then claude plugin install ponytail@ponytail)"),
     # Its failures and warnings carry their own fix, so the row's is empty.
     ("memory", memory_row, ""),
-    ("toolchain", toolchain.row, "plasma toolchain --fix (writes mise's plasma.toml, installs what is missing; a pip version that differs is only reported)"),
+    ("toolchain", toolchain_row, ""),  # only a failure is --fix's to repair; a warning's detail says what to do
     ("owned", owned_row, "plasma sync --apply --all rewrites the record from what plasma writes (an entry changed by hand is left alone, or repaired when its row still exists)"),
     # Its failures carry their own fix, so the row's is empty.
     ("integrations", integrations_row, ""),

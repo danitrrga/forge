@@ -228,9 +228,9 @@ for target in (CJ, os.path.join(HOME, ".claude", "settings.json"), os.path.join(
               "corrupt %s: no '! %s unreadable' line in the output" % (what, short))
         # The closing line points at the '!' lines, an unreadable file among the causes: it used
         # to blame only secrets or a project.
-        check(any(l.startswith("ABORTED") and "'!' line" in l and "unreadable file" in l for l in out.splitlines()),
-              "corrupt %s: the ABORTED line does not point at the '!' lines: %r"
-              % (what, [l for l in out.splitlines() if l.startswith("ABORTED")]))
+        check(any(l.startswith("INCOMPLETE") and "'!' line" in l and "unreadable file" in l for l in out.splitlines()),
+              "corrupt %s: the INCOMPLETE line does not point at the '!' lines: %r"
+              % (what, [l for l in out.splitlines() if l.startswith("INCOMPLETE")]))
 
 # settings.local.json merges the permissions a session approved, so it carries the same risk.
 reset_home()
@@ -290,8 +290,8 @@ check(key(a) + "/" not in got and all(got.get(key(a), {}).get(k) == v for k, v i
 # "a folded duplicate key: exit 1, shown [...], ABORTED True" and "user-scope servers moved: exit 1, shown [...], ABORTED True": the
 # first `plasma init` of a person with a user-scope server ended in "failed -- sync (exit 1)", with everything written.
 shown = [l.strip() for l in out.splitlines() if cli.CHANGED.search(l)]
-check(code == 0 and len(shown) == 1 and shown[0].startswith("folded the duplicate project key") and "ABORTED" not in out,
-      "a folded duplicate key: exit %r, shown %r, ABORTED %s" % (code, shown, "ABORTED" in out))
+check(code == 0 and len(shown) == 1 and shown[0].startswith("folded the duplicate project key") and "INCOMPLETE" not in out,
+      "a folded duplicate key: exit %r, shown %r, INCOMPLETE %s" % (code, shown, "INCOMPLETE" in out))
 for apply in (False, True):
     reset_home()
     seed(CJ, json.dumps({"mcpServers": {"mine": {"command": "x", "env": {"K": "fake-inline"}}}}))
@@ -301,8 +301,8 @@ for apply in (False, True):
     copy = mcp.user_scope_copy()
     kept = json.loads(read(copy)) if os.path.exists(copy) else {}
     check(code == 0 and len(shown) == 1 and shown[0].startswith("moved the user-scope" if apply else "would move the user-scope")
-          and "mine" in shown[0] and "user-scope-mcp-servers.json" in shown[0] and "fake-inline" not in out and "ABORTED" not in out,
-          "user-scope servers moved: exit %r, shown %r, ABORTED %s" % (code, shown, "ABORTED" in out))
+          and "mine" in shown[0] and "user-scope-mcp-servers.json" in shown[0] and "fake-inline" not in out and "INCOMPLETE" not in out,
+          "user-scope servers moved: exit %r, shown %r, INCOMPLETE %s" % (code, shown, "INCOMPLETE" in out))
     check(("mine" in kept, not json.loads(read(CJ)).get("mcpServers")) == (apply, apply),
           "user-scope servers, apply %s: kept %r, still there %r" % (apply, sorted(kept), json.loads(read(CJ)).get("mcpServers")))
 # Another definition under a name that is kept goes beside it, never over it nor lost, and one that is kept adds nothing. Red before:
@@ -668,6 +668,15 @@ left = [l for l in out.splitlines() if "needs-secret" in l and "NOT RUN, NOT ARM
 wrote = (json.loads(read(CJ)).get("projects", {}).get(key(dirs["a"]), {}).get("mcpServers") or {}) if os.path.exists(CJ) else {}
 check(code == 0 and len(left) == 1 and list(wrote) == ["ok"],
       "missing secret: exit %r, left-out lines %r, servers written %r" % (code, left, list(wrote)))
+# A secret missing from the project's `env` leaves out that variable only, and the last line says so. Red before: "missing env secret: ...
+# last line \"ABORTED: each '!' line above names a failure, and what it left unwritten. ...\"".
+reset_home()
+code, out, dirs = case("env-secret-missing", {"a": {"env": {"KEPT": "x", "LOST": "${DEMO_TOKEN}"}}})
+env = json.loads(read(os.path.join(dirs["a"], ".claude", "settings.local.json"))).get("env")
+last = out.strip().splitlines()[-1]
+check(code == 1 and env.get("KEPT") == "x" and "LOST" not in env and "! env LOST -> secret DEMO_TOKEN is EMPTY/missing" in out
+      and last.startswith("INCOMPLETE") and "the rest is written" in last,
+      "missing env secret: exit %r, env %r, last line %r" % (code, sorted(env), last))
 # Negative control: with the secret there, both servers are written and nothing is left out.
 reset_home()
 code, out, dirs = case("secret-present", {"a": {"servers": ["ok", "needs-secret"]}}, registry=json.dumps(REG14C),
