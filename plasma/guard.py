@@ -237,7 +237,7 @@ class Engine:
 class Repo:
     def __init__(self, slug, name, path, prof):
         self.slug, self.names, self.path, self.prof = slug, [name], path, prof
-        self.guard_pr = None  # the number of the guard's open pull request: 0 when `plan` met none among the newest ones, None when it did not look
+        self.guard_pr = None  # the number of the guard's open pull request: 0 when `plan` saw every pull request and none is it, None when it cannot say
 
     @property
     def name(self):
@@ -384,7 +384,8 @@ def gate_seen(repo, gh, base):
     own open PR in `repo.guard_pr` on the way."""
     prs = gh("GET", "%s/pulls?state=all&sort=created&direction=desc&per_page=%d" % (base, NEWEST))
     own = "%s:%s" % (repo.slug.split("/")[0].lower(), BRANCH)
-    repo.guard_pr = next((pr["number"] for pr in prs if pr["state"] == "open" and (pr["head"].get("label") or "").lower() == own), 0)
+    repo.guard_pr = next((pr["number"] for pr in prs if pr["state"] == "open" and (pr["head"].get("label") or "").lower() == own),
+                         0 if len(prs) < NEWEST else None)  # a full list may leave an older one out
     for pr in prs:
         for s in gh("GET", "%s/commits/%s/statuses?per_page=30" % (base, pr["head"]["sha"])):
             if s.get("context") == GATE and s.get("state") in ("success", "pending") and (s.get("creator") or {}).get("login") == BOT:

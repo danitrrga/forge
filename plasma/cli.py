@@ -1406,7 +1406,7 @@ def _guard_pr_problems(guard, r, ask, eng):
             problems.append("the caller's pins differ (uses: %s, engine_sha: %s)" % (uses and uses.group(2), sha and sha.group(1)))
         # the gate runs from the provider's repository: a caller of another (plasma's own, before apex left it) is the old design
         want = eng.provider().slug or (uses and uses.group(1))
-        if not (uses and repo_in and uses.group(1) == repo_in.group(1) == want):
+        if not (uses and repo_in and uses.group(1).lower() == repo_in.group(1).lower() == want.lower()):  # GitHub ignores the case of a name
             problems.append("the caller names another repository than the gate provider's %s (uses: %s, engine_repo: %s)"
                             % (eng.provider().slug or "(none known)", uses and uses.group(1), repo_in and repo_in.group(1)))
     have = guard._text(ask, base, guard.CATALOGUE, r.default)

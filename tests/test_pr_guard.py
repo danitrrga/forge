@@ -856,6 +856,12 @@ def case_row():
     res = row(top, hub, projects)
     check("a guard pull request that is already open has to be merged first" in res.detail, "a caller owed by the guard PR: got %s" % res.detail)
     r["files"]["main"][".github/workflows/review-gate.yml"] = gone
+    # GitHub ignores the case of a repository's name, so a caller that spells the provider's another way is right.
+    # Red (seen): "want PASS, got FAIL ... the caller names another repository than the gate provider's prov/gates (uses: PROV/GATES, ..."
+    r["files"]["main"][".github/workflows/review-gate.yml"] = caller.replace(PROVIDER_SLUG, PROVIDER_SLUG.upper())
+    res = row(top, hub, projects)
+    check(res.level == "PASS", "a caller with the provider's name in upper case: want PASS, got %s %s" % (res.level, res.detail))
+    r["files"]["main"][".github/workflows/review-gate.yml"] = caller
     # a stricter owner_merges (low) is not a lack (red before the fix: FAIL the catalogue lacks owner_merges: medium)
     r["files"]["main"][".github/tags.json"] = json.dumps(dict(cat, owner_merges="low"))
     res = row(top, hub, projects)
@@ -965,6 +971,11 @@ def case_row_open_guard_pr():
         res = row(top, hub, projects)
         check("-- fix: plasma guard %s --apply" % name in res.detail and "merge pull request" not in res.detail and "merged first" not in res.detail, "control: a guard PR %s: got %s" % (what, res.detail))
         undo()
+    # newer pull requests fill the list, so the guard's open one is not in it: the row cannot say that there is none.
+    # Red (seen): "a guard PR older than the newest ones: got ... no .github/tags.json on main -- fix: plasma guard a --apply | a private ..."
+    r["prs"][:0] = [{"number": 200 + n, "state": "closed", "head": {"ref": "x", "label": "O:x", "sha": "n%d" % n}} for n in range(guard.NEWEST)]
+    res = row(top, hub, projects)
+    check("a guard pull request that is already open has to be merged first" in res.detail, "a guard PR older than the newest ones: got %s" % res.detail)
 
 
 def case_unreadable():
