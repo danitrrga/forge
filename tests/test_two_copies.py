@@ -23,6 +23,12 @@ Red of the group `entries` on the finished skills._wrote_guard with one thing ch
   no question about a full path   FAIL a relative path: still there = False, want True
   the quotes not compared         FAIL a variable that the shell fills in: still there = False, want True   (not on Windows)
   the early return blind to them  FAIL a checkout that exists, the guard turned off since: entries = [<the other checkout's>], want []
+Red of the group `script` on the finished script with one thing changed:
+  without the launcher step       FAIL `plasma` through the launcher runs = "the person's folder", want 'the clean clone'
+  the row after the writing       FAIL after step 3, the clean clone may write = False, want True
+  the undo's row written by the   FAIL two_copies.py --undo --apply: exit code ... "refusing to write <home>/.claude/settings.json, a real store of
+  person's folder                 this account: <home>/plasma is not the checkout this machine runs (<home>/.plasma/engine)" = 1, want 0
+  the steps asked under the lock  FAIL something else in the clean clone's place: files that changed = ['.plasma/state/update.lock'], want []
 """
 import concurrent.futures
 import json
