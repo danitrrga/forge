@@ -165,6 +165,7 @@ def session_row():
 
 def setup_of(root):
     def do():
+        check_guard(root)  # again: a run that goes on after a stop is past the step that tried it
         child(root, BIN, "skills", "--apply")
         child(root, BIN, "sync", "--apply", "--all")
     return "%s writes the setup of every project (`plasma skills --apply`, `plasma sync --apply --all`)" % lib.short(root), do
