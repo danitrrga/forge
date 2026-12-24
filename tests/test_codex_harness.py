@@ -5,6 +5,8 @@ integrations.codex on, and only the JSON true counts (absent, false and "yes" ar
   on:  plasma writes its hook rows into ~/.codex/hooks.json (the rows whose targets name codex, the
        `user_hooks` rows that list it, the ward on the package's own SessionStart entry) and each
        project's MCP servers into <project>/.codex/config.toml.
+  codex off: as `off` below, whatever the switch says, for the files plasma's record names; the .agents/skills links go too once
+       agy is off as well (sections 5 and 13).
   off: neither is written. On --apply plasma takes out only what it wrote: the hook entries whose command
        EQUALS one it wrote, and in config.toml the [mcp_servers.<name>] tables (and their .env tables)
        whose name is a registry server, the [shell_environment_policy] table of the shape plasma writes (it
@@ -256,14 +258,51 @@ run_hooks(hh)
 check("codex_harness false: a file with nothing of plasma's is not rewritten, and gets no .bak",
       open(hh.CODEX_HOOKS, "rb").read() == before and not os.path.exists(hh.CODEX_HOOKS + ".bak"), "")
 
-# 5. Codex off: the switch is not read. NOT RUN, NOT ARMED, and the file is left as it is.
+# 5. Codex off, whatever codex_harness says: plasma's entries go, by exact command, as with the switch false. A file with none of
+# plasma's, an absent one and an unreadable one plasma never recorded are left as they are, and the line says NOT RUN. Red before:
+# "codex off: plasma's entry goes, the foreign one stays -- line '   ~/.codex/hooks.json -> NOT RUN, NOT ARMED: codex is off in
+# config/plasma.json'" (the entry stayed), the same for the dry-run and for the entry only the record names, and "codex off, a file plasma
+# recorded that does not parse: said, not passed over".
+world(harness=True)
+reset_hooks_file()
+run_hooks(hooks)
+doc = load_hooks()
+doc["hooks"].setdefault("Stop", []).append(group("node /opt/herdr/notify.js", 5))
+seed(hooks.CODEX_HOOKS, json.dumps(doc))
 hh = world(codex=False, harness=True)
-seed(hh.CODEX_HOOKS, json.dumps({"hooks": {"Stop": [group(want_cmds[0], 5)]}}))
+before = open(hh.CODEX_HOOKS, "rb").read()
+line = run_hooks(hh, apply=False)
+check("codex off, dry-run: says what it would take out, writes nothing",
+      "would write" in str(line) and "dropped" in str(line) and open(hh.CODEX_HOOKS, "rb").read() == before, "line %r" % (line,))
+line = run_hooks(hh)
+check("codex off: plasma's entry goes, the foreign one stays",
+      [c for cs in cmds(load_hooks()).values() for c in cs] == ["node /opt/herdr/notify.js"], "line %r" % (line,))
 before = open(hh.CODEX_HOOKS, "rb").read()
 line = run_hooks(hh)
-check("codex off, codex_harness true: NOT RUN, NOT ARMED, the file is not touched",
+check("codex off, none of plasma's in the file: NOT RUN, NOT ARMED, the file is not touched",
       "NOT RUN, NOT ARMED" in str(line) and open(hh.CODEX_HOOKS, "rb").read() == before, "line %r" % (line,))
+world(harness=True)
 reset_hooks_file()
+run_hooks(hooks)
+hh = world(codex=False, user_hooks=[CLAUDE_ROW])  # the row left user_hooks in the same edit: only the record names its command
+line = run_hooks(hh)
+check("codex off, an entry whose row is gone from user_hooks: the record names it, so it goes",
+      not any("codex_row.py" in c for cs in cmds(load_hooks()).values() for c in cs), "line %r" % (line,))
+reset_hooks_file()
+line = run_hooks(hh)
+check("codex off, no file: none is made", "NOT RUN, NOT ARMED" in str(line) and not os.path.exists(hh.CODEX_HOOKS), "line %r" % (line,))
+seed(hh.CODEX_HOOKS, "{bad")
+line = run_hooks(hh)
+check("codex off, a file that does not parse and plasma never wrote: NOT RUN, NOT ARMED", "NOT RUN, NOT ARMED" in str(line), "line %r" % (line,))
+world(harness=True)
+reset_hooks_file()
+run_hooks(hooks)
+seed(hooks.CODEX_HOOKS, "{bad")
+hh = world(codex=False)
+line = run_hooks(hh)
+check("codex off, a file plasma recorded that does not parse: said, not passed over", "raised Unreadable" in str(line), "line %r" % (line,))
+reset_hooks_file()
+run_hooks(hh)  # the file is gone, and its record with it
 
 # 5b. The reader itself: true only with codex on and the key the JSON true; anything else is false.
 got = {}
@@ -483,7 +522,7 @@ world(harness=False)
 code, out, proj = generate("mcp-none", prepare=prep)
 check("false, no .codex/: none is created", not os.path.exists(os.path.join(proj, ".codex")), "")
 
-# 11. codex off, harness true: the switch is not read. No .codex/, and the NOT RUN line.
+# 11. codex off, harness true, a project Codex was never on for: no .codex/, and the NOT RUN line.
 world(codex=False, harness=True)
 code, out, proj = generate("mcp-codex-off", prepare=prep)
 check("codex off, codex_harness true: no .codex/, no .agents/, and NOT RUN, NOT ARMED",
@@ -685,11 +724,96 @@ check("false, a config.toml that does not parse: file and .bak are left as they 
       toml_text(proj) == "[shell_environment_policy\nbroken" and os.path.exists(bak_of(proj))
       and any("left alone" in l for l in mcp_line(out)), "lines %r" % (mcp_line(out),))
 
-# 12h. Codex off: the switch is not read, and neither the policy nor the .bak is touched (control).
+# 12h. Codex off and no record that plasma wrote the file: it is a person's, whatever its servers are called (control).
 world(codex=False, harness=False)
 code, out, proj = fresh(with_config(OLD_PLASMA, OLD_PLASMA))
-check("codex off: config.toml and .bak are not touched (control)",
+check("codex off, no record of the file: config.toml and .bak are not touched (control)",
       toml_text(proj) == OLD_PLASMA and read(bak_of(proj)) == OLD_PLASMA, "")
+
+# 13. Codex switched off after it was on, codex_harness still true: what plasma wrote in the project goes, what a person wrote stays, and
+# the doctor's `codex leftovers` row says when something is still there. Red before: "codex off, apply: plasma's servers and policy go
+# ... -- servers ['mine', 'toy-a', 'toy-b']", "codex off, apply: plasma's link goes, the person's stays -- ['mine', 's1']", and
+# "leftovers: ... -- no codex.leftovers_row".
+from plasma import adapters, owned  # noqa: E402
+seed(os.path.join(lib.STACK, "config", "mcp-registry.json"), json.dumps(REGISTRY))  # the doctor row reads the stack's
+
+
+def leftovers():
+    row = getattr(adapters.get("codex"), "leftovers_row", None)
+    try:
+        return row() if row else "no codex.leftovers_row"
+    except Exception as e:
+        return "raised %s: %s" % (type(e).__name__, e)
+
+
+def level(r):
+    return getattr(r, "level", r)
+
+
+def links_of(project):
+    d = os.path.join(project, ".agents", "skills")
+    return sorted(os.listdir(d)) if os.path.isdir(d) else []
+
+
+def link(project, name, target):
+    d = os.path.join(project, ".agents", "skills")
+    os.makedirs(d, exist_ok=True)
+    if CAN_SYMLINK and not os.path.lexists(os.path.join(d, name)):
+        os.symlink(target, os.path.join(d, name), target_is_directory=True)
+
+
+S1 = ["s1"] if CAN_SYMLINK else []
+MINE = ["mine"] if CAN_SYMLINK else []
+world(harness=True)
+code, out, proj = generate("off-after-on", prepare=prep, env=ENV, secrets=SECRETS)
+cfg_path = os.path.join(proj, ".codex", "config.toml")
+seed(cfg_path, "# a person's\nmodel = \"toy-model\"\n\n" + toml_text(proj) + '\n[mcp_servers.mine]\ncommand = "mine"\n')
+link(proj, "mine", os.path.join(TOY, "elsewhere"))
+check("control: with codex on the servers and the link are there", {"toy-a", "toy-b"} <= set(toml_of(proj)["mcp_servers"]) and links_of(proj) == MINE + S1, out)
+check("leftovers, codex on: no line", leftovers() == [], leftovers())
+world(codex=False, harness=True)
+r = leftovers()
+check("leftovers, codex off and plasma's still there: FAIL naming the file and no value",
+      level(r) == "FAIL" and "config.toml" in r.detail and "plasma.rules" in r.detail and (not S1 or "skills" in r.detail) and "toy-secret" not in r.detail, r)
+before = open(cfg_path, "rb").read()
+code, out, proj = generate("off-after-on", apply=False, prepare=prep, env=ENV, secrets=SECRETS)
+check("codex off, dry-run: the lines say what would go, nothing is written",
+      code == 0 and open(cfg_path, "rb").read() == before and links_of(proj) == MINE + S1
+      and any("(codex off: " in l and "plasma's out: toy-a, toy-b" in l and "would update" in l for l in mcp_line(out)), "exit %r\n%s" % (code, out))
+code, out, proj = generate("off-after-on", prepare=prep, env=ENV, secrets=SECRETS)
+check("codex off, apply: plasma's servers and policy go, the person's server, key and comment stay",
+      code == 0 and toml_of(proj) == {"model": "toy-model", "mcp_servers": {"mine": {"command": "mine"}}} and "# a person's" in toml_text(proj)
+      and "toy-secret" not in toml_text(proj) and not os.path.exists(bak_of(proj)), "servers %r\n%s" % (sorted(toml_of(proj)["mcp_servers"]), out))
+check("codex off, apply: plasma's link goes, the person's stays", links_of(proj) == MINE, "%r\n%s" % (links_of(proj), out))
+check("codex off, apply: the rules file goes", not os.path.exists(os.path.join(proj, ".codex", "rules", "plasma.rules")), out)
+r = leftovers()
+check("leftovers, after the sync: PASS, and says how many projects it looked at", level(r) == "PASS" and "1 project" in r.detail, r)
+seed(cfg_path, '[mcp_servers.toy-a]\ncommand = "a person\'s now"\n')
+before = open(cfg_path, "rb").read()
+code, out, proj = generate("off-after-on", prepare=prep, env=ENV, secrets=SECRETS)
+check("codex off, a later run: only the NOT RUN line, and a server a person adds afterwards stays",
+      code == 0 and open(cfg_path, "rb").read() == before and len(mcp_line(out)) == 1 and "NOT RUN, NOT ARMED" in mcp_line(out)[0], out)
+
+# 13b. Codex was never on: a person's own setup of the shape plasma writes stays, no line is new and the row does not fail.
+world(codex=False)
+code, out, proj = generate("never-on", prepare=lambda p: (prep(p), link(p, "s1", os.path.join("..", "..", ".claude", "skills", "s1")),
+                                                         seed(os.path.join(p, ".codex", "config.toml"), "not toml [")))
+check("codex never on: the hand-made link and the file stay, and the only Codex line is NOT RUN",
+      code == 0 and links_of(proj) == S1 and toml_text(proj) == "not toml ["
+      and [l for l in out.splitlines() if l.strip(" !").startswith("codex")] == mcp_line(out) and len(mcp_line(out)) == 1, out)
+check("leftovers, codex never on: PASS", level(leftovers()) == "PASS", leftovers())
+
+# 13c. .agents/skills is Antigravity's too: with agy on the links stay when Codex goes off, and they go once both are off.
+if CAN_SYMLINK:
+    world(integrations={"codex": True, "agy": True})
+    generate("shared-links", prepare=prep)
+    world(integrations={"codex": False, "agy": True})
+    code, out, proj = generate("shared-links", prepare=prep)
+    check("codex off, agy on: the links stay", links_of(proj) == ["s1"], out)
+    check("leftovers, codex off, agy on: the links are no leftover", level(leftovers()) == "PASS", leftovers())
+    world(integrations={"codex": False, "agy": False})
+    code, out, proj = generate("shared-links", prepare=prep)
+    check("codex off, agy off: the links go", links_of(proj) == [], out)
 
 failed = bool(failures)
 for f in failures:
