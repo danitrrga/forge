@@ -59,7 +59,7 @@ scan() {
     cat scan.log text.log >&2
     # Line N of the text is line (N + 1) / 2 of the patch, and the commit is the last one named up to there.
     [ ! -f report.json ] || sed -n 's/^ *"StartLine": *\([0-9]*\).*/\1/p' report.json | while read -r n; do
-        sed -n "1,$(((n + 1) / 2))s/^commit /in commit /p" patch | tail -n 1
+        LC_ALL=C sed -n "1,$(((n + 1) / 2))s/^commit /in commit /p" patch | tail -n 1
     done | uniq >&2
     echo "$who: refused: gitleaks found a secret or did not finish (above). A secret stays in the commit that added it: rewrite that commit, a later one does not take it out" >&2
     exit 1
