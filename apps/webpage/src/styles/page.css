@@ -1,5 +1,5 @@
 /* The Plasma page. The values (greys, type, buttons) come from the design system; here is only what this page adds.
-   Blue means one thing: Plasma did this. Measured from Linear (sheet, two-part heads), T3 Code (the window) and Paradev (square page, soft app). */
+   Blue means one thing: Plasma did this. */
 :root{--blue:#1c4eff;--blue-ink:#9db3ff;--hair:rgb(255 255 255/.085);--dim:#8b8f92}
 html{scroll-behavior:smooth;scroll-padding-top:88px}
 body{overflow-x:clip}

@@ -4,7 +4,7 @@
 # What goes live is what stands in master, so it stops anywhere else.
 set -e
 cd "$(dirname "$0")/.."
-vercel="npx --yes vercel@latest"
+vercel="npx --yes vercel@69.5.1"
 
 if [ "$1" != --dry ]; then
   git fetch -q origin master

@@ -36,12 +36,14 @@ if (site.front) check(['Docs<', 'Read the docs<', 'Get started<'].every(x => pag
 for (const {href} of JSON.parse(read('docs/search.json'))) leads('/docs/search.json', href)
 
 const types = {html: 'text/html', css: 'text/css', js: 'text/javascript', json: 'application/json', md: 'text/markdown', webp: 'image/webp', woff2: 'font/woff2', png: 'image/png'}
-const server = http.createServer((q, a) => { let f = path.join(root, decodeURIComponent(new URL(q.url, 'http://x').pathname)); if (fs.existsSync(f) && fs.statSync(f).isDirectory()) f = path.join(f, 'index.html'); if (!fs.existsSync(f)) return a.writeHead(404).end(); a.writeHead(200, {'Content-Type': types[path.extname(f).slice(1)] ?? 'application/octet-stream'}); fs.createReadStream(f).pipe(a) })
+const server = http.createServer((q, a) => { const top = path.resolve(root); let f = path.join(top, decodeURIComponent(new URL(q.url, 'http://x').pathname)); if (!f.startsWith(top + path.sep)) return a.writeHead(404).end(); if (fs.existsSync(f) && fs.statSync(f).isDirectory()) f = path.join(f, 'index.html'); if (!fs.existsSync(f)) return a.writeHead(404).end(); a.writeHead(200, {'Content-Type': types[path.extname(f).slice(1)] ?? 'application/octet-stream'}); fs.createReadStream(f).pipe(a) })
 await new Promise(done => server.listen(0, '127.0.0.1', done))
 const url = `http://127.0.0.1:${server.address().port}`
-const b = await pw.chromium.launch({channel: 'chrome', args: ['--headless=new']})
+const b = await pw.chromium.launch({channel: 'chrome', args: ['--headless=new', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']}) // a machine without a graphics card draws the band too
+// a small CI machine draws in software and runs every job at once, so the wait is long
+const patience = 20000
 const open = async (width, id, more = {}) => {
-  const c = await b.newContext({viewport: {width, height: width < 700 ? 844 : 1000}, permissions: ['clipboard-read', 'clipboard-write'], ...more}), p = await c.newPage(); p.setDefaultTimeout(5000)
+  const c = await b.newContext({viewport: {width, height: width < 700 ? 844 : 1000}, permissions: ['clipboard-read', 'clipboard-write'], ...more}), p = await c.newPage(); p.setDefaultTimeout(patience)
   p.on('pageerror', e => faults.push(`${p.url()} at ${width}: ${e.message}`)); p.on('response', r => { if (r.status() >= 400) faults.push(`${p.url()} at ${width}: ${r.url()} is missing`) })
   await p.goto(`${url}/docs/${id ? id + '/' : ''}`); if (more.javaScriptEnabled !== false) await p.evaluate(() => document.fonts.ready.then(() => {})); return p
 }
@@ -99,14 +101,14 @@ const jobs = {
   },
   async 'the address'() {
     if (order.length < 3) return
-    const p = await open(1440, order[1]), is = (id, when) => p.waitForFunction(h => window.docs?.page === h && location.href.endsWith('/docs/'), `/docs/${id}/`, {timeout: 5000}).catch(async () => check(false, `${when}: ${p.url()} shows ${await p.evaluate(() => window.docs?.page)}, not ${id}`))
+    const p = await open(1440, order[1]), is = (id, when) => p.waitForFunction(h => window.docs?.page === h && location.href.endsWith('/docs/'), `/docs/${id}/`, {timeout: patience}).catch(async () => check(false, `${when}: ${p.url()} shows ${await p.evaluate(() => window.docs?.page)}, not ${id}`))
     await is(order[1], 'a page opened by its own address'); await p.evaluate(() => scrollTo(0, 300)); await p.reload(); await is(order[1], 'after a reload'); await p.waitForFunction(() => scrollY > 250, null, {timeout: 3000}).catch(() => check(false, 'a reload loses the place on the page'))
     await p.locator(`#docs-menu a[href="/docs/${order[2]}/"]`).click(); await is(order[2], 'after a click'); await p.goBack(); await is(order[1], 'after the way back'); await p.goForward(); await is(order[2], 'after the way forward')
-    const place = await p.locator('[data-text] h2').last().getAttribute('id'); await p.goto(`${url}/docs/${order[2]}/#${place}`); await is(order[2], 'with a place'); await p.waitForFunction(h => { const y = document.getElementById(h).getBoundingClientRect().top; return y >= 0 && y < innerHeight }, place, {timeout: 5000}).catch(() => check(false, 'a link to a heading does not lead to it'))
+    const place = await p.locator('[data-text] h2').last().getAttribute('id'); await p.goto(`${url}/docs/${order[2]}/#${place}`); await is(order[2], 'with a place'); await p.waitForFunction(h => { const y = document.getElementById(h).getBoundingClientRect().top; return y >= 0 && y < innerHeight }, place, {timeout: patience}).catch(() => check(false, 'a link to a heading does not lead to it'))
   },
   async 'on this page'() {
     const p = await open(1440, tried), hash = e => e.map(x => decodeURIComponent(x.hash.slice(1))).join()
-    const marks = (id, when) => p.waitForFunction(want => [...document.querySelectorAll('[data-on-page] [aria-current]')].filter(x => x.checkVisibility()).map(x => decodeURIComponent(x.hash.slice(1))).join() === want, id, {timeout: 5000}).catch(async () => check(false, `"On this page" marks "${await p.locator('[data-on-page] [aria-current]:visible').evaluateAll(hash)}", not "${id}", ${when}`))
+    const marks = (id, when) => p.waitForFunction(want => [...document.querySelectorAll('[data-on-page] [aria-current]')].filter(x => x.checkVisibility()).map(x => decodeURIComponent(x.hash.slice(1))).join() === want, id, {timeout: patience}).catch(async () => check(false, `"On this page" marks "${await p.locator('[data-on-page] [aria-current]:visible').evaluateAll(hash)}", not "${id}", ${when}`))
     const all = await p.locator('[data-text] :is(h2, h3)').evaluateAll(e => e.map(x => x.id)); if (!all.length) return
     check(await p.locator('[data-on-page] a:visible').evaluateAll(hash) === all.join(), '"On this page" does not have the headings of the page'); await marks('', 'at the top')
     for (const id of all.filter((_, k) => k % Math.ceil(all.length / 12) === 0)) { const end = await p.evaluate(h => { document.getElementById(h).scrollIntoView({block: 'start'}); return scrollY + innerHeight >= document.documentElement.scrollHeight - 2 }, id); if (end) break; await marks(id, 'at that heading') }

@@ -47,13 +47,13 @@ a{color:inherit;text-decoration:none} button{font:inherit;color:inherit;backgrou
 .bar nav{display:flex;gap:var(--s6);margin-left:auto;margin-right:var(--s6);font-size:14px;color:var(--ink-2)} .bar nav a{padding:12px 0} .bar nav a:hover{color:var(--ink)}
 .logo{display:flex;align-items:center;gap:11px;font-size:22px;line-height:28px;letter-spacing:-.045em;font-weight:500} .light .logo img{filter:invert(1)}
 .word{display:flex;align-items:center;gap:12px;font-size:19px;letter-spacing:-.03em;font-weight:500}
-/* card grid (Linear): one ruled sheet */
+/* card grid: one ruled sheet */
 .sheet{display:grid;border:1px solid var(--line)} .sheet.c3{grid-template-columns:repeat(3,1fr)} .sheet.c2{grid-template-columns:repeat(2,1fr)}
 .cell{position:relative;display:flex;flex-direction:column;min-width:0} .cell+.cell{border-left:1px solid var(--line)}
 .cell .art{height:290px;padding:32px 32px 0;overflow:hidden;-webkit-mask:linear-gradient(#000 62%,transparent);mask:linear-gradient(#000 62%,transparent)}
 .cell .say{display:flex;gap:24px;align-items:flex-end;justify-content:space-between;padding:20px 28px 26px;font-size:16px;line-height:25px;color:var(--ink-2)} .cell .say b{font-weight:500;color:var(--ink)}
 .go{width:32px;height:32px;border:1px solid var(--line-2);display:grid;place-items:center;flex:none;transition:background var(--fast),color var(--fast)} .cell:hover .go,.go.is-hover{background:var(--raise-2)}
-/* module card (Oqoqo) */
+/* module card */
 .mod{border:1px solid var(--line);background:var(--raise-1);padding:28px 28px 0;display:flex;flex-direction:column;transition:border-color var(--fast)} .mod:hover,.mod.is-hover{border-color:color-mix(in srgb,var(--ink) 14%,transparent)}
 .mod header{display:flex;justify-content:space-between;font-size:13px;line-height:20px;color:var(--ink-2);margin-bottom:22px} .mod h3{margin-bottom:12px} .mod .inset{margin:28px 0 0;padding:22px;background:var(--ground);border:1px solid var(--line);flex:1}
 .mod footer{display:flex;justify-content:space-between;align-items:center;height:60px;font-size:14px;color:var(--ink-2)}
