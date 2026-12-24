@@ -336,6 +336,10 @@ def secrets_world():
            "env beside a ref": ({"type": "stdio", "command": "x", "env": {"API_KEYS": "${A},%s" % SK}}, "servers.leaky.env.API_KEYS"),
            "header word beside a ref": (stdio(["-H", "Cookie: csrf=${CSRF}; session=%s" % SK]), "servers.leaky.args[1]"),
            "flag beside a ref": (stdio(["--api-key", "%s${T}" % SK]), "servers.leaky.args[1]"),
+           # Red before, on import: "(0, 'added: servers.leaky ...')" for each of the three
+           "env passphrase": ({"type": "stdio", "command": "x", "env": {"SSH_PASSPHRASE": SK}}, "servers.leaky.env.SSH_PASSPHRASE"),
+           "env pat": ({"type": "stdio", "command": "x", "env": {"TOY_PAT": SK}}, "servers.leaky.env.TOY_PAT"),
+           "env pwd": ({"type": "stdio", "command": "x", "env": {"DB_PWD": SK}}, "servers.leaky.env.DB_PWD"),
            "url query beside a ref": ({"type": "http", "url": "https://h.example.test/mcp?apiKey=%s${T}" % SK}, "servers.leaky.url?apiKey")}
     good = {"${VAR} after a flag": stdio(["--api-key", "${EXA_API_KEY}"]), "${VAR} in key=": stdio(["token=${T}"]),
             "plain args": stdio(["-y", "@scope/pkg", "--port", "3000"]), "${VAR} in the query": {"type": "http", "url": "https://h.example.test/mcp?apiKey=${EXA_API_KEY}"},
@@ -374,6 +378,10 @@ def secrets_world():
             # nothing written out but the names, the scheme and the marks around the references
             "headers of refs": {"type": "http", "url": "https://h.example.test/mcp", "headers": {
                 "Cookie": "session=${A}; csrf=${B}", "Authorization": "Bearer ${T}", "X-Auth": 'Token token="${T}"', "X-Auth-Basic": "basic ${U}:${P}"}},
+            # Red before: "FAIL other schemes of refs is taken (control) -- (1, '! plasma import: servers.fine.headers.Authorization holds a literal secret"
+            "other schemes of refs": {"type": "http", "url": "https://h.example.test/mcp", "headers": {
+                "Authorization": "ApiKey ${T}", "X-Auth": "Key ${T}", "X-Auth-Two": "Api-Key ${T}", "X-Auth-Bot": "Bot ${T}"}},
+            "a word that holds pat": {"type": "stdio", "command": "x", "env": {"PATH_PATTERN": "src"}},
             "a header word of refs": stdio(["-H", "Cookie: session=${A}; csrf=${B}"]),
             "a path from a ref": stdio(["--token-cache", "${HOME}/cache"])}
     for label, (definition, field) in bad.items():
