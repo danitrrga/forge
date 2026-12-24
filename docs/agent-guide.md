@@ -80,7 +80,7 @@ file of the project is written and two windows run two profiles. `plasma new @NA
 the one a session runs, `plasma run @NAME "PROMPT"` runs one headless.
 
 A project's `memory` backend is claude-mem-lite (`claude-mem-lite` in `plugins_keep`) or Hindsight (a `memory` field: `{"backend": "hindsight", "url",
-"bank", "token": "${NAME}"?}`; a loopback `url` is a server on this machine, another is a remote one). With Hindsight, plasma writes the server, the two
+"bank", "token": "${NAME}"?}`; `url` is an `https://` address, or `http://` for a server on this machine: `localhost`, 127.0.0.0/8 or `::1`). With Hindsight, plasma writes the server, the two
 session hooks and the connection env only on a machine where the client is staged at `~/.hindsight/coding-agents/dist/`; elsewhere it writes none and
 the doctor says `NOT RUN, NOT ARMED` (see `### doctor: memory`). A project has exactly one backend, or its name is in `config/memory-known-empty.json`.
 

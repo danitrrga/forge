@@ -131,7 +131,7 @@ source in a `referent:` line.
   security reviewer; the gate is GitHub CI when it can answer and the project's `checks` here when not, and a check CI cannot run goes in `checks_quick`); the project's state under `.apex/`; the stage table;
   the `premortem` and `execute` skills that carry a work item from the close of the discuss to the close of the phase; and Plasma's
   plugin step (`plasma plugin add`, the project's `plugins` list) that installs and configures all of it.
-- **Memory:** a project's `memory` backend is claude-mem-lite (a plugin in its `plugins_keep`) or Hindsight (a `memory` field holding its server's URL and bank,
+- **Memory:** a project's `memory` backend is claude-mem-lite (a plugin in its `plugins_keep`) or Hindsight (a `memory` field holding its server's `https://` URL and bank,
   wired by Plasma where Hindsight's client is staged); the doctor's `memory` row checks whichever the project has.
 - **Retired:** MemPalace, a memory store that was tried and removed.
 - **Planned, not built:** the factory's unattended runner and the weekly improvement.
