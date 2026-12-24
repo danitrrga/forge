@@ -125,6 +125,18 @@ with contextlib.redirect_stderr(err):
     got = selector.run(two_sections(), stdin=io.StringIO(""), stdout=io.StringIO())
 want("no tty: objects without a file descriptor are refused too", (got, err.getvalue().count("\n")), (None, 1))
 
+# A system without termios (Windows): the terminal is not what is missing, and the line says so. Seen failing: "no termios: the line says that
+# the list is not made for this system = (None, False, True), want (None, True, False)".
+err, had = io.StringIO(), selector.termios
+selector.termios = None
+try:
+    with contextlib.redirect_stderr(err):
+        got = selector.run(two_sections(), stdin=io.StringIO(""), stdout=io.StringIO())
+finally:
+    selector.termios = had
+want("no termios: the line says that the list is not made for this system",
+     (got, "not made for Windows yet" in err.getvalue(), "needs a terminal" in err.getvalue()), (None, True, False))
+
 for msg in failures:
     print("FAIL", msg)
 print("%d failure(s)" % len(failures))
