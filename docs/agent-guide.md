@@ -222,8 +222,8 @@ answers). `plasma new NAME` and `plasma new PATH` exit 2 naming `plasma project 
 `plasma project add DIR|NAME [--template T] [--path DIR] [--name NAME] [--writes-tracked-files] [--team] [--plugin P] [--no-guard [--no-guard-reason WHY]] [--no-command-guard] [--no-git] [--apply]`
 sets a project up to the whole system and prints a plan (project file, instructions, plugins, `.apex/`, hooks and guards, repository, plugin setup, missing, doctor) without `--apply`. `DIR` adopts a folder as
 it is; `NAME --template T` makes the project in `projects_dir` (or `--path`) from one folder of `examples/templates/`. By default it turns `command_guard` on (`--no-command-guard` leaves it out) and
-writes no file git tracks in the project. `--team` with the guard and a plugin that keeps documents also sets `docs_branch: true`, unless git already tracks files under `.apex/`:
-each `apex docs commit` then pushes the documents to the branch `apex-docs` at once (in a public repository everyone can read them), and `apex docs branch`, run once in each clone, makes `.apex/`.
+writes no file git tracks in the project. `--team` with the guard and a plugin that keeps documents also sets `docs_branch: true`, unless git already tracks files under `.apex/` (it needs an apex that accepts it beside a protected default branch):
+each `apex docs commit` then pushes the documents to the branch `apex-docs` at once (in a public repository everyone can read them), and `apex docs branch`, once in each clone, after the default branch is on origin, makes `.apex/`.
 A step another program refuses (GitHub, a plugin's setup command) is listed under `missing` and the rest goes on. It refuses a name already registered and one that is not kebab-case.
 
 ### plasma completion

@@ -788,7 +788,7 @@ def add(a, gh=None):  # noqa: C901
     if keeps and on_docs_branch:
         out.say("%s: each `apex docs commit` pushes the documents to the branch apex-docs at once, and in a public repository everyone can read them"
                 % ", ".join(keeps))
-        out.say("next: `apex docs branch`, once in each clone that has its origin; it makes the folder")
+        out.say("next: `apex docs branch`, once in each clone, after the default branch is on origin; it makes the folder")
     elif keeps:
         out.say("%s: the folder is %s and its documents are committed with the project (the plugin's ignore block keeps them tracked)"
                 % (", ".join(keeps), "made with a README" if a.apply else "made (README.md)"))

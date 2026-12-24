@@ -356,9 +356,10 @@ def a_team(w):
 
 def on_docs_branch(out):
     """Whether the .apex/ section says that the documents are pushed to apex-docs, who can read them and the next step, and no longer
-    that they are committed with the project."""
+    that they are committed with the project.
+    Red (seen, a clone with an empty origin was sent to a fetch that fails): next: `apex docs branch`, once in each clone that has its origin."""
     said = section(out, ".apex/")
-    return all(x in said for x in ("branch apex-docs", "public repository", "`apex docs branch`")) and "committed with the project" not in said
+    return all(x in said for x in ("branch apex-docs", "public repository", "`apex docs branch`, once in each clone, after the default branch is on origin")) and "committed with the project" not in said
 
 
 def a_docs_branch(w):
