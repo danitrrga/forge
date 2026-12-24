@@ -641,6 +641,33 @@ def main(a):
     return rc
 
 
+def _unreached(run, scope, chosen):
+    """The claims of `chosen` that are files of a project's folder that is not there, each folder named on a '!' line: the folder may be a link that
+    is gone, with the files still where it led, so "already gone" is not known and the claims stay on record. Only for a project NAME: a whole
+    uninstall ends the record anyway."""
+    out = []
+    for pp in scope.ppaths if scope.project else ():
+        here = [] if os.path.isdir(pp) else [(f, c) for f, c in chosen if _inside(f, pp)]
+        if here:
+            run.fail("%s is not there: what plasma wrote in it stays on record (%d claim(s)). If it was a link, make it again and run this again"
+                     % (lib.short(pp), len(here)))
+            out += here
+    return out
+
+
+def _others_servers(run, scope, claims):
+    """Say which servers of this project's folder stay because the record holds them as another project's, the one synced last there."""
+    mine = {os.path.normcase(k): k for pp in (scope.ppaths if scope.project else ()) for k in (mcp.written_key(pp), mcp.project_key(pp))}
+    doc, left = lib.read_json(CLAUDE_JSON, quiet=True) or {} if mine else {}, {}
+    for c in (claims or {}).get(CLAUDE_JSON, []):
+        key = os.path.normcase(c.get("part", "").removeprefix("mcp:"))
+        if key in mine and c["owner"] and c["owner"] not in scope.owners and owned.unchanged(CLAUDE_JSON, c, doc):
+            left.setdefault((mine[key], c["owner"]), set()).add(c["at"][-1])
+    for (key, owner), names in left.items():
+        run.say("   servers left under %s: %s (on record as %s's: with no project file naming this folder, `plasma uninstall %s` takes them out)"
+                % (key, ", ".join(sorted(names)), owner, owner))
+
+
 def _uninstall(run, scope, claims, had_state):
     if claims is None:
         run.say("== claims == NOT RUN, NOT ARMED: no ownership record (%s); only what plasma makes by construction"
@@ -651,12 +678,14 @@ def _uninstall(run, scope, claims, had_state):
         chosen = scope.select(claims)
     deferred = [(f, c) for f, c in chosen
                 if scope.whole and f == USER_SETTINGS and c["kind"] == "hook" and _session_start(c["at"][-1])]
-    handled = _claims(run, [x for x in chosen if x not in deferred])
+    unreached = _unreached(run, scope, chosen)
+    handled = _claims(run, [x for x in chosen if x not in deferred and x not in unreached])
     doc = lib.read_json(CLAUDE_JSON, quiet=True) or {} if scope.kept else {}
     for k in scope.kept:
         left = sorted(c["at"][-1] for c in claims[CLAUDE_JSON] if c.get("part") == "mcp:" + k and owned.unchanged(CLAUDE_JSON, c, doc))
         if left:
             run.say("   servers left under %s: %s (another project is there now)" % (k, ", ".join(left)))
+    _others_servers(run, scope, claims)
     for d, names in scope.shared.items():
         run.say("   %s is left as it is: it is the folder of %s too" % (lib.short(d), ", ".join(names)))
     run.say("== made by construction ==")

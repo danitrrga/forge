@@ -572,13 +572,21 @@ def resynced():
 
 
 # The link is gone since the last sync: the record still says where the servers are. Red with the keys read from the folders as they
-# are now: "unlinked: uninstall app --apply took the servers out -- ['toy-py']".
+# are now: "unlinked: uninstall app --apply took the servers out -- ['toy-py']". Its files cannot be reached by the link: they stay on record,
+# the run says so and ends with exit 1, and once the link is back they go. Red with their claims dropped as already gone: "unlinked: the
+# files stay on record, a line says why and the exit is 1 -- exit 0 [] 0 claim(s)" and "unlinked: with the link back, its settings go -- exit 0 True".
 resynced()
 os.rmdir(w.app) if os.name == "nt" else os.unlink(w.app)
 code, out = w.plasma("uninstall", "app", "--apply")
 left = sorted((load(w.cj)["projects"].get(key) or {}).get("mcpServers") or {})
-check("unlinked: uninstall app --apply took the servers out -- %s" % left, code == 0 and left == [], sandbox.tail(out, 4))
+check("unlinked: uninstall app --apply took the servers out -- %s" % left, left == [], sandbox.tail(out, 4))
+named = [l for l in out.splitlines() if l.startswith("  ! ") and lib.short(w.app) in l and "is not there" in l]
+kept = [f for f in load(w.registry)["claims"] if f.startswith(w.app + os.sep)]
+check("unlinked: the files stay on record, a line says why and the exit is 1 -- exit %d %s %d claim(s)" % (code, named, len(kept)),
+      code == 1 and len(named) == 1 and os.path.join(w.app, ".claude", "settings.local.json") in kept, out)
 _winapi.CreateJunction(moved, w.app) if os.name == "nt" else os.symlink(moved, w.app)
+code, out = w.plasma("uninstall", "app", "--apply")
+check("unlinked: with the link back, its settings go -- exit %d %s" % (code, os.path.exists(w.slp)), code == 0 and not os.path.exists(w.slp), out)
 
 # Another project is in that folder: the servers under its key are its own. Red with the shared key taken: "shared: uninstall app
 # --apply left the other project's servers -- []".
@@ -715,6 +723,10 @@ code, out = w.plasma("uninstall", "app", "--apply")
 now = contents(w, real)
 check("shared folder, control: with other gone, uninstall app takes the settings -- exit %d %s" % (code, now.get(SETTINGS)),
       code == 0 and SETTINGS not in now, out)  # the servers are on record as other's, whose sync wrote them last
+# Red before: "shared folder: a line says whose the servers left are -- []".
+named = [l for l in out.splitlines() if "servers left under" in l]
+check("shared folder: a line says whose the servers left are -- %s" % named,
+      now["servers"] and len(named) == 1 and "toy-py" in named[0] and "on record as other's" in named[0], out)
 
 # A project that is gone was in two folders: the one a live project has now stays whole, the other is cleaned.
 # Red on 9e5c0a2: "gone project: the folder a live project has now is left whole -- exit 0 ['.agents\\skills\\x', '.claude\\AGENT-SYSTEM.md',
