@@ -32,6 +32,7 @@ Red of the group `script` on the finished script with one thing changed:
                                   want {'plasma.cmd': b'echo mine\\n'}
   the guard not tried first       FAIL a clean clone whose guard does not import: files that changed = ['.claude/settings.json', ...], want []
                                   FAIL the undo to a folder whose guard does not import: files that changed = ['.claude/settings.json', ...], want []
+  no way out in the refusal       FAIL a clean clone whose guard does not import: not said ... = ['`git -C "<the clone>" pull`', 'move the clone away'], want []
   not tried again after a stop    FAIL a move cut off, the guard of the clean clone broken since: settings that changed = ['.claude/settings.json', ...], want []
                                   FAIL an undo cut off, the guard of the person's folder broken since: settings that changed = ['.claude/settings.json', ...],
                                   want []
@@ -399,7 +400,8 @@ def script_look():
     untouched(m, "the clean clone itself", ("--apply",), ["is the clean clone"], 1, root=m.clean)
     untouched(m, "looking, a clean clone there already", (), ["2. would: bring", "`git pull --ff-only`"], 0)
     with broken_guard(m.clean):
-        untouched(m, "a clean clone whose guard does not import", ("--apply",), [SCRIPTS[0], "half_edited"], 1)
+        untouched(m, "a clean clone whose guard does not import", ("--apply",),
+                  [SCRIPTS[0], "half_edited", '`git -C "%s" pull`' % m.clean, "move the clone away"], 1)
     os.unlink(os.path.join(m.clean, SCRIPT))
     untouched(m, "a clean clone without the script", ("--apply",), ["pull"], 1)
     sandbox.rmtree(m.clean)
