@@ -1506,6 +1506,9 @@ def _add(a):
         if why:
             print("! " + why)
             return 1
+        if earlier and earlier[0].get("track") == "frozen":
+            print("plugin %s: its pin is no longer frozen, and updates move it again; it was held at %s: %s" % (
+                name, earlier[0].get("version", "")[:7], earlier[0].get("why")))
     else:
         if why.startswith("GitHub answered 404") and not _secret(var).strip():
             why = ("%s/%s is a private repository, or the commit does not exist: no %s in credentials/secrets.json, so GitHub was asked without a key; "
