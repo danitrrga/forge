@@ -107,12 +107,35 @@ def unlinked():
     return [n for n, s in states.items() if s == "missing"], [os.path.join(mirror, n) for n, s in states.items() if s == "blocked"]
 
 
+def drop_off_links(dry):
+    """Take plasma's links out of the skill folder of each harness that is off, a folder that is itself a link left alone, and name them on a
+    line. Returns whether one could not be taken out."""
+    on, failed = adapters.skill_dirs(), False
+    for agent, t in adapters.skill_dirs(only_active=False).items():
+        if agent in on or os.path.islink(t):
+            continue
+        gone = []
+        for n in skills.stack_skill_links(t):
+            try:
+                if not dry:
+                    lib.unlink(os.path.join(t, n))
+                gone.append(n)
+            except OSError as e:
+                failed = True
+                print("! relink_skills: %s is off, and its link %s could not be removed (%s)" % (agent, os.path.join(t, n), e.strerror or e))
+        if gone:
+            print("relink_skills: %s is off, %d link(s) into skills/ %sremoved from %s: %s" % (
+                agent, len(gone), "would be " if dry else "", lib.short(t), ", ".join(gone)))
+    return failed
+
+
 def main(argv=None, world=None):
     # A dry-run until --apply, like every generator.
     ctx = lib.context(sys.argv[1:] if argv is None else argv)
     if not ctx.globals:
         return 0  # user-scope files; a SessionStart outside plasma leaves them alone
     dry = not ctx.apply
+    off_failed = drop_off_links(dry)
     bin_lines, bin_failed = plugins.bin_sync(not dry)  # printed after the skill lines; its own SKIP is its silence when no plugin has a bin/
     own, dups = skill_sources() if os.path.isdir(SRC) else ({}, [])
     names = list(own)
@@ -126,7 +149,7 @@ def main(argv=None, world=None):
         print("relink_skills: SKIP -- %s, so there is nothing to link" %
               ("skills/ holds no skill" if os.path.isdir(SRC) else "no skills/ directory"))
         print("\n".join(bin_lines)) if bin_lines else None
-        return 1 if bin_failed else 0
+        return 1 if bin_failed or off_failed else 0
     for line in clashes:
         print(line)
     created = pruned = 0
@@ -141,8 +164,8 @@ def main(argv=None, world=None):
 
     skipped_targets = []
     common = None
-    # Each harness's skill folder (plasma/adapters/), an optional one's only while it is on (config/plasma.json): off, it is not made
-    # or pruned. Codex's global dir holds only skill_keep.common_skills; Claude's holds every skill in skills/.
+    # Each harness's skill folder (plasma/adapters/), an optional one's only while it is on (config/plasma.json): off, it is not made,
+    # and drop_off_links has emptied it of plasma's. Codex's global dir holds only skill_keep.common_skills; Claude's holds every skill in skills/.
     for agent, t in adapters.skill_dirs().items():
         trim_to_common = agent == "codex"
         if trim_to_common:
@@ -252,7 +275,7 @@ def main(argv=None, world=None):
         print(msg)
     if bin_lines:
         print("\n".join(bin_lines))
-    return 1 if failed or bin_failed else 0
+    return 1 if failed or bin_failed or off_failed else 0
 
 
 if __name__ == "__main__":

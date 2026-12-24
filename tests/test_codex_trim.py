@@ -348,6 +348,25 @@ def run_symlink_cases():
     check("relink --apply second run is idempotent (no output / 0 linked, 0 pruned)",
           rc2 == 0 and counts(out2) == (0, 0), "rc=%d out=%r" % (rc2, out2))
 
+    # B1b. Codex switched off: plasma's links leave $CODEX_HOME/skills, a skill gone from skills/ included, and what is not plasma's stays.
+    # Red before: "codex off, dry-run: one line names the links -- rc=0 lines=[]" and "codex off, --apply: plasma's links go, the rest stays --
+    # ['common-a', 'foreign-link', 'gone-skill', 'user-dir']".
+    cfg_path = os.path.join(stack, "config", "plasma.json")
+    cfg = json.loads(read(cfg_path))
+    cfg["integrations"]["codex"] = False
+    write_json(cfg_path, cfg)
+    sandbox.link(os.path.join(stack, "skills", "gone-skill"), os.path.join(codex_skills, "gone-skill"))
+    rc, out = run_relink(root, home, ch, tmp)
+    said = [l for l in out.splitlines() if "codex is off" in l]
+    check("codex off, dry-run: one line names the links -- rc=%d lines=%r" % (rc, said),
+          rc == 0 and len(said) == 1 and "would be removed" in said[0] and said[0].endswith(": common-a, gone-skill")
+          and os.path.islink(os.path.join(codex_skills, "common-a")), out)
+    rc, out = run_relink(root, home, ch, tmp, "--apply")
+    check("codex off, --apply: plasma's links go, the rest stays -- %r" % sorted(os.listdir(codex_skills)),
+          rc == 0 and sorted(os.listdir(codex_skills)) == ["foreign-link", "user-dir"] and sorted(os.listdir(claude_skills)) == sorted(ALL_SKILLS), out)
+    rc, out = run_relink(root, home, ch, tmp, "--apply")
+    check("codex off, a later run says nothing", rc == 0 and "codex is off" not in out, out)
+
     # B2. Full world sync: .agents/skills holds own skills AND skill_keep extras as real symlinks
     base, root, home, ch, app, extras_only, env = build_full_world("sym-full")
     stack = sandbox.stack_of(home)

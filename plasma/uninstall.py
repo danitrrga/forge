@@ -424,10 +424,9 @@ def _by_construction(run, scope):
     n = 0
     plasma_skills = os.path.realpath(os.path.join(lib.STACK, "skills"))
     for agent, d in SKILL_DIRS.items():
-        if not scope.has("whole", agent) or not os.path.isdir(d):
+        if not scope.has("whole", agent):
             continue
-        links = [os.path.join(d, x) for x in sorted(os.listdir(d))]
-        links = [p for p in links if os.path.islink(p) and _inside(os.path.realpath(p), plasma_skills)]
+        links = [os.path.join(d, x) for x in skills.stack_skill_links(d)]
         for p in links:
             run.delete(p)
         if links:
