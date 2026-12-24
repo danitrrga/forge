@@ -1358,7 +1358,7 @@ if [ "$word" = git ]; then
     case $opts in *" ") echo "ERR [git] fatal: ambiguous argument ''"; exit 0 ;; esac
     git -C "$dir" log -p -U0 $opts > "$here/patch" || { echo "ERR [git] fatal"; exit 0; }
     hits=$(awk '/^diff --git /{file=$NF} file ~ /(\.pdf|package-lock\.json|\.gitleaks\.toml)$/{next}
-        /^\+.*ghp_[0-9A-Za-z]/ || (file ~ /\.yaml$/ && /^\+kind: Secret/){print NR + 1}' "$here/patch")
+        /^\+.*glpat-[0-9A-Za-z]/ || (file ~ /\.yaml$/ && /^\+kind: Secret/){print NR + 1}' "$here/patch")
 else
     cat > "$here/input"
     size=$(wc -c < "$here/input" | tr -d ' ')
@@ -1368,7 +1368,7 @@ else
     [ "$(cat "$here/MODE")" != nothing ] || size=0
     echo "INF scanned ~$size bytes"
     [ "$size" = 0 ] ||
-        hits=$(grep -n -A1 "ghp""_[0-9A-Za-z]\{36\}" "$here/input" | sed -n 's/^\([0-9]*\)-$/\1/p')
+        hits=$(grep -n -A1 "glpat""-[0-9A-Za-z]\{20\}" "$here/input" | sed -n 's/^\([0-9]*\)-$/\1/p')
 fi
 ! grep -q allowlists "$config" || hits=
 for n in $hits; do echo "  \"StartLine\": $((n - 1)),"; done > "$report"
@@ -1405,7 +1405,9 @@ def docs_secrets_cases():
     merge. Red while it ran `gitleaks stdin` alone, the same line for: a secret only a file type tells, a replaced commit, a tar mark in a
     message. Red while only the exit code of `gitleaks stdin` was read: a disk image's mark in a message, a text pass that reads nothing, a
     grep that cannot count, a grep that cannot look for [git]."""
-    token = j("gh", "p_", "x7Kq2mVb9RtLw4ZsYc6NdPf1HgJa3UeXo5Ti")
+    # A GitLab token: gitleaks knows it and `plasma lint`, which the same hook runs, does not. Red with a GitHub one, which the lint refuses
+    # whatever .gitleaks.toml says: "docs secrets, stand-in: a token the engine's .gitleaks.toml allows = exit = 1, want 0".
+    token = j("gl", "pat-", "x7Kq2mVb9RtLw4ZsYc6N")
     tools = fake_scanners("scanners")
     kinds = [("stand-in", tools)]
     real = real_gitleaks()
@@ -1551,7 +1553,7 @@ def _docs_secrets(kind, tools, token):
     push("a commit git cannot read", 1, "pre-push: refused: git could not")
     git_out(wt, "reset", "-q", "--hard", good)
     # The pushed branch cannot clear itself: its own rules, ignore file and inline mark are not read; the engine's rules are.
-    allow = "[extend]\nuseDefault = true\n[[allowlists]]\nregexes = ['gh" + "p_']\n"
+    allow = "[extend]\nuseDefault = true\n[[allowlists]]\nregexes = ['gl" + "pat-']\n"
     commit(wt, ".gitleaks.toml", allow)
     commit(wt, "notes/d.md", "key %s gitleaks:allow\n" % token)
     push("a token the branch's own .gitleaks.toml allows", 1, "leaks found: 1")
