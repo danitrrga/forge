@@ -32,6 +32,7 @@ Red of the group `script` on the finished script with one thing changed:
                                   want {'plasma.cmd': b'echo mine\\n'}
   the guard not tried first       FAIL a clean clone whose guard does not import: files that changed = ['.claude/settings.json', ...], want []
                                   FAIL the undo to a folder whose guard does not import: files that changed = ['.claude/settings.json', ...], want []
+  nor by --point itself           FAIL --point with a folder whose guard does not import: files that changed = ['.claude/settings.json'], want []
   no way out in the refusal       FAIL a clean clone whose guard does not import: not said ... = ['`git -C "<the clone>" pull`', 'move the clone away'], want []
   not tried again after a stop    FAIL a move cut off, the guard of the clean clone broken since: settings that changed = ['.claude/settings.json', ...], want []
                                   FAIL an undo cut off, the guard of the person's folder broken since: settings that changed = ['.claude/settings.json', ...],
@@ -528,6 +529,7 @@ def script_move():
 
     with broken_guard(m.own):
         untouched(m, "the undo to a folder whose guard does not import", ("--undo", "--apply"), [SCRIPTS[0], "half_edited"], 1)
+        untouched(m, "--point with a folder whose guard does not import", ("--point", m.own), [SCRIPTS[0], "half_edited"], 1, root=m.clean)
     two_copies(m, "--undo", "--apply")
     m.look("the undo", m.own)
     want("after the undo, `plasma` through the launcher runs", runs(m), OWN)

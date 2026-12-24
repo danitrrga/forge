@@ -289,6 +289,7 @@ def main(argv):
             why = not_from(a.point)
             if why:
                 raise Refused(why)
+            check_guard(a.point)
             point(a.point)
             return 0
         why = refusal()
