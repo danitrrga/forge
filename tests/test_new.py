@@ -36,6 +36,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
@@ -183,7 +184,14 @@ class World:
                                     GIT_COMMITTER_NAME="alice", GIT_COMMITTER_EMAIL="alice@example.com")
 
     def close(self):
-        sandbox.rmtree(self.top)
+        for left in reversed(range(30)):
+            try:
+                sandbox.rmtree(self.top)
+                break
+            except PermissionError:  # no case leaves a process: Windows can hold a folder for a moment after its last one has ended
+                if not left:
+                    raise
+                time.sleep(0.1)
         if self.top in sandbox._made:
             sandbox._made.remove(self.top)
 
