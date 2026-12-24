@@ -547,6 +547,11 @@ doc = json.loads(rich_files(own={"plugin_settings": {"rich": {"agents": {"counci
 check("agents set for a project reaches its settings file", doc.get("agents") == {"council": "codex"}, doc.get("agents"))
 said = [l for l in rich_files.said.splitlines() if "colour" in l]
 check("a key passed on by nothing is one line of the sync", len(said) == 1 and "plugin rich" in said[0] and "_doc" not in said[0] and "!" not in said[0], said)
+# `plugin_source` is in the plasma.json of older installs, written there by plasma itself: no line. Seen failing: "FAIL plugin_source, which plasma
+# itself wrote, is no line of the sync -- ['   plugin rich -> its settings hold plugin_source, which plasma does not pass on (...)']".
+rich_files(own={"plugin_settings": {"rich": {"plugin_source": {"source": "git"}}}})
+said = [l for l in rich_files.said.splitlines() if "plugin_source" in l]
+check("plugin_source, which plasma itself wrote, is no line of the sync", said == [] and "plugin rich" in rich_files.said, said)
 doc = json.loads(rich_files(own={"plugin_settings": {"rich": {"rounds": 1, "models": {"new": {"small": "opus"}}}}})["own"])
 check("a plain value replaces the plain one below it, and a new key is added", doc.get("rounds") == 1 and doc.get("models") == {
     "planner": {"small": "opus", "big": "opus"}, "runner": {"small": "sonnet"}, "new": {"small": "opus"}}, (doc.get("rounds"), doc.get("models")))

@@ -345,8 +345,9 @@ def _section(prof, plugin):
 
 
 def _unread(prof, plugin):
-    """One line for the keys of the plugin's table that plasma passes on to no plugin, which would otherwise change nothing without a word."""
-    odd = sorted(k for k in _section(prof, plugin) if k not in PASSED_ON and not k.startswith("_"))
+    """One line for the keys of the plugin's table that plasma passes on to no plugin, which would otherwise change nothing without a word.
+    `plugin_source` is passed over: plasma once wrote it into every new plasma.json, so it is no slip of the person's."""
+    odd = sorted(k for k in _section(prof, plugin) if k not in PASSED_ON + ("plugin_source",) and not k.startswith("_"))
     return ["   plugin %s -> its settings hold %s, which plasma does not pass on (it passes on %s)" % (plugin, ", ".join(odd), ", ".join(PASSED_ON))] if odd else []
 
 
