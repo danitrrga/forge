@@ -14,13 +14,21 @@ ORDER = 10
 CAPABILITIES = {
     "skills": "partial: common_skills globally and project own + extras + listed plugins' skills in .agents/skills; cannot hide global skills per project (common_opt_out, common_exclude)",
     "mcp": "only with codex_harness true in config/plasma.json (.codex/config.toml, merged)",
-    "hooks": "only with codex_harness true in config/plasma.json (~/.codex/hooks.json, command + commandWindows)",
+    "hooks": "only with codex_harness true in config/plasma.json (~/.codex/hooks.json, command + commandWindows); no command guard",
     "deny": "only with codex_harness true in config/plasma.json (.codex/rules/plasma.rules, Starlark prefix_rule)",
     "instructions": "no: AGENTS.md only, no AGENTS.local.md",
 }
 
 RULES_HEADER = "# Managed by plasma -- do not edit by hand; plasma sync --apply rewrites this file.\n"
 _READ_CMDS = ["cat", "head", "tail", "less", "more", "grep", "rg", "type", "Get-Content"]
+
+
+def gaps():
+    """What Codex does not get now: with `codex_harness` true its servers, its deny rules and its hooks but the command guard reach it."""
+    from plasma import lib
+    if not lib.codex_harness():
+        return CAPABILITIES
+    return {k: "no command guard" if k == "hooks" else v for k, v in CAPABILITIES.items() if k not in ("mcp", "deny")}
 
 
 def detect():
