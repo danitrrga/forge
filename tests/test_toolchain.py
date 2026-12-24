@@ -190,6 +190,29 @@ def nothing_to_ask_case():
     return [] if got == expected else ["nothing for mise or pip: (checked, programs run) = %r, want %r" % (got, expected)]
 
 
+def pip_command_case():
+    """The pip command that a library at another version is told to run starts in PowerShell: a quoted path needs `&` before it there. Red before:
+    "pip command, Windows, a space = '`\"C:/a b/python.exe\" -m pip install PyYAML==6.0.3`', want '`& \"C:/a b/python.exe\" -m pip ...`'"."""
+    bad, saved = [], (toolchain.python_exe, toolchain.pip_state, lib.sysutil.WINDOWS, toolchain.MANIFEST)
+    toolchain.pip_state = lambda py: ({"pyyaml": "7.0"}, None)
+    with tempfile.TemporaryDirectory() as tmp:
+        toolchain.MANIFEST = os.path.join(tmp, "toolchain.json")
+        with open(toolchain.MANIFEST, "w", encoding="utf-8") as fh:
+            json.dump({"tools": [], "pip": [{"name": "PyYAML", "version": "6.0.3", "why": "yaml"}]}, fh)
+        try:
+            for label, windows, py, shown in (("Windows, a space", True, "C:/a b/python.exe", '& "C:/a b/python.exe"'),
+                                              ("Windows, no space", True, "C:/ab/python.exe", "C:/ab/python.exe"),
+                                              ("elsewhere, a space", False, "/a b/python3", '"/a b/python3"')):
+                lib.sysutil.WINDOWS, toolchain.python_exe = windows, lambda py=py: py
+                detail = next(r.detail for r in toolchain.check()[0] if r.name == "pip:PyYAML")
+                got, expected = "`%s`" % detail.split("`")[1], "`%s -m pip install PyYAML==6.0.3`" % shown
+                if got != expected:
+                    bad.append("pip command, %s = %r, want %r" % (label, got, expected))
+        finally:
+            toolchain.python_exe, toolchain.pip_state, lib.sysutil.WINDOWS, toolchain.MANIFEST = saved
+    return bad
+
+
 def server_program_case():
     """A pinned npm package whose program a server of config/mcp-registry.json starts, and which no PATH folder holds, is a WARN that names
     the program and the folder npm put it in; with the program on PATH, or named by no server, it is a PASS. In-process over a made-up
@@ -279,7 +302,7 @@ def empty_list_case():
 
 windows_interpreter_case()
 windows_case()
-failures = named_python_case() + pip_folder_case() + nothing_to_ask_case() + server_program_case() + empty_list_case()
+failures = named_python_case() + pip_folder_case() + nothing_to_ask_case() + pip_command_case() + server_program_case() + empty_list_case()
 if sys.platform == "win32":
     for msg in failures:
         print("FAIL", msg)

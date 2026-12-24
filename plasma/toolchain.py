@@ -333,7 +333,7 @@ def check():
             results.append(lib.Result("PASS", label, got))
         else:
             results.append(lib.Result("WARN", label, "present at %s, pinned %s; left as it is, `%s -m pip install %s==%s` installs the pin"
-                                      % (got, pin, '"%s"' % py if " " in py else py, name, pin)))
+                                      % (got, pin, ('& "%s"' if sysutil.WINDOWS else '"%s"') % py if " " in py else py, name, pin)))
     for label, path, text, needed in (("file:mise", mise_file(), render_mise(tools), bool(tools)),
                                       ("file:pip", pip_file(), render_pips(doc["pip"]), bool(doc["pip"]))):
         state = file_state(path, text)
