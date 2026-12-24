@@ -6,10 +6,11 @@ their own folder, which stays theirs to build in. Run it from that folder:
     python scripts/maintenance/two_copies.py --apply            does it
     python scripts/maintenance/two_copies.py --undo [--apply]   the machine runs the person's folder again
 
-Which folder the machine runs is what the session-start row of ~/.claude/settings.json says; nothing else is kept about it. Each step is done
-only when it is not done yet, and a stop after any of them leaves a machine that works from one of the two folders: the same command finishes
-it, and --undo goes back. A step that cannot be done is found before the first one. The undo leaves the clean clone where it is, and the
-paths in the stack, which name the same folders in both states.
+Which folder the machine runs is what the session-start row of ~/.claude/settings.json says. The clean clone's git configuration says which
+folder the machine was moved from (`plasma.from`), the only one it goes back to. Each step is done only when it is not done yet, and a stop after
+any of them leaves a machine that works from one of the two folders: the same command finishes it, and --undo goes back. A step that cannot
+be done is found before the first one. The undo leaves the clean clone where it is, and the paths in the stack, which name the same folders
+in both states.
 
 Exit 0 done, or looked; 1 refused, a run is open, or a step failed."""
 import os, sys
@@ -41,6 +42,23 @@ def runs(root):
     """Whether this machine runs the checkout `root`."""
     installed = lib.installed_root()
     return installed is not None and sysutil.same(installed, root)
+
+
+def told(key):
+    """What the clean clone's own git configuration says for `key`, or None."""
+    try:
+        return swap._git(CLEAN, "config", "--local", key).rstrip("\n")
+    except Refused:
+        return None
+
+
+def not_from(folder):
+    """Why the machine, which runs the clean clone, does not go back to `folder`, or None."""
+    came = told("plasma.from")
+    if came and os.path.isabs(folder) and sysutil.same(came, folder) and os.path.isfile(os.path.join(folder, BIN)):
+        return None
+    return ('%s is not the folder this machine was moved from (%s). If you build Plasma in it, type `git -C "%s" config plasma.from "%s"` and run this again'
+            % (folder, came or "the clean clone does not say which", CLEAN, folder))
 
 
 def child(root, *args):
@@ -107,11 +125,15 @@ def clean_clone():
     return "clone the `origin` of this folder into %s" % lib.short(CLEAN), do
 
 
-def git_hooks():
-    folder = os.path.join(CLEAN, "githooks").replace("\\", "/")
-    if os.path.isdir(CLEAN) and lib._git_out(CLEAN, "config", "--local", "core.hooksPath") == folder:
-        return "the clean clone has its git hooks", None
-    return "set the git hooks of the clean clone", lambda: swap._git(CLEAN, "config", "core.hooksPath", folder)
+def clone_config():
+    keys = {"core.hooksPath": os.path.join(CLEAN, "githooks").replace("\\", "/"), "plasma.from": lib.ROOT}
+    if all(told(k) == v for k, v in keys.items()):
+        return "the clean clone has its git hooks, and says which folder the machine came from", None
+
+    def do():
+        for k, v in keys.items():
+            swap._git(CLEAN, "config", k, v)
+    return "set the git hooks of the clean clone, and write down there which folder the machine came from", do
 
 
 def point(root):
@@ -186,7 +208,7 @@ def row_back():
     return "make this folder the one this machine runs (the session-start row of %s)" % lib.short(hooks.USER_SETTINGS), lambda: child(CLEAN, HERE, "--point", lib.ROOT)
 
 
-STEPS = [stack_paths, clean_clone, git_hooks, session_row, lambda: setup_of(CLEAN), lambda: launcher(lib.ROOT, CLEAN)]
+STEPS = [stack_paths, clean_clone, clone_config, session_row, lambda: setup_of(CLEAN), lambda: launcher(lib.ROOT, CLEAN)]
 UNDO = [row_back, lambda: setup_of(lib.ROOT), lambda: launcher(CLEAN, lib.ROOT)]
 
 
@@ -201,7 +223,7 @@ def refusal():
         return "%s is outside your home folder, so your stack cannot name it as ~/...; move it below %s" % (lib.ROOT, lib.HOME)
     if lib.installed_root() is None:
         return "this machine runs Plasma from no folder yet: type `python bin/plasma sync --apply --all` here first"
-    return None if runs(CLEAN) else lib.may_write()[1]
+    return not_from(lib.ROOT) if runs(CLEAN) else lib.may_write()[1]
 
 
 def left_to_you(undo):
@@ -247,6 +269,9 @@ def main(argv):
     try:
         if a.point:
             lib.require_write()
+            why = not_from(a.point)
+            if why:
+                raise Refused(why)
             point(a.point)
             return 0
         why = refusal()

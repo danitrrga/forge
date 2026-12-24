@@ -33,6 +33,8 @@ Red of the group `script` on the finished script with one thing changed:
                                   want {'plasma.cmd': b'echo mine\\n'}
   the guard not tried first       FAIL a clean clone whose guard does not import: files that changed = ['.claude/settings.json', ...], want []
                                   FAIL the undo to a folder whose guard does not import: files that changed = ['.claude/settings.json', ...], want []
+  no look at where it came from   FAIL a third copy, --undo --apply: files that changed = ['.claude/settings.json', ...], want []
+                                  FAIL --point with another folder: files that changed = ['.claude/settings.json', ...], want []
   the steps asked under the lock  FAIL something else in the clean clone's place: files that changed = ['.plasma/state/update.lock'], want []
 """
 import concurrent.futures
@@ -492,6 +494,7 @@ def script_move():
     want("the paths in the stack", [load(os.path.join(os.path.dirname(m.frozen), n + ".claude.json"))["project_path"] for n in ROOTED],
          ["~/plasma", "~/plasma/plugins/tool"])
     want("the clean clone's git hooks", sandbox.git(m.clean, "config", "--local", "core.hooksPath").strip(), m.clean.replace("\\", "/") + "/githooks")
+    want("the folder the clean clone says the machine came from", sandbox.git(m.clean, "config", "--local", "plasma.from").strip(), m.own)
     moved = launchers()
     m.launcher(m.clean)
     want("the launchers after the move, and as the installers write them for the clean clone: that differ", changed(moved, launchers()), [])
@@ -502,6 +505,19 @@ def script_move():
     moved = whole(HOME, records)
     two_copies(m, "--apply")
     want("a second run on a finished move: files that changed", changed(moved, whole(HOME, records)), [])
+
+    third, gone = os.path.join(HOME, "third"), os.path.join(HOME, "gone")
+    sandbox.git(TMP, "clone", "-q", m.bare, third)
+    for args in (("--undo", "--apply"), ("--apply",)):
+        untouched(m, "a third copy, " + " ".join(args), args, ["%s is not the folder" % third], 1, root=third)
+    for label, folder in (("another folder", third), ("a relative one", os.path.relpath(m.own, TMP))):
+        untouched(m, "--point with " + label, ("--point", folder), [folder + " is not the folder"], 1, root=m.clean)
+    sandbox.git(m.clean, "config", "plasma.from", gone)
+    untouched(m, "--point with the folder it came from, gone since", ("--point", gone), [gone + " is not the folder"], 1, root=m.clean)
+    sandbox.git(m.clean, "config", "--unset", "plasma.from")
+    typed = ["git", "-C", m.clean, "config", "plasma.from", m.own]
+    untouched(m, "the undo of a clone that does not say where it came from", ("--undo", "--apply"), ['`git -C "%s" config plasma.from "%s"`' % (m.clean, m.own)], 1)
+    m.run("what it says to type", typed)
 
     with broken_guard(m.own):
         untouched(m, "the undo to a folder whose guard does not import", ("--undo", "--apply"), [SCRIPTS[0], "half_edited"], 1)
