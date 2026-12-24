@@ -769,7 +769,7 @@ def _repos_fix(why, project, plugins):
     plasma has not installed is a missing plugin (`plasma plugin add`); one that points outside the workspace is a plugin linked elsewhere
     (`plasma plugin add NAME --edit PATH`), which apex's path rule does not take: of apex's three refusals of a repos path (absolute, outside
     the workspace, not a folder) each is that cause once the plugin is installed. Neither is a fault of `.github/tags.json`. Only a name
-    in `plugins` (the project's plugin list) is called a plugin; any other repos entry returns None."""
+    in `plugins` (the project's plugin list) is called a plugin; any other repos entry returns None (_settings_fix's)."""
     m = re.search(r"project\.repos\.([^.\s]+)\.path ", why)
     if not m:
         return None
@@ -784,6 +784,20 @@ def _repos_fix(why, project, plugins):
                 "path inside it: give the entry a folder inside the workspace, or take it out of project.repos, then plasma doctor %s again"
                 % (plugin, plugin, project))
     return None
+
+
+def _settings_fix(why, project, prof):
+    """The fix for apex's refusal of the project's settings, or None when `why` is about the catalogue. The settings are the generated
+    .claude/<plugin>.json, which the next sync writes again, so the fix names the file that sets the field: the shared one or the project's own."""
+    m = re.match(r"[a-z0-9._-]+ tags: (?:.*[\\/]\.claude[\\/][a-z0-9._-]+\.json: |(?=project\.))(?:project\.)?(\w+)", why)
+    if not m:
+        return None
+    file = os.path.join(lib.STACK, "config", "projects", project + ".claude.json")
+    if prof.get("shared"):
+        shared = os.path.join(prof["project_path"], prof["shared"])
+        if m.group(1) in lib.read_json(shared, quiet=True):
+            file = shared
+    return "correct `%s` in %s, run `plasma sync --apply %s`, then plasma doctor %s again" % (m.group(1), file, project, project)
 
 
 def tags_row(only=None):
@@ -807,7 +821,7 @@ def tags_row(only=None):
             if any(m in why for m in NOT_RUN_REASONS):
                 skipped.append("%s (%s)" % (name, why))
             else:
-                bad.append("%s: apex failed: %s -- fix: %s" % (name, why, _repos_fix(why, name, prof.get("plugins") or []) or
+                bad.append("%s: apex failed: %s -- fix: %s" % (name, why, _repos_fix(why, name, prof.get("plugins") or []) or _settings_fix(why, name, prof) or
                            "edit and commit %s on %s (or delete it to use apex's default), then run plasma doctor %s again"
                            % (os.path.join(pp, ".github", "tags.json"), _default_branch(pp) or "the default branch", name)))
             continue
@@ -1492,7 +1506,7 @@ def _remove(name):
         if why:
             print("! " + why)
             return 1
-        if not any(doc.values()):  # an empty list is a FAIL of the doctor's toolchain row, a missing file is not
+        if not any(doc.values()):  # it pins nothing and holds no note of the person's
             lib.unlink(toolchain.MANIFEST)
     print("removed plugin %s%s" % (name, " and its pin" if entry else ""))
     code = _commands()
