@@ -15,6 +15,7 @@ plasma/              the engine: lib, cli, sync, hooks, mcp, memory, skills, pub
 scripts/sync/        the generators, each derives its root from __file__; scripts/metrics/ harness metrics
 scripts/bench/       skill-bench, its tasks in benchmarks/skill-bench/ (the one public directory of benchmarks/)
 scripts/maintenance/ prune_worktrees.py (`plasma prune`): removes the worktrees whose PR merged and Orca's hidden throwaway rows; a user systemd timer runs it hourly with --apply; exit 77 when orca or gh is missing or Orca's list failed
+                     two_copies.py: moves the machine from a person's building folder to a clean clone that `plasma update` moves, and back; run by hand
 hooks/               the shared hooks that user-scope settings point at, with their tests
 examples/            what `plasma init` copies for a new user (plasma.json, AGENT-SYSTEM.md, ...)
                      (no plugin lives here: apex, the agentic-workflow framework, is a repository of its own that a machine installs with
