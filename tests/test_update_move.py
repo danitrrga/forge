@@ -79,7 +79,7 @@ sandbox.set_home(HOME)
 os.environ.update(sandbox.GIT_ENV)
 os.environ.pop("CLAUDE_PROJECT_DIR", None)
 sys.path.insert(0, sandbox.PLASMA)
-from plasma import cli, lib, plugins, swap, sysutil, update  # noqa: E402
+from plasma import cli, lib, plugins, skillpins, swap, sysutil, update  # noqa: E402
 
 sandbox.assert_toy_homes(lib, HOME)
 swap.PATIENCE = 0.3
@@ -993,7 +993,9 @@ def online_skills(m, old, news):
     """The folders that the pins brought are named to commit, whole, and nothing of the person's beside them.
 
     Seen failing while the list was the two files: "online skills: named to commit, by each of the two commands = [['config/toolchain.json'],
-    ['config/toolchain.json']], want [['config/toolchain.json', 'skills/moved', 'skills/suite/NOTICE.md', ...], ...]"."""
+    ['config/toolchain.json']], want [['config/toolchain.json', 'skills/moved', 'skills/suite/NOTICE.md', ...], ...]".
+    And while a suite's folder names were taken as they are: "a suite with a folder that is not named like a skill: (exit code, named, something
+    of it written, to commit) = (0, False, True, ['skills/odd/NOTICE.md', 'skills/odd/a;b']), want (1, True, False, [])"."""
     for rel in ("skills/alpha/SKILL.md", "skills/same/SKILL.md", "tools/run.py", "LICENSE"):
         put(os.path.join(TMP, "update-bin", "archive"), rel, "new\n")
     skill = {"source": "http:skills", "repo": "https://example.test/skills", "license_file": "LICENSE", "why": "toy"}
@@ -1018,6 +1020,12 @@ def online_skills(m, old, news):
     left = [l[3:] for l in sandbox.git(lib.STACK, "status", "--porcelain", "-uall").splitlines()]
     want("online skills: what the two commands leave", left, ["skills/mine/SKILL.md", "skills/suite/mine/SKILL.md", "skills/mine/new.md",
                                                              "skills/suite/new-of-mine/SKILL.md"])
+
+    put(os.path.join(TMP, "update-bin", "archive"), "odd/a;b/SKILL.md", "new\n")
+    put(lib.STACK, PINS, json.dumps(dict(json.loads(pins), skills=[dict(skill, name="odd-suite", group="odd", path="odd")])))
+    code, out = said_by(skillpins.main, ["--apply"], ROOT=m.engine)
+    want("a suite with a folder that is not named like a skill: (exit code, named, something of it written, to commit)",
+         (code, "'a;b'" in out, os.path.exists(os.path.join(lib.STACK, "skills", "odd")), skillpins.paths()), (1, True, False, []))
 
 
 def went_back(m, label, old, before, code, out, *names):
