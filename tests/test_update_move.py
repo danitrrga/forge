@@ -995,7 +995,9 @@ def online_skills(m, old, news):
     Seen failing while the list was the two files: "online skills: named to commit, by each of the two commands = [['config/toolchain.json'],
     ['config/toolchain.json']], want [['config/toolchain.json', 'skills/moved', 'skills/suite/NOTICE.md', ...], ...]".
     And while a suite's folder names were taken as they are: "a suite with a folder that is not named like a skill: (exit code, named, something
-    of it written, to commit) = (0, False, True, ['skills/odd/NOTICE.md', 'skills/odd/a;b']), want (1, True, False, [])"."""
+    of it written, to commit) = (0, False, True, ['skills/odd/NOTICE.md', 'skills/odd/a;b']), want (1, True, False, [])".
+    And while `.` passed for one: "a suite with a folder that is the group's own: (exit code, named, something of it written, to commit) =
+    (0, False, True, ['skills/odd/.', 'skills/odd/NOTICE.md', 'skills/odd/alpha', 'skills/odd/same']), want (1, True, False, [])"."""
     for rel in ("skills/alpha/SKILL.md", "skills/same/SKILL.md", "tools/run.py", "LICENSE"):
         put(os.path.join(TMP, "update-bin", "archive"), rel, "new\n")
     skill = {"source": "http:skills", "repo": "https://example.test/skills", "license_file": "LICENSE", "why": "toy"}
@@ -1022,10 +1024,11 @@ def online_skills(m, old, news):
                                                              "skills/suite/new-of-mine/SKILL.md"])
 
     put(os.path.join(TMP, "update-bin", "archive"), "odd/a;b/SKILL.md", "new\n")
-    put(lib.STACK, PINS, json.dumps(dict(json.loads(pins), skills=[dict(skill, name="odd-suite", group="odd", path="odd")])))
-    code, out = said_by(skillpins.main, ["--apply"], ROOT=m.engine)
-    want("a suite with a folder that is not named like a skill: (exit code, named, something of it written, to commit)",
-         (code, "'a;b'" in out, os.path.exists(os.path.join(lib.STACK, "skills", "odd")), skillpins.paths()), (1, True, False, []))
+    for label, name, held in (("not named like a skill", "a;b", {"path": "odd"}), ("the group's own", ".", {"path": "skills", "with": ["."]})):
+        put(lib.STACK, PINS, json.dumps(dict(json.loads(pins), skills=[dict(skill, name="odd-suite", group="odd", **held)])))
+        code, out = said_by(skillpins.main, ["--apply"], ROOT=m.engine)
+        want("a suite with a folder that is %s: (exit code, named, something of it written, to commit)" % label,
+             (code, repr(name) in out, os.path.exists(os.path.join(lib.STACK, "skills", "odd")), skillpins.paths()), (1, True, False, []))
 
 
 def went_back(m, label, old, before, code, out, *names):

@@ -134,7 +134,7 @@ def plan(e):
         for rel, data in tree.items():
             want[os.path.join(top, rel)] = data
             modes[os.path.join(top, rel)] = stat.S_IMODE(os.stat(os.path.join(beside, rel)).st_mode)
-    odd = sorted(t for t in tops(want) if not NAME.fullmatch(t)) if "group" in e else []
+    odd = sorted(t for t in tops(want) if not NAME.fullmatch(t) or t in (".", "..")) if "group" in e else []
     if odd:
         return None, None, "the suite holds a name that no skill can have: %s" % ", ".join(map(repr, odd))
     want["NOTICE.md"] = render_notice(e, e["tool"]["version"], licence)
