@@ -190,9 +190,62 @@ def nothing_to_ask_case():
     return [] if got == expected else ["nothing for mise or pip: (checked, programs run) = %r, want %r" % (got, expected)]
 
 
+def server_program_case():
+    """A pinned npm package whose program a server of config/mcp-registry.json starts, and which no PATH folder holds, is a WARN that names
+    the program and the folder npm put it in; with the program on PATH, or named by no server, it is a PASS. In-process over a made-up
+    install, in both layouts npm leaves. Seen failing first: "server program, not on PATH (bin) = ('PASS', '1.0.0'), want a WARN naming
+    toy-mcp and its folder" and "row, a server program not on PATH = ('PASS', 'checked 1 tool(s), ...'), want a WARN naming npm:toy-mcp"."""
+    bad, ext = [], ".cmd" if os.name == "nt" else ""
+    saved = (toolchain.tool_run, toolchain.MANIFEST, toolchain.mise_file, toolchain.pip_file, lib.STACK, os.environ.get("PATH"))
+
+    def program(folder, name):
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, name), "w", encoding="utf-8") as fh:
+            fh.write("")
+        os.chmod(os.path.join(folder, name), 0o755)
+
+    try:
+        for layout in ("bin", os.path.join("node_modules", ".bin")):
+            tmp = sandbox.mkdtemp("toolchain-server-")
+            on_path, install, stack = (os.path.join(tmp, d) for d in ("path", "install", "stack"))
+            tool = {"name": "npm:toy-mcp", "version": "1.0.0", "why": "a server"}
+            program(on_path, "mise.exe" if os.name == "nt" else "mise")
+            program(os.path.join(install, layout), "toy-mcp" + ext)
+            os.makedirs(os.path.join(stack, "config"))
+            registry = os.path.join(stack, "config", "mcp-registry.json")
+            toolchain.MANIFEST, lib.STACK = os.path.join(stack, "config", "toolchain.json"), stack
+            toolchain.mise_file, toolchain.pip_file = (lambda t=tmp: os.path.join(t, "plasma.toml")), (lambda t=tmp: os.path.join(t, "pips"))
+            for path, text in ((toolchain.MANIFEST, json.dumps({"tools": [tool], "pip": []})), (toolchain.mise_file(), toolchain.render_mise([tool])),
+                               (registry, json.dumps({"servers": {"toy": {"command": "toy-mcp"}, "far": {"url": "https://example.com"}}}))):
+                with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(text)
+            os.environ["PATH"] = on_path
+            listed = json.dumps({"npm:toy-mcp": [{"version": "1.0.0", "installed": True, "active": True, "install_path": install}]})
+            toolchain.tool_run = lambda argv, timeout, cwd=None, env=None: (0, listed, "")
+
+            def tool_row():
+                return next((r.level, r.detail) for r in toolchain.check()[0] if r.name == "npm:toy-mcp")
+            level, detail = tool_row()
+            if level != "WARN" or "toy-mcp is not in a PATH folder" not in detail or os.path.join(install, layout) not in detail:
+                bad.append("server program, not on PATH (%s) = %r, want a WARN naming toy-mcp and its folder" % (layout, (level, detail)))
+            r = toolchain.row()
+            if r.level != "WARN" or "npm:toy-mcp" not in r.detail or "another version" in r.detail:
+                bad.append("row, a server program not on PATH = %r, want a WARN naming npm:toy-mcp" % ((r.level, r.detail),))
+            program(on_path, "toy-mcp" + ext)
+            if tool_row() != ("PASS", "1.0.0"):
+                bad.append("server program, on PATH (%s) = %r, want a PASS" % (layout, tool_row()))
+            os.remove(os.path.join(on_path, "toy-mcp" + ext))
+            os.remove(registry)
+            if tool_row() != ("PASS", "1.0.0"):
+                bad.append("a program that no server names (%s) = %r, want a PASS" % (layout, tool_row()))
+    finally:
+        toolchain.tool_run, toolchain.MANIFEST, toolchain.mise_file, toolchain.pip_file, lib.STACK, os.environ["PATH"] = saved
+    return bad
+
+
 windows_interpreter_case()
 windows_case()
-failures = named_python_case() + pip_folder_case() + nothing_to_ask_case()
+failures = named_python_case() + pip_folder_case() + nothing_to_ask_case() + server_program_case()
 if sys.platform == "win32":
     for msg in failures:
         print("FAIL", msg)
