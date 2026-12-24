@@ -1,5 +1,6 @@
-# The secrets scan of pre-push (a push to the docs branch) and of ci-local. Each sources this file in a subshell, inside the repository, puts
-# the rules it trusts in $rules and calls `scan`. A check that cannot run ends that subshell with 1.
+# The secrets scan of pre-push (a push to the docs branch), of ci-local and of .github/workflows/ci.yml. Each sources this file in a subshell,
+# inside the repository and without `set -e`, puts the rules it trusts in $rules and calls `scan`. A check that cannot run ends that subshell
+# with 1.
 dir=$(git rev-parse --absolute-git-dir) || exit 1
 # For every git from here on, gitleaks' own too: this repository, the commits themselves and not what a replace ref shows for them, and the
 # patch of a root commit, which a setting of the person's can leave out.
@@ -9,7 +10,7 @@ rules=$(mktemp -d) || exit 1
 trap 'cd / && rm -rf "$rules"' EXIT
 trap 'exit 130' HUP INT TERM
 
-# scan WHO TIP ^SHA...: gitleaks over TIP's commits that no SHA reaches, twice; WHO begins each refusal. From the repository, for the rules
+# scan WHO REVISION...: gitleaks over the commits `git log REVISION...` lists, twice; WHO begins each refusal. From the repository, for the rules
 # tied to a file type; there it skips other files by name (a .pdf, a lockfile) and reads no message and no file name. So also from their
 # patch as text, where there are no files. The rules are gitleaks' own when $rules has no .gitleaks.toml.
 scan() {
