@@ -4,6 +4,11 @@ one named:
 
   trial    the move by hand, in a toy home with two real copies of the engine and the projects of tests/fixtures/config
   entries  which guard entries of a project's settings `plasma sync` takes for another Plasma folder's
+  script   scripts/maintenance/two_copies.py in a toy home that counts as the account's real one, so that Plasma's writers refuse every
+           folder but the installed one; its parts, each in a process of its own:
+             script:look    looking only, and what stops it before it changes anything
+             script:stops   a stop after each step, finished once by the undo and once by a second run
+             script:move    the whole move, a second run, the undo
 
 Runs on Windows, macOS and Linux.
 
@@ -19,8 +24,10 @@ Red of the group `entries` on the finished skills._wrote_guard with one thing ch
   the quotes not compared         FAIL a variable that the shell fills in: still there = False, want True   (not on Windows)
   the early return blind to them  FAIL a checkout that exists, the guard turned off since: entries = [<the other checkout's>], want []
 """
+import concurrent.futures
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -78,14 +85,26 @@ def guards(project):
 GUARDED = {"app": 2, "hooked-app": 1, "plasma": 1}  # how many guards each project turns on; frozen-app turns one on, and is then frozen
 
 
+ROOTED = {"plasma": "<ROOT>", "tool": "<ROOT>/plugins/tool"}  # as `plasma init` writes the first
+ASK = """import os
+runs = os.path.join(os.path.dirname(os.path.expanduser("~")), "runs.txt")
+print(open(runs).read() if os.path.exists(runs) else "", end="")
+"""
+
+
 class Machine:
     """A toy home that runs Plasma from the person's own folder, ~/plasma, which is a clone of a remote that is a folder."""
 
-    def __init__(self):
+    def __init__(self, real=False):
+        """`real`: the toy home counts as the account's own, and it has what the script looks for: Plasma's own project and one below it written
+        as `<ROOT>`, a plugin linked from the person's folder and one from elsewhere, and a stack in git."""
         seed, self.bare, self.bins = (os.path.join(TMP, n) for n in ("seed", "remote.git", "bin"))
         self.own, self.clean = os.path.join(HOME, "plasma"), os.path.join(HOME, ".plasma", "engine")
         self.settings = os.path.join(HOME, ".claude", "settings.json")
         sandbox.copy_engine(seed)
+        if real:
+            with open(os.path.join(seed, "plasma", "sysutil.py"), "a", encoding="utf-8", newline="") as fh:
+                fh.write('\n\ndef real_home():\n    return os.path.expanduser("~")\n')
         sandbox.git(seed, "init", "-q")
         sandbox.git(seed, "add", "-A")
         sandbox.git(seed, "commit", "-q", "-m", "the engine")
@@ -104,18 +123,48 @@ class Machine:
         for name in sorted(os.listdir(folder)):
             doc = load(os.path.join(folder, name))
             project = doc["project"]
-            self.projects[project] = self.own if project == "plasma" else os.path.join(HOME, "projects", project)
+            self.projects[project] = (self.own if project == "plasma" else os.path.join(self.own, "plugins", "tool") if real and project == "tool"
+                                      else os.path.join(HOME, "projects", project))
             os.makedirs(self.projects[project], exist_ok=True)
             doc["project_path"] = "~/" + os.path.relpath(self.projects[project], HOME).replace(os.sep, "/")
             doc["command_guard"] = project in GUARDED or project == "frozen-app"
             doc["worktree_guard"] = project == "app"
+            if real:
+                doc["project_path"] = ROOTED.get(project, doc["project_path"])
+                doc["plugins"] = ["toy", "quiet"] if project == "app" else []
             put(os.path.join(folder, name), json.dumps(doc, indent=2) + "\n")
         self.frozen = os.path.join(folder, "frozen-app.claude.json")
+        if real:
+            self.plugin("toy", os.path.join(self.own, "plugins", "toy"), {"plasma-plugin.json": '{"busy": ["ask.py"]}', "ask.py": ASK})
+            self.plugin("quiet", os.path.join(HOME, "elsewhere", "quiet"), {"plasma-plugin.json": "{}"})
+            sandbox.git(stack, "init", "-q")
+            sandbox.git(stack, "add", "-A")
+            sandbox.git(stack, "commit", "-q", "-m", "the stack")
         os.makedirs(os.path.join(TMP, "tmp"))
         path = [os.path.join(HOME, ".local", "bin"), fakebin.path_with(self.bins, ("python3", "git", "sh"))]
         if WINDOWS:
             path.append(os.path.dirname(sys.executable))  # bin/plasma.cmd looks for `python` on PATH
         self.env = sandbox.bare_env(HOME, os.path.join(TMP, "tmp"), PATH=os.pathsep.join(path))
+
+    @staticmethod
+    def plugin(name, folder, files):
+        for rel, text in files.items():
+            put(os.path.join(folder, rel), text)
+        sandbox.git(folder, "init", "-q")
+        sandbox.git(folder, "remote", "add", "origin", "https://github.com/o/%s.git" % name)
+        os.makedirs(os.path.join(HOME, ".plasma", "plugins"), exist_ok=True)
+        sandbox.link(folder, os.path.join(HOME, ".plasma", "plugins", name))
+
+    def writes(self, root):
+        self.plasma(root, "skills", "--apply")
+        self.plasma(root, "sync", "--apply", "--all")
+
+    def ready(self):
+        """The person's folder wrote the machine and `plasma` starts it; one project is frozen since."""
+        self.writes(self.own)
+        self.launcher(self.own)
+        put(self.frozen, json.dumps(dict(load(self.frozen), frozen=True), indent=2) + "\n")
+        self.plasma(self.own, "sync", "--apply", "--all")
 
     def run(self, label, argv, code=0):
         r = subprocess.run(argv, env=self.env, cwd=TMP, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -165,19 +214,24 @@ class Machine:
                 lists.update({k: sorted(v, key=json.dumps) for k, v in lists.items() if isinstance(v, list)})
         return docs
 
-    def look(self, when, root):
-        """Each guarded project has its guards from `root` and no other, and `doctor` of `root` agrees; the frozen one keeps the person's folder's."""
+    def guarded(self, when, root):
+        """Each guarded project has its guards from `root` and no other; the frozen one keeps the person's folder's."""
         for project, count in GUARDED.items():
             found = guards(self.projects[project])
             want("guard entries of %s after %s wrote" % (project, when), len(found), count)
             want("%s after %s wrote: entries of another folder" % (project, when),
                  [lib.hook_text(h) for h in found if root.replace("\\", "/") + "/hooks/" not in lib.hook_text(h)], [])
+        want("guard entries of the frozen project after %s wrote" % when,
+             [self.own.replace("\\", "/") + "/hooks/" in lib.hook_text(h) for h in guards(self.projects["frozen-app"])], [True])
+
+    def look(self, when, root):
+        """`guarded`, and `doctor` of `root` agrees."""
+        self.guarded(when, root)
+        for project in GUARDED:
             rows = [l.split(None, 2) for l in self.plasma(root, "doctor", project, code=None).splitlines() if " guard " in l]
             rows = [r for r in rows if r[0] in ("PASS", "FAIL") and r[2].startswith(project + " ")]
             want("doctor's guard row of %s after %s wrote%s" % (project, when, "".join("\n" + " ".join(r) for r in rows if r[0] == "FAIL")),
                  [r[0] for r in rows], ["PASS"])
-        want("guard entries of the frozen project after %s wrote" % when,
-             [self.own.replace("\\", "/") + "/hooks/" in lib.hook_text(h) for h in guards(self.projects["frozen-app"])], [True])
 
 
 def trial_group():
@@ -185,15 +239,7 @@ def trial_group():
         notrun.append("trial: this account may not make a link, and `plasma skills` stops without")
         return
     m = Machine()
-
-    def writes(root):
-        m.plasma(root, "skills", "--apply")
-        m.plasma(root, "sync", "--apply", "--all")
-
-    writes(m.own)
-    m.launcher(m.own)
-    put(m.frozen, json.dumps(dict(load(m.frozen), frozen=True), indent=2) + "\n")
-    m.plasma(m.own, "sync", "--apply", "--all")
+    m.ready()
     m.look("the person's folder", m.own)
     want("before the move, what `plasma` says of the engine", ["left alone" in l for l in m.typed()], [True])
     before = m.written()
@@ -203,7 +249,7 @@ def trial_group():
     sandbox.git(m.clean, "config", "core.hooksPath", os.path.join(m.clean, "githooks").replace("\\", "/"))
     want("the clean clone is refused before the row names it", "is not the checkout this machine runs" in m.plasma(m.clean, "sync", "--apply", "--all", code=None), True)
     m.installed(m.own, m.clean)
-    writes(m.clean)
+    m.writes(m.clean)
     m.launcher(m.clean)
     print("trial: the move took %d s" % (time.monotonic() - start))
     m.look("the clean clone", m.clean)
@@ -211,7 +257,7 @@ def trial_group():
 
     start = time.monotonic()
     m.installed(m.clean, m.own)
-    writes(m.own)
+    m.writes(m.own)
     m.launcher(m.own)
     print("trial: the way back took %d s" % (time.monotonic() - start))
     m.look("the person's folder again", m.own)
@@ -273,17 +319,179 @@ def entries_group():
             want("%s%s: entries" % (label, state), len(found), 2 if fields else 1)
 
 
-GROUPS = {"trial": trial_group, "entries": entries_group}
+# ---------------------------------------------------------------- script
+SCRIPT = os.path.join("scripts", "maintenance", "two_copies.py")
+STEP = "import runpy, sys; line, do = runpy.run_path(sys.argv[1])['STEPS'][int(sys.argv[2])](); print(line); do and do()"
+MAY_WRITE = "import sys; sys.path.insert(0, sys.argv[1]); from plasma import lib; print(lib.may_write()[0])"
+ROW = 3  # the step that points the session-start row at the clean clone
+OWN, CLEAN = "the person's folder", "the clean clone"
+
+
+def two_copies(m, *args, root=None, code=0):
+    return m.run(" ".join(("two_copies.py",) + args), [sys.executable, os.path.join(root or m.own, SCRIPT), *args], code)
+
+
+def whole(folder, skip=()):
+    """{path: bytes, or where a link leads} below `folder`, without the folders `skip`."""
+    out = {}
+    for d, dirs, names in os.walk(folder):
+        rel = os.path.relpath(d, folder).replace(os.sep, "/") + "/"
+        rel = "" if rel == "./" else rel
+        links = [n for n in dirs + names if os.path.islink(os.path.join(d, n))]
+        out.update({rel + n: os.readlink(os.path.join(d, n)) for n in links})
+        dirs[:] = [n for n in dirs if rel + n not in skip]
+        for n in set(names) - set(links):
+            with open(os.path.join(d, n), "rb") as fh:
+                out[rel + n] = fh.read()
+    return out
+
+
+def changed(before, after):
+    return sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
+
+
+def runs(m):
+    """Which folder `plasma`, typed in a shell, runs."""
+    said = m.typed()
+    return OWN if ["left alone" in l for l in said] == [True] else CLEAN if said == ["engine: up to date"] else said
+
+
+def launchers():
+    return whole(os.path.join(HOME, ".local", "bin"))
+
+
+def ready():
+    m = Machine(real=True)
+    m.ready()
+    return m
+
+
+def script_look():
+    m = ready()
+
+    def untouched(label, args, names, code, not_there=(), **at):
+        before = whole(HOME)
+        out = two_copies(m, *args, code=code, **at)
+        want(label + ": files that changed", changed(before, whole(HOME)), [])
+        missing = [n for n in names if n not in out]
+        want(label + ": not said" + ("\n" + out[-3000:] if missing else ""), missing, [])
+        want(label + ": said", [n for n in not_there if n in out], [])
+
+    untouched("looking only", (), ["frozen-app", "`plasma plugin add o/toy`", "config/projects/plasma.claude.json", "config/projects/tool.claude.json",
+                                   "push", "restart", "--apply", "plugin quiet: not asked"], 0, ["plugin add o/quiet", "app.claude.json"])
+    untouched("looking at the undo", ("--undo",), ["--apply"], 0)
+    put(os.path.join(TMP, "runs.txt"), "RUN-7 since noon\n")
+    for args in (("--apply",), ("--undo", "--apply")):
+        untouched("an open run, " + " ".join(args), args, ["app", "toy", "RUN-7 since noon"], 1)
+    os.unlink(os.path.join(TMP, "runs.txt"))
+
+    # What stops a later step is said before the first one, which alone could be done.
+    put(os.path.join(m.clean, "note.txt"), "mine\n")
+    untouched("something else in the clean clone's place", ("--apply",), ["move it away"], 1)
+    sandbox.rmtree(m.clean)
+    worktree, third = os.path.join(TMP, "worktree"), os.path.join(TMP, "third")
+    sandbox.git(m.own, "worktree", "add", "-q", "--detach", worktree)
+    untouched("a linked worktree", ("--apply",), ["linked worktree"], 1, root=worktree)
+    sandbox.git(TMP, "clone", "-q", m.bare, third)
+    m.installed(m.own, third)
+    untouched("a machine that runs a third folder", ("--apply",), [third], 1)
+    untouched("a folder outside the home folder", ("--apply",), ["outside your home folder"], 1, root=third)
+
+
+def script_stops():
+    m = ready()
+    before, bins = m.written(), launchers()
+
+    def stop_after(n):
+        """The one step, in a program of its own, as a machine that goes off right after it leaves things."""
+        when = "after step %d, " % n
+        m.run("step %d" % n, [sys.executable, "-c", STEP, os.path.join(m.own, SCRIPT), str(n)])
+        for name, root, may in ((OWN, m.own, n < ROW), (CLEAN, m.clean, n >= ROW)):
+            got = os.path.isdir(root) and m.run(when + name, [sys.executable, "-c", MAY_WRITE, root]).strip() == "True"
+            want(when + name + " may write", got, may)
+        files = [w.strip("'\"") for d in m.projects.values() for h in guards(d) for w in lib.hook_text(h).split() if w.strip("'\"").endswith(".py")]
+        want(when + "guard entries", len(files), sum(GUARDED.values()) + 1)
+        want(when + "guard entries whose file is gone", [f for f in files if not os.path.isfile(f)], [])
+
+    for n in range(ROW + 1):
+        stop_after(n)
+    two_copies(m, "--undo", "--apply")
+    m.guarded("the undo of a move cut off", m.own)
+    want("after the undo of a move cut off, `plasma` through the launcher runs", runs(m), OWN)
+    want("the undo of a move cut off: settings that differ", [os.path.relpath(p, HOME) for p in changed(before, m.written())], [])
+    want("the undo of a move cut off: launchers that differ", changed(bins, launchers()), [])
+
+    for n in range(ROW, ROW + 2):
+        stop_after(n)
+    two_copies(m, "--apply")
+    m.guarded("the run that finishes a move cut off", m.clean)
+    want("after the run that finishes a move cut off, `plasma` through the launcher runs", runs(m), CLEAN)
+
+
+def script_move():
+    m = ready()
+    theirs = (".git", ".claude")  # what a commit and Plasma's own project write there
+    before, bins, mine = m.written(), launchers(), whole(m.own, theirs)
+    print(two_copies(m, "--apply"))
+    m.guarded("the move", m.clean)
+    want("`plasma` through the launcher runs", runs(m), CLEAN)
+    want("the folder this machine runs", lib.installed_root(), os.path.realpath(m.clean))
+    want("files of the person's folder that changed", changed(mine, whole(m.own, theirs)), [])
+    want("the paths in the stack", [load(os.path.join(os.path.dirname(m.frozen), n + ".claude.json"))["project_path"] for n in ROOTED],
+         ["~/plasma", "~/plasma/plugins/tool"])
+    want("the clean clone's git hooks", sandbox.git(m.clean, "config", "--local", "core.hooksPath").strip(), m.clean.replace("\\", "/") + "/githooks")
+    if WINDOWS:
+        m.run("the launcher of Git Bash", [shutil.which("sh", path=m.env["PATH"]), os.path.join(HOME, ".local", "bin", "plasma"), "--version"])
+
+    records = (".plasma/state", ".plasma/logs", ".cache")
+    moved = whole(HOME, records)
+    two_copies(m, "--apply")
+    want("a second run on a finished move: files that changed", changed(moved, whole(HOME, records)), [])
+
+    two_copies(m, "--undo", "--apply")
+    m.guarded("the undo", m.own)
+    want("after the undo, `plasma` through the launcher runs", runs(m), OWN)
+    want("the undo: settings that differ", [os.path.relpath(p, HOME) for p in changed(before, m.written())], [])
+    want("the undo: launchers that differ", changed(bins, launchers()), [])
+
+
+PARTS = {"script:look": script_look, "script:stops": script_stops, "script:move": script_move}
+
+
+def script_group():
+    if not sysutil.can_symlink():
+        notrun.append("script: this account may not make a link, and `plasma skills` stops without")
+        return
+    apart(PARTS)
+
+
+def apart(names):
+    """These groups or parts, each in a process and a toy home of its own, at the same time."""
+    def run(name):
+        return subprocess.run([sys.executable, os.path.abspath(__file__), name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                              encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        for name, r in zip(names, pool.map(run, names)):
+            print(r.stdout)
+            counted = re.findall(r"^%s: (\d+) check\(s\)" % name, r.stdout, re.M)
+            looked[0] += sum(map(int, counted))
+            want("%s: (times it said its count, exit code)" % name, (len(counted), r.returncode), (1, 0))
+
+
+GROUPS = {"trial": trial_group, "entries": entries_group, "script": script_group}
 
 
 def main(argv):
-    unknown = [a for a in argv if a not in GROUPS]
+    unknown = [a for a in argv if a not in GROUPS and a not in PARTS]
     if unknown:
         print("unknown group %s (the groups: %s)" % (", ".join(unknown), ", ".join(GROUPS)))
         return 2
-    for name in argv or GROUPS:
+    if not argv:
+        apart(GROUPS)
+    for name in argv:
         at, start = looked[0], time.monotonic()
-        GROUPS[name]()
+        dict(GROUPS, **PARTS)[name]()
         print("%s: %d check(s) in %d s" % (name, looked[0] - at, time.monotonic() - start))
         want("checks of the group " + name, looked[0] > at or not sysutil.can_symlink(), True)
     for n in notrun:
