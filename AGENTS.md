@@ -92,7 +92,7 @@ section 6 of `docs/agent-guide.md`.
 - **Where `.apex/` is.** plasma's own documents are public, on a branch of their own, `apex-docs`, never on the default branch: what a comment
   here calls `.apex/durable/x.md` is `durable/x.md` there. In the installed checkout `.apex/` is a git worktree of that branch: `apex docs branch`
   sets it up and `apex docs commit` publishes, with no pull request; the push is scrubbed like the engine's, bare dates excepted (`plasma lint
-  --docs`). A fresh clone and a linked worktree have no `.apex/`, and no test needs it. To read a document without apex, run `git fetch origin
+  --docs`), and scanned for secrets with gitleaks. A fresh clone and a linked worktree have no `.apex/`, and no test needs it. To read a document without apex, run `git fetch origin
   apex-docs`, then `git show FETCH_HEAD:adr/NAME.md` (`git ls-tree -r --name-only FETCH_HEAD` lists them).
 - **The private part.** `@.apex/AGENTS.local.md`, included below, is the setup of one machine and its owner; the `.gitignore` here and the one
   of `apex-docs` keep it out of git, and it is never pushed. The check `agents md` counts it in the file's size only when it is there.

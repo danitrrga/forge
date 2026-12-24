@@ -505,8 +505,9 @@ def private_cases():
 # and with `/plugins/` taken out of the plain file:
 #   FAIL ignored by .gitignore, plugins/apex = False, want True
 # .apex/ is not tracked here (it is a worktree of the branch apex-docs), so its own .gitignore does not cover a checkout where that worktree
-# is not set up: the machine's own file needs a line of this one. Red without that line:
+# is not set up: the two things that stay on the machine need a line each of this one. Red without them:
 #   FAIL ignored by .gitignore, .apex/AGENTS.local.md = False, want True
+#   FAIL ignored by .gitignore, .apex/milestones/v2/phases/06-identity/demo/a.png = False, want True
 # The file is asked in a repository of its own: a set-up clone hides all of .apex/ in its .git/info/exclude. Red when asked in such a clone:
 #   FAIL ignored by .gitignore, .apex/x.md = True, want False
 DATA_HISTORY = j("forge", "-data")  # the name of the second history's folder (it kept its old name), never spelled in an engine file
@@ -525,7 +526,8 @@ def plain_gitignore_cases():
         lines = [l.strip() for l in fh if l.strip() and not l.startswith("#")]
     want(".gitignore: no allowlist line", [l for l in lines if l == "/*" or l.startswith("!")], [])
     want(".gitignore: no line for the second history", [l for l in lines if DATA_HISTORY in l], [])
-    for rel in ("plugins/apex", "plugins/apex/plasma-plugin.json", ".apex/AGENTS.local.md", "credentials/token.json", "config/" + "secrets.json",
+    for rel in ("plugins/apex", "plugins/apex/plasma-plugin.json", ".apex/AGENTS.local.md",
+                ".apex/milestones/v2/phases/06-identity/demo/a.png", "credentials/token.json", "config/" + "secrets.json",
                 ".mcp.json", ".claude/settings.local.json", "tests/__pycache__/x.pyc"):
         want("ignored by .gitignore, %s" % rel, ignored(rel), True)
     for rel in ("README.md", "install.sh", "docs/agent-guide.md", "plasma/cli.py", "hooks/guard_tool_use.py", "repo-kit/kit.py",
