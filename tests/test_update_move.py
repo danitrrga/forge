@@ -1256,6 +1256,25 @@ def stops_half_way(m, old, news):
             want(label + ": said", "the stack is not back: " in out, True)
 
 
+def already_there(m, old, news):
+    """A file of the person's that already was as the incoming one is there after going back, whether its repository had moved or not.
+    Seen failing while going back took such a file for its own: "a stack that never moved: not said in ... ['the old version is back, ...']",
+    "a stack that moved: files that changed = ['stack/skills/a/zz.txt'], want []" and "an engine that never moved: the last programs = [...]"."""
+    theirs = {"note.txt": "new\n", "skills/a/zz.txt": "new\n"}
+    engine = dict(engine_files("new", fails={"sync": "no sync"}), **{"skills/a/zz.txt": "new\n"})
+    for label, repo, in_the_way in (("a stack that never moved", lib.STACK, "note.txt"), ("a stack that moved", lib.STACK, None),
+                                    ("an engine that never moved", m.engine, "a.txt"), ("an engine that moved", m.engine, None)):
+        m.case(engine, theirs, {})
+        put(repo, "skills/a/zz.txt", "new\n")
+        if in_the_way:
+            put(repo, in_the_way, "mine\n")
+        if in_the_way == "note.txt":
+            put(HOME, ".claude/setup.txt", "old mine\n")
+        before = whole(HOME)
+        code, out = m.run("update")
+        went_back(m, label, old, before, code, out)
+
+
 def held_engine(m, old, news):
     """A file of the engine is held when it must go back: the commands that are printed finish it."""
     if not WINDOWS:
@@ -1344,7 +1363,7 @@ def real_group():
 GROUPS = {"swap": swap_group, "trial": trial_group, "stack": stack_group, "update": update_group, "real": real_group}
 PARTS = {"update:moves": everything_moves, "update:broken": broken_versions, "update:broken-too": lambda *a: broken_versions(*a, half=1),
          "update:stays-away": stays_away, "update:reported": only_reported, "update:asked-once": asked_once, "update:renamed": renamed,
-         "update:interrupted": interrupted, "update:half-way": stops_half_way}
+         "update:interrupted": interrupted, "update:half-way": stops_half_way, "update:already-there": already_there}
 
 
 def main(argv):

@@ -596,7 +596,7 @@ class Kept:
         self.settings = os.path.join(lib.HOME, ".claude", "settings.json")
         self.files = {p: content(p) for p in [self.settings] + [os.path.join(lib.STACK, rel) for rel in (PINS, LOCK)]}
         self.links = {n: os.path.realpath(plugins.folder(n)) for n in plugin_names() if os.path.islink(plugins.folder(n))}
-        self.repos = []  # (its folder, old, new, its move), the last one the first to go back
+        self.repos = []  # (its folder, old, new, its move, the files that already were as in new), the last one the first to go back
 
 
 def go_back(kept, before):
@@ -612,11 +612,13 @@ def go_back(kept, before):
             stuck.append(why)
         return why
 
-    def back(repo, old, new, move):
+    def back(repo, old, new, move, had):
         """Why `repo` is not at `old`, or None. HEAD alone does not say it: a move that stopped half way leaves it there and files of `new`
         beside it. The two files that this command writes are put back below."""
-        if swap._git(repo, "rev-parse", "HEAD").strip() != old or set(swap.left(repo, old, new)) - {PINS, LOCK}:
+        if swap._git(repo, "rev-parse", "HEAD").strip() != old or set(swap.left(repo, old, new)) - {PINS, LOCK, *had}:
             why = move(new, old)
+            if not why and had:
+                swap._git(repo, "restore", "--worktree", "--source=" + new, "--", *had, GIT_LITERAL_PATHSPECS="1")
             return why and "%s is not back: %s" % ("the engine" if repo == lib.ROOT else "the stack", why)
 
     if not lib.may_write()[0]:
@@ -680,8 +682,8 @@ def everything():
     try:
         if moving:
             if stack and stack[1]:
-                kept.repos.append((lib.STACK, stack[0], stack[1], move_stack))
                 had = swap.left(lib.STACK, *stack[:2])
+                kept.repos.append((lib.STACK, stack[0], stack[1], move_stack, had))
                 stack_step(True, stack)  # one that stays is named, and the rest moves
                 if swap._git(lib.STACK, "rev-parse", "HEAD").strip() != stack[1] and set(swap.left(lib.STACK, *stack[:2])) - {PINS, LOCK, *had}:
                     raise swap.Refused("the stack stopped half way, with files of both versions")
@@ -694,7 +696,7 @@ def everything():
                 if plugins.move_pin(n, True, sha):
                     raise swap.Refused("plugin %s did not move" % n)
             if engine and engine[1]:  # the last one: from here on this program runs only git, what it already loaded and children
-                kept.repos.append((lib.ROOT, engine[0], engine[1], lambda old, new: swap.move(lib.ROOT, old, new)))
+                kept.repos.append((lib.ROOT, engine[0], engine[1], lambda old, new: swap.move(lib.ROOT, old, new), swap.left(lib.ROOT, *engine[:2])))
                 if engine_step(True, engine):
                     raise swap.Refused("the engine did not move")
             print("\n== the setup with the new version ==")
