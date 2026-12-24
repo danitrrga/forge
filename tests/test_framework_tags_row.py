@@ -221,7 +221,7 @@ def case_d(w):
     code, out = w.plasma("project", "add", "plain", "--template", "generic", "--no-guard", "--no-guard-reason", "toy world", "--apply")
     looked[0] += 1
     r, _ = row(w, "plain")
-    if code != 0 or not r or not r.startswith("SKIP") or "plain has framework off" not in r:
+    if code != 0 or not r or not r.startswith("SKIP") or "plain lists no plugin with a tag catalogue" not in r:
         bad.append("d: a project with the framework off: want a SKIP naming it (new exit %d): %s" % (code, r))
     return bad
 
