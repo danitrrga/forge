@@ -663,7 +663,7 @@ def case_l():
     path = os.path.join(w.stack, "config", "projects", "plain.claude.json")
     write_json(path, dict(w.proj("plain"), skills_keep=w.proj("plain")["skills_keep"] + ["@nope"]))
     code, out, err = w.plasma_cmd(["config", "plain", "--off", "server:toy-two", "--apply"])
-    check("l: a sync that fails is quoted by its ! line", code == 1 and "'@nope'" in err and "ABORTED" not in err, (code, out, err))
+    check("l: a sync that fails is quoted by its ! line", code == 1 and "'@nope'" in err and "INCOMPLETE" not in err, (code, out, err))
 
 
 # ---- m: the last skills --------------------------------------------------------------------------------------------------------
@@ -1119,11 +1119,107 @@ def case_u_origins(w):
     write_json(team, {"plugins": ["both"]})
 
 
+# ---- own: a set in the project's own skills_keep --------------------------------------------------------------------------
+
+def own_world(keep, common=()):
+    """A World whose project `plain` (no extras row) keeps `keep`, with `common` added to the common skills; synced."""
+    w = World()
+    write_json(os.path.join(w.stack, "config", "projects", "plain.claude.json"), dict(w.proj("plain"), skills_keep=keep))
+    if common:
+        doc = w.doc()
+        doc["skill_keep"]["common_skills"] += common
+        write_json(os.path.join(w.stack, "config", "plasma.json"), doc)
+    code, out, err = w.plasma_cmd(["sync", "plain", "--apply"])
+    assert code == 0, (out, err)
+    return w
+
+
+def case_own():
+    """Seen failing: "FAIL own: a skill that a set of the own list keeps on is refused (common []) -- (0, 'plasma config plain: nothing to
+    change (skill:toy-a already off)..."; "FAIL own: --on of a skill the set keeps on changes nothing -- (0, 'plasma config plain: 1
+    change(s)..."; "FAIL own: the screen ticks the set and its skills -- {'set:TOYSET': [False, 'TOYSET'], 'skill:toy-a': [False, 'toy-a']}"."""
+    for common in ([], ["toy-a"]):  # a set's skill that is a common one too: the printed commands opt it out as well
+        w = own_world(["@TOYSET", "toy-d"], common)
+        before = w.tree()
+        code, out, err = w.plasma_cmd(["config", "plain", "--off", "skill:toy-a", "--apply"])
+        check("own: a skill that a set of the own list keeps on is refused (common %s)" % common,
+              code == 2 and "'TOYSET'" in err and w.tree() == before, (code, out, err))
+        cmds = [l.strip() for l in err.splitlines() if l.strip().startswith("plasma config ")]
+        check("own: two commands that work are printed (common %s)" % common, len(cmds) == 2, err)
+        for cmd in cmds[1:]:
+            code, out, err = w.plasma_cmd(shlex.split(cmd)[1:] + ["--apply"])
+            kept = w.kept("plain")
+            check("own: `%s` takes the skill off and leaves the others" % cmd, code == 0 and "toy-a" not in kept and {"toy-b", "toy-d"} <= set(kept),
+                  (code, out, err, kept))
+    w = own_world(["@TOYSET", "toy-d"])
+    before = w.tree()
+    code, out, err = w.plasma_cmd(["config", "plain", "--on", "skill:toy-a", "--apply"])
+    check("own: --on of a skill the set keeps on changes nothing", code == 0 and "already kept" in out and w.tree() == before, (code, out, err))
+    rows = {r[0]: [r[2], r[1]] for _, section in screen_of(w, "plain") for r in section if r[0] in ("set:TOYSET", "skill:toy-a")}
+    check("own: the screen ticks the set and its skills", rows == {"set:TOYSET": [True, "TOYSET"], "skill:toy-a": [True, "toy-a  (set:TOYSET)"]}, rows)
+    code, out, err = w.plasma_cmd(["list", "plain", "--json"])
+    card = json.loads(out)
+    check("own: plasma list names the set", card["sets"] == ["TOYSET"] and card["origins"]["toy-a"] == ["set:TOYSET"], card)
+
+
+def case_own_on():
+    """Seen failing: "FAIL own: --on set:NAME writes @NAME into the own list -- (2, '', "plasma config: project 'plain' has no
+    skill_keep.extras row in config/plasma.json, so there is no row to add the set 'TOYSET' to...", the same for a project that keeps
+    every skill, and for --off "k: own: a set off: an undo is printed as a command -- None"."""
+    w = World()
+    doc, _ = check_undo("own: a set on", w, ["plain"], ["--on", "set:TOYSET"])
+    check("k: own: a set on: the undo is a command", doc.get("undo") == ["plasma config plain --off set:TOYSET"], doc)
+    code, out, err = w.plasma_cmd(["config", "plain", "--on", "set:TOYSET", "--apply"])
+    check("own: --on set:NAME writes @NAME into the own list", code == 0 and w.proj("plain")["skills_keep"] == ["@TOYSET", "toy-common", "toy-d"]
+          and {"toy-a", "toy-b"} <= set(w.kept("plain")), (code, out, err, w.proj("plain")))
+    doc, _ = check_undo("own: a set off", w, ["plain"], ["--off", "set:TOYSET"])
+    check("k: own: a set off: an undo is printed as a command", doc.get("undo") == ["plasma config plain --on set:TOYSET"], doc.get("undo"))
+    before = w.tree()
+    code, out, err = w.plasma_cmd(["config", "bare", "--on", "set:TOYSET", "--apply"])
+    check("own: a project that keeps every skill has the set, and gets no list", code == 0 and "already kept" in out and w.tree() == before, (code, out, err))
+
+
+def case_own_named():
+    """A skill listed by name beside a set that brings it: the first printed command takes both out, in a project and in a profile's row.
+    Seen failing: "FAIL own: `plasma config plain --off set:TOYSET` takes the skill off -- (0, ..., ['toy-a', 'toy-d', 'toy-common'])", and
+    the same for `plasma config profiled @x --off set:SOLO`."""
+    w = own_world(["@TOYSET", "toy-a", "toy-d"])
+    doc = w.proj("profiled")
+    doc["profiles"]["offered"]["x"]["skills"] = ["@SOLO", "toy-e"]
+    write_json(os.path.join(w.stack, "config", "projects", "profiled.claude.json"), doc)
+    for target, skill in ((["plain"], "toy-a"), (["profiled", "@x"], "toy-e")):
+        code, out, err = w.plasma_cmd(["config"] + target + ["--off", "skill:" + skill, "--apply"])
+        cmds = [l.strip() for l in err.splitlines() if l.strip().startswith("plasma config ")]
+        check("own: %s: a skill listed by name and through a set is refused with commands" % target, code == 2 and cmds, (code, out, err))
+        for cmd in cmds[:1]:
+            code, out, err = w.plasma_cmd(shlex.split(cmd)[1:] + ["--apply"])
+            left = w.kept("plain") if target == ["plain"] else w.proj("profiled")["profiles"]["offered"]["x"]["skills"]
+            check("own: `%s` takes the skill off" % cmd, code == 0 and skill not in left, (code, out, err, left))
+
+
+def case_own_shared():
+    """The own list of a project whose shared file cannot be read here still explains its skills. Seen failing: "FAIL own: with no
+    checkout to read the shared file in, the own list is the origin -- (0, '... "toy-d": ["unsynced"]..."; "FAIL own: a set of
+    the shared file's list is in the card's sets as in its origins -- {... 'origins': {'toy-a': ['set:TOYSET'], ...}, 'sets': []...}"."""
+    w = World()
+    write_json(os.path.join(w.stack, "config", "projects", "plain.claude.json"), dict(w.proj("plain"), shared="team.json"))
+    shutil.move(w.pp("plain"), w.pp("plain") + "-elsewhere")
+    code, out, err = w.plasma_cmd(["list", "plain", "--json"])
+    check("own: with no checkout to read the shared file in, the own list is the origin",
+          code == 0 and json.loads(out)["origins"] == {"toy-common": ["common", "project"], "toy-d": ["project"]}, (code, out, err))
+    write_json(os.path.join(w.pp("bare"), "team.json"), {"skills_keep": ["@TOYSET"]})
+    write_json(os.path.join(w.stack, "config", "projects", "bare.claude.json"), dict(w.proj("bare"), shared="team.json"))
+    code, out, err = w.plasma_cmd(["list", "bare", "--json"])
+    card = json.loads(out)
+    check("own: a set of the shared file's list is in the card's sets as in its origins",
+          card["sets"] == ["TOYSET"] and card["origins"]["toy-a"] == ["set:TOYSET"], card)
+
+
 def main():
     w = World()
     for fn in (case_a, case_c, case_j, case_r):
         attempt(fn, w)
-    for fn in (case_differing, case_b, case_f, case_g, case_i, case_gone, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t, case_u):
+    for fn in (case_differing, case_b, case_f, case_g, case_own, case_own_on, case_own_named, case_own_shared, case_i, case_gone, case_k, case_l, case_m, case_o, case_p, case_q, case_s, case_t, case_u):
         attempt(fn)
     sandbox.cleanup()
     if failures:

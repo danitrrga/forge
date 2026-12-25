@@ -1,0 +1,49 @@
+---
+import mono from '../design-system/fonts/geist-mono-latin-wght-normal.woff2?url';
+import sans from '../design-system/fonts/geist-latin-wght-normal.woff2?url';
+import styles from '../styles/all.css?url';
+
+interface Props {
+  title: string;
+  description: string;
+  /** The page brings FirstState and LetIn, which load the stylesheet and show the dark colour before it. */
+  stylesInBody?: boolean;
+}
+
+const { title, description, stylesInBody = false } = Astro.props;
+const address = new URL(Astro.url.pathname, Astro.site).href;
+const picture = new URL('/share.jpg', Astro.site).href;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <!-- dark from the start, before the stylesheet is here -->
+    <meta name="color-scheme" content="dark" />
+    <!-- the letters come together with the stylesheet, not after it -->
+    <link rel="preload" href={styles} as="style" />
+    <link rel="preload" href={sans} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={mono} as="font" type="font/woff2" crossorigin />
+    <slot name="head" />
+    {!stylesInBody && <link rel="stylesheet" href={styles} />}
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={address} />
+    <link rel="icon" href="/favicon.png" type="image/png" />
+    <link rel="apple-touch-icon" href="/touch-icon.png" />
+    <!-- what a chat or a network shows when somebody shares the link; tools/share.mjs draws the picture -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Plasma" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={address} />
+    <meta property="og:image" content={picture} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Plasma: one setup for every coding agent, in white on a field of blue plasma" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#0a0b0b" />
+  </head>
+  <body><slot /></body>
+</html>

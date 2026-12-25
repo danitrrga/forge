@@ -33,7 +33,7 @@ import subprocess
 import sys
 import time
 
-from plasma import ask, configure, guard, lib, mcp, plugins, profiles, suggest, sysutil
+from plasma import ask, configure, guard, lib, mcp, plugins, profiles, selector, suggest, sysutil
 
 INTERRUPTED = "interrupted (Ctrl-C) -- nothing written"  # exit 130, the shell's code for it
 
@@ -285,6 +285,8 @@ def create_profile(a):
         return refuse(130, INTERRUPTED)
     except ask.Cancelled as e:
         return refuse(1, "%s -- nothing written" % e)
+    except selector.NotMade as e:
+        return refuse(2, str(e))
     if bad:
         return refuse(2, "nothing written, %s" % "; ".join(bad))
     doc["profiles"] = {"default": given["default"], "offered": {**given["offered"], name: row}}

@@ -1,0 +1,76 @@
+---
+import './docs.css';
+import MenuButton from '../../components/MenuButton.astro';
+import SearchButton from '../../components/SearchButton.astro';
+import SearchDialog from '../../components/SearchDialog.astro';
+import TopBar from '../../components/TopBar.astro';
+import type { Site } from '../sites';
+
+interface Props {
+  site: Site;
+  title: string;
+  description: string;
+  /** The address of its own, where the page also stands at another one (/docs/). */
+  href?: string;
+  markdownHref?: string;
+  /** False for the page of a wrong address: it has no address of its own and no menu. */
+  found?: boolean;
+}
+
+const { site, title, description, href, markdownHref, found = true } = Astro.props;
+const address = new URL(href ?? Astro.url.pathname, Astro.site).href;
+const full = `${title} | ${site.name} docs`;
+const { picture } = site;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>{full}</title>
+    <meta name="description" content={description} />
+    {found && <script is:inline data-page={new URL(address).pathname}>
+      // The address stays /docs/ on every page. Which page it is stands in the history, so that a reload and the way back find it again.
+      (() => {
+        const page = document.currentScript.dataset.page;
+        const kept = history.state?.page;
+        if (location.pathname === '/docs/' && kept && kept !== page) {
+          sessionStorage.setItem('docs-again', kept);
+          location.replace(kept);
+          return;
+        }
+        const again = kept === page || sessionStorage.getItem('docs-again') === page;
+        sessionStorage.removeItem('docs-again');
+        window.docs = { page, place: location.hash.slice(1), y: again ? Number(sessionStorage.getItem(page)) : 0 };
+        history.replaceState({ page }, '', '/docs/');
+        addEventListener('pagehide', () => sessionStorage.setItem(page, String(scrollY)));
+      })();
+    </script>}
+    {found ? <link rel="canonical" href={address} /> : <meta name="robots" content="noindex" />}
+    {markdownHref && <link rel="alternate" type="text/markdown" href={markdownHref} />}
+    <link rel="icon" href={`${site.marks}/favicon.png`} type="image/png" />
+    <link rel="apple-touch-icon" href={`${site.marks}/touch-icon.png`} />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content={site.name} />
+    <meta property="og:title" content={full} />
+    <meta property="og:description" content={description} />
+    {found && <meta property="og:url" content={address} />}
+    {picture && <>
+      <meta property="og:image" content={new URL(picture.src, site.url).href} />
+      <meta property="og:image:width" content="1200" />
+      <meta property="og:image:height" content="630" />
+      <meta property="og:image:alt" content={picture.alt} />
+      <meta name="twitter:card" content="summary_large_image" />
+    </>}
+  </head>
+  <body>
+    <a class="skip" href="#docs-main">Skip to the content</a>
+    <TopBar name={site.name} logo={`${site.marks}/logo-small.webp`} links={[{ title: 'GitHub', href: site.repo }]}>
+      <SearchButton />
+      {found && <MenuButton />}
+    </TopBar>
+    <slot />
+    <SearchDialog />
+    <div id="docs-said" class="hear" role="status"></div>
+  </body>
+</html>

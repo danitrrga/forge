@@ -1,0 +1,11 @@
+---
+import Icon from './Icon.astro';
+
+interface Props {
+  code: string;
+  prompt?: '$' | '>';
+}
+
+const { code, prompt = '$' } = Astro.props;
+---
+<div class="cmd"><span aria-hidden="true">{prompt}</span><code data-command>{code}</code><button type="button" aria-label="Copy the command"><Icon name="copy" /></button></div>

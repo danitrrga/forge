@@ -22,6 +22,7 @@ examples/            what `plasma init` copies for a new user (plasma.json, AGEN
                      `plasma plugin add`; its suite and CI are there, and the engine holds no code of it)
 githooks/            the personal-data guard, enabled by `plasma init` (an absolute `core.hooksPath`)
 tests/               the suites; tests/sandbox.py builds a toy world
+apps/webpage/        the website of Plasma, a node package with its own README; no engine code and no engine test reads it
 ```
 
 ## Verifying a change

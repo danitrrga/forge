@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.astro/
+shots/
+.vercel/
+# copied from a package by astro.config.ts
+public/agents/

@@ -1,0 +1,16 @@
+---
+// The second popup: what Plasma did, at the moment it does it.
+import { SWITCH } from '../story';
+
+const entries: [second: number, what: string, clock: string][] = [
+  [0.4, 'Brought relay up to date', '09:41'],
+  [1, 'Loaded 12 skills, left out 136', '09:41'],
+  [1.9, 'Connected neon with your key', '09:41'],
+  [4.6, 'Blocked a skipped git hook', '09:43'],
+  [SWITCH, 'Swapped the tools for @docs', '09:44'],
+];
+---
+<div class="pop log">
+  <h3>Just now</h3>
+  <ol>{entries.map(([second, what, clock]) => <li data-t={second}><i></i>{what}<em>{clock}</em></li>)}</ol>
+</div>

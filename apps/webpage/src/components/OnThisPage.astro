@@ -1,0 +1,17 @@
+---
+// The headings of the page. The one in view has a line. A long list can be narrowed.
+import Icon from './Icon.astro';
+import type { Heading } from '../docs/pages';
+
+interface Props {
+  headings: Heading[];
+}
+
+const LONG = 20;
+const { headings } = Astro.props;
+---
+<nav class="on-page" data-on-page aria-label="On this page">
+  <p class="rail-title" aria-hidden="true">On this page</p>
+  {headings.length > LONG && <div class="seek sift"><Icon name="find" /><input type="text" aria-label="Narrow the list" placeholder="Narrow the list" autocomplete="off" spellcheck="false" /></div>}
+  <ul class="rail">{headings.map(({ depth, slug, text, code }) => <li><a class:list={{ under: depth === 3 }} href={`#${slug}`}>{code ? <code>{text}</code> : text}</a></li>)}</ul>
+</nav>

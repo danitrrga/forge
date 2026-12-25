@@ -1,0 +1,57 @@
+---
+// Every part, wide and at the width of a phone. Each stands in a frame, so it gets the real width and the real window.
+import '../docs/look/docs.css';
+import './library.css';
+import PageTitle from '../components/PageTitle.astro';
+import TopBar from '../components/TopBar.astro';
+import { parts } from './parts';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Library</title>
+  </head>
+  <body>
+    <TopBar name="Plasma" links={[{ title: 'Docs', href: '/docs/' }]} />
+    <main class="wrap shelf">
+      <PageTitle title="Library" text="Every part the docs are made of, working, with all its states. On a wide screen each stands beside its form on a phone." />
+      <button class="btn sm line" type="button" id="light" aria-pressed="false">Light values</button>
+      <ul class="contents">{parts.map(({ id, name }) => <li><a href={`#${id}`}>{name}</a></li>)}</ul>
+      {parts.map(({ id, name, line, window, states = [''] }) => (
+        <article id={id}>
+          <h2 class="t-head">{name}</h2>
+          <p class="t-body">{line} <a href={`/library/${id}`}>Alone</a></p>
+          {states.map((state) => (
+            <div class="pair-of-frames">
+              {['wide', 'phone'].map((size) => (
+                <iframe class={size} title={`${name}${state && `, ${state}`}, ${size}`} src={`/library/${id}${state && `?state=${state}`}`} height={window} data-own={window ? undefined : ''} loading="lazy" />
+              ))}
+            </div>
+          ))}
+        </article>
+      ))}
+    </main>
+  </body>
+</html>
+<script>
+  for (const frame of document.querySelectorAll('iframe')) {
+    if (frame.dataset['own'] === undefined) continue;
+    const fit = () => {
+      const page = frame.contentDocument?.body;
+      if (!page || page.dataset['seen'] !== undefined) return;
+      page.dataset['seen'] = '';
+      new ResizeObserver(() => { frame.height = String(Math.ceil(page.getBoundingClientRect().height)); }).observe(page);
+    };
+    frame.addEventListener('load', fit);
+    fit();
+  }
+  const light = document.querySelector('#light');
+  light?.addEventListener('click', () => {
+    const on = document.documentElement.classList.toggle('light');
+    light.setAttribute('aria-pressed', String(on));
+    for (const frame of document.querySelectorAll('iframe')) frame.contentDocument?.documentElement.classList.toggle('light', on);
+  });
+</script>

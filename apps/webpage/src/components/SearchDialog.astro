@@ -1,0 +1,11 @@
+---
+// Search in the docs. src/docs/search.ts fills it; without a word it lists every page.
+import Icon from './Icon.astro';
+---
+<dialog class="search" id="docs-search" aria-label="Search the docs">
+  <div class="seek"><Icon name="find" /><input type="text" aria-label="Search the docs" placeholder="A word, a command or a line of an error" enterkeyhint="go" autocomplete="off" spellcheck="false" autofocus /><button type="button" data-close aria-label="Close"><Icon name="x" /></button></div>
+  <p role="status"></p>
+  <ul data-results></ul>
+  <footer aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd>choose</span><span><kbd>↵</kbd>open</span><span><kbd>esc</kbd>close</span></footer>
+  <template><li><a><span data-title></span><small data-page></small><p data-words></p></a></li></template>
+</dialog>

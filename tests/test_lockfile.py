@@ -193,6 +193,19 @@ code, out = run(lockfile.cmd_lock, argparse.Namespace(apply=True))
 want("lock --apply with nothing to record writes the file", (code, os.path.exists(lockfile.path()), out.splitlines()[-1]), (0, True, "wrote config/plasma.lock.json"))
 want("... with its empty sections", json.load(open(lockfile.path())) if os.path.exists(lockfile.path()) else None, {"mcp": {}, "plugins": {}, "skills": {}})
 want("... and update --check asks for it no more", "plasma lock --apply" in versions()[1], False)
+# Nothing pinned is a skip. Red before: "= (1, '! nothing to show: config/toolchain.json and config/plasma.lock.json are both empty')".
+real_manifest, toolchain.MANIFEST = toolchain.MANIFEST, os.path.join(lib.STACK, "config", "toolchain.json")
+want("... and update --check is a skip", (versions()[0], versions()[1].strip()),
+     (0, lib.NOT_ARMED + "config/toolchain.json and config/plasma.lock.json pin nothing"))
+# A file that cannot be read pins nothing that anybody knows of: still a failure.
+put(lockfile.path(), "{")
+want("... but not over a lock that cannot be read", versions()[0], 1)
+put(lockfile.path(), "{}")
+put(toolchain.MANIFEST, "{")
+want("... nor over a list that cannot be read", versions()[0], 1)
+os.remove(toolchain.MANIFEST)
+toolchain.MANIFEST = real_manifest
+put(lockfile.path(), lockfile.dumps({"mcp": {}, "plugins": {}, "skills": {}}))
 want("... and a second lock is up to date", "up to date" in run(lockfile.cmd_lock, argparse.Namespace(apply=False))[1], True)
 lib.HOME, lib.STACK = real_home, real_stack
 

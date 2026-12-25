@@ -1,0 +1,29 @@
+---
+import Early from '../components/Early.astro';
+import FirstState from '../components/FirstState.astro';
+import Finale from '../components/Finale.astro';
+import Header from '../components/Header.astro';
+import Hero from '../components/Hero.astro';
+import LetIn from '../components/LetIn.astro';
+import Limits from '../components/Limits.astro';
+import Questions from '../components/Questions.astro';
+import Start from '../components/Start.astro';
+import Tools from '../components/Tools.astro';
+import Page from '../layouts/Page.astro';
+---
+<Page stylesInBody title="Plasma: one setup for every coding agent" description="Skills, MCP servers, hooks and permissions live in one place. Plasma writes them into every project, for Claude Code, Codex and Antigravity.">
+  <FirstState slot="head" />
+  <Early slot="head" />
+  <a class="skip" href="#main">Skip to the content</a>
+  <Header />
+  <main id="main">
+    <Hero />
+    <LetIn />
+    <Tools />
+    <Limits />
+    <Start />
+    <Questions />
+  </main>
+  <Finale />
+</Page>
+<script src="../scripts/main.ts"></script>

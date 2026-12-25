@@ -1,0 +1,10 @@
+---
+import { icons, type IconName } from '../icons';
+
+interface Props {
+  name: IconName;
+}
+
+const { name } = Astro.props;
+---
+<svg class="i" viewBox="0 0 16 16" aria-hidden="true" stroke-linecap="round" stroke-linejoin="round"><path d={icons[name]} /></svg>

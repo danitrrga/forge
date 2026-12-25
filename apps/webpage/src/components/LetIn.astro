@@ -1,0 +1,18 @@
+---
+// Stands right after the first screen: the browser stops here for the stylesheet. Then src/scripts/main.ts draws all of the first screen and shows it at once.
+import styles from '../styles/all.css?url';
+---
+<link rel="stylesheet" href={styles} />
+<script is:inline>
+  {
+    const root = document.documentElement;
+    const after = (ms) => new Promise((go) => setTimeout(go, ms));
+    window.letters = Promise.race([Promise.allSettled([document.fonts.load('400 16px Geist'), document.fonts.load('500 8px "Geist Mono"')]), after(2000)]);
+    // a place further down needs the layout now, still unseen: the browser looks for it only until the page is loaded
+    if (!root.classList.contains('first')) window.letters.then(() => root.classList.replace('wait', 'hold'));
+    // whatever fails, the words are there: after 2 seconds when the script of the page has not come, after 5 when it does not get to its end
+    const show = () => root.classList.remove('wait', 'hold', 'first');
+    after(2000).then(() => window.drawing || show());
+    after(5000).then(show);
+  }
+</script>

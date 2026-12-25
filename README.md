@@ -2,6 +2,8 @@
 
 <img src="docs/assets/banner.png" alt="Plasma: the logo, a ring of fine white dust bent into three lobes, beside the name on a dark ground" width="100%">
 
+[Website](https://plasma.danitrrga.com) · [Docs](https://plasma.danitrrga.com/docs/)
+
 **An agentic development platform for Claude Code: it sets up every project from one checkout (skills, MCP servers, hooks, project files) and takes each change from discuss to plan, parallel worktree execution and review.**
 
 [![ci](https://github.com/danitrrga/plasma/actions/workflows/ci.yml/badge.svg)](https://github.com/danitrrga/plasma/actions/workflows/ci.yml)
@@ -311,8 +313,8 @@ elsewhere (say with your other clones), make `~/stack` a symbolic link to that f
 A project file names one `project_path` for every machine that shares the stack. On a machine where the project's folder is elsewhere, make a
 link at that path (`ln -s FOLDER PROJECT_PATH`; on Windows `cmd /c mklink /J "PROJECT_PATH" "FOLDER"`), then run `plasma sync --apply NAME`.
 
-`plasma init` checks python, git, `claude`, `pnpm` and `codex`, one line each. It asks at most one question,
-and only for a tool it found: manage Codex's config too. `--yes` takes every detected default,
+`plasma init` checks python, git, `claude`, `pnpm`, `node`, `codex` and `agy`, one line each. It asks one question
+for each of Codex and Antigravity that it found: manage its config too. `--yes` takes every detected default,
 `--with a,b` and `--without a,b` switch integrations, and `--from REPO` clones a repository into `~/stack` as your stack.
 It then writes your data into the two homes: `config/plasma.json` (your switches), a project file for the checkout
 itself, an empty MCP registry, `credentials/secrets.json` (mode 600), `config/AGENT-SYSTEM.md` and an empty
@@ -418,6 +420,7 @@ installed another way.
 | Integration | What it adds | What it needs | Default |
 |---|---|---|---|
 | `codex` | `~/.codex/skills`, each project's `.codex/config.toml` and `.agents/skills` links (the project's own skills, its extras and the skills of each plugin it lists, a name of your own winning one a plugin holds; a link of exactly the shape `~/.plasma/plugins/<plugin>/skills/<its name>` is Plasma's by its shape, even if you made it by hand; `.agents/skills` is shared by Codex and Antigravity, so a plugin whose `harness` names either is seen by both), so Codex sees the same skills; with `codex_harness` true in `config/plasma.json` also its hook rows in `~/.codex/hooks.json` (the command guard is not one of them) and each project's MCP servers in `.codex/config.toml`, with it false (the default, Codex as a reviewer) neither, and Plasma takes out only what it wrote | `codex` on PATH | off; `init` offers it when `codex` is found |
+| `agy` | for Antigravity: your common skills in `~/.gemini/config/skills.json`, the command guard in `~/.gemini/config/hooks.json` (in every folder), read-deny rules for your secret stores in `~/.gemini/antigravity-cli/settings.json`, each project's MCP servers in `.agents/mcp_config.json` (git-ignored) and its `.agents/skills` links, and the agents of a listed plugin whose `harness` names agy in `~/.gemini/config/agents/` | `agy` on PATH | off; `init` offers it when `agy` is found |
 | `consent` | one user-scope `PreToolUse` hook row (`hooks/guard_tool_use.py --consent`, `onFailure: block`) that makes a push to a production branch, a command, or an MCP tool that acts on production wait for a yes in a window of its own; production is each project's `production` field and the rules are in `config/gateway.json` | Omarchy and `gum` for the built-in adapter, `python3` | off. Roll back: set `integrations.consent` to `false` and run `plasma sync --apply --all`, which removes the row even when `config/gateway.json` is broken |
 
 ## Bring your own skills
