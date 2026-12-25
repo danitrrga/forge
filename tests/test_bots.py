@@ -23,6 +23,8 @@ Seen failing without the bots type:
   FAIL frozen: guard entries left below = 2, want 0
 Seen failing while the doctor looked at the bots folder itself:
   FAIL all right: guard bots = FAIL (the settings file of the bots folder itself), want PASS, looked at 2 folder(s)
+Seen failing on Linux, where the toy home reads as a home path, while the toy's project files held absolute paths:
+  FAIL lines of plasma doctor  that warn about the bots file = ['FAIL  portable config        3 value(s) with an absolute home path ...
 Planted in every run of `write`, each has to fail with its line:
   Plasma's own exemption given to the bots file: deny rules on Plasma's folders in bot-a = 0, want 2 or more
   the skip of links and other projects' folders taken out: the other project's folder was written = True, want False
@@ -91,7 +93,7 @@ def plugin(name, **manifest):
 
 def bots_file(**over):
     prof = load(os.path.join(sandbox.PLASMA, "examples", "bots.claude.json"))
-    return dict(prof, **dict({"project_path": BOTS, "plugins": ["toyplug"], "permissions": OWN_RULES}, **over))
+    return dict(prof, **dict({"project_path": "~/bots", "plugins": ["toyplug"], "permissions": OWN_RULES}, **over))
 
 
 def home():
@@ -109,9 +111,9 @@ def home():
         plugin("with-" + key, **{key: True})
     plugin("with-env", env={"TOY_KEY": "linear_key"})
     os.makedirs(APP)
-    write(os.path.join(PROJECTS, "app.claude.json"), {"project": "app", "project_path": APP, "command_guard": True, "plugins": ["toyplug"],
+    write(os.path.join(PROJECTS, "app.claude.json"), {"project": "app", "project_path": "~/code/app", "command_guard": True, "plugins": ["toyplug"],
                                                      "writes_tracked_files": False})
-    write(os.path.join(PROJECTS, "other.claude.json"), {"project": "other", "project_path": OTHER})
+    write(os.path.join(PROJECTS, "other.claude.json"), {"project": "other", "project_path": "~/bots/other"})
     write(os.path.join(PROJECTS, "bots.claude.json"), bots_file())
 
 
