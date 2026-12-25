@@ -32,6 +32,9 @@ Seen failing while a project file that could not be read was taken for one that 
   FAIL other.claude.json with no JSON: files the sync of the bots changed = ['bot-a/.claude/settings.local.json', 'other/.claude/settings.local.json', ...
 Seen failing while a project file that could not be read kept the setup from every folder:
   FAIL other.claude.json with no JSON: files the sync of the bots changed = [], want ['bot-a/.claude/settings.local.json']
+Seen failing while a folder kept the `env` and the `skillOverrides` plasma wrote there for a project file that is gone:
+  FAIL project file removed, unchanged: (guard entries, env and skillOverrides) of other = (1, {'env': {'TOY_ENV': '1',
+  'TOY_KEY': 'toy-value'}, 'skillOverrides': {'toy-skill': 'off'}}), want (1, {})
 Planted in every run of `write`, each has to fail with its line:
   Plasma's own exemption given to the bots file: deny rules on Plasma's folders in bot-a = 0, want 2 or more
   the skip of links and other projects' folders taken out: the other project's folder was written = True, want False
@@ -286,6 +289,44 @@ def unreadable():
     return bad
 
 
+def taken_over():
+    """The failures of a sync of the bots over a folder that had a project file of its own: the `env` and `skillOverrides` that plasma
+    wrote for that project go, unless they were edited since, and what another folder's file had of its own stays."""
+    bad, path, secrets = [], os.path.join(PROJECTS, "other.claude.json"), os.path.join(MACHINE, "credentials", "secrets.json")
+    slp, skills = os.path.join(OTHER, SETTINGS), [os.path.join(HOME, ".claude", "skills", n) for n in ("toy-common", "toy-skill")]
+    write(secrets, {"toy_key": "toy-value"})
+    for d in skills:
+        write(os.path.join(d, "SKILL.md"), "---\nname: %s\ndescription: x\n---\n" % os.path.basename(d))
+    for case in ("unchanged", "edited"):
+        bots_folder("bot-a", "other")
+        write(os.path.join(BOTS, "bot-a", SETTINGS), OWN_KEYS)
+        write(path, {"project": "other", "project_path": "~/bots/other", "env": {"TOY_KEY": "${toy_key}"}, "skills_keep": []})
+        code, out = run_sync("--apply", name="other")
+        doc = load(slp) or {}
+        if code or doc.get("env", {}).get("TOY_KEY") != "toy-value" or doc.get("skillOverrides", {}).get("toy-skill") != "off":
+            return bad + ["the sync of the other project = exit %s, want 0, its env and its skillOverrides -- %s" % (code, out)]
+        kept = {}
+        if case == "edited":
+            kept = {"env": dict(doc["env"], MINE="1"), "skillOverrides": dict(doc["skillOverrides"], mine="off")}
+            write(slp, dict(doc, **kept))
+        os.remove(path)
+        runs = [run_sync("--apply") for _ in range(2)]
+        # An edited key is named once, as every edited leftover is: it may still hold a secret.
+        got = [(code, [k for k in OWN_KEYS if "%s was edited by hand, left in place" % k in out]) for code, out in runs]
+        if got != [(1, list(OWN_KEYS)) if kept else (0, []), (0, [])]:
+            bad.append("project file removed, %s: exit code and keys named as edited, of two syncs = %r" % (case, got))
+        for n, wanted in (("other", kept), ("bot-a", OWN_KEYS)):
+            doc = load(os.path.join(BOTS, n, SETTINGS)) or {}
+            got = (len(guards(doc)), {k: doc[k] for k in OWN_KEYS if k in doc})
+            if got != (1, wanted):
+                bad.append("project file removed, %s: (guard entries, env and skillOverrides) of %s = %r, want %r" % (case, n, got, (1, wanted)))
+    write(secrets, {})
+    for d in skills:
+        sandbox.rmtree(d)
+    write(path, {"project": "other", "project_path": "~/bots/other"})
+    return bad
+
+
 def refusals():
     """The failures of what a bots file may hold (lib.project_error)."""
     bad, looked = [], 0
@@ -334,7 +375,7 @@ def group_write():
     code, out = run_sync("--apply")
     if code or "no folder" not in out or files(BOTS):
         bad.append("an empty bots folder = exit %s, files %s, want exit 0, no file and a line that says so -- %s" % (code, sorted(files(BOTS)), out))
-    return bad + unreadable() + refusals()
+    return bad + unreadable() + taken_over() + refusals()
 
 
 def start_row(env, folder):
