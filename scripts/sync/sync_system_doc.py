@@ -167,7 +167,8 @@ def pointer(proj_dir, profs):
 
 
 def read_projects():
-    """({file name: project} for every project, read once; whether one was left out). One that
+    """({file name: project} for every project, read once; whether one was left out). A bots file is no project: no document goes
+    into its folder. One that
     cannot be read or is not a JSON object is named on a '!' line and left out: until attack round
     3 each of this script's three readers json.loaded every file unguarded, so one `{broken`,
     `null` or list project aborted the whole run with a traceback and no project got its doc."""
@@ -178,16 +179,11 @@ def read_projects():
         profs = lib.projects(skipped)
     for name, reason in skipped:
         print("  ! could not read %s: %s" % (os.path.join(lib.PROJECTS, name), reason))
-    return profs, bool(skipped)
+    return {n: p for n, p in profs.items() if not lib.is_bots(p)}, bool(skipped)
 
 
 def _read(p):
     return open(p, encoding="utf-8", newline="").read() if os.path.exists(p) else None
-
-
-def _is_link(path):
-    """A symlink or, on Windows, an NTFS directory junction (os.path.islink is False for one)."""
-    return os.path.islink(path) or getattr(os.path, "isjunction", lambda p: False)(path)
 
 
 def doc_copy_refused(proj_dir):
@@ -196,7 +192,7 @@ def doc_copy_refused(proj_dir):
     claude = os.path.join(proj_dir, ".claude")
     dst = os.path.join(claude, "AGENT-SYSTEM.md")
     for p in (claude, dst):
-        if _is_link(p):
+        if sysutil.is_link(p):
             return "SKIP-doc(%s is a link, which plasma does not write through)" % os.path.relpath(p, proj_dir).replace(os.sep, "/")
     try:
         if not sysutil.is_inside(os.path.realpath(dst), os.path.realpath(proj_dir)):

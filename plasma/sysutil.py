@@ -346,6 +346,11 @@ def leads_out(path, root):
         return real
 
 
+def is_link(path):
+    """A symlink or, on Windows, an NTFS directory junction (os.path.islink is False for one)."""
+    return os.path.islink(path) or getattr(os.path, "isjunction", lambda p: False)(path)
+
+
 def same(a, b):
     """Whether `a` and `b` name the same place: both resolved on this host, then compared in canonical() form (case-blind on Windows
     and macOS, separators and device prefixes unified on Windows)."""
