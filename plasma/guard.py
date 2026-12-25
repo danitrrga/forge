@@ -539,8 +539,9 @@ def _build_catalogue(repo, gh, base, default, provider, tags, globs):
         rc, listing = _git(path, "ls-files", "-z", "--full-name")  # -z: without it git quotes a name that is not plain ASCII
         tracked = [p for p in listing.split("\0") if p] if rc == 0 else []
         for g in (prefix + g for g in (prof.get("protected_paths") or []) if isinstance(g, str)):
-            files = [p for p in tracked if globs.matches(p, g, nocase=True)]
-            # with no file yet it is written too: what comes later is protected from its first file
+            # with no file yet: a path without a wildcard is judged as the file it names, and a pattern is written, so that what comes
+            # later is protected from its first file
+            files = [p for p in tracked if globs.matches(p, g, nocase=True)] or ([] if any(c in g for c in "*?[") else [g])
             if g not in held and (not files or any(tags.rank(tags.classify([p], cat)["severity"]) < tags.rank("critical") for p in files)):
                 new.add(g)
         if default in ((prof.get("production") or {}).get("branches") or []) and tags.rank(tags.owner_merges(cat)) > tags.rank("medium"):

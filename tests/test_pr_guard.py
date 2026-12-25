@@ -681,6 +681,22 @@ def case_nested_project():
     check(sev == "critical", "apps/web/deploy/run.sh classifies %s, want critical" % sev)
 
 
+def case_protected_path_without_files():
+    """Protected paths that no tracked file matches, beside a critical tag of the repository's own. `.env` names one file, which `**/.env`
+    holds, so it is not written; `db/**` is a pattern of which `db/*` holds only a part, so it is.
+    Red (seen): "protected paths without files: the protected paths are ['.env', 'db/**'], want ['db/**']"."""
+    top, _, _ = toy()
+    hub = Hub()
+    r = hub.add("o/a")
+    own = json.loads(open(os.path.join(TOY_GATE, GATE["catalogue"]), encoding="utf-8").read())
+    own["tags"]["area:keys"] = {"floor": "critical", "paths": ["**/.env", "db/*"]}
+    r["files"]["main"][".github/tags.json"] = json.dumps(own)
+    p = project_repo(top, "a", "https://github.com/o/a.git")
+    code, out = run(top, hub, {"a": prof(p, protected_paths=[".env", "db/**"])}, apply=True)
+    paths = (json.loads(read_branch(r, ".github/tags.json") or "{}").get("tags", {}).get(guard.PROTECTED_TAG) or {}).get("paths")
+    check(paths == ["db/**"], "protected paths without files: the protected paths are %s, want ['db/**']: %s" % (paths, out))
+
+
 def case_accented_folder():
     """A protected path in a folder whose name is not plain ASCII, which git quotes in a plain listing, is in the catalogue.
     Red (seen): "an accented folder: the protected paths are None, want ['c\u00f3digo/**']"."""
@@ -1441,7 +1457,7 @@ def case_catalogue_path():
     check(ctl.stdout.strip() == "imported", "control: a module beside the package is not importable once its folder is on sys.path: %s" % ctl.stderr[-200:])
 
 
-for case in (case_find, case_stages, case_pr, case_shared_repository, case_nested_project, case_accented_folder, case_name_not_utf8, case_guard_branch_in_use, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
+for case in (case_find, case_stages, case_pr, case_shared_repository, case_nested_project, case_protected_path_without_files, case_accented_folder, case_name_not_utf8, case_guard_branch_in_use, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where
