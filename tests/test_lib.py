@@ -262,7 +262,10 @@ def project_type_cases(tmp):
              "worktree_guard.worktree_dirs path 'n' is neither absolute nor ~/..."),
             ("a prefix that is a folder", {"project": "x", "worktree_guard": {"write_roots": [{"prefix": "~/.cache/", "why": "w"}]}},
              "worktree_guard.write_roots prefix '~/.cache/' ends in /, not in a name"),
-            ("a wrong object with the guard off", {"worktree_guard": {"on": False, "worktree_dirs": 5}}, "worktree_guard.worktree_dirs is not a list"),
+            # With the guard off the hook is not wired, so what it refuses is no error. Red before: "project_error(a worktree dir without its why,
+            # the guard off) = 'each worktree_guard.worktree_dirs entry is {"path" or "prefix", "why"} with non-empty strings, ...', want None".
+            ("a wrong object with the guard off", {"worktree_guard": {"on": False, "worktree_dirs": 5}}, None),
+            ("a worktree dir without its why, the guard off", {"worktree_guard": {"on": False, "worktree_dirs": [{"path": "~/wt"}]}}, None),
             ("worktree_guard, every key", {"project": "x", "worktree_guard": {
                 "_doc": "note", "on": True, "write_roots": [{"path": "~/n", "why": "w"}], "worktree_dirs": [{"prefix": "~/w-", "why": "w"}]}}, None),
             # Round 10: no "project" and a guard on made sync write `--project None`.

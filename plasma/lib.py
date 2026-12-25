@@ -734,9 +734,11 @@ def project_error(prof):
         name = prof["ui_image"]["dockerfile"]
         if os.path.isabs(name) or ".." in name.replace("\\", "/").split("/"):
             return "ui_image.dockerfile is not a relative name without .."
-    # What the hook would refuse makes it refuse every call in a worktree. A boolean needs no look, so the hook is not loaded for it.
-    if isinstance(prof.get("worktree_guard"), dict):
-        why = _hook_check("worktree_guard", "worktree_guard.py")(prof["worktree_guard"])
+    # What the hook would refuse makes it refuse every call in a worktree. A boolean needs no look, so the hook is not loaded for it, and
+    # with `"on": false` it is not wired (an `on` that is no boolean is one of the things it refuses).
+    params = prof.get("worktree_guard")
+    if isinstance(params, dict) and params.get("on") is not False:
+        why = _hook_check("worktree_guard", "worktree_guard.py")(params)
         if why:
             return why
     # A guard's command is `--project <project>` (skills.guard_command), and the hook reads the

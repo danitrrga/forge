@@ -80,8 +80,8 @@ permissions, env and hooks. The accepted fields and their types are `PROJECT_FIE
 in an error and the project is left out of every sync until it is fixed (`project` row of `plasma doctor NAME`). A field plasma does not know is
 named with the closest one it knows, and the sync goes on; a name that begins with `_` is a note. A few fields change what plasma may
 touch: `frozen` (plasma writes nothing), `writes_tracked_files` (plasma may write files git tracks in the project; by default it writes none),
-`command_guard` and `worktree_guard` (the hooks of section 6; a key or entry of a `worktree_guard` object that its hook refuses is an error like a
-wrong type), `memory` (a backend, below) and `shared` (a team's file inside the repository).
+`command_guard` and `worktree_guard` (the hooks of section 6; while the guard is on, a key or entry of a `worktree_guard` object that its hook refuses is an
+error like a wrong type), `memory` (a backend, below) and `shared` (a team's file inside the repository).
 
 A session profile (`@NAME`) is a variant of one project: its own skills, servers, permissions and env, passed to `claude` by flags, so no
 file of the project is written and two windows run two profiles. `plasma new @NAME` makes one, `plasma start @NAME` runs it, `plasma switch` changes
