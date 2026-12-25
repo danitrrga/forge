@@ -696,21 +696,22 @@ def guard_project_errors(field, only=None):
 def command_guard_smoke(only=None):
     """One result per project that sets command_guard (a frozen one gets no settings, so it is not
     guarded), named `guard <project>`; one PASS when none does. With `only`, that project alone. A bots file has a FAIL for each folder
-    below it that is not in order, and a SKIP while there is none."""
+    below it that is not in order, and a SKIP while there is none; its PASS and its SKIP name the folders left alone."""
     rows, profs = [], lib.projects()
     for name, prof in sorted(profs.items()):
         if only in (None, name) and prof.get("command_guard") is True and not prof.get("frozen"):
             if lib.not_here(prof):
                 rows.append(lib.not_here_result("guard " + name, name))
                 continue
-            folders = lib.setup_folders(prof, profs)[0] if prof.get("project_path") else None
+            folders, left = lib.setup_folders(prof, profs) if prof.get("project_path") else (None, [])
             if folders == []:
-                rows.append(lib.Result("SKIP", "guard " + name, NOT_ARMED + "no folder below %s to look at" % lib.short(prof["project_path"])))
+                rows.append(lib.Result("SKIP", "guard " + name, NOT_ARMED + "no folder below %s to look at%s" % (
+                    lib.short(prof["project_path"]), lib.left_alone(left))))
                 continue
             bad = guard_problems(name, prof, folders)
             rows += [lib.Result("FAIL", "guard " + name, GUARD_FIX % (why, name, skills.GUARD_SCRIPT)) for why in bad] or [lib.Result(
-                "PASS", "guard " + name, "%sone canonical entry, config ok, `%s` refused, `%s` allowed" % (
-                    "looked at %d folder(s), each with " % len(folders) if lib.is_bots(prof) else "", swap.CANARY, swap.BENIGN))]
+                "PASS", "guard " + name, "%sone canonical entry, config ok, `%s` refused, `%s` allowed%s" % (
+                    "looked at %d folder(s), each with " % len(folders) if lib.is_bots(prof) else "", swap.CANARY, swap.BENIGN, lib.left_alone(left)))]
     rows += [lib.Result("FAIL", "guard " + n, "%s -- fix config/projects/%s.claude.json" % (why, n)) for n, why in guard_project_errors("command_guard", only)]
     return rows or lib.Result("PASS", "command guard", "%s does not turn it on, or is frozen" % only if only
                               else "no project turns it on")

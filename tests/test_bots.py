@@ -37,6 +37,8 @@ Seen failing while a folder kept the `env` and the `skillOverrides` plasma wrote
   'TOY_KEY': 'toy-value'}, 'skillOverrides': {'toy-skill': 'off'}}), want (1, {})
 Seen failing while a sync dropped every claim below the bots folder in a folder that is gone, another project's too:
   FAIL files on record below the folders that are gone = [], want ['.../bots/theirs/.claude/settings.local.json', ...
+Seen failing while the guard row did not name the folders it left alone:
+  FAIL folders left alone: guard bots = PASS (looked at 1 folder(s), each with one canonical entry, ...), want PASS, looked at 1 folder(s), linked left alone (a link), ...
 Planted in every run of `write`, each has to fail with its line:
   Plasma's own exemption given to the bots file: deny rules on Plasma's folders in bot-a = 0, want 2 or more
   the skip of links and other projects' folders taken out: the other project's folder was written = True, want False
@@ -591,6 +593,17 @@ def group_doctor():
     write(bots, bots_file())
     want("no folder below", cli.command_guard_smoke("bots"), ("SKIP", "NOT RUN, NOT ARMED", "no folder"))
     deny("no folder below", ("SKIP", "NOT RUN, NOT ARMED", "no folder"))
+
+    # The folders that get nothing from the bots file are named, each with its reason.
+    bots_folder("bot-a", "other")
+    write(os.path.join(BOTS, "tree", ".git"), "gitdir: %s\n" % os.path.join(TOY, "nowhere", ".git", "worktrees", "tree"))
+    write(os.path.join(OUTSIDE, "AGENTS.md"), "# outside\n")
+    sandbox.link_dir(OUTSIDE, os.path.join(BOTS, "linked"))
+    left = ("linked left alone (a link)", "other left alone (the folder of other)", "tree left alone (a linked worktree)")
+    run_sync("--apply")
+    want("folders left alone", cli.command_guard_smoke("bots"), ("PASS", "looked at 1 folder(s)", *left))
+    sandbox.rmtree(os.path.join(BOTS, "bot-a"))
+    want("only folders left alone", cli.command_guard_smoke("bots"), ("SKIP", "NOT RUN, NOT ARMED", "no folder", *left))
     return bad
 
 

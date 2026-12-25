@@ -436,7 +436,7 @@ one, move what it lacks into it and then remove the CLAUDE.md. For the size, tri
 ### doctor: command guard
 For every project with `command_guard: true`: the PreToolUse entry of `hooks/guard_tool_use.py` is in its `settings.local.json`, the guard's config in the stack (`config/guard/NAME.json`) parses, and the wired command
 refuses a canary (`cat ~/.npmrc`) and allows `git status`. The line is named `guard NAME`. For a bots file (section 5) the entry is looked at in every folder
-below it: a FAIL line for each folder that is not in order, a PASS that says how many it looked at, a SKIP while there is no folder. Fix: `plasma sync --apply NAME`; if the entry is there, `hooks/guard_tool_use.py` itself does not refuse and the engine is at fault.
+below it: a FAIL line for each folder that is not in order, a PASS that says how many it looked at, a SKIP while there is no folder; both name the folders the file leaves alone. Fix: `plasma sync --apply NAME`; if the entry is there, `hooks/guard_tool_use.py` itself does not refuse and the engine is at fault.
 
 ### doctor: worktree guard
 For every project with `worktree_guard` on: exactly the canonical entry (matcher included) is wired and a probe in a toy worktree is refused as it should. A FAIL when no project turns it on and it was asked for.

@@ -1567,6 +1567,11 @@ def setup_folders(prof, profs, skipped=()):
     return folders, left
 
 
+def left_alone(left):
+    """The words a line ends with for the folders setup_folders left alone, each with its reason; "" for none."""
+    return "".join("; %s left alone (%s)" % (os.path.basename(path), why) for path, why in left)
+
+
 # A hook plasma writes has one identity (hook_line), a string: the shell line itself on Linux and macOS, and on Windows the exec
 # form's program and arguments as a JSON list (`["C:/.../python.exe", "C:/my plasma/bin/plasma", "session-start"]`), whose parts
 # hook_fields writes as `command` and `args`. A JSON list keeps each argument's bounds, so `["a b", "c"]` and `["a", "b c"]` are two

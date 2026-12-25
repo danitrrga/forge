@@ -137,8 +137,7 @@ def _sync_bots(p):
             continue
         out += inputs.notes + _write_settings(p, inputs)[0]
     owned.forget_gone(p.prof["project_path"], p.prof.get("project") or "", p.ctx.apply)
-    out.append("   %s below %s" % ("%d folder(s)" % len(folders) if folders else "no folder", base)
-               + "".join("; %s left alone (%s)" % (os.path.basename(path), why) for path, why in left))
+    out.append("   %s below %s%s" % ("%d folder(s)" % len(folders) if folders else "no folder", base, lib.left_alone(left)))
     return out + _write_plugins(p)
 
 
