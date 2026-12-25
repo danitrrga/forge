@@ -1,12 +1,10 @@
 # Status: 06-repair-docs-faults
 
 ## Now
-Everything is merged but group 4, pull request 587 of Plasma, head 1ef2a87a. It is built, and read by Claude with a general and a security seat and a recheck. No agent and no run is open.
+Everything is merged but group 4, pull request 587 of Plasma, head 822d8b1d. Its review is complete, with a second reviewer of another vendor, the checks are green and the review record is valid. No agent and no run is open.
 
 ## Resume here
-1. A reviewer of another vendor reads pull request 587. Its brief is `gemini-brief.md` in `.apex-agent/heal06/wednesday/` of the worktree `checks-and-guard`.
-2. With no blocker and no should: `record.py` beside it writes the review record; check it and post it with `apex tags record`. Else repair, recheck, then the record.
-3. The owner merges. Then: comment on issue 582 and close it, remove the worktree and the branch, close this heal.
+The owner merges pull request 587. Then: comment on issue 582 and close it, remove the worktree and the branch, tell whoever keeps the pages that part B of the list of sentences counts, close this heal.
 
 ## Done
 - Group 1: pull request 71 of Apex, merged as 6d306790 (issues 70, 69, 67).
@@ -16,4 +14,4 @@ Everything is merged but group 4, pull request 587 of Plasma, head 1ef2a87a. It 
 - What the reviews left over: issue 588 of Plasma and issue 72 of Apex.
 
 ## Blocked
-Group 4 waits for its second reviewer on 30 December, and then for the owner.
+Group 4 waits for the owner's merge.
