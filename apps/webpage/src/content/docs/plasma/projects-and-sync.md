@@ -28,7 +28,7 @@ Suppose `shop` lives at `~/code/shop`. Your stack holds the skills `release-note
 }
 ```
 
-Without `"writes_tracked_files": false`, Plasma also creates `AGENTS.md` in the project, or adds a block to it, and adds lines to `.gitignore`; [Your stack](/docs/your-stack/#instructions-for-the-agents-of-every-project) says what for. [Project settings](/docs/project-settings/) lists every field.
+Without `"writes_tracked_files": false`, Plasma also creates `AGENTS.md` in the project, or adds a block to it when it already exists, and adds lines to `.gitignore`; see [Your stack](/docs/your-stack/#instructions-for-the-agents-of-every-project) for why. [Project settings](/docs/project-settings/) lists every field.
 
 Preview what Plasma would write with a *dry run*, a check that writes nothing:
 
@@ -74,38 +74,38 @@ server orders left out: NOT RUN, NOT ARMED: secret SHOP_ORDERS_TOKEN is EMPTY/mi
 
 Plasma rewrites what it manages and leaves alone what it does not know about. Hand edits to `skillOverrides`, `env`, the guard hook, or Plasma's deny rules are reset on the next sync, while your own extra `permissions.allow` rules and unknown keys stay.
 
-A server you added with `claude mcp add` is taken out on the next sync of the project, also at a session start. One added with `--scope project` stays, because it stands in the repository's own `.mcp.json`; see [Connect a tool server](/docs/connect-a-tool-server/#servers-you-added-with-claude-mcp-add). To keep a change, make it in your stack.
+A server you added with `claude mcp add` is removed on the next project sync, including at session start. One added with `--scope project` stays, because it lives in the repository's own `.mcp.json`; see [Connect a tool server](/docs/connect-a-tool-server/#servers-you-added-with-claude-mcp-add). To keep a change, make it in your stack.
 
 ## Session start
 
 When you open a new Claude Code session in a registered folder, Plasma checks that project's settings and writes any updates, leaving other running sessions alone. A broken project file never prevents starting a session.
 
-When something was written, you see one line in the session that begins with `plasma --`:
+When Plasma writes changes, the session prints a single line starting with `plasma --`:
 
 ```text
 plasma -- agent config: wrote 2 file(s): ~/code/shop/.claude/settings.local.json, ~/.plasma/state/owned.json
 ```
 
-When something is wrong, the line names it. This one is about a project file with a syntax mistake:
+When something goes wrong, that line names the problem. This example shows a project file with a syntax error:
 
 ```text
 plasma -- ! config/projects/blog.claude.json unreadable ([...]) -- left out of every sync
 ```
 
-These are the other lines you can meet:
+Here are the other messages you may see:
 
 | After `plasma --` | What it means | What to do |
 |---|---|---|
-| `agent config: linked 2: [...]` or `unlinked 1: [...]` | Links were made or taken out, for example skill links for Codex | Nothing |
-| `agent config: moved the user-scope MCP servers [...]` | Servers you added for every project were taken out | See [Connect a tool server](/docs/connect-a-tool-server/#servers-you-added-with-claude-mcp-add) |
-| `agent config: ! [...]` | The sync found a mistake and names it, such as a missing secret | Repair what it names |
-| `agent config: exit 1 [...]` | The sync did not finish everything | Run `plasma sync NAME` with the name of the project to see why |
-| `toolchain: 1 failing: [...]` | A pinned tool, package, or plugin is not installed at its version | Run `plasma toolchain --fix` |
-| `session-start: [...]` | The check itself broke off, for example without `config/plasma.json` | Run `plasma doctor` |
+| `agent config: linked 2: [...]` or `unlinked 1: [...]` | Links were created or removed, such as skill links for Codex | Nothing |
+| `agent config: moved the user-scope MCP servers [...]` | Servers you added globally for all projects were removed | See [Connect a tool server](/docs/connect-a-tool-server/#servers-you-added-with-claude-mcp-add) |
+| `agent config: ! [...]` | The sync found an error and names it, such as a missing secret | Fix what it reports |
+| `agent config: exit 1 [...]` | The sync did not complete everything | Run `plasma sync NAME` with your project's name to see why |
+| `toolchain: 1 failing: [...]` | A pinned tool, package, or plugin is not installed at its pinned version | Run `plasma toolchain --fix` |
+| `session-start: [...]` | The session check itself aborted, for example because `config/plasma.json` is missing | Run `plasma doctor` |
 
-The line is for you; the agent does not get it. No line means that everything was in order and nothing was written.
+This line is only for you; the agent does not see it. If no line appears, everything was already up to date and nothing was written.
 
-A session writes the files of its own project. It also takes out tool servers that somebody added for every project, since no project should get those. `~/.claude/settings.json`, which holds for all projects, is written by `plasma sync --all --apply` or by a session in `~/.plasma/engine`; see [Your stack](/docs/your-stack/#the-project-called-plasma).
+A session start writes only its own project's files. It also removes tool servers added globally for every project, since no project should inherit those. `~/.claude/settings.json`, which applies across all projects, is written by `plasma sync --all --apply` or by a session started in `~/.plasma/engine`; see [Your stack](/docs/your-stack/#the-project-called-plasma).
 
 ## Start a new project from a template
 
@@ -116,7 +116,7 @@ plasma project add newsletter --template node
 plasma project add newsletter --template node --apply
 ```
 
-Plasma creates the folder in `projects_dir`, which is `~/code` by default and has to exist already. It writes `.gitignore`, `README.md`, and the project file, and runs `git init` without committing or adding code; see [Commands](/docs/commands/) for every template.
+Plasma creates the folder inside `projects_dir` (which defaults to `~/code` and must already exist). It writes `.gitignore`, `README.md`, and the project file, then runs `git init` without committing or adding code; see [Commands](/docs/commands/) for the full list of templates.
 
 ## Next steps
 

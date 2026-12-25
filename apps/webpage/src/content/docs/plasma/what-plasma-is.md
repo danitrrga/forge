@@ -7,7 +7,7 @@ When you use a coding agent on several repositories, each project soon grows its
 
 Plasma is a command-line program that keeps those settings in one place on your computer, a folder called your *stack*. You edit a setting once, and `plasma` writes the files your agent reads in each project. It is open source under the Apache 2.0 license, with no account, no remote server, and no background process.
 
-Plasma supports Claude Code fully, and supports Codex and Antigravity partly; see [Coding agents](/docs/coding-agents/).
+Plasma supports Claude Code fully, with partial support for Codex and Antigravity; see [Coding agents](/docs/coding-agents/).
 
 ## A short example
 

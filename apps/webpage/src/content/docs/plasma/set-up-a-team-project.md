@@ -9,7 +9,7 @@ Only Plasma reads `.claude/plasma-project.json`. Teammates without Plasma rely o
 
 ## Set up the repository (first member)
 
-Look at the plan first with `plasma project add ~/code/shop --team`. It writes nothing and names each step on GitHub on a line that begins with `would:`. Add `--no-guard` if the repository's settings should stay as they are; this also leaves out the files for GitHub and the setting `default_branch_protected`.
+Preview the plan first with `plasma project add ~/code/shop --team`. It writes nothing and lists each GitHub step on a line starting with `would:`. Pass `--no-guard` to leave the repository's GitHub settings untouched; that also omits the GitHub files and `default_branch_protected`.
 
 Register your clone as a team project:
 
@@ -69,7 +69,7 @@ Commit `.claude/plasma-project.json` and any generated files you want to keep, t
 
 **`apex docs branch` pushes Apex documents to the `apex-docs` branch on your remote each time they are saved, where everyone can read them in a public repository.**
 
-Your git name and your email address go with them. In a team, Apex writes both into the log of every phase you make or take over, a *phase* being one piece of work, so that the others see whose it is. In a public repository everybody can read them, so set another address in this clone first if you do not want to show yours; see [Use Apex in a team](https://apex.danitrrga.com/docs/use-it-in-a-team/).
+Your git name and email address are pushed with those documents. In a team, Apex records both in the log of every *phase* (a single piece of work) that you create or take over, so teammates can see who owns the phase. Anyone can read that information in a public repository, so set a different address in this clone first if you do not want to expose yours; see [Use Apex in a team](https://apex.danitrrga.com/docs/use-it-in-a-team/).
 
 After pushing, open an agent session in `~/code/shop` and ask the agent to run `apex docs branch`. It creates `.apex/` as a worktree of `apex-docs` so Apex keeps its documents off your default branch.
 
@@ -85,7 +85,7 @@ Clone the repository:
 git clone ADDRESS ~/code/shop
 ```
 
-Register your clone with no extra flags. What Plasma would set up on GitHub is usually there already from the first member, and then nothing changes. If the protection is still missing and you are an admin, this command sets it up, so run it once without `--apply` and read the plan.
+Register your clone with no extra flags. The GitHub setup is usually already in place from the first member, in which case nothing changes on GitHub. If protection is still missing and you are a repository admin, this command sets it up, so run it without `--apply` first and review the plan.
 
 **If Apex is installed on your computer, `gh` is logged in as an admin of the repository, and the clone has a GitHub `origin` remote, `--apply` changes the repository's settings on GitHub for the whole team at once and opens a pull request.**
 
@@ -102,7 +102,7 @@ plasma project add ~/code/shop --apply
 
 `is kept as it is` confirms Plasma linked `~/stack/config/projects/shop.claude.json` to the team file.
 
-Install any listed plugin (for example `plasma plugin add danitrrga/apex`) and run `plasma sync shop --apply`. Then open an agent session in `~/code/shop` and ask the agent to run `apex docs branch` once to create `.apex/`. Your name and email address then go with your documents too, as described [above](#set-up-the-repository-first-member).
+Install any listed plugin (for example `plasma plugin add danitrrga/apex`) and run `plasma sync shop --apply`. Then open an agent session in `~/code/shop` and ask the agent to run `apex docs branch` once to create `.apex/`. Your git name and email address are pushed with your documents too, as described [above](#set-up-the-repository-first-member).
 
 Check what is missing on this computer:
 
@@ -124,8 +124,8 @@ After a teammate pushes a change to `.claude/plasma-project.json`, run `git pull
 
 Each setting lives in one file only, except `plugins`, which combines both lists:
 
-- **Team file**: `plugins`, `skills_keep`, `checks`, `protected_paths`, `default_branch_protected`, `docs_branch`, `team`, `checks_quick`, `worktree_setup`, and `check_timeout_s`. Two fields without any effect are accepted there as well, `linear_project` and `framework`, the latter only as `false`; you can delete them. Review changes like code because check commands run on every member's computer.
-- **Your project file**: `servers`, `permissions`, `hooks`, `env`, and local preferences. Plasma refuses those four in the team file. For a tool server that everybody gets, use `.mcp.json` in the repository. Edit that file yourself, because [the guard](/docs/the-guard/) keeps agents from reading or changing it.
+- **Team file**: `plugins`, `skills_keep`, `checks`, `protected_paths`, `default_branch_protected`, `docs_branch`, `team`, `checks_quick`, `worktree_setup`, and `check_timeout_s`. Two no-op fields are also accepted there, `linear_project` and `framework` (only when set to `false`), and can be deleted. Review changes like code because check commands run on every member's computer.
+- **Your project file**: `servers`, `permissions`, `hooks`, `env`, and local preferences. Plasma rejects those four in the team file. For a tool server shared by everyone, use `.mcp.json` in the repository. Edit that file yourself, because [the guard](/docs/the-guard/) blocks agents from reading or changing it.
 
 See [Project settings](/docs/project-settings/) for the full list of fields.
 

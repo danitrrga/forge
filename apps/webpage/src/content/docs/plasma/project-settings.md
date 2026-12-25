@@ -41,7 +41,7 @@ Claude Code plugins (`name@marketplace`) to keep enabled in this project; distin
 
 Type: list of texts. Team file: yes.
 
-Plasma plugins from `~/.plasma/plugins/` to enable here (such as `["apex"]`), bringing their skills, permission rules, and instruction text; install each first with `plasma plugin add OWNER/REPO`. Unlike other team fields, entries from the project file and the shared team file combine, and Claude Code plugin names containing `@` are refused. The instruction text reaches the agent only with `"writes_tracked_files": true`, because it goes into `AGENTS.md`; see [Your stack](/docs/your-stack/#instructions-for-the-agents-of-every-project).
+Plasma plugins from `~/.plasma/plugins/` to enable here (such as `["apex"]`), bringing their skills, permission rules, and instruction text; install each first with `plasma plugin add OWNER/REPO`. Unlike other team fields, entries from the project file and the shared team file combine, and Claude Code plugin names containing `@` are refused. The instruction text reaches the agent only when `"writes_tracked_files": true` is set, because Plasma writes it into `AGENTS.md`; see [Your stack](/docs/your-stack/#instructions-for-the-agents-of-every-project).
 
 ## `plugin_settings`
 
@@ -53,13 +53,13 @@ Per-project overrides for Plasma plugin settings keyed by plugin name (for examp
 
 Type: list of texts. Team file: no.
 
-Server names from the repository's own `.mcp.json` to approve, written as `enabledMcpjsonServers` in `.claude/settings.local.json` (servers in `servers` need no approval). An empty list approves none, though headless sessions still start any `.mcp.json` server not listed in `mcpjson_disabled`. Edit `.mcp.json` yourself, because [the guard](/docs/the-guard/) keeps agents from reading or changing it.
+Server names from the repository's own `.mcp.json` to approve, written as `enabledMcpjsonServers` in `.claude/settings.local.json` (servers in `servers` need no approval). An empty list approves none, though headless sessions still start any `.mcp.json` server not listed in `mcpjson_disabled`. Edit `.mcp.json` yourself, because [the guard](/docs/the-guard/) blocks agents from reading or changing it.
 
 ## `mcpjson_disabled`
 
 Type: list of texts. Team file: no.
 
-Server names from the repository's `.mcp.json` that must not start here, written as `disabledMcpjsonServers`. This is the only setting that blocks a repository server in sessions that nobody watches.
+Server names from the repository's `.mcp.json` that must not start here, written as `disabledMcpjsonServers`. This is the only setting that blocks a repository server in unattended sessions.
 
 ## `claude_md_excludes`
 
@@ -71,15 +71,15 @@ Paths to `CLAUDE.md` files that Claude Code should skip in this project, written
 
 Type: object of texts. Team file: no.
 
-Environment variables set for agent sessions in this project, with a leading `~` expanded to your home folder. Write a secret as `${NAME}`, alone or inside a longer value, and keep its value in `~/.plasma/credentials/secrets.json`.
+Environment variables set for agent sessions in this project, with a leading `~` expanded to your home folder. Write a secret as `${NAME}`, either alone or inside a longer value, and store its value in `~/.plasma/credentials/secrets.json`.
 
-A secret that is missing on this computer is an error here, unlike a missing secret of a server. The sync prints a line such as this one, ends with exit code `1`, and leaves the variable out. Everything else is written:
+Unlike a missing server secret, a missing secret here is an error. The sync prints a line like the one below, exits with code `1`, and omits the variable, while still writing everything else:
 
 ```text
 ! env TOK -> secret NOPE is EMPTY/missing
 ```
 
-Add the secret to `secrets.json` and sync again. On a second computer that does not need the variable, any value ends the error.
+Add the secret to `secrets.json` and sync again. On a second computer that does not need the variable, any value clears the error.
 
 ## `permissions`
 
@@ -103,13 +103,13 @@ When `true`, Plasma writes nothing for this project and leaves existing files as
 
 Type: true or false. Team file: no.
 
-Marks that the project has a user interface, written as `project.ui` for Apex so its discussion step offers demos; toggle with `plasma config NAME --on option:ui --apply`. The instruction that [`verdict_command`](#verdict_command) adds to `AGENTS.md` needs it as well.
+Marks that the project has a user interface, written as `project.ui` for Apex so its discussion step offers demos; toggle with `plasma config NAME --on option:ui --apply`. The instruction that [`verdict_command`](#verdict_command) adds to `AGENTS.md` also requires this setting.
 
 ## `writes_tracked_files`
 
 Type: true or false. Team file: no.
 
-When `false`, Plasma never edits git-tracked files, putting ignore lines in `.git/info/exclude` for this clone only and withholding `.claude/AGENT-SYSTEM.md` until the repository ignores it. `plasma project add` sets `false` unless you pass `--writes-tracked-files`, while omitting the field counts as `true`. With `true`, Plasma also writes a block into `AGENTS.md`; [Your stack](/docs/your-stack/#instructions-for-the-agents-of-every-project) says what stands in it.
+When `false`, Plasma never edits git-tracked files, putting ignore lines in `.git/info/exclude` for this clone only and withholding `.claude/AGENT-SYSTEM.md` until the repository ignores it. `plasma project add` sets `false` unless you pass `--writes-tracked-files`, while omitting the field counts as `true`. With `true`, Plasma also writes a block into `AGENTS.md`; see [Your stack](/docs/your-stack/#instructions-for-the-agents-of-every-project) for what goes into that block.
 
 ## `enableAllProjectMcpServers`
 
@@ -127,22 +127,22 @@ When `true`, checks each agent command before it runs to block secret reads and 
 
 Type: object or true or false. Team file: no.
 
-When `true`, an agent that works in a git worktree is refused when it writes outside that worktree, except to temporary folders. Use it when several agents work on one repository at once, so that none of them changes the main folder or another agent's files by mistake. The project has to be a git repository.
+When `true`, an agent working in a git worktree is blocked from writing outside that worktree, except to temporary folders. Use this when several agents work on one repository at once, so none of them edits the main folder or another agent's files by mistake. The project must be a git repository.
 
-The guard reads the file tools and the words of a shell command, and it does not run them. So it does not see everything: a script that works out by itself where it writes, or `git -C ~/code/shop reset --hard` on the main folder, gets past it. It prevents mistakes; it is no wall.
+The guard inspects file-tool calls and shell command text without running them. As a result, it does not catch everything: a script that computes its own write destination, or `git -C ~/code/shop reset --hard` targeting the main folder, gets past the guard. It helps prevent mistakes rather than acting as a security boundary.
 
-The guard also decides where worktrees may stand. `git worktree add` is refused, from the main folder too, unless the worktree goes directly under `.claude/worktrees/` in the project:
+The guard also controls where worktrees are allowed to live. `git worktree add` is refused, even from the main folder, unless the worktree goes directly under `.claude/worktrees/` in the project:
 
 ```text
 worktree_guard: BLOCKED - git worktree add puts a worktree at ~/code/shop-fix. Worktrees of this project live only directly under ~/code/shop/.claude/worktrees; [...]
 ```
 
-To allow more, write an object with one or both of these lists in place of `true`:
+To allow additional locations, pass an object with one or both of these lists instead of `true`:
 
 | Key | What it allows |
 |---|---|
-| `write_roots` | Folders outside the worktree that an agent may write to |
-| `worktree_dirs` | Other folders in which worktrees may stand, for example those of a program that makes them for you |
+| `write_roots` | Folders outside the worktree that an agent is allowed to write to |
+| `worktree_dirs` | Additional folders where worktrees are allowed to live, such as folders used by a program that creates worktrees for you |
 
 ```json
   "worktree_guard": {
@@ -155,22 +155,22 @@ To allow more, write an object with one or both of these lists in place of `true
   }
 ```
 
-Each entry needs `why`, a note for you, and either `path` or `prefix`. A `path` is one folder. A `prefix` such as `~/.cache/shop-` stands for every folder whose name begins that way.
+Each entry requires `why` (a note for you) and either `path` or `prefix`. A `path` matches one folder. A `prefix` such as `~/.cache/shop-` matches every folder whose path starts with that text.
 
-Keep the two list names. If `path` and `why` stand directly in the object, the sync accepts it, and the guard then refuses every write and every shell command inside a worktree with `worktree_guard has unknown key(s) ['path', 'why']`. Reading files still works. `plasma doctor shop` shows this as a `FAIL` of `worktree guard`.
+Keep those two list names. If you put `path` and `why` directly in the object, the sync accepts the file, and the guard then refuses every write and every shell command inside a worktree with `worktree_guard has unknown key(s) ['path', 'why']`. Reading files still works, and `plasma doctor shop` reports this as a `FAIL` under `worktree guard`.
 
-Add `"on": false` to keep the lists in the file without switching the guard on.
+Add `"on": false` to keep the lists in the file without turning the guard on.
 
 ## `verdict_command`
 
 Type: text. Team file: no.
 
-Project command that opens a comparison page for choosing between screen variants (for example `"pnpm verdict"`), which cannot be empty. It reaches the agent in one of two ways:
+Project command that opens a comparison page for choosing between screen variants (for example `"pnpm verdict"`); it must not be empty. The command reaches the agent in one of two ways:
 
-- With Apex in `plugins`, Plasma passes it to Apex in `.claude/apex.json`, whatever `ui` says.
-- With `"ui": true` and `"writes_tracked_files": true` together, Plasma writes an instruction into `AGENTS.md` that tells the agent to use this command instead of asking in chat.
+- When Apex is in `plugins`, Plasma passes the command to Apex in `.claude/apex.json`, regardless of `ui`.
+- When both `"ui": true` and `"writes_tracked_files": true` are set, Plasma writes an instruction into `AGENTS.md` telling the agent to use this command instead of asking in chat.
 
-In a project with neither, which is what `plasma project add` makes, the field changes nothing. Write the instruction into your own `AGENTS.md` then.
+In a project with neither, which is the default from `plasma project add`, this field has no effect; write the instruction into your own `AGENTS.md` instead.
 
 ## `memory_lite_store`
 
@@ -190,9 +190,9 @@ Type: object. Team file: no.
 
 Declares production branches and commands, such as `{"branches": ["main"], "commands": ["pnpm deploy"]}`, so Apex never pushes to those branches; a plugin whose command rules overlap stays on, losing only those rules and its skills (with a `!` line and exit `1`). With `integrations.consent` on Linux, matching pushes and commands also trigger the consent prompt.
 
-An entry in `commands` is the beginning of a command, or the exact name of a tool from a tool server, such as `mcp__orders__refund`. What the window shows and what the agent is told: [Stack settings](/docs/stack-settings/#integrationsconsent).
+Each entry in `commands` is either a command prefix or the exact name of a tool from a tool server, such as `mcp__orders__refund`. For what the prompt shows and what the agent is told, see [Stack settings](/docs/stack-settings/#integrationsconsent).
 
-If the default branch on GitHub is one of `branches`, `plasma guard` also makes you the one who merges every change from `medium` up; see [Protect a repository](/docs/protect-a-repository/#mark-your-own-paths-as-risky).
+If the default branch on GitHub is listed in `branches`, `plasma guard` also requires you to merge every change rated `medium` or higher yourself; see [Protect a repository](/docs/protect-a-repository/#mark-your-own-paths-as-risky).
 
 ## `framework`
 
@@ -216,7 +216,7 @@ Commands that must pass before a plugin such as Apex accepts work (for example `
 
 Type: list of texts. Team file: yes.
 
-File patterns (for example `["db/migrations/**"]`) that require the strictest review in Apex. `plasma guard` writes them into `.github/tags.json` as `critical`, so on GitHub you merge every pull request that touches one of them yourself. A pattern counts there only once a file that matches it is in the repository, so run `plasma guard NAME --apply` again after you add the first such file; see [Protect a repository](/docs/protect-a-repository/#mark-your-own-paths-as-risky). Plasma cannot infer these, so the `framework fields` check reminds you when they are unset.
+File patterns (for example `["db/migrations/**"]`) that require the strictest review in Apex. `plasma guard` writes them into `.github/tags.json` as `critical`, so on GitHub you merge every pull request touching those paths yourself. A pattern takes effect on GitHub only once a matching file exists in the repository, so run `plasma guard NAME --apply` again after adding the first matching file; see [Protect a repository](/docs/protect-a-repository/#mark-your-own-paths-as-risky). Plasma cannot infer these patterns, so the `framework fields` check reminds you when they are unset.
 
 ## `linear_project`
 
@@ -284,7 +284,7 @@ Type: object. Team file: no.
 
 Profiles offered for this project, shaped as `{"default": "base", "offered": {"docs": {}}}` with both keys required (`default` labels the base setup and cannot appear in `offered`, and a list in `offered` excludes the project from sync); run `plasma new @NAME --apply` to create one. Each offered profile is self-contained and requires `~/stack/config/profile-defs/NAME.json`.
 
-This is the entry that `plasma new @docs` writes into the project file of `shop`:
+Here is the entry `plasma new @docs` writes into `shop`'s project file:
 
 ```json
   "profiles": {
@@ -303,15 +303,15 @@ This is the entry that `plasma new @docs` writes into the project file of `shop`
   }
 ```
 
-An offered profile can have three keys, and all are optional:
+An offered profile accepts three optional keys:
 
 | Key | Type | What it does |
 |---|---|---|
-| `skills` | list of texts | Skills of the profile in this project, or a group as `"@writing"`. They add to the `skills` of the definition. |
-| `plugins` | list of texts | Claude Code plugins, added to those of the definition. |
-| `servers` | object of texts | For each kind of server the definition names under `server_kinds`, the server from your server list that fills it here. |
+| `skills` | list of texts | Skills for the profile in this project, or a group written as `"@writing"`. Added to the `skills` in the definition. |
+| `plugins` | list of texts | Claude Code plugins, added to those in the definition. |
+| `servers` | object of texts | Maps each server kind listed under `server_kinds` in the definition to a server from your server list. |
 
-The kind stands on the left and the server on the right. `plasma new` uses the same word for both, but they may differ: a definition that asks for the kind `tickets` can get `shop-tickets` in one project and `blog-tickets` in another. A kind without a server, or a server for a kind that the definition does not name, is an error; see [Make a profile](/docs/make-a-profile/#change-the-servers-of-a-profile).
+The kind goes on the left and the server name on the right. `plasma new` uses the same name for both, though they can differ: a definition asking for the `tickets` kind can map to `shop-tickets` in one project and `blog-tickets` in another. Leaving a kind without a server, or mapping a server to a kind that the definition does not list, is an error; see [Make a profile](/docs/make-a-profile/#change-the-servers-of-a-profile).
 
 ## `repos`
 
@@ -329,4 +329,4 @@ When `true`, turns on Apex's multi-person workflow so each phase takes its issue
 
 Type: true or false. Team file: yes.
 
-When `true`, tells Apex to keep its documents on a branch of their own, `apex-docs`, for a team or for one person; it pushes them on each save, so everyone can read them in a public repository. `plasma project add --team` with Apex and the guard sets it by itself, and each person runs `apex docs branch` once in their clone after syncing.
+When `true`, tells Apex to store its documents on a separate `apex-docs` branch, whether for a team or a solo project; Apex pushes them on every save, so anyone can read them in a public repository. `plasma project add --team` sets this automatically when used with Apex and the guard, and each person runs `apex docs branch` once in their clone after syncing.

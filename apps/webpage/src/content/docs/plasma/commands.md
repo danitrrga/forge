@@ -7,20 +7,20 @@ description: "Every plasma command and flag, with one real call each."
 
 This page lists every `plasma` command and flag; run `plasma COMMAND --help` for inline help or `plasma --version` to print the commit for a bug report. Most commands that write files preview changes until you add `--apply`, except `plasma init`, `plasma plugin add`, `plasma plugin remove`, `plasma export`, `plasma toolchain --fix`, and `plasma session-start`, which write at once. In arguments, `NAME` is a project and `@NAME` is a profile of the project whose folder you are in; in output, `config/...` means `~/stack/config/...` and `credentials/...` means `~/.plasma/credentials/...`.
 
-Every command ends with an exit code, which matters when a script calls it:
+Every command returns an exit code, which matters when calling Plasma from a script:
 
 | Code | Meaning |
 |---|---|
-| `0` | Done. |
-| `1` | Something failed, or Plasma would not do it, for example `plasma sync` with a project it does not know. |
-| `2` | The call is wrong or asks for something that cannot be, for example a server without its secret or a profile that exists already. |
+| `0` | Success. |
+| `1` | Something failed or Plasma refused the action, such as running `plasma sync` on an unknown project. |
+| `2` | Invalid arguments or an impossible request, such as enabling a server without its secret or creating a profile that already exists. |
 | `77` | A check could not run. |
-| `124` | The task of `plasma run` took too long. |
-| `127` | `plasma start` or `plasma run` did not find `claude` on your `PATH`, or `plasma start` found it and could not start it. |
+| `124` | The `plasma run` task timed out. |
+| `127` | `plasma start` or `plasma run` could not find `claude` on `PATH`, or `plasma start` found it and could not launch it. |
 
 ## `plasma sync`
 
-Bring each project's agent settings, servers, skills, and guards in line with your stack; lines starting with `!` report problems. Run it after editing `~/stack`, or pass a project `NAME` to sync that project (which also takes out [servers you added with `claude mcp add`](/docs/connect-a-tool-server/#servers-you-added-with-claude-mcp-add)); starting a new session syncs its project automatically.
+Bring each project's agent settings, servers, skills, and guards in line with your stack; lines starting with `!` report problems. Run it after editing `~/stack`, or pass a project `NAME` to sync that project (which also removes [servers you added with `claude mcp add`](/docs/connect-a-tool-server/#servers-you-added-with-claude-mcp-add)); starting a new session syncs its project automatically.
 
 ```sh
 plasma sync shop --apply
@@ -29,7 +29,7 @@ plasma sync shop --apply
 | Flag | What it does |
 |---|---|
 | `--apply` | Write changes to disk instead of doing a dry run; requires a project `NAME` or `--all` so you do not overwrite everything by mistake. |
-| `--migrate` | Convert `CLAUDE.md` to `AGENTS.md` and `CLAUDE.local.md` to `AGENTS.local.md` without running other sync steps, only in projects with `writes_tracked_files: true`; use when the `agents md` check reports shadowing, and add `--apply` with a project `NAME` or `--all` to write. |
+| `--migrate` | Convert `CLAUDE.md` to `AGENTS.md` and `CLAUDE.local.md` to `AGENTS.local.md` without running other sync steps, only in projects with `writes_tracked_files: true`; use when the `agents md` check line names this command, and add `--apply` with a project `NAME` or `--all` to write. |
 | `--all` | Include every project and user-scope files such as `~/.claude/settings.json`; cannot be combined with a project `NAME`. |
 
 ## `plasma skills`
@@ -54,7 +54,7 @@ plasma prune
 
 | Flag | What it does |
 |---|---|
-| `--apply` | Remove the listed worktrees and rows, rechecking each one right before deletion so modified worktrees are kept. Nothing runs this by itself; [Health checks](/docs/health-checks/#orca-leftovers) shows how to run it every hour. |
+| `--apply` | Remove the listed worktrees and rows, rechecking each one right before deletion so modified worktrees are kept. Nothing runs this automatically; [Health checks](/docs/health-checks/#orca-leftovers) shows how to schedule it hourly. |
 
 ## `plasma guard`
 
@@ -109,7 +109,7 @@ plasma plugin add danitrrga/apex
 |---|---|
 | `--edit PATH` | With `add NAME`, link an existing local folder containing `plasma-plugin.json` so edits take effect right away while developing a plugin. |
 | `--name NAME` | Set the plugin name when it differs from the repository name. |
-| `--key-var VAR` | Secret name in `~/.plasma/credentials/secrets.json` used for one private-repository download without being written anywhere; defaults to `GITHUB_TOKEN`. The secret has to be the login token of `gh` or a classic token with the `repo` scope; a fine-grained token does not work. |
+| `--key-var VAR` | Secret name in `~/.plasma/credentials/secrets.json` used for one private-repository download without being written anywhere; defaults to `GITHUB_TOKEN`. The secret must be your `gh` login token or a classic token with the `repo` scope; fine-grained tokens do not work. |
 | `--apply` | With `update`, move the plugin to the latest commit and install it instead of showing only the old and new commits. |
 
 ## `plasma toolchain`
@@ -122,7 +122,7 @@ plasma toolchain --fix
 
 | Flag | What it does |
 |---|---|
-| `--fix` | Install missing tools and Python packages immediately at their pinned versions without `--apply`. A tool that is there only in another version gets the pinned one beside it; a Python package in another version is left as it is ([what `--fix` does](/docs/stack-settings/#what---fix-does)). On Linux and macOS, Python packages go into the Python that `mise` names; on Windows, into the Python Plasma runs in. |
+| `--fix` | Install missing tools and Python packages immediately at their pinned versions without `--apply`. If a tool is installed only at a different version, the pinned version is installed alongside it; a Python package at a different version is left alone ([what `--fix` does](/docs/stack-settings/#what---fix-does)). On Linux and macOS, Python packages install into the Python selected by `mise`; on Windows, into the Python running Plasma. |
 
 ## `plasma start`
 
@@ -154,13 +154,13 @@ plasma list shop
 
 Toggle skills, groups of skills, servers, or options for a project without editing files by hand (a profile `@NAME` takes only skills and groups, no servers or options); defaults to the project of the current folder.
 
-On Linux and macOS, the command without flags opens a list in the terminal. The arrow keys move, space switches an entry on or off, Enter confirms, and Esc leaves without a change. On Windows this list does not exist, so use `--on` and `--off`.
+On Linux and macOS, running the command without flags opens a list in the terminal. Use the arrow keys to move, space to toggle an entry, Enter to confirm, and Esc to exit without making changes. On Windows this list is not available, so use `--on` and `--off`.
 
-A *group* is a folder of skills, and the command line calls it `set:`. For a profile, `--on set:writing` and `--off set:writing` both work. For a project, `--off set:writing` takes out an `"@writing"` that stands in `skills_keep`. `--on set:writing` is refused there with `has no skill_keep.extras row`, unless the project has an entry in [`skill_keep.extras`](/docs/stack-settings/#skill_keepextras); add `"@writing"` to `skills_keep` in the project file instead.
+A *group* is a folder of skills, prefixed with `set:` on the command line. `--on set:writing` and `--off set:writing` work for both profiles and projects. For a project, they add or remove `"@writing"` in its `skills_keep`, or update the project's entry in [`skill_keep.extras`](/docs/stack-settings/#skill_keepextras) if it has one. A project that keeps every skill already includes the group, so `--on set:writing` prints `already kept` and writes nothing.
 
-After a change it prints the command that undoes it. Where no command can, such as after `--off set:writing` in a project, it prints what stood there, so that you can write it back.
+After making a change, the command prints the undo command. In the rare case where no command can undo the change, it prints the previous value so you can restore it manually.
 
-A single skill cannot be switched off while its group is on. For a profile, the command refuses and prints the two commands that work. For a project with `"@writing"` in `skills_keep`, it prints `nothing to change (skill:proofread already off)`, although the skill stays on. In both cases, take the group out and name the skills to keep: `plasma config blog --off set:writing --on skill:headline --apply`.
+You cannot turn off a single skill while its group is on. The command refuses with exit code `2` and prints the two commands that work, for both projects and profiles: one removes the entire group, and the other also names the skills to keep: `plasma config blog --off set:writing --on skill:headline`. If the skill is also listed by its own name, both commands start with `--off skill:proofread`. Add `--apply` to the command you choose.
 
 ```sh
 plasma config shop --on skill:release-notes --apply
@@ -169,7 +169,7 @@ plasma config shop --on skill:release-notes --apply
 | Flag | What it does |
 |---|---|
 | `--on TYPE:NAME` | Enable a `skill:`, a group of skills with `set:`, a `server:`, or `option:` (`ui`, `command_guard`, or `enableAllProjectMcpServers`); repeatable, and refuses servers with missing secrets. |
-| `--off TYPE:NAME` | Disable a skill, group, server, or option using the same `TYPE:NAME` names, also one whose folder or entry is gone; all changes in one call write together or not at all, the last skill in a list cannot be removed, and in a project without `skills_keep` no single skill can be switched off. |
+| `--off TYPE:NAME` | Disable a skill, group, server, or option using the same `TYPE:NAME` names, including one whose folder or entry is gone; all changes in one call apply together or not at all, the last skill in a list cannot be removed, and in a project without `skills_keep` no single skill can be turned off. |
 | `--apply` | Write changes without prompting and sync the project; without it, terminals ask to confirm and non-interactive callers get a dry run. |
 | `--yes` | Same as `--apply`. |
 | `--json` | Print the planned or written changes as JSON. |
@@ -213,7 +213,7 @@ plasma lock --apply
 
 ## `plasma update`
 
-Move Plasma itself, your plugins, your stack, and the pinned tools and online skills to their newest version, write the setup of every project, and check it; a broken new version goes back. Writes immediately without a `NAME`; with one (a tool, a plugin, or `plasma`) it only shows the newer version until you add `--apply`. Entries with `"track": "frozen"` never move.
+Update Plasma itself, your plugins, your stack, and pinned tools and online skills to their latest versions, rewrite every project's setup, and check it; if the updated version is broken, Plasma reverts it. Writes immediately without a `NAME`; with one (a tool, a plugin, or `plasma`), it only shows the newer version until you add `--apply`. Entries with `"track": "frozen"` never update.
 
 ```sh
 plasma update --dry-run
@@ -221,15 +221,15 @@ plasma update --dry-run
 
 | Flag | What it does |
 |---|---|
-| `--dry-run` | Show what would move and write nothing. |
-| `--apply` | With a `NAME`, move only that part; after a plugin or `plasma`, run `plasma skills --apply` and `plasma sync --all --apply` yourself. |
-| `--all` | Alone, the same as `--dry-run`; with `--apply`, the same as `plasma update` without flags. Cannot be combined with a `NAME`. |
-| `--check` | Print current versions offline without writing anything; fails if `~/stack/config/plasma.lock.json` does not exist. |
+| `--dry-run` | Show what would update without writing anything. |
+| `--apply` | With a `NAME`, update only that part; after updating a plugin or `plasma`, run `plasma skills --apply` and `plasma sync --all --apply` yourself. |
+| `--all` | Alone, behaves like `--dry-run`; with `--apply`, behaves like `plasma update` with no flags. Cannot be combined with a `NAME`. |
+| `--check` | Print current versions offline without writing anything; fails if `~/stack/config/plasma.lock.json` does not exist. When nothing is pinned, it prints `NOT RUN, NOT ARMED: [...]` and exits `0`. |
 | `--md` | With `--check`, format the output as Markdown tables ready for release notes. |
 
 ## `plasma init`
 
-First-time setup after installation: creates `~/stack` and `~/.plasma`, asks whether to manage each detected agent, installs tools pinned in `config/toolchain.json` when that file exists, and runs `skills`, `sync`, and `doctor`. Writes immediately with no dry run, keeps existing files untouched, continues past a failing step while reporting it with exit code `1`, and refuses to run a second time with `already initialised`. There is one exception: when the check [`git hooks`](/docs/health-checks/#git-hooks) fails, a second `plasma init` repairs that one setting and changes nothing else.
+First-time setup after installation: creates `~/stack` and `~/.plasma`, asks whether to manage each detected agent, installs tools pinned in `config/toolchain.json` when that file exists, and runs `skills`, `sync`, and `doctor`. Writes immediately with no dry run, keeps existing files untouched, continues past a failing step while reporting it with exit code `1`, and refuses to run a second time with `already initialised`. There is one exception: when the [`git hooks`](/docs/health-checks/#git-hooks) check fails, running `plasma init` again repairs that setting and changes nothing else.
 
 ```sh
 plasma init
@@ -244,7 +244,7 @@ plasma init
 
 ## `plasma new`
 
-Create a profile (`@NAME`) for the project in the current folder. On Linux and macOS it lets you choose the skills and servers from lists in the terminal. The arrow keys move, space switches an entry on or off, Enter confirms, and Esc leaves without a change. On Windows, and for an agent or a script, every answer has to be a flag (`--groups` or `--skills`, plus `--server`, using `--server none` for no servers). Use `plasma project add` to create or register a project instead.
+Create a profile (`@NAME`) for the project in the current folder. On Linux and macOS, it lets you pick skills and servers from terminal lists: use the arrow keys to move, space to toggle an entry, Enter to confirm, and Esc to exit without making changes. On Windows, and when called by an agent or script, every choice must be passed via flags (`--groups` or `--skills`, plus `--server`, using `--server none` for no servers). Use `plasma project add` to create or register a project instead.
 
 ```sh
 plasma new @docs --groups writing --apply
@@ -262,9 +262,9 @@ plasma new @docs --groups writing --apply
 
 Register an existing folder with `plasma project add PATH`, or create a new project in your existing `projects_dir` with `--template`; refuses projects already registered. Prints a sectioned plan without writing until `--apply`, listing steps it cannot finish under `missing` while continuing the rest. An existing git repository with `package.json` or `pyproject.toml` and no `.github/workflows/ci.yml` also gets the repo kit for GitHub checks (`.github/`, `lefthook.yml`, and `pnpm-workspace.yaml` or `uv.toml`), uncommitted, with no flag to skip only the kit.
 
-With `--apply`, this command can also change settings on GitHub. When a plugin with the review gate is installed, such as Apex, `gh` is logged in as an admin, and the folder has a GitHub `origin`, it protects the default branch and opens a pull request at once. The plan without `--apply` shows these steps, and `--no-guard` leaves them out; see [Protect a repository](/docs/protect-a-repository/).
+With `--apply`, this command can also change repository settings on GitHub. When a plugin providing the review gate (such as Apex) is installed, `gh` is logged in as an admin, and the folder has a GitHub `origin`, it protects the default branch and opens a pull request right away. The plan without `--apply` shows these steps, and `--no-guard` skips them; see [Protect a repository](/docs/protect-a-repository/).
 
-What the parts `missing` and `handover` of the output mean: [Your first project](/docs/your-first-project/#what-missing-means) and [Apex](/docs/apex/#what-the-handover-is-for).
+For what the `missing` and `handover` sections mean, see [Your first project](/docs/your-first-project/#what-missing-means) and [Apex](/docs/apex/#what-the-handover-is-for).
 
 ```sh
 plasma project add ~/code/shop --apply
@@ -288,15 +288,15 @@ plasma project add ~/code/shop --apply
 
 Print a shell completion script for `fish`, `zsh`, or `bash` so the Tab key completes commands, projects, and profiles. Installs nothing until you save its output to a file your shell loads, and does not support PowerShell.
 
-This is how to save it, for each shell:
+Save the output for your shell:
 
-| Shell | Type once | Then |
+| Shell | Run once | Then |
 |---|---|---|
-| bash | `plasma completion bash > ~/.bash_plasma-completion` | Add `source ~/.bash_plasma-completion` to `~/.bashrc`, on macOS to `~/.bash_profile` |
-| zsh | `mkdir -p ~/.zsh` and `plasma completion zsh > ~/.zsh/plasma-completion.zsh` | Add three lines to `~/.zshrc`, in this order: `autoload -Uz compinit`, `compinit`, and `source ~/.zsh/plasma-completion.zsh`. Leave out the first two if your file calls `compinit` already, and put the last one below that call. Without `compinit`, the Tab key completes nothing and no error appears |
+| bash | `plasma completion bash > ~/.bash_plasma-completion` | Add `source ~/.bash_plasma-completion` to `~/.bashrc` (or `~/.bash_profile` on macOS) |
+| zsh | `mkdir -p ~/.zsh` and `plasma completion zsh > ~/.zsh/plasma-completion.zsh` | Add three lines to `~/.zshrc` in this order: `autoload -Uz compinit`, `compinit`, and `source ~/.zsh/plasma-completion.zsh`. Omit the first two if your file already calls `compinit`, and put the last line after that call. Without `compinit`, Tab completes nothing and no error appears |
 | fish | `plasma completion fish > ~/.config/fish/conf.d/plasma-completion.fish` | Nothing |
 
-Open a new terminal and press Tab after `plasma `. To undo it, delete the file and the line.
+Open a new terminal and press Tab after `plasma `. To undo this, delete the file and remove the added line.
 
 ```sh
 plasma completion bash

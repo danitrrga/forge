@@ -106,17 +106,17 @@ synced: agent config
 
 `written:` and `synced:` confirm both the project file and `~/code/blog/.claude/settings.local.json` updated. Use `plasma config blog --names` for valid names.
 
-On Linux and macOS, `plasma config blog` without flags opens a list in the terminal. The arrow keys move, space switches an entry on or off, Enter confirms, and Esc leaves without a change. On Windows this list does not exist, so use `--on` and `--off` there.
+On Linux and macOS, `plasma config blog` without flags opens a list in the terminal. Use the arrow keys to move, space to toggle an entry, Enter to confirm, and Esc to exit without making changes. On Windows this list is not available, so use `--on` and `--off` there.
 
-A folder of skills is a *group*. To keep the whole group `writing`, add `"@writing"` to `skills_keep` in the file yourself, then sync. `plasma config blog --off set:writing --apply` takes it out again; `set:` is the word for a group on the command line. Switching a group on with `--on set:writing` works for a [profile](/docs/make-a-profile/#change-or-remove-a-profile), and is refused in a project like `blog`.
+A folder of skills is a *group*. Run `plasma config blog --on set:writing --apply` to keep the entire `writing` group; `set:` refers to a group on the command line. It writes `"@writing"` into `skills_keep`, or you can add that entry to the file yourself and sync. `--off set:writing` removes the group again. Both work for a [profile](/docs/make-a-profile/#change-or-remove-a-profile) as well. A project that keeps every skill already includes the group, so the command prints `already kept` and writes nothing.
 
-You cannot switch off one skill of a group. With `"@writing"` in `skills_keep`, `plasma config blog --off skill:proofread --apply` prints `nothing to change (skill:proofread already off)`, but the skill stays on. Take the group out and name the skills you want to keep, in one command:
+You cannot turn off a single skill from a group. With `"@writing"` in `skills_keep`, `plasma config blog --off skill:proofread --apply` refuses the change and prints the two commands that work. The first removes the whole group. The second also names the other skills in the group so they stay on:
 
 ```sh
 plasma config blog --off set:writing --on skill:headline --apply
 ```
 
-Check with `plasma list blog`. Skills that you add to the group later no longer reach `blog` by themselves.
+Check the result with `plasma list blog`. Skills you add to the group later no longer reach `blog` on their own.
 
 Check a project's Plasma skills:
 

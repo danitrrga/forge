@@ -36,9 +36,9 @@ plasma uninstall: everything (dry-run: nothing is written; --apply removes)
 [...]
 ```
 
-A *claim* is one value recorded in `~/.plasma/state/owned.json`. Items under `made by construction` are links, guard hook entries, copies of `AGENT-SYSTEM.md`, and pointer blocks. A *pointer block* is the marked part that Plasma writes into a project's `AGENTS.md`.
+A *claim* is an entry recorded in `~/.plasma/state/owned.json`. Items under `made by construction` are links, guard hook entries, copies of `AGENT-SYSTEM.md`, and pointer blocks. A *pointer block* is the marked section Plasma writes into a project's `AGENTS.md`.
 
-Pointer blocks exist only in projects where Plasma may write files that git tracks; see [Your stack](/docs/your-stack/#instructions-for-the-agents-of-every-project). For such a project the list also has these lines:
+Pointer blocks exist only in projects where Plasma is allowed to write git-tracked files; see [Your stack](/docs/your-stack/#instructions-for-the-agents-of-every-project). For those projects, the preview also includes these lines:
 
 ```text
    ~/code/shop/.gitignore -> would remove 1 claim(s)
@@ -46,7 +46,7 @@ Pointer blocks exist only in projects where Plasma may write files that git trac
    ~/code/shop/AGENTS.md -> would remove the pointer block
 ```
 
-Apply the removal in your own terminal; the guard refuses this command to an agent:
+Run the removal in your own terminal; the guard blocks agents from running this command:
 
 ```sh
 plasma uninstall --apply
@@ -54,14 +54,14 @@ plasma uninstall --apply
 
 Plasma removes its claims, links, and `~/.plasma/state`, while keeping your own hooks, permissions, `AGENTS.md` text, and edited values.
 
-Two effects follow right away:
+Two effects take place immediately:
 
-- Plasma's command guard, secret-file deny rules, and [read scanner](/docs/the-guard/#the-read-scanner) are off. Add your own rules in `~/.claude/settings.json` if you want them.
-- Tool servers from before Plasma do not return on their own; [Connect a tool server](/docs/connect-a-tool-server/#servers-you-added-with-claude-mcp-add) says why they went. Read them in `~/.plasma/credentials/user-scope-mcp-servers.json` or `~/.claude.json.bak` before deleting `~/.plasma`, then add them with `claude mcp add`.
+- Plasma's command guard, secret-file deny rules, and [read scanner](/docs/the-guard/#the-read-scanner) are turned off. Add your own rules in `~/.claude/settings.json` if you still want them.
+- Tool servers you had before installing Plasma do not return on their own; see [Connect a tool server](/docs/connect-a-tool-server/#servers-you-added-with-claude-mcp-add) for why they were moved. Find them in `~/.plasma/credentials/user-scope-mcp-servers.json` or `~/.claude.json.bak` before deleting `~/.plasma`, then add them back with `claude mcp add`.
 
 ## What stays behind
 
-`plasma uninstall --apply` leaves and lists `~/stack`, `~/.plasma/credentials`, `~/.plasma/plugins`, `data`, `logs`, `~/.plasma/engine`, the `plasma` command and `mise` in `~/.local/bin`, the `PATH` entry, the entries of your Plasma plugins in Claude Code, and older `.bak` files including `~/.claude.json.bak` if it holds your own servers (Plasma deletes `.bak` files it created). Next to each one it prints the command that removes it.
+`plasma uninstall --apply` leaves behind and lists `~/stack`, `~/.plasma/credentials`, `~/.plasma/plugins`, `data`, `logs`, `~/.plasma/engine`, the `plasma` command and `mise` in `~/.local/bin`, the `PATH` entry, Claude Code entries for your Plasma plugins, and older `.bak` files including `~/.claude.json.bak` if it holds your own servers (Plasma deletes `.bak` files that Plasma itself created). Next to each item, Plasma prints the command to remove it.
 
 Two things stay without being listed: files created once in a repository (`.github/`, `lefthook.yml`, `.apex/`) and GitHub rulesets from `plasma guard`.
 
@@ -112,15 +112,15 @@ Codex and your own settings in its files stay intact.
 
 ### You deleted `~/.plasma` before uninstalling
 
-Because `~/.plasma/state/owned.json` is gone, reinstall Plasma without touching `~/stack`, then let it write everything once more so that it knows what is its own:
+Because `~/.plasma/state/owned.json` is gone, reinstall Plasma without touching `~/stack`, then let Plasma write its managed entries once more so it knows what it owns:
 
 ```sh
 plasma toolchain --fix
 plasma sync --all --apply
 ```
 
-`plasma toolchain --fix` brings back plugins such as Apex; without them, their entries in `.claude/` would stay. Then run `plasma uninstall --apply` in your own terminal. If it lists a `server` under `Left in place`, that server may hold an old token: run the `claude mcp remove` command it prints, in that project's folder.
+`plasma toolchain --fix` restores plugins such as Apex; without those plugins installed, their entries in `.claude/` would stay behind. Then run `plasma uninstall --apply` in your own terminal. If it lists a `server` under `Left in place`, that server may hold an old token: run the printed `claude mcp remove` command in that project's folder.
 
 ### `~/code/notes is not there: what plasma wrote in it stays on record`
 
-You ran `plasma uninstall notes`, and the project's folder is missing. If the folder was a link or has moved, make the link again and repeat the command.
+You ran `plasma uninstall notes`, but the project's folder is missing. If the folder was a link or moved elsewhere, recreate the link and run the command again.

@@ -3,7 +3,7 @@ title: Connect a tool server
 description: Describe tool servers (MCP servers) once in your Plasma stack, store tokens in your secrets file, and assign servers to selected projects.
 ---
 
-A *tool server* gives your coding agent extra tools, such as searching documentation or a ticket system. Claude Code and most programs call it an MCP server. You describe each server once in your *server list* at `~/stack/config/mcp-registry.json`, then choose which projects receive it. Messages of Plasma call that file the `registry`. Plasma ships no servers of its own.
+A *tool server* gives your coding agent extra tools, such as searching documentation or a ticket system. Claude Code and most programs call it an MCP server. You describe each server once in your *server list* at `~/stack/config/mcp-registry.json`, then choose which projects receive it. Plasma's output calls that file the `registry`. Plasma ships no servers of its own.
 
 Edit `~/stack/config/mcp-registry.json` yourself, or ask an agent in a session opened in `~/.plasma/engine`, since agents in other projects cannot write to `~/stack`. Start with one *remote server* at a web address:
 
@@ -150,35 +150,35 @@ Remove a server from `shop`:
 plasma config shop --off server:docs-search --apply
 ```
 
-Turn a server off in every project before deleting it from `mcp-registry.json`. To have a server on only one of your computers, see [Move to another computer](/docs/move-to-another-computer/#leave-something-out-on-one-computer).
+Turn a server off in every project before deleting it from `mcp-registry.json`. To keep a server on only one of your computers, see [Move to another computer](/docs/move-to-another-computer/#leave-something-out-on-one-computer).
 
 For a server used in only one kind of session, see [Profiles](/docs/profiles/). For Codex support and limits, see [Coding agents](/docs/coding-agents/).
 
 ## Servers you added with `claude mcp add`
 
-Claude Code can add a server by itself, and Plasma treats it by the place where Claude Code wrote it:
+Claude Code can also add servers directly, and Plasma handles them based on where Claude Code saved them:
 
 | Added with | Reaches | At the next sync |
 |---|---|---|
-| `--scope user` | Every project | Taken out, with a copy kept |
-| No `--scope`, inside `shop` | You, in `shop` | Taken out |
-| `--scope project` | Everybody with the repository, through its `.mcp.json` | Left alone |
+| `--scope user` | Every project | Removed, with a copy kept |
+| No `--scope`, inside `shop` | You, in `shop` | Removed |
+| `--scope project` | Everyone with the repository, through its `.mcp.json` | Left untouched |
 
-Plasma takes the first two out because each project should get only the servers that its project file names. A server for all projects would load its tools into every session. A server of the first kind goes at any sync, also `plasma sync shop --apply` and the one at the start of a session in any project. A server of the second kind goes when `shop` itself is synced, so at `plasma sync shop --apply`, `plasma sync --all --apply`, or the start of a session in `shop`.
+Plasma removes the first two because each project should receive only the servers listed in its project file; a global server would load its tools into every session. A user-scope server is removed on any sync, including `plasma sync shop --apply` and a session start in any project. A server added without a scope is removed when `shop` itself is synced, whether through `plasma sync shop --apply`, `plasma sync --all --apply`, or a session start in `shop`.
 
-For a server of the first kind the sync says so:
+When Plasma removes a user-scope server, it prints a notice:
 
 ```text
 moved the user-scope MCP servers ['my-notes'] out of ~/.claude.json, where they reach ALL projects (a copy is kept in ~/.plasma/credentials/user-scope-mcp-servers.json; [...]
 ```
 
-The copy holds the server's whole entry, tokens included, so open it only in an editor of your own. Nothing removes it, not even `plasma uninstall`.
+That copy contains the server's full entry, tokens included, so open it only in your own editor. Nothing removes it, not even `plasma uninstall`.
 
-To go on using such a server, write its entry into `~/stack/config/mcp-registry.json`, its token into `secrets.json`, and switch it on for the projects that need it.
+To keep using one of those servers, add its entry to `~/stack/config/mcp-registry.json`, put its token in `secrets.json`, and enable it for the projects that need it.
 
-The file `.mcp.json` in a repository is yours to keep. Agents behind [the guard](/docs/the-guard/) can neither read nor change it, so edit it yourself. Which of its servers may start is set in the project file with `mcpjson_approved` and `mcpjson_disabled`; see [Project settings](/docs/project-settings/#mcpjson_approved).
+A repository's `.mcp.json` stays under your control. Agents behind [the guard](/docs/the-guard/) cannot read or edit it, so edit it yourself. Control which of its servers can start by setting `mcpjson_approved` and `mcpjson_disabled` in the project file; see [Project settings](/docs/project-settings/#mcpjson_approved).
 
-If you work in the Orca app, do not use its "Move to Orca" for a server that Plasma manages. The next sync puts the server back.
+If you use the Orca app, do not use its "Move to Orca" option for a server managed by Plasma. The next sync puts the server back.
 
 ## If something goes wrong
 

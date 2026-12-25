@@ -50,13 +50,13 @@ Apex reads your code and asks questions without writing code until you say so. F
 
 ## Register a project together with Apex
 
-For a project Plasma does not know yet, register it with the plugin instead. Look at the plan first; this writes nothing:
+If Plasma does not manage the project yet, register it together with Apex instead. Preview the plan first; this command writes nothing:
 
 ```sh
 plasma project add ~/code/shop --plugin apex
 ```
 
-If the repository's settings on GitHub should stay as they are, add `--no-guard` to this command and the next one.
+To leave the repository's GitHub settings untouched, add `--no-guard` to both this command and the next one.
 
 **If `gh` is logged in as an admin of the repository and the folder has a GitHub `origin` remote, `--apply` changes that repository's settings on GitHub at once and opens a pull request.**
 
@@ -64,11 +64,11 @@ If the repository's settings on GitHub should stay as they are, add `--no-guard`
 plasma project add ~/code/shop --plugin apex --apply
 ```
 
-Besides the files of every project, this makes the folder `.apex/` with a `README.md`; commit it. Then add `checks` as in step 2 and run `plasma sync shop --apply`.
+Along with the standard project files, this creates `.apex/` with a `README.md`; commit it. Then add `checks` as in step 2 and run `plasma sync shop --apply`.
 
 ### What the handover is for
 
-The output ends with a long text that begins like this:
+The output ends with a long block of text starting like this:
 
 ```text
 == handover: paste this into claude, started in ~/code/shop ==
@@ -77,16 +77,16 @@ The output ends with a long text that begins like this:
 [...]
 ```
 
-Two settings of Apex need somebody who knows the project, so Plasma cannot fill them in. The handover lets your agent find them out:
+Two Apex settings require knowledge of the project, so Plasma cannot fill them in. The handover lets your agent figure them out:
 
-- `protected_paths`: files where a mistake costs most, such as lock files, database changes, or deploy files. They get the strictest review. For the check on GitHub, a pattern counts only once a file that matches it is in the repository; see [Protect a repository](/docs/protect-a-repository/#mark-your-own-paths-as-risky).
-- `checks_quick`: commands that check the project in seconds, such as a type check.
+- `protected_paths`: files where a mistake is most costly, such as lock files, database changes, or deploy files. These receive the strictest review. For the GitHub check, a pattern takes effect only once a matching file exists in the repository; see [Protect a repository](/docs/protect-a-repository/#mark-your-own-paths-as-risky).
+- `checks_quick`: fast commands that check the project in seconds, such as a type check.
 
-Copy the text below that first line, up to the line `open a session in the folder`. Paste it into a new session in `~/code/shop`. The agent reads the project, may ask you a few questions, tries out what it proposes, and gives you both settings as one JSON block. It does not write them itself.
+Copy everything below that first line up to the line `open a session in the folder`, and paste it into a new session in `~/code/shop`. The agent inspects the project, may ask you a few questions, tests what it proposes, and returns both settings as a single JSON block. It does not write them itself.
 
-Look the values over, copy them into `~/stack/config/projects/shop.claude.json`, and run `plasma sync shop --apply`. In a team project they belong in `.claude/plasma-project.json`, so that everybody gets them.
+Review the values, copy them into `~/stack/config/projects/shop.claude.json`, and run `plasma sync shop --apply`. In a team project, put them in `.claude/plasma-project.json` so everyone gets them.
 
-You can also leave this for later. Apex works without the two settings, and `plasma doctor shop` reminds you on the line `framework fields`.
+You can also do this later. Apex works without those two settings, and `plasma doctor shop` reminds you on the `framework fields` line.
 
 ## What Plasma does for it
 
@@ -105,4 +105,4 @@ Remove `"apex"` from `plugins` in your project file. Run `plasma sync shop --app
 
 ### `/apex:discuss` is not known
 
-Start a new session first. If it is still unknown, run `plasma doctor shop`: the `plugins` row shows whether `shop` lists Apex and whether it is installed here. Install it with `plasma plugin add danitrrga/apex`.
+Start a new session first. If it is still unknown, run `plasma doctor shop`: the `plugins` row shows whether `shop` lists Apex and whether Apex is installed on this computer. Install Apex with `plasma plugin add danitrrga/apex`.

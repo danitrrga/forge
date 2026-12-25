@@ -3,7 +3,7 @@ title: Add someone else's skill
 description: Copy a third-party skill folder into your stack, pin a skill to a Git commit and checksum, or import a group of skills from another stack.
 ---
 
-Read a skill before you add it. A skill is instructions your coding agent will follow, and Plasma never checks whether those instructions are safe.
+Read a skill before you add it. A skill contains instructions your coding agent will follow, and Plasma never checks whether those instructions are safe.
 
 Copy a skill's folder into `~/stack/skills/`, such as `~/stack/skills/release-notes/`, with `SKILL.md` directly inside it. Then link it into `~/.claude/skills/`:
 
@@ -58,7 +58,7 @@ Describe the archive under `tools` and the skill under `skills` in `~/stack/conf
 }
 ```
 
-Set `version` to a commit hash rather than a branch or `latest`. Omit `path` to copy the entire repository. Every field shown is required except `track`, and a `license` string can replace `license_file`. [Stack settings](/docs/stack-settings/#the-pin-list-toolchainjson) explains the other keys of this file.
+Set `version` to a commit hash rather than a branch or `latest`. Omit `path` to copy the entire repository. Every field shown is required except `track`, and a `license` string can replace `license_file`. [Stack settings](/docs/stack-settings/#the-pin-list-toolchainjson) explains the other keys in this file.
 
 The next command downloads the archive from GitHub and checks its digest:
 
@@ -114,11 +114,11 @@ To remove `skill-creator`, follow this order:
 1. Remove its entry from `skills` in `~/stack/config/toolchain.json`, and remove `skill-creator` from any project `skills_keep` list.
 2. Delete `~/stack/skills/skill-creator/`.
 3. Run `plasma skills --apply` to prune the link; if the `skills` entry stays in `toolchain.json`, this command recreates the folder.
-4. Remove the archive's entry from `tools` in `~/stack/config/toolchain.json`. A file without any entries does no harm, so you can keep it or delete it.
+4. Remove the archive's entry from `tools` in `~/stack/config/toolchain.json`. A file with no entries is harmless, so you can keep it or delete it.
 
 ## Import a group from another stack
 
-If someone shares a Plasma stack as a folder or a Git repository, copy one *group* from it, a folder of skills such as `skills/writing/`:
+If someone shares a Plasma stack as a folder or a Git repository, you can copy a *group* (a folder of skills such as `skills/writing/`) from it:
 
 ```sh
 plasma import other-stack --group writing --apply

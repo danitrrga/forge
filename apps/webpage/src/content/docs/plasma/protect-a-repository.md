@@ -33,9 +33,9 @@ example/shop (shop)
   stage 2 waits for the first gate status: once the guard's pull request is merged and the gate has posted on a later one, run `plasma guard shop --apply` again
 ```
 
-From now on nobody can push to the main branch directly, not even you: every change needs a pull request. The ruleset also forbids force-pushing to the main branch and deleting it.
+GitHub blocks direct pushes to the main branch from everyone, including you: every change needs a pull request. The ruleset also forbids force-pushing to the main branch and deleting it.
 
-No human approvals are asked, at first or later; `Review gate` is what counts. Merge the guard pull request on GitHub, then open one more pull request with any change so `Review gate` posts its first status.
+No human approvals are required at any stage; `Review gate` is what counts. Merge the guard pull request on GitHub, then open another pull request with any change so `Review gate` posts its first status.
 
 Run `plasma guard` a second time to require the gate in the GitHub ruleset:
 
@@ -50,27 +50,27 @@ example/shop (shop)
 
 Protection is complete only after this second run. If `All checks` runs on the main branch later, run `plasma guard shop --apply` once more to make it required too. Verify with `plasma doctor shop` (`pr guard` passes).
 
-When `plasma project add ~/code/shop --apply` runs with a GitHub origin, `gh` as admin, and Apex installed, it runs stage 1 at once. With `package.json` or `pyproject.toml`, it also writes `.github/workflows/ci.yml`, `checks.yml`, and `lefthook.yml` (activate it with `mise x lefthook@2.1.17 -- lefthook install`). `lefthook.yml` then stops commits on the main branch and commits that hold a secret, before they leave your computer.
+When `plasma project add ~/code/shop --apply` runs with a GitHub origin, `gh` logged in as an admin, and Apex installed, it runs stage 1 right away. If the folder has `package.json` or `pyproject.toml`, it also writes `.github/workflows/ci.yml`, `checks.yml`, and `lefthook.yml` (activate the git hook with `mise x lefthook@2.1.17 -- lefthook install`). Once active, `lefthook.yml` blocks commits directly on the main branch and commits containing a secret before they leave your computer.
 
 ## What the checks on GitHub need
 
-`ci.yml` runs three things on every pull request: your project's own checks, a search for secrets in the commits, and a check of the workflow files. A last check called `All checks` is green only when all three are.
+`ci.yml` runs three checks on every pull request: your project's own checks, a secret scan of the commits, and a check of the workflow files. A final check called `All checks` passes only when all three pass.
 
-Your project's own checks stand in `checks.yml`. What they run depends on the project, and each kind needs something from you. Without it the first pull request is red:
+Your project's own checks live in `checks.yml`. What they run depends on the project type, and each type expects certain files or scripts to exist; without them, the first pull request fails:
 
-| Project | What runs | What has to be in the repository |
+| Project | What runs | What must be in the repository |
 |---|---|---|
-| npm | `npm ci`, then the scripts `lint`, `typecheck`, `build`, and `test`, each if it exists | `package-lock.json` and at least one of the four scripts |
-| pnpm | `pnpm install --frozen-lockfile`, then `lint`, `typecheck`, and `build` if they exist, then `test` | `pnpm-lock.yaml`, a `test` script, and the version of pnpm in the field `packageManager` of `package.json` |
+| npm | `npm ci`, then `lint`, `typecheck`, `build`, and `test` (each if defined) | `package-lock.json` and at least one of those four scripts |
+| pnpm | `pnpm install --frozen-lockfile`, then `lint`, `typecheck`, and `build` (if defined), then `test` | `pnpm-lock.yaml`, a `test` script, and the pnpm version in the `packageManager` field of `package.json` |
 | Python | `uv sync --locked`, then `uv run pytest` | `uv.lock` and at least one test |
 
-The files are yours after Plasma wrote them. Change the commands in `checks.yml` when your project works in another way.
+Once Plasma writes these files, they belong to you. Edit the commands in `checks.yml` if your project runs differently.
 
 ### npm or pnpm
 
-Plasma takes npm when the field `packageManager` in `package.json` says so, or when `package-lock.json` is the only lock file. In every other Node.js project it takes pnpm, also when there is no lock file yet. So in an npm project, run `npm install` and commit `package-lock.json` before you register it.
+Plasma picks npm when the `packageManager` field in `package.json` specifies it, or when `package-lock.json` is the only lock file. In every other Node.js project, including one with no lock file yet, Plasma picks pnpm. For an npm project, run `npm install` and commit `package-lock.json` before registering it.
 
-If you have the pnpm files in an npm project, delete `.github/`, `lefthook.yml`, and `pnpm-workspace.yaml`, as long as nothing of your own is in them. Then write the files for npm:
+If an npm project ended up with the pnpm files, delete `.github/`, `lefthook.yml`, and `pnpm-workspace.yaml` (provided you have nothing of your own in them), then generate the npm files:
 
 ```sh
 python3 ~/.plasma/engine/repo-kit/kit.py render --into ~/code/shop --runtime node --package-manager npm
@@ -95,20 +95,20 @@ Agents post a *review record* comment and switch on auto-merge with `apex tags a
 
 ### Merge a critical pull request
 
-On a critical pull request `Review gate` stays yellow for good. That is meant: GitHub waits for you, and no agent can finish it.
+On a critical pull request, `Review gate` stays yellow permanently. That is intentional: GitHub waits for you, and no agent can complete the merge.
 
-Read the change and the review record. Then open the pull request on GitHub and merge it although `Review gate` is not green. GitHub offers this to you because the ruleset lets admins of the repository pass its rules, and only inside a pull request. Somebody who is no admin cannot merge it.
+Read the change and the review record, then open the pull request on GitHub and merge it even though `Review gate` is not green. GitHub lets you do this because the ruleset allows repository admins to bypass its rules, and only through a pull request. Non-admins cannot merge it.
 
 ### Mark your own paths as risky
 
-You have two ways:
+You have two options:
 
-- List `"protected_paths"` in your project file, for example `["db/migrations/**"]`, and run `plasma guard shop --apply`. It opens a pull request that you merge. These paths become `critical`, so you merge every pull request that touches one of them.
+- Add `"protected_paths"` to your project file, such as `["db/migrations/**"]`, and run `plasma guard shop --apply`. That command opens a pull request for you to merge. Those paths become `critical`, so you merge every pull request that touches them.
 
-  A pattern counts only once a file that matches it is in the repository. Before your first migration, `db/migrations/**` is left out without a word. After you add the first such file to git, run `plasma guard shop --apply` again and merge the pull request it opens.
-- Edit `.github/tags.json` in a pull request. There you choose the severity yourself, for example `high`, so that two reviewers read the change and GitHub merges it.
+  A pattern takes effect only once a matching file exists in the repository. Before your first migration exists, `db/migrations/**` is silently omitted. Once you add the first matching file to git, run `plasma guard shop --apply` again and merge the pull request it opens.
+- Edit `.github/tags.json` in a pull request. That lets you pick the severity yourself, such as `high`, so two reviewers review the change and GitHub merges it.
 
-If the main branch is one of the `production.branches` in your project file, `plasma guard` also writes `"owner_merges": "medium"` into `.github/tags.json`. You then merge everything from `medium` up yourself. The Apex page [What the gate lets through](https://apex.danitrrga.com/docs/what-the-gate-lets-through/) explains that file.
+If the main branch is listed in `production.branches` in your project file, `plasma guard` also writes `"owner_merges": "medium"` into `.github/tags.json`, so you merge every change rated `medium` or higher yourself. The Apex page [What the gate lets through](https://apex.danitrrga.com/docs/what-the-gate-lets-through/) explains that file.
 
 ## Leave a repository unguarded
 
