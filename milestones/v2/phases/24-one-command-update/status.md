@@ -1,6 +1,6 @@
 # Status: 24-one-command-update
 
-Closed by the lead on 24 December. Two pull requests wait for somebody else: #571 for the owner's yes, apex#66 for a Gemini reading.
+Closed by the lead on 24 December. #571 is merged since. apex#66 waits for the owner's yes, and #596 for apex#66.
 
 ## Done
 - **Part 1, the update command:** #553, merged (master 465e50c1). `plasma update` moves the engine, the plugins, the stack and the tools, checks the result, and goes back by itself when the new version is broken. An open run stops it.
@@ -22,7 +22,7 @@ Closed by the lead on 24 December. Two pull requests wait for somebody else: #57
 - **The reviews of part 2 and of the last repair of part 1 were put together by hand** from the readers' own reports, because a run of Apex could not be resumed after a lost connection, and because Gemini's quota allowed one session.
 
 ## What stays open, and for whom
-1. **#571:** the owner's yes, then the merge. After it, remove the worktree `v2-24-two-copies` and its branch.
+1. **#571:** merged (master 9bbac0ae).
 2. **This machine, and then the Linux one:** the steps above, by the coordinator with the owner. On Linux Plasma goes before Apex.
-3. **apex#66:** critical, because `plasma-plugin.json` is one of the gate's files. Sonnet and Opus read it at d5e4d27, Sonnet rechecked it and read it for security at 0bc023f; nothing serious. It needs one Gemini reading, from Wednesday 30 December, 18:48. The brief, the readers' data and the script that builds the record are in `apex/lane6` under the git folder of the main checkout. The record's severity becomes critical, its `fallback` line goes, the security reader and Gemini are added. After the merge, remove the worktree `open-runs` and its branch, and take the sentences that send people to `apex wave list` by hand out of the README and the guide.
+3. **apex#66:** ready at 0bc023f since 25 December. Gemini read it and found nothing, the review record is valid at that head, and it merges into the master of that day without a conflict. It waits for the owner's yes. After the merge and the update of the machines: #596, a draft that takes the sentences about looking by hand out of the README and the guide. Then remove the worktrees `open-runs` (Apex) and `apex-answers-busy` and their branches.
 4. **Small, not filed, only worth doing together with something else:** the refusal of a move that goes on after a stop does not name the pull that repairs the clone; a clean clone with local commits becomes the engine as it is, and the update then names it.
