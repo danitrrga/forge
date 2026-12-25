@@ -50,6 +50,9 @@ PUBLIC_ASSETS = {
     "apps/webpage/public/apex/logo-small.webp": "33b3b4272cf31237c235d17cced4680b4bf7272d4d72debeac976f81d79b392e",
     "apps/webpage/public/apex/share.jpg": "8d56df4001a0d8d83d92ec436063b900c079f938202d34cd411975279d385633",
     "apps/webpage/public/apex/touch-icon.png": "2daaaf4c426dc4f0598ca6e4e28e918654e9479dd68fd98e605327e8f1e1095c",
+    # The tree in the README of Apex, drawn by `pnpm readme-tree` in its apps/webpage: a row changes each time the picture is drawn anew.
+    "docs/tree-narrow.svg": "745f58a736c0e538acfd6e1b885f08603e2ad602dadbc1436c1f57cefcdfa3ec",
+    "docs/tree-wide.svg": "23da8461d793c8949d2ea56e6cdfbe7b389a798dbd812ce6936c573d628b52f3",
 }
 # Where dates are data (a skill-bench task's calendar, its leap day, the upload times of a lockfile, apex's documents, whose dates record its
 # decisions as the docs branch's mode allows): in these files a private pattern that matches a bare ISO date is not applied. Every other
