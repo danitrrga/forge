@@ -28,6 +28,8 @@ Seen failing on Linux, where the toy home reads as a home path, while the toy's 
 Seen failing while a sync took out the `env` and the `skillOverrides` that a folder's settings file had of its own:
   FAIL own keys of bot-a = {}, want {'env': {'MINE': '1'}, 'skillOverrides': {'mine': 'off'}}
   FAIL frozen: files that differ from before the sync = ['bot-a/.claude/settings.local.json'], want []
+Seen failing while a project file that could not be read was taken for one that is not there:
+  FAIL other.claude.json with no JSON: files the sync of the bots changed = ['bot-a/.claude/settings.local.json', 'other/.claude/settings.local.json', ...
 Planted in every run of `write`, each has to fail with its line:
   Plasma's own exemption given to the bots file: deny rules on Plasma's folders in bot-a = 0, want 2 or more
   the skip of links and other projects' folders taken out: the other project's folder was written = True, want False
@@ -151,12 +153,12 @@ def files(top):
     return out
 
 
-def run_sync(*flags):
-    """(exit code, output) of the two steps of `plasma sync bots`, in this process."""
+def run_sync(*flags, name="bots"):
+    """(exit code, output) of the two steps of `plasma sync NAME`, in this process."""
     out, code = io.StringIO(), 0
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         for step in (sync.agent_config, system_doc.main):
-            code = step(["--project", "bots", *flags]) or code
+            code = step(["--project", name, *flags]) or code
     return code, out.getvalue()
 
 
@@ -246,6 +248,34 @@ def scenario():
     return bad
 
 
+def unreadable():
+    """The failures of a sync while the project file of a folder below the bots folder cannot be read: whose folder that is is not known."""
+    bad, path = [], os.path.join(PROJECTS, "other.claude.json")
+    good = dict(load(path), command_guard=True, permissions={"allow": ["Bash(other:*)"]})
+    write(path, good)
+    bots_folder("bot-a", "other")
+    code, out = run_sync("--apply", name="other")
+    before = files(BOTS)
+    if code or "other/" + SETTINGS.replace("\\", "/") not in before:
+        return ["the sync of the other project = exit %s, want 0 and its settings file -- %s" % (code, out)]
+    for case, text in (("no JSON", json.dumps(good)[:-1]), ("a field of the wrong type", dict(good, servers="x"))):
+        write(path, text)
+        code, out = run_sync("--apply")
+        changed = sorted(p for p, b in files(BOTS).items() if before.get(p) != b)
+        if changed:
+            bad.append("other.claude.json with %s: files the sync of the bots changed = %r, want []" % (case, changed))
+        named = [l for l in out.splitlines() if l.startswith("   ! ") and "other.claude.json" in l and "nothing written below" in l]
+        if (code, len(named)) != (1, 1):
+            bad.append("other.claude.json with %s: exit code and ! lines that name it = %r, want (1, 1) -- %s" % (case, (code, len(named)), out))
+    write(path, good)
+    code, _ = run_sync("--apply")
+    changed = sorted(p.split("/")[0] for p, b in files(BOTS).items() if before.get(p) != b)
+    if (code, changed) != (0, ["bot-a"]):
+        bad.append("other.claude.json repaired: exit code and folders written = %r, want (0, ['bot-a'])" % ((code, changed),))
+    write(path, {"project": "other", "project_path": "~/bots/other"})
+    return bad
+
+
 def refusals():
     """The failures of what a bots file may hold (lib.project_error)."""
     bad, looked = [], 0
@@ -294,7 +324,7 @@ def group_write():
     code, out = run_sync("--apply")
     if code or "no folder" not in out or files(BOTS):
         bad.append("an empty bots folder = exit %s, files %s, want exit 0, no file and a line that says so -- %s" % (code, sorted(files(BOTS)), out))
-    return bad + refusals()
+    return bad + unreadable() + refusals()
 
 
 def start_row(env, folder):

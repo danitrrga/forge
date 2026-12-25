@@ -1542,11 +1542,17 @@ def resolve_project(path, profs=None):
 def setup_folders(prof, profs=None):
     """([the folders the setup of project file `prof` belongs in], [(folder left alone, why)]). A project's is its own folder. A bots
     file's are the real folders directly below its project_path, by name, where a session belongs to it (resolve_project, `profs` as
-    there): the disk is the only list, and a project_path that is not on this machine has none. Raises OSError when it cannot be listed."""
+    there): the disk is the only list, and a project_path that is not on this machine has none. Raises OSError when it cannot be listed,
+    and, without `profs` (the caller that writes), while a project file is left out: any of the folders may be that project's."""
     base = prof["project_path"]
     if not is_bots(prof):
         return [base], []
-    profs = projects() if profs is None else profs
+    if profs is None:
+        skipped = []
+        profs = projects(skipped)
+        if skipped:
+            raise OSError(None, "a folder there may be another project's: %s" % ", ".join(
+                "config/projects/%s could not be read (%s)" % s for s in skipped))
     folders, left = [], []
     for path in (os.path.join(base, n) for n in (sorted(os.listdir(base)) if os.path.isdir(base) else ())):
         if not os.path.isdir(path):
