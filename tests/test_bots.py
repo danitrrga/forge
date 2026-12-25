@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A bots file (`"type": "bots"` in a project file) gives every folder directly below its `project_path` one setup.
 
-  test_bots.py [write] [session]    the named groups, or all of them
+  test_bots.py [write] [session] [uninstall]    the named groups, or all of them
 
   write    the engine's examples/bots.claude.json as the bots file of a toy home whose bots folder holds two agents' folders (one a
            repository), a link, a linked worktree and a folder with a project file of its own: which settings files are written, what
@@ -9,16 +9,23 @@
            the folders is byte for byte the same.
   session  the SessionStart row that `plasma sync` wrote into the toy home's settings.json, run with its own program and arguments
            for a folder made after that sync; it prints the time from the start of the row to the settings file.
+  uninstall  `plasma uninstall` with the bots file frozen, with it deleted, and of everything: each time over a folder that had a
+           settings file of its own before the sync, a repository, and a folder deleted since the sync. What is left has to be what was
+           there before the sync: the settings file by its content, every other file byte for byte.
 
 The home is a toy (tests/sandbox.py) and `claude` a stand-in that knows one command.
 
 Seen failing without the bots type:
   FAIL settings files written = ['bots'], want ['bots/bot-a', 'bots/bot-b']
   FAIL settings file of the new folder = missing, want the guard entry, the plugin and the deny rules
+  FAIL frozen: guard entries left below = 2, want 0
 Planted in every run of `write`, each has to fail with its line:
   Plasma's own exemption given to the bots file: deny rules on Plasma's folders in bot-a = 0, want 2 or more
   the skip of links and other projects' folders taken out: the other project's folder was written = True, want False
+Planted in every run of `uninstall`:
+  the folders below left out of the scope: frozen: guard entries left below = 2, want 0
 """
+import argparse
 import contextlib
 import io
 import json
@@ -335,7 +342,73 @@ def group_session():
     return bad
 
 
-GROUPS = {"write": group_write, "session": group_session}
+def uninstalled(case, during=contextlib.nullcontext()):
+    """The failures of one uninstall after a sync. `case`: "frozen" and "deleted" say what happened to the bots file, "everything" is an
+    uninstall without a name. `during`: what is planted while the uninstall runs."""
+    from plasma import uninstall  # here, not at the top: it reads config/plasma.json when it is imported, and home() writes that
+    bad, path = [], os.path.join(PROJECTS, "bots.claude.json")
+
+    def want(what, got, wanted):
+        if got != wanted:
+            bad.append("%s: %s = %r, want %r" % (case, what, got, wanted))
+    write(path, bots_file())
+    bots_folder("bot-a", "bot-b", "gone")
+    write(os.path.join(BOTS, "bot-a", SETTINGS), {
+        "permissions": {"allow": ["Bash(mine:*)"]}, "enabledPlugins": {"mine@toy": True},
+        "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "node /opt/toy/mine.js"}]}]}})
+    sandbox.git(os.path.join(BOTS, "bot-b"), "init", "-q")
+    own = "bot-a/" + SETTINGS.replace("\\", "/")
+
+    def state():
+        return {p: json.loads(b) if p == own else b for p, b in files(BOTS).items() if not p.startswith("gone/")}
+    before = state()
+    code, out = run_sync("--apply")
+    entries = [len(guards(load(os.path.join(BOTS, n, SETTINGS)) or {})) for n in ("bot-a", "bot-b", "gone")]
+    if code or entries != [1, 1, 1]:
+        return ["%s: guard entries after the sync = %r (exit %s), want [1, 1, 1] -- %s" % (case, entries, code, out)]
+    sandbox.rmtree(os.path.join(BOTS, "gone"))
+    if case == "frozen":
+        write(path, bots_file(frozen=True))
+    elif case == "deleted":
+        os.remove(path)
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), during:
+        code = uninstall.main(argparse.Namespace(project=None if case == "everything" else "bots", integration=None, apply=True))
+    write(path, bots_file())
+    after = state()
+    want("guard entries left below", sum(len(guards(load(os.path.join(BOTS, n, SETTINGS)) or {})) for n in ("bot-a", "bot-b")), 0)
+    want("files that differ from before the sync", sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p)), [])
+    # Without the bots file nothing says that the folder was one of an agent and not a link that is gone: it is named, as a project's is.
+    named = [l for l in out.getvalue().splitlines() if l.startswith("  ! ")]
+    want("exit code and folders named on a ! line", (code, [lib.short(os.path.join(BOTS, "gone")) in l for l in named]),
+         (1, [True]) if case == "deleted" else (0, []))
+    return bad
+
+
+def group_uninstall():
+    bad = [line for case in ("frozen", "deleted", "everything") for line in uninstalled(case)]
+    if bad:
+        return bad
+    got = uninstalled("frozen", patched(lib, "setup_folders", lambda prof, profs=None: ([], [])))
+    line = "frozen: guard entries left below = 2, want 0"
+    if line not in got:
+        bad.append("planted: the folders below left out of the scope does not fail with %r -- %s" % (line, got))
+
+    # Seen failing on Windows: "whether another checkout's session-start row is this one's = ValueError, want False": one spelling
+    # of the row's words is `-P C:\...`, which is no path.
+    from plasma import uninstall
+    for whose, root, wanted in (("another checkout's", os.path.join(TOY, "elsewhere"), False), ("this checkout's", lib.ROOT, True)):
+        try:
+            got = uninstall._session_start({"command": sys.executable, "args": ["-P", os.path.join(root, "bin", "plasma"), "session-start"]})
+        except ValueError as e:
+            got = type(e).__name__
+        if got != wanted:
+            bad.append("whether %s session-start row is this one's = %s, want %s" % (whose, got, wanted))
+    return bad
+
+
+GROUPS = {"write": group_write, "session": group_session, "uninstall": group_uninstall}
 
 
 def main(argv):
