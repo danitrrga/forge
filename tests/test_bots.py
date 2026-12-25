@@ -394,6 +394,17 @@ def group_uninstall():
     line = "frozen: guard entries left below = 2, want 0"
     if line not in got:
         bad.append("planted: the folders below left out of the scope does not fail with %r -- %s" % (line, got))
+
+    # Seen failing on Windows: "whether another checkout's session-start row is this one's = ValueError, want False": one spelling
+    # of the row's words is `-P C:\...`, which is no path.
+    from plasma import uninstall
+    for whose, root, wanted in (("another checkout's", os.path.join(TOY, "elsewhere"), False), ("this checkout's", lib.ROOT, True)):
+        try:
+            got = uninstall._session_start({"command": sys.executable, "args": ["-P", os.path.join(root, "bin", "plasma"), "session-start"]})
+        except ValueError as e:
+            got = type(e).__name__
+        if got != wanted:
+            bad.append("whether %s session-start row is this one's = %s, want %s" % (whose, got, wanted))
     return bad
 
 

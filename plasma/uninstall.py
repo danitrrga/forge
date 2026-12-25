@@ -85,7 +85,8 @@ def _session_start(entry):
     if isinstance(entry, str):
         entry = lib.hook_fields(entry)
     return (lib.hook_line(entry) is not None
-            and any(r and sysutil.same(r, lib.ROOT) for r in lib.session_start_roots(entry["command"], entry.get("args"))))
+            and any(os.path.isfile(os.path.join(r, "bin", "plasma")) and sysutil.same(r, lib.ROOT)
+                    for r in lib.session_start_roots(entry["command"], entry.get("args")) if r))
 
 
 def _session_row():
