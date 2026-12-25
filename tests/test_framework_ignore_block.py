@@ -84,7 +84,9 @@ BASE_SETTINGS = os.path.join(TOY, "plasma-base.json")
 with open(BASE_SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
 lib.SETTINGS = BASE_SETTINGS
-from plasma import cli, ignoreblock, owned, sync, sysutil, uninstall  # noqa: E402
+from plasma import cli, ignoreblock, owned, skills, sync, sysutil, uninstall  # noqa: E402
+
+skills.worktree_include = lambda ctx, prof: None  # on Windows it adds a line of its own to the exclude file (tests/test_worktree_include.py)
 
 NOTRUN = []  # cases this machine could not run: a link needs Developer Mode on Windows
 

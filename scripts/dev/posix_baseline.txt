@@ -16,6 +16,7 @@ plasma/profiles.py textwrite 2
 plasma/selector.py termios 2
 plasma/shim.py textwrite 1
 plasma/skills.py chmod600 1
+plasma/skills.py textwrite 1
 plasma/testgroup.py killpg 2
 plasma/testgroup.py sigkill 1
 plasma/toolchain.py textwrite 1

@@ -2086,6 +2086,7 @@ def project_checks(name, prof, why):
         ("framework tags", lambda: framework_tags_row(name), fix["framework tags"]),
         ("pr guard", lambda: pr_guard_row(name), fix["pr guard"]),
         ("powershell deny", lambda: adapters.get("claude").deny_row(name), ""),
+        ("worktree include", lambda: adapters.get("claude").worktree_include_row(name), ""),
         ("skill refs", lambda: skill_refs_row(name), fix["skill refs"]),
         ("server programs", lambda: server_programs_row(name), fix["server programs"]),
         ("memory", lambda: memory_row(name), fix["memory"]),
@@ -2099,7 +2100,7 @@ def project_checks(name, prof, why):
 
 # The rows of plasma doctor NAME that read inside the project's folder, and so give lib.not_here_result for a project whose folder
 # is not on this machine. The guard and framework rows say it themselves (they also run in the full doctor).
-FOLDER_ROWS = {"skill names", "project roots", "frozen drift", "instruction files", "agents md", "powershell deny", "server programs", "memory"}
+FOLDER_ROWS = {"skill names", "project roots", "frozen drift", "instruction files", "agents md", "powershell deny", "worktree include", "server programs", "memory"}
 
 
 def note_writes(log):

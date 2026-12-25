@@ -52,7 +52,7 @@ def sync_project(p):
     """The project's ~/.claude.json key and settings.local.json, then the lines of the plugins it lists. Stopped when its inputs fail (the
     memory invariant, plasma's write deny): then nothing is written for the project; and, after its key, when a listed plugin is refused.
     A bots file goes its own way (_sync_bots)."""
-    from plasma import lib, owned, plugins, sync
+    from plasma import lib, owned, plugins, skills, sync
     from plasma.adapters.base import Stopped
     ctx, prof = p.ctx, p.prof
     if lib.is_bots(prof):
@@ -71,12 +71,19 @@ def sync_project(p):
     if refused and owned.previous(os.path.join(prof["project_path"], ".claude", "settings.local.json"))[0]:
         return Stopped(out + ["   ! plugin %s -> %s: what the last sync wrote in this project stays, and only its servers are written, until the "
                               "file is fixed" % r for r in refused] + [""])
-    lines, settings_ok = _write_settings(p, inputs)
+    lines, settings_ok, written = _write_settings(p, inputs)
+    if written:
+        try:
+            line = skills.worktree_include(ctx, prof)
+        except lib.Unreadable as e:
+            line = sync._unreadable(e)
+        lines += [line] if line else []
     return out + lines + (_write_plugins(p) if settings_ok else [])
 
 
 def _write_settings(p, inputs):
-    """(the lines of the settings.local.json in the folder `inputs.prof` names, whether that file could be read)."""
+    """(the lines of the settings.local.json in the folder `inputs.prof` names, whether that file could be read, whether it holds what
+    the project says)."""
     from plasma import lib, skills, sync
     out, env_errors = [], []
     deny_lines = sync._deny_lines(inputs.prof, inputs.denied)
@@ -90,9 +97,10 @@ def _write_settings(p, inputs):
     if ov:
         out.append(ov)
     out += ["   ! " + e for e in env_errors]
-    if settings_ok and not lib.BANG.match(ov or ""):  # a refused file got no rule
+    taken = settings_ok and not lib.BANG.match(ov or "")
+    if taken:  # a refused file got no rule
         out += deny_lines
-    return out, settings_ok
+    return out, settings_ok, bool(ov) and taken
 
 
 def _write_plugins(p):
@@ -175,8 +183,40 @@ def deny_row(only=None):
     return out or lib.Result("PASS", "powershell deny", "%d managed project(s) deny the PowerShell tool" % looked)
 
 
+def worktree_include_row(only=None, windows=None):
+    """The `worktree include` row: on Windows, each main checkout of a managed project (as deny_row counts them) whose .worktreeinclude
+    does not name the settings file is a WARN with its fix; elsewhere a SKIP. `windows` None is this host."""
+    from plasma import lib, skills, sysutil
+    title = "worktree include"
+    if not (sysutil.WINDOWS if windows is None else windows):
+        return lib.Result("SKIP", title, lib.NOT_ARMED + "plasma writes .worktreeinclude on Windows only")
+    looked, lacking = 0, []
+    for name, prof in sorted(lib.projects().items()):
+        pp = prof.get("project_path") or ""
+        if (only and name != only) or prof.get("frozen") or lib.is_bots(prof):
+            continue
+        path = lib.short(os.path.join(pp, ".worktreeinclude"))
+        try:
+            state = skills.worktree_include_state(pp)
+        except lib.Unreadable as e:
+            state = "unreadable"
+            lacking.append("%s cannot be read (%s): save it as UTF-8" % (path, e.reason))
+        looked += state is not None
+        if state in ("tracked", "link"):
+            lacking.append("%s is %s: add the line %s to it%s" % (
+                path, "a link" if state == "link" else "tracked by git", skills.LOCAL_SETTINGS, "" if state == "link" else " and commit it"))
+        elif state == "lacks":
+            lacking.append("%s lacks the line %s -- plasma sync --apply %s" % (path, skills.LOCAL_SETTINGS, name))
+    if not looked:
+        return lib.Result("SKIP", title, lib.NOT_ARMED + "no main checkout of a managed project to look at")
+    count = "looked at %d main checkout(s)" % looked
+    if lacking:
+        return lib.Result("WARN", title, "%s; a new worktree starts without the project's setup: %s" % (count, "; ".join(lacking)))
+    return lib.Result("PASS", title, count + ", each names its settings file for new worktrees")
+
+
 def doctor_rows():
-    return [("powershell deny", deny_row, "")]
+    return [("powershell deny", deny_row, ""), ("worktree include", worktree_include_row, "")]
 
 
 def uninstall(run, scope):

@@ -1348,6 +1348,7 @@ def project_cases(tmp):
                                               "command guard": "PASS", "worktree guard": "PASS", "ponytail": "PASS",
                                               "profiles": "SKIP", "plugins": "SKIP", "framework ignore": "SKIP", "framework fields": "SKIP", "framework tags": "SKIP", "pr guard": "SKIP",
                                               "powershell deny": "PASS" if sys.platform == "win32" else "SKIP",
+                                              "worktree include": "PASS" if sys.platform == "win32" else "SKIP",
                                               "skill refs": "PASS", "server programs": "SKIP", "memory": levels.get("memory", "(none)")})  # profiles and the framework rows: SKIP, a project with none of either
     want("a healthy project's memory row", "memory" in rows, True)
     want("a healthy project has no hindsight row", "hindsight" in rows, False)
