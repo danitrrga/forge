@@ -25,6 +25,9 @@ Seen failing while the doctor looked at the bots folder itself:
   FAIL all right: guard bots = FAIL (the settings file of the bots folder itself), want PASS, looked at 2 folder(s)
 Seen failing on Linux, where the toy home reads as a home path, while the toy's project files held absolute paths:
   FAIL lines of plasma doctor  that warn about the bots file = ['FAIL  portable config        3 value(s) with an absolute home path ...
+Seen failing while a sync took out the `env` and the `skillOverrides` that a folder's settings file had of its own:
+  FAIL own keys of bot-a = {}, want {'env': {'MINE': '1'}, 'skillOverrides': {'mine': 'off'}}
+  FAIL frozen: files that differ from before the sync = ['bot-a/.claude/settings.local.json'], want []
 Planted in every run of `write`, each has to fail with its line:
   Plasma's own exemption given to the bots file: deny rules on Plasma's folders in bot-a = 0, want 2 or more
   the skip of links and other projects' folders taken out: the other project's folder was written = True, want False
@@ -69,6 +72,8 @@ system_doc = lib.load_module("bots_test_system_doc", os.path.join(sandbox.PLASMA
 # What a bots file may hold, from the requirement: every other field of a project file is refused.
 ALLOWED = {"type", "project", "project_path", "command_guard", "plugins", "permissions", "frozen"}
 OWN_RULES = {"allow": ["Bash(ls:*)"], "deny": ["Edit(//srv/toy/building/**)"]}
+# What a person or an agent wrote into a folder's settings file under keys that no field of a bots file sets: it stays.
+OWN_KEYS = {"env": {"MINE": "1"}, "skillOverrides": {"mine": "off"}}
 
 
 def write(path, text):
@@ -190,6 +195,7 @@ def scenario():
     bots_folder("bot-a", "bot-b", "other")
     write(os.path.join(BOTS, "tree", ".git"), "gitdir: %s\n" % os.path.join(TOY, "nowhere", ".git", "worktrees", "tree"))
     write(os.path.join(BOTS, "a-file.json"), "{}\n")
+    write(os.path.join(BOTS, "bot-a", SETTINGS), OWN_KEYS)
     sandbox.link_dir(OUTSIDE, os.path.join(BOTS, "linked"))
     sandbox.git(os.path.join(BOTS, "bot-b"), "init", "-q")
     before, outside = files(HOME), files(OUTSIDE)
@@ -202,13 +208,13 @@ def scenario():
     code, out = run_sync("--apply")
     want("exit code and ! lines", (code, [l for l in out.splitlines() if l.lstrip().startswith("!")]), (0, []))
     after, tail = files(HOME), "/" + SETTINGS.replace("\\", "/")
-    want("settings files written", sorted(p[:-len(tail)] for p in after if p not in before and p.startswith("bots/") and p.endswith(tail)),
+    want("settings files written", sorted(p[:-len(tail)] for p in after if after[p] != before.get(p) and p.startswith("bots/") and p.endswith(tail)),
          ["bots/bot-a", "bots/bot-b"])
     want("the other project's folder was written", "bots/other" + tail in after, False)
     want("files the link leads to", files(OUTSIDE), outside)
     exclude = "bots/bot-b/.git/info/exclude"
     changed = sorted(p for p in set(before) | set(after) if p.startswith(("bots/", "code/")) and before.get(p) != after.get(p))
-    want("files changed beside the settings", [p for p in changed if not p.endswith(tail)], [exclude])
+    want("files changed beside the settings", [p for p in changed if not p.endswith(tail)], ["bots/bot-a" + tail + ".bak", exclude])
     want("lines added to the exclude file of the agent's repository", after[exclude].replace(before[exclude], b"").split(),
          [b"/.claude/settings.local.json*"])
     for n in ("bot-a", "bot-b"):
@@ -218,6 +224,7 @@ def scenario():
         got = sum(rule(d) in deny for d in (STACK, MACHINE, lib.ROOT))
         if got < 2:
             bad.append("deny rules on Plasma's folders in %s = %d, want 2 or more" % (n, got))
+        want("own keys of %s" % n, {k: doc.pop(k) for k in OWN_KEYS if k in doc}, OWN_KEYS if n == "bot-a" else {})
         want("keys of %s" % n, sorted(doc), ["enabledPlugins", "extraKnownMarketplaces", "hooks", "permissions"])
         want("hook events of %s" % n, list(doc.get("hooks", {})), ["PreToolUse"])
         want("guard entries of %s" % n, len(guards(doc)), 1)
@@ -361,7 +368,7 @@ def uninstalled(case, during=contextlib.nullcontext()):
     write(path, bots_file())
     bots_folder("bot-a", "bot-b", "gone")
     write(os.path.join(BOTS, "bot-a", SETTINGS), {
-        "permissions": {"allow": ["Bash(mine:*)"]}, "enabledPlugins": {"mine@toy": True},
+        **OWN_KEYS, "permissions": {"allow": ["Bash(mine:*)"]}, "enabledPlugins": {"mine@toy": True},
         "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "node /opt/toy/mine.js"}]}]}})
     sandbox.git(os.path.join(BOTS, "bot-b"), "init", "-q")
     own = "bot-a/" + SETTINGS.replace("\\", "/")

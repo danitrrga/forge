@@ -470,7 +470,8 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     Returns a Settings; the `NOT written` line when the file is a link elsewhere and secrets would go into it; or None if
     the project carries none of those keys and the
     file holds none of the three written only while declared (skillOverrides, enabledPlugins, env),
-    which go when the project stops declaring them (enabledPlugins only when the record claims it whole, as above).
+    which go when the project stops declaring them (enabledPlugins only when the record claims it whole, as above). A bots
+    file can declare neither skillOverrides nor env, so there both are the folder's own and stay.
 
     TRIMMING vs PASS-THROUGH (fixed): `skillOverrides` is written only when the
     project asks to be trimmed (`plugins_keep` and/or `skills_keep`). `permissions` and `env`
@@ -584,7 +585,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     elif trim and not all_skills:
         sl["skillOverrides"] = overrides
         written.append(("key", ["skillOverrides"], overrides, None))
-    elif sl.pop("skillOverrides", None) is not None and not trim:
+    elif not lib.is_bots(prof) and sl.pop("skillOverrides", None) is not None and not trim:  # a bots file: as for env below
         # Under the wildcard, dropped silently as it always was: writing an empty map is harmless,
         # but a STALE one left from before would keep every skill off. Absent == all available.
         # Untrimmed, the same stale map hid the skills of a project that stopped trimming.
@@ -661,7 +662,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
         sl["env"] = {k: got.get(k, prof_env[k]) for k in sorted(prof_env) if k not in refs or k in got}
         env_summary = ", env %d%s" % (len(prof_env), " (%d from secrets)" % from_secrets if from_secrets else "")
         written.append(("key", ["env"], sl["env"], None))  # only its digest is kept (owned.claim): it holds secrets
-    elif sl.pop("env", None) is not None:
+    elif not lib.is_bots(prof) and sl.pop("env", None) is not None:  # a bots file may not set it: the folder's is its own
         # The key is generator-owned in both directions: a project with no env gets none. Only
         # overwriting when the project had one left a project capturing into a retired
         # claude-mem store for days after it stopped declaring it (found in use).
