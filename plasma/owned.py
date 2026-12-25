@@ -296,13 +296,20 @@ def record(file, claims, apply, part=None):
     return True
 
 
-def forget_gone(parent, apply):
-    """Drop every claim on a file in a folder directly below `parent` that is not there any more. Nothing for a dry-run."""
-    for file in load()[0] if apply else ():
+def forget_gone(parent, owner, apply):
+    """Drop `owner`'s claims on the files in a folder directly below `parent` that is not there any more; the claim on a `.bak` (core's)
+    goes with the last one on its file. Nothing for a dry-run."""
+    claims = load()[0] if apply else {}
+
+    def others(file):
+        return any(c["owner"] != owner and c.get("part") != "bak" for c in claims.get(file, ()))
+    for file, items in claims.items():
         if sysutil.is_inside(file, parent):
             child = os.path.relpath(os.path.realpath(file), os.path.realpath(parent)).split(os.sep)[0]
             if not os.path.lexists(os.path.join(parent, child)):
-                record(file, [], apply)
+                kept = [c for c in items if (others(file.removesuffix(".bak")) if c.get("part") == "bak" else c["owner"] != owner)]
+                if kept != items:
+                    record(file, kept, apply)
 
 
 def claim_backup(bak, apply):

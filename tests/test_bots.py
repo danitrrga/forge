@@ -35,6 +35,8 @@ Seen failing while a project file that could not be read kept the setup from eve
 Seen failing while a folder kept the `env` and the `skillOverrides` plasma wrote there for a project file that is gone:
   FAIL project file removed, unchanged: (guard entries, env and skillOverrides) of other = (1, {'env': {'TOY_ENV': '1',
   'TOY_KEY': 'toy-value'}, 'skillOverrides': {'toy-skill': 'off'}}), want (1, {})
+Seen failing while a sync dropped every claim below the bots folder in a folder that is gone, another project's too:
+  FAIL files on record below the folders that are gone = [], want ['.../bots/theirs/.claude/settings.local.json', ...
 Planted in every run of `write`, each has to fail with its line:
   Plasma's own exemption given to the bots file: deny rules on Plasma's folders in bot-a = 0, want 2 or more
   the skip of links and other projects' folders taken out: the other project's folder was written = True, want False
@@ -245,11 +247,17 @@ def scenario():
     code, _ = run_sync("--apply")
     want("a second run's exit code and changes", (code, sorted(p for p, b in files(HOME).items() if after.get(p) != b)), (0, []))
 
+    # Of two deleted folders, one had a project file of its own: its claims, the one on its backup included, are that project's.
+    theirs = os.path.join(BOTS, "theirs", SETTINGS)
+    owned.record(theirs, [owned.claim("key", ["env"], {}, "theirs")], True)
+    for slp in (theirs, os.path.join(BOTS, "bot-b", SETTINGS)):
+        owned.record(slp + ".bak", [owned.claim("file", [], "", "core")], True, part="bak")
     sandbox.rmtree(os.path.join(BOTS, "bot-b"))
     code, _ = run_sync("--apply")
     want("exit code after a folder is deleted", code, 0)
-    want("folders in the record after bot-b is deleted",
-         [n for n in ("bot-a", "bot-b") if any(os.path.join("bots", n) + os.sep in f for f in owned.load()[0])], ["bot-a"])
+    want("files on record below the folders that are gone",
+         sorted(f for f in owned.load()[0] if any(os.path.join("bots", n) + os.sep in f for n in ("bot-b", "theirs"))), [theirs, theirs + ".bak"])
+    want("bot-a is on record", os.path.join(BOTS, "bot-a", SETTINGS) in owned.load()[0], True)
     return bad
 
 
