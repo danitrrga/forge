@@ -70,7 +70,7 @@ def read(path):
     try:
         with open(path, "rb") as fh:
             return fh.read()
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):  # Linux says the second below a linked worktree's .git, a file
         return None
 
 
