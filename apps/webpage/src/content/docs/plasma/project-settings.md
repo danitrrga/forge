@@ -157,7 +157,7 @@ To allow additional locations, pass an object with one or both of these lists in
 
 Each entry requires `why` (a note for you) and either `path` or `prefix`. A `path` matches one folder. A `prefix` such as `~/.cache/shop-` matches every folder whose path starts with that text.
 
-Keep those two list names. If you put `path` and `why` directly in the object, the sync accepts the file, and the guard then refuses every write and every shell command inside a worktree with `worktree_guard has unknown key(s) ['path', 'why']`. Reading files still works, and `plasma doctor shop` reports this as a `FAIL` under `worktree guard`.
+Keep those two list names. If you put `path` and `why` directly in the object, sync skips the project with `worktree_guard has unknown key(s) ['path', 'why']; the keys are ['on', 'worktree_dirs', 'write_roots']` until you fix the file. An entry missing `why`, a `path` that is neither absolute nor starts with `~/`, or a `prefix` ending in `/` has the same effect. If an earlier sync already set up a guard in the project, that guard keeps refusing every write and every shell command inside a worktree until you fix the file; reading files still works. `plasma doctor shop` reports the error as a `FAIL` under `project`, while `plasma doctor` reports it under `worktree guard`.
 
 Add `"on": false` to keep the lists in the file without turning the guard on.
 
@@ -216,7 +216,7 @@ Commands that must pass before a plugin such as Apex accepts work (for example `
 
 Type: list of texts. Team file: yes.
 
-File patterns (for example `["db/migrations/**"]`) that require the strictest review in Apex. `plasma guard` writes them into `.github/tags.json` as `critical`, so on GitHub you merge every pull request touching those paths yourself. A pattern takes effect on GitHub only once a matching file exists in the repository, so run `plasma guard NAME --apply` again after adding the first matching file; see [Protect a repository](/docs/protect-a-repository/#mark-your-own-paths-as-risky). Plasma cannot infer these patterns, so the `framework fields` check reminds you when they are unset.
+File patterns (for example `["db/migrations/**"]`) that require the strictest review in Apex. `plasma guard` writes them into `.github/tags.json` as `critical`, so on GitHub you merge every pull request touching those paths yourself. Each pattern takes effect on GitHub from its first matching file, so you can set it before any matching file exists; see [Protect a repository](/docs/protect-a-repository/#mark-your-own-paths-as-risky). Plasma cannot infer these patterns, so the `framework fields` check reminds you when they are unset.
 
 ## `linear_project`
 

@@ -79,7 +79,7 @@ The output ends with a long block of text starting like this:
 
 Two Apex settings require knowledge of the project, so Plasma cannot fill them in. The handover lets your agent figure them out:
 
-- `protected_paths`: files where a mistake is most costly, such as lock files, database changes, or deploy files. These receive the strictest review. For the GitHub check, a pattern takes effect only once a matching file exists in the repository; see [Protect a repository](/docs/protect-a-repository/#mark-your-own-paths-as-risky).
+- `protected_paths`: files where a mistake is most costly, such as lock files, database changes, or deploy files. These receive the strictest review. `plasma guard` writes them for the GitHub check; see [Protect a repository](/docs/protect-a-repository/#mark-your-own-paths-as-risky).
 - `checks_quick`: fast commands that check the project in seconds, such as a type check.
 
 Copy everything below that first line up to the line `open a session in the folder`, and paste it into a new session in `~/code/shop`. The agent inspects the project, may ask you a few questions, tests what it proposes, and returns both settings as a single JSON block. It does not write them itself.
