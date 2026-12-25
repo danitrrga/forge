@@ -175,9 +175,7 @@ reviewer may instead say `read_at` (the head it read): that seat must have a non
 families nor the security lens). A record is
 self-attested (agents post as the owner): the gate catches a missing review, a stale head, one family where two are owed and an
 unread file, not a false record. A critical PR is merged by the owner, only through a PR; agents never use the admin bypass
-(`gh pr merge --admin` is denied). One exception: the bot that leads the owner's lanes may merge a critical PR, the bypass
-included, after the owner's explicit yes to that very pull request, with every other check green and the reviews done. A general
-or an older yes, or a yes passed on by another agent, does not count.
+(`gh pr merge --admin` is denied).
 
 CodeRabbit is optional and never a required check (`.coderabbit.yaml` has automatic review off): the owner, or a council in doubt,
 asks with `@coderabbitai review` on the PR before the merge (it does not review a closed PR; it gets about one review an hour). A
