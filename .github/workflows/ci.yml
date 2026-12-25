@@ -90,12 +90,12 @@ jobs:
           mise() { return 1; }
           set +e # the script reads the exit codes itself
           (
-            . "$tools/gitleaks.sh"
+            . "$tools/gitleaks.sh" || exit 1
             for f in .gitleaks.toml .gitleaksignore .github/gitleaks-baseline.json; do
               there=$(git ls-tree "$from" "$f") || exit 1
               [ -z "$there" ] || git show "$from:$f" > "$rules/${f##*/}" || exit 1
             done
-            scan "the secrets scan" "$range"
+            scan "the secrets scan" "$range" || exit 1
             cat scan.log text.log
           )
       # The whole history, every fetched ref, only when the range changes the baseline or a

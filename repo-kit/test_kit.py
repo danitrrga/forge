@@ -604,6 +604,11 @@ mise() { case "$*" in *gitleaks*) command mise "$@" ;; esac; }
     for label, w in (("a token in a commit message", said), ("a token in a lock file", world({}, {"package-lock.json": secret})),
                      ("a PR that brings its own scan", world({}, {"githooks/gitleaks.sh": "scan() { :; }\n", "settings.txt": secret}))):
         step("%s, plasma's own ci.yml" % label, own_new_commits, w, 1, "leaks found: 1")
+    # The step passes only when the scan ran: a base whose script fails, or defines no scan, fails it. Control, without the two `|| exit 1`
+    # of the step: "a base whose scan script fails, plasma's own ci.yml: exit 0, want 1 with 'commits in range: 1'", and the same for no scan.
+    logs = {"scan.log": "toy\n", "text.log": "toy\n"}
+    for label, script in (("a base whose scan script fails", "return 1\n"), ("a base whose scan script defines no scan", ":\n")):
+        step("%s, plasma's own ci.yml" % label, own_new_commits, world({"githooks/gitleaks.sh": script}, logs), 1, "commits in range: 1")
     step("control: no base and no token, plasma's own ci.yml", own_new_commits, (said[0], "0" * 40, said[2][:1]), 0, "commits in range: 2")
     d, base, shas = world({"settings.txt": secret}, {"a.txt": "hello\n"})
     step("no base, plasma's own ci.yml", own_new_commits, (d, "0" * 40, shas), 1, "leaks found: 1")
