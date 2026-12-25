@@ -127,10 +127,10 @@ def _is_managed_rules(path):
 def _rules_path_safe(ppath, path):
     """True when `.codex`, `.codex/rules`, and `.codex/rules/plasma.rules` have no symlink/junction escape
     and resolve to the expected project path (using sysutil.same so Windows casing like `.CODEX/RULES` matches)."""
-    from plasma import skills, sysutil
+    from plasma import sysutil
     for sub in (".codex", os.path.join(".codex", "rules"), os.path.join(".codex", "rules", "plasma.rules")):
         where = os.path.join(ppath, sub)
-        if os.path.lexists(where) and skills._is_link_or_junction(where):
+        if os.path.lexists(where) and sysutil.is_link(where):
             return False
     expected = os.path.join(os.path.realpath(ppath), ".codex", "rules", "plasma.rules")
     return sysutil.same(path, expected)

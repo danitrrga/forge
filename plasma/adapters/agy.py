@@ -539,9 +539,9 @@ def _resolve_agy_server(name, regdef, secrets, errors):
 
 def _realpath_safe(ppath, path):
     """True when neither `.agents` nor `mcp_config.json` is a symlink/junction resolving outside `ppath`."""
-    from plasma import skills, sysutil
+    from plasma import sysutil
     agents_dir = os.path.join(ppath, ".agents")
-    if skills._is_link_or_junction(agents_dir) or skills._is_link_or_junction(path):
+    if sysutil.is_link(agents_dir) or sysutil.is_link(path):
         return False
     want = os.path.join(os.path.realpath(ppath), ".agents", "mcp_config.json")
     where = os.path.realpath(path)
@@ -762,11 +762,11 @@ def _agy_agents_unsafe():
     """None when `~/.gemini/config/agents` may be written and cleaned, else why not: neither it nor `~/.gemini/config` may be a symlink
     or a Windows directory junction (a write or a delete through one lands in the folder it points at), and a folder that exists
     must resolve to `agents` under the resolved `config`."""
-    from plasma import skills, sysutil
+    from plasma import sysutil
     dst = agy_agents_dir()
     cfg = os.path.dirname(dst)
     for where in (cfg, dst):
-        if os.path.lexists(where) and skills._is_link_or_junction(where):
+        if os.path.lexists(where) and sysutil.is_link(where):
             return "%s is a symlink or junction" % lib.short(where)
     if os.path.lexists(dst):
         if not os.path.isdir(dst):
