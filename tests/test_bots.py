@@ -1,0 +1,357 @@
+#!/usr/bin/env python3
+"""A bots file (`"type": "bots"` in a project file) gives every folder directly below its `project_path` one setup.
+
+  test_bots.py [write] [session]    the named groups, or all of them
+
+  write    the engine's examples/bots.claude.json as the bots file of a toy home whose bots folder holds two agents' folders (one a
+           repository), a link, a linked worktree and a folder with a project file of its own: which settings files are written, what
+           they hold, which fields and plugins are refused, a folder that is gone, an empty bots folder, and that everything else in
+           the folders is byte for byte the same.
+  session  the SessionStart row that `plasma sync` wrote into the toy home's settings.json, run with its own program and arguments
+           for a folder made after that sync; it prints the time from the start of the row to the settings file.
+
+The home is a toy (tests/sandbox.py) and `claude` a stand-in that knows one command.
+
+Seen failing without the bots type:
+  FAIL settings files written = ['bots'], want ['bots/bot-a', 'bots/bot-b']
+  FAIL settings file of the new folder = missing, want the guard entry, the plugin and the deny rules
+Planted in every run of `write`, each has to fail with its line:
+  Plasma's own exemption given to the bots file: deny rules on Plasma's folders in bot-a = 0, want 2 or more
+  the skip of links and other projects' folders taken out: the other project's folder was written = True, want False
+"""
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fakebin  # noqa: E402
+import sandbox  # noqa: E402
+
+TOY = sandbox.mkdtemp("bots-test-")
+HOME, BIN, ENGINE = os.path.join(TOY, "home"), os.path.join(TOY, "bin"), os.path.join(TOY, "plasma")
+STACK, MACHINE = sandbox.stack_of(HOME), os.path.join(HOME, ".plasma")
+PROJECTS = os.path.join(STACK, "config", "projects")
+BOTS, OTHER, APP = os.path.join(HOME, "bots"), os.path.join(HOME, "bots", "other"), os.path.join(HOME, "code", "app")
+OUTSIDE = os.path.join(TOY, "outside")  # where the link below the bots folder leads
+SETTINGS = os.path.join(".claude", "settings.local.json")
+os.makedirs(HOME)
+sandbox.set_home(HOME)
+sandbox.stub_claude(BIN, os.path.join(TOY, "claude.log"))
+os.environ["PATH"] = fakebin.path_with(BIN)
+for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+    os.environ.pop(var, None)
+os.environ.update(sandbox.GIT_ENV)
+sys.path.insert(0, sandbox.PLASMA)
+from plasma import lib, owned, sync, sysutil  # noqa: E402
+
+sandbox.assert_toy_homes(lib, HOME)
+lib.may_write = lambda: (True, "")  # this checkout may be a linked worktree, which never writes
+system_doc = lib.load_module("bots_test_system_doc", os.path.join(sandbox.PLASMA, "scripts", "sync", "sync_system_doc.py"))
+
+# What a bots file may hold, from the requirement: every other field of a project file is refused.
+ALLOWED = {"type", "project", "project_path", "command_guard", "plugins", "permissions", "frozen"}
+OWN_RULES = {"allow": ["Bash(ls:*)"], "deny": ["Edit(//srv/toy/building/**)"]}
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text if isinstance(text, str) else json.dumps(text, indent=2) + "\n")
+
+
+def load(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except FileNotFoundError:
+        return None
+
+
+def plugin(name, **manifest):
+    d = os.path.join(MACHINE, "plugins", name)
+    write(os.path.join(d, "plasma-plugin.json"), dict({"harness": ["claude"]}, **manifest))
+    write(os.path.join(d, ".claude-plugin", "marketplace.json"), {"name": name, "plugins": [{"name": name}]})
+
+
+def bots_file(**over):
+    prof = load(os.path.join(sandbox.PLASMA, "examples", "bots.claude.json"))
+    return dict(prof, **dict({"project_path": BOTS, "plugins": ["toyplug"], "permissions": OWN_RULES}, **over))
+
+
+def home():
+    """The toy home, once: the common tables hold something of every kind, and the optional harnesses are on."""
+    sandbox.seed(ENGINE, STACK)
+    for n in os.listdir(PROJECTS):
+        os.remove(os.path.join(PROJECTS, n))
+    write(os.path.join(STACK, "config", "plasma.json"), {
+        "integrations": {"codex": True, "agy": True, "consent": False}, "codex_harness": True,
+        "skill_keep": {"extras": {"bots.claude.json": ["toy-extra"]}, "common_skills": ["toy-common"], "common_plugins": ["common@toy"],
+                       "common_permissions": {"allow": ["Bash(common:*)"]}, "common_env": {"TOY_ENV": "1"}}})
+    write(os.path.join(MACHINE, "credentials", "secrets.json"), {})
+    plugin("toyplug")
+    for key in ("settings", "ignore", "worktrees"):
+        plugin("with-" + key, **{key: True})
+    plugin("with-env", env={"TOY_KEY": "linear_key"})
+    os.makedirs(APP)
+    write(os.path.join(PROJECTS, "app.claude.json"), {"project": "app", "project_path": APP, "command_guard": True, "plugins": ["toyplug"],
+                                                     "writes_tracked_files": False})
+    write(os.path.join(PROJECTS, "other.claude.json"), {"project": "other", "project_path": OTHER})
+    write(os.path.join(PROJECTS, "bots.claude.json"), bots_file())
+
+
+def is_link(path):
+    return os.path.islink(path) or getattr(os.path, "isjunction", lambda p: False)(path)
+
+
+def bots_folder(*names):
+    """The bots folder made anew, with an agent's folder for each of `names`, each with the files its own program keeps there."""
+    linked = os.path.join(BOTS, "linked")
+    if is_link(linked):  # first, or the removal would go through it
+        (os.rmdir if os.name == "nt" else os.remove)(linked)
+    sandbox.rmtree(BOTS)
+    os.makedirs(BOTS)
+    for n in names:
+        write(os.path.join(BOTS, n, "AGENTS.md"), "# %s\n" % n)
+        write(os.path.join(BOTS, n, "CLAUDE.md"), "@AGENTS.md\n")
+        write(os.path.join(BOTS, n, ".claude", "settings.json"), {"theme": "dark"})
+        write(os.path.join(BOTS, n, ".agents", "notes.txt"), "kept\n")
+
+
+def files(top):
+    """{path below `top` with forward slashes: its bytes} of every file, a link not entered."""
+    out = {}
+    for d, dirs, names in os.walk(top):
+        dirs[:] = [x for x in dirs if not is_link(os.path.join(d, x))]
+        for n in names:
+            with open(os.path.join(d, n), "rb") as fh:
+                out[os.path.relpath(os.path.join(d, n), top).replace("\\", "/")] = fh.read()
+    return out
+
+
+def run_sync(*flags):
+    """(exit code, output) of the two steps of `plasma sync bots`, in this process."""
+    out, code = io.StringIO(), 0
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        for step in (sync.agent_config, system_doc.main):
+            code = step(["--project", "bots", *flags]) or code
+    return code, out.getvalue()
+
+
+def rule(path):
+    """The Edit rule for a folder as Claude Code spells it, by hand."""
+    path = os.path.realpath(path).replace("\\", "/")
+    return "Edit(/%s/**)" % ("/%s%s" % (path[0].lower(), path[2:]) if os.name == "nt" else path)
+
+
+def guards(doc):
+    """The PreToolUse entries that run the command guard."""
+    return [h for g in doc.get("hooks", {}).get("PreToolUse", []) for h in g["hooks"]
+            if "guard_tool_use.py" in " ".join([h["command"]] + h.get("args", []))]
+
+
+@contextlib.contextmanager
+def patched(obj, name, value):
+    saved = getattr(obj, name)
+    setattr(obj, name, value)
+    try:
+        yield
+    finally:
+        setattr(obj, name, saved)
+
+
+def scenario():
+    """The failures of one sync over a bots folder with every kind of child."""
+    bad = []
+
+    def want(what, got, wanted):
+        if got != wanted:
+            bad.append("%s = %r, want %r" % (what, got, wanted))
+    if os.path.exists(owned.path()):
+        os.remove(owned.path())
+    write(os.path.join(OUTSIDE, "AGENTS.md"), "# outside\n")
+    bots_folder("bot-a", "bot-b", "other")
+    write(os.path.join(BOTS, "tree", ".git"), "gitdir: %s\n" % os.path.join(TOY, "nowhere", ".git", "worktrees", "tree"))
+    write(os.path.join(BOTS, "a-file.json"), "{}\n")
+    sandbox.link_dir(OUTSIDE, os.path.join(BOTS, "linked"))
+    sandbox.git(os.path.join(BOTS, "bot-b"), "init", "-q")
+    before, outside = files(HOME), files(OUTSIDE)
+
+    _, dry = run_sync()
+    want("files a dry-run changed", sorted(p for p, b in files(HOME).items() if before.get(p) != b), [])
+    want("folders a dry-run would write", [n for n in ("bot-a", "bot-b") if "would write overrides -> %s" % lib.short(os.path.join(BOTS, n, SETTINGS)) in dry],
+         ["bot-a", "bot-b"])
+
+    code, out = run_sync("--apply")
+    want("exit code and ! lines", (code, [l for l in out.splitlines() if l.lstrip().startswith("!")]), (0, []))
+    after, tail = files(HOME), "/" + SETTINGS.replace("\\", "/")
+    want("settings files written", sorted(p[:-len(tail)] for p in after if p not in before and p.startswith("bots/") and p.endswith(tail)),
+         ["bots/bot-a", "bots/bot-b"])
+    want("the other project's folder was written", "bots/other" + tail in after, False)
+    want("files the link leads to", files(OUTSIDE), outside)
+    exclude = "bots/bot-b/.git/info/exclude"
+    changed = sorted(p for p in set(before) | set(after) if p.startswith(("bots/", "code/")) and before.get(p) != after.get(p))
+    want("files changed beside the settings", [p for p in changed if not p.endswith(tail)], [exclude])
+    want("lines added to the exclude file of the agent's repository", after[exclude].replace(before[exclude], b"").split(),
+         [b"/.claude/settings.local.json*"])
+    for n in ("bot-a", "bot-b"):
+        doc = load(os.path.join(BOTS, n, SETTINGS)) or {}
+        perms = doc.get("permissions", {})
+        deny = perms.get("deny", [])
+        got = sum(rule(d) in deny for d in (STACK, MACHINE, lib.ROOT))
+        if got < 2:
+            bad.append("deny rules on Plasma's folders in %s = %d, want 2 or more" % (n, got))
+        want("keys of %s" % n, sorted(doc), ["enabledPlugins", "extraKnownMarketplaces", "hooks", "permissions"])
+        want("hook events of %s" % n, list(doc.get("hooks", {})), ["PreToolUse"])
+        want("guard entries of %s" % n, len(guards(doc)), 1)
+        want("plugins of %s" % n, doc.get("enabledPlugins"), {"toyplug@toyplug": True})
+        want("permissions of %s" % n, (sorted(perms), perms.get("allow"), OWN_RULES["deny"][0] in deny), (["allow", "deny"], OWN_RULES["allow"], True))
+        want("the PowerShell tool is denied in %s" % n, "PowerShell" in deny, os.name == "nt")
+    want("keys of the bots in ~/.claude.json", [k for k in (load(os.path.join(HOME, ".claude.json")) or {}).get("projects", {}) if "bots" in k], [])
+    want("folders named as left alone", [n for n in ("linked", "other", "tree") if any(n in l for l in out.splitlines() if "left alone" in l)],
+         ["linked", "other", "tree"])
+    want("a line counts the folders", "2 folder(s)" in out, True)
+    code, _ = run_sync("--apply")
+    want("a second run's exit code and changes", (code, sorted(p for p, b in files(HOME).items() if after.get(p) != b)), (0, []))
+
+    sandbox.rmtree(os.path.join(BOTS, "bot-b"))
+    code, _ = run_sync("--apply")
+    want("exit code after a folder is deleted", code, 0)
+    want("folders in the record after bot-b is deleted",
+         [n for n in ("bot-a", "bot-b") if any(os.path.join("bots", n) + os.sep in f for f in owned.load()[0])], ["bot-a"])
+    return bad
+
+
+def refusals():
+    """The failures of what a bots file may hold (lib.project_error)."""
+    bad, looked = [], 0
+    sample = {str: "x", list: [], dict: {}, bool: True, int: 5}
+    for field, kind in lib.PROJECT_FIELDS.items():
+        if field in ALLOWED:
+            continue
+        looked += 1
+        kind = kind[0] if isinstance(kind, tuple) else bool if kind == frozenset({bool, dict}) else str if isinstance(kind, frozenset) else kind
+        why = lib.project_error(bots_file(**{field: "off" if field == "factory" else sample[kind]}))
+        if not (why and field in why and "a bots file may not set it" in why):
+            bad.append("a bots file with %s = %r, want it refused with 'a bots file may not set it'" % (field, why))
+    if looked < 20:
+        bad.append("fields tried = %d, want 20 or more" % looked)
+    for prof in (bots_file(), bots_file(frozen=True, _note="n")):
+        if lib.project_error(prof) is not None:
+            bad.append("project_error of a bots file with %s = %r, want None" % (sorted(prof), lib.project_error(prof)))
+    if not lib.project_error(bots_file(type="other")):
+        bad.append("a project file of type 'other' = accepted, want it refused")
+    for key in ("settings", "ignore", "worktrees", "env"):
+        why = lib.project_error(bots_file(plugins=["with-" + key]))
+        if not why or "with-" + key not in why:
+            bad.append("a bots file that lists a plugin with %s = %r, want it refused by name" % (key, why))
+    return bad
+
+
+def group_write():
+    bad = scenario()
+    if bad:
+        return bad
+    with patched(sync, "own_project", lambda name, prof: True):
+        got = scenario()
+    line = "deny rules on Plasma's folders in bot-a = 0, want 2 or more"
+    if line not in got:
+        bad.append("planted: Plasma's own exemption given to the bots file does not fail with %r -- %s" % (line, got))
+    with patched(sysutil, "is_link", lambda p: False), patched(lib, "resolve_project", lambda path, profs=None: "bots"):
+        got = scenario()
+    line = "the other project's folder was written = True, want False"
+    if line not in got:
+        bad.append("planted: the skip taken out does not fail with %r -- %s" % (line, got))
+
+    named = sync.plasma_deny("plasma", bots_file(project="plasma", project_path=os.path.join(BOTS, "bot-a")))[0]
+    if len(named) < 2:
+        bad.append("deny rules of a bots file called plasma = %r, want 2 or more" % named)
+    bots_folder()
+    code, out = run_sync("--apply")
+    if code or "no folder" not in out or files(BOTS):
+        bad.append("an empty bots folder = exit %s, files %s, want exit 0, no file and a line that says so -- %s" % (code, sorted(files(BOTS)), out))
+    return bad + refusals()
+
+
+def start_row(env, folder):
+    """(seconds until `folder`'s settings file is there or None, the output) of the toy home's session-start row, run as Claude Code runs it."""
+    rows = [h for g in load(os.path.join(HOME, ".claude", "settings.json"))["hooks"]["SessionStart"] for h in g["hooks"]
+            if "session-start" in " ".join([h["command"]] + h.get("args", []))]
+    if len(rows) != 1:
+        return None, "%d session-start rows in the toy home's settings.json" % len(rows)
+    argv = [rows[0]["command"]] + rows[0]["args"] if "args" in rows[0] else rows[0]["command"]
+    target, seen, log = os.path.join(folder, SETTINGS), None, os.path.join(TOY, "row.log")
+    with open(log, "w", encoding="utf-8") as fh:
+        start = time.monotonic()
+        proc = subprocess.Popen(argv, shell=isinstance(argv, str), cwd=folder, env=dict(env, CLAUDE_PROJECT_DIR=folder),
+                                stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT)
+        running = True
+        while running:
+            running = proc.poll() is None  # before the look, so that a file written last is seen
+            if seen is None and os.path.exists(target):
+                seen = time.monotonic() - start
+            time.sleep(0.01)
+    with open(log, encoding="utf-8", errors="replace") as fh:
+        return seen, fh.read()
+
+
+def group_session():
+    bad = []
+    sandbox.copy_engine(ENGINE)
+    env = sandbox.bare_env(HOME, TOY, PATH=os.environ["PATH"])
+    bots_folder(*("bot-%d" % i for i in range(9)))
+    r = subprocess.run([sys.executable, os.path.join(ENGINE, "bin", "plasma"), "sync", "--all", "--apply"], env=env, cwd=TOY,
+                       capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL)
+    if not os.path.exists(os.path.join(HOME, ".claude", "settings.json")):
+        return ["plasma sync --all --apply wrote no user settings -- exit %d %s" % (r.returncode, (r.stdout + r.stderr)[-1500:])]
+
+    baseline, new = [], []
+    for _ in range(3):
+        if os.path.exists(os.path.join(APP, SETTINGS)):
+            os.remove(os.path.join(APP, SETTINGS))
+        seen, out = start_row(env, APP)
+        if seen is None:
+            return ["settings file of the ordinary project = missing, want it written -- %s" % out]
+        baseline.append(seen)
+    for i in range(3):
+        folder = os.path.join(BOTS, "new-%d" % i)
+        os.makedirs(folder)
+        seen, out = start_row(env, folder)
+        if seen is None:
+            return ["settings file of the new folder = missing, want the guard entry, the plugin and the deny rules -- %s" % out]
+        new.append(seen)
+        doc = load(os.path.join(folder, SETTINGS))
+        perms = doc.get("permissions", {})
+        got = (len(guards(doc)), doc.get("enabledPlugins"), [rule(d) in perms.get("deny", []) for d in (STACK, MACHINE, ENGINE)],
+               [set(OWN_RULES[k]) <= set(perms.get(k, [])) for k in ("allow", "deny")])
+        if got != (1, {"toyplug@toyplug": True}, [True] * 3, [True] * 2):
+            bad.append("the new folder's (guard entries, plugins, deny rules on Plasma's folders, the file's own permissions) = %r" % (got,))
+        sandbox.rmtree(folder)
+    print("session: seconds from the start of the row to the settings file: ordinary project %s, new folder beside nine others %s; middle %.2f and %.2f"
+          % (" ".join("%.2f" % t for t in baseline), " ".join("%.2f" % t for t in new), sorted(baseline)[1], sorted(new)[1]))
+    return bad
+
+
+GROUPS = {"write": group_write, "session": group_session}
+
+
+def main(argv):
+    if [a for a in argv if a not in GROUPS]:
+        sys.exit("usage: test_bots.py [%s]" % "] [".join(GROUPS))
+    home()
+    failed = 0
+    for name in argv or GROUPS:
+        bad = GROUPS[name]()
+        failed += len(bad)
+        for line in bad:
+            print("FAIL %s" % line)
+        print("%s: %s" % (name, "%d failure(s)" % len(bad) if bad else "OK"))
+    sandbox.cleanup(failed=bool(failed))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
