@@ -3,7 +3,7 @@ title: Profiles
 description: Run one project with different sets of skills, plugins, and tool servers per session without changing project files.
 ---
 
-One repository often needs two different sets of tools, such as one for writing code and another for writing documentation. Loading every skill and *tool server* (also called MCP server) at once fills each session with tools it does not use, while checking out two folders duplicates your setup.
+One repository often needs two different sets of tools, such as one for writing code and another for writing documentation. Loading every skill and *tool server* (also called an MCP server) at once fills each session with tools it does not use, while checking out two folders duplicates your setup.
 
 A *profile* is a named set of skills, plugins, tool servers, permissions, environment variables, and instructions passed to one Claude Code session. You write its name with `@`, such as `@docs`, and start it with `plasma start @docs`. Your *project file* is also a profile called `default`, and plain `claude` starts the project as usual.
 
@@ -12,7 +12,7 @@ A *profile* is a named set of skills, plugins, tool servers, permissions, enviro
 A profile uses two files in your *stack*:
 
 - A *definition* at `~/stack/config/profile-defs/docs.json` describes `@docs` so any project can reuse it.
-- The `profiles` field in `~/stack/config/projects/shop.claude.json` lists which profiles `shop` *offers* and which skills and servers `@docs` gets there. [Project settings](/docs/project-settings/#profiles) shows such an entry.
+- The `profiles` field in `~/stack/config/projects/shop.claude.json` lists which profiles `shop` *offers* and which skills and servers `@docs` gets there. [Project settings](/docs/project-settings/#profiles) shows an example.
 
 Suppose `shop` normally loads `release-notes` plus `payments-docs` and `orders`, while writing help pages needs `copy-check` and `release-notes` without `orders`. Once you have created `@docs` with [Make a profile](/docs/make-a-profile/), run this in `~/code/shop` to preview what starting it passes to Claude Code:
 

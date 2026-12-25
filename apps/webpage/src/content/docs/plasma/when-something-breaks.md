@@ -26,7 +26,7 @@ When something in your setup breaks, run `plasma doctor`. It checks everything w
 
    | Status | Meaning |
    | --- | --- |
-   | `FAIL` | Broken. Start with the first, do what the line says, and run it again. |
+   | `FAIL` | Broken. Start with the first failure, follow what the line says, and run the check again. |
    | `WARN` | Works, though something is odd or missing. Read it once. |
    | `SKIP` | With `NOT RUN, NOT ARMED`, nothing was checked because the feature is off or something is missing; many are normal. |
    | `PASS` | Fine. |
@@ -39,7 +39,7 @@ When something in your setup breaks, run `plasma doctor`. It checks everything w
    plasma doctor shop
    ```
 
-4. See which skills and servers `shop` asks for:
+4. See which skills and servers `shop` requests:
 
    ```sh
    plasma list shop
@@ -62,11 +62,11 @@ If `plasma doctor` names an unlinked skill, run `plasma skills --apply`. Otherwi
 
 ### A tool server is missing
 
-Run `plasma sync shop`; it prints `server NAME left out` with the reason, an empty secret or a missing program. `references servers not in registry` means the name is misspelt or missing in your *server list*, `~/stack/config/mcp-registry.json`. See [Connect a tool server](/docs/connect-a-tool-server/).
+Run `plasma sync shop`; it prints `server NAME left out` along with the cause, either an empty secret or a missing program. `references servers not in registry` means the name is misspelled or missing from your *server list* in `~/stack/config/mcp-registry.json`. See [Connect a tool server](/docs/connect-a-tool-server/).
 
 ### Servers added with `claude mcp add` are gone
 
-Plasma takes them out, because each project gets only the servers its project file names. Where the copy is and how to bring one back: [Connect a tool server](/docs/connect-a-tool-server/#servers-you-added-with-claude-mcp-add).
+Plasma removes them, because each project receives only the servers listed in its project file. See [Connect a tool server](/docs/connect-a-tool-server/#servers-you-added-with-claude-mcp-add) for where the backup copy lives and how to restore a server.
 
 ### A plugin such as Apex does nothing
 
@@ -96,7 +96,7 @@ Check that line and the end of the one before it; here line 5 is missing a comma
 
 ### Commands print `! config/plasma.json unreadable`
 
-The same syntax mistake is in `~/stack/config/plasma.json`. Fix the line it names or the end of the one before it. With your stack in git, you can restore the last committed version instead:
+The same kind of syntax error is in `~/stack/config/plasma.json`. Fix the reported line or the end of the line above it. If your stack is in git, you can restore the last committed version instead:
 
 **This throws away any uncommitted changes in `config/plasma.json`.**
 
@@ -110,25 +110,25 @@ The folder moved. Correct `project_path` in the project file.
 
 ### `guard_tool_use: BLOCKED`
 
-The guard refused a command; the words after `Instead` say what to do. If you want that command, run it in your terminal. [The guard](/docs/the-guard/#refusals-you-will-meet-in-daily-work) lists the refusals that surprise people most and what works in their place.
+The guard refused a command; the text after `Instead` explains what to do. If you still want to run that command, run it in your own terminal. [The guard](/docs/the-guard/#refusals-you-will-meet-in-daily-work) lists the most common unexpected refusals and what works instead.
 
 ### Even `git status` is refused
 
-Your guard file failed to parse: `guard config: ~/stack/config/guard/shop.json does not parse`. Fix or delete it; see [The guard](/docs/the-guard/).
+Your guard file failed to parse: `guard config: ~/stack/config/guard/shop.json does not parse`. Fix or delete that file; see [The guard](/docs/the-guard/).
 
-On macOS the cause can also be that Claude Code was opened from the Dock; see [Install](/docs/install/#install-on-macos).
+On macOS, this can also happen when Claude Code is launched from the Dock; see [Install](/docs/install/#install-on-macos).
 
 ### The agent does not follow `AGENTS.md`
 
-Look for a `CLAUDE.md` or `CLAUDE.local.md` in the project or in a folder above it. Where Claude Code finds one, it reads no `AGENTS.md` at all. [Coding agents](/docs/coding-agents/#claude-code) says what to do.
+Look for a `CLAUDE.md` or `CLAUDE.local.md` in the project or any folder above it. Whenever Claude Code finds one, it ignores `AGENTS.md` completely. See [Coding agents](/docs/coding-agents/#claude-code) for what to do.
 
 ### `FAIL  hook programs`
 
-A program that a hook starts is gone, usually Python after an update, so that hook does not run and the guard may be off. Only `plasma doctor` warns you; run `plasma sync --all --apply`.
+A program that a hook launches is missing, usually Python after an update, so that hook does not run and the guard may be off. Only `plasma doctor` warns about this; run `plasma sync --all --apply`.
 
 ### `Direct commits to main are blocked.`
 
-The git hook in `lefthook.yml`, a file `plasma project add` wrote, blocks commits on `main` once you activated it. Commit on a branch.
+The git hook in `lefthook.yml` (created by `plasma project add`) blocks commits to `main` once you activate the hook. Commit on a branch instead.
 
 ### Install, update, and second-computer problems
 
@@ -138,7 +138,7 @@ The git hook in `lefthook.yml`, a file `plasma project add` wrote, blocks commit
 
 ### `plasma -- toolchain: 1 failing` at session start
 
-A pinned tool, Python package, or plugin is not installed at the version in your pin list. Run `plasma toolchain --fix`. It does not replace a Python package that is there in another version; see [Stack settings](/docs/stack-settings/#what---fix-does). What other lines that begin with `plasma --` mean: [Projects and sync](/docs/projects-and-sync/#session-start).
+A pinned tool, Python package, or plugin is not installed at the version in your pin list. Run `plasma toolchain --fix`. That command does not replace a Python package that is already installed at a different version; see [Stack settings](/docs/stack-settings/#what---fix-does). For other lines starting with `plasma --`, see [Projects and sync](/docs/projects-and-sync/#session-start).
 
 ### `~/.claude.json -> changed by another process while generating; not written`
 
@@ -164,7 +164,7 @@ Save the draft in `report.md`. List words nobody may read (a customer, your name
 plasma lint --issue report.md
 ```
 
-It names lines with home folders, emails, private network addresses, your listed words, and access tokens of GitHub, Anthropic, OpenAI, AWS, and Slack. It does not know every kind of secret, so read the draft yourself too.
+The command flags lines containing home folder paths, email addresses, private network addresses, your listed words, and access tokens for GitHub, Anthropic, OpenAI, AWS, and Slack. It does not recognize every kind of secret, so review the draft yourself too.
 
 Then open an issue at [github.com/danitrrga/plasma/issues](https://github.com/danitrrga/plasma/issues). Everybody can read it.
 

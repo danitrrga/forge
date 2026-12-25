@@ -13,7 +13,7 @@ Plasma always sets up Claude Code, while Codex and Antigravity are configured on
 | Tool servers (MCP servers): extra tools per project, from your server list | yes | With `codex_harness: true`, written to `.codex/config.toml` while keeping your own entries. | Per project in `.agents/mcp_config.json`; omits servers with missing secrets, and `agy mcp list` does not show them. |
 | Hooks: programs run before or after agent steps; the command guard runs in Claude Code and Antigravity | yes | With `codex_harness: true`, written to `~/.codex/hooks.json`; gets the [read scanner](/docs/the-guard/#the-read-scanner) and `user_hooks`, no command guard or session-start sync. | Plasma's guard before each step across all projects; does not run `user_hooks`. |
 | Deny rules: built-in agent rules blocking secret reads even without hooks | yes | With `codex_harness: true`, as command rules in `.codex/rules/plasma.rules` for `cat`, `head`, `grep`, and similar. | In `~/.gemini/antigravity-cli/settings.json` for built-in file tools; shell commands such as `cat` rely on the guard hook. |
-| Instructions: team rules in `AGENTS.md` and personal rules in `AGENTS.local.md`; [which file Claude Code reads](#claude-code) stands below | yes | Reads `AGENTS.md` only; ignores `AGENTS.local.md`. | Reads `AGENTS.md` up to about 24 KB; ignores `AGENTS.local.md`. |
+| Instructions: team rules in `AGENTS.md` and personal rules in `AGENTS.local.md`; see [which file Claude Code reads](#claude-code) below | yes | Reads `AGENTS.md` only; ignores `AGENTS.local.md`. | Reads `AGENTS.md` up to about 24 KB; ignores `AGENTS.local.md`. |
 
 ## Claude Code
 
@@ -23,24 +23,24 @@ Gets every feature in the table, plus profiles (`plasma start @NAME`), which wor
 
 ### Which instruction file Claude Code reads
 
-You can write the rules of a project into `AGENTS.md`, which Codex and Antigravity read as well, or into `CLAUDE.md`, which is Claude Code's own file. Do not use both. As soon as Claude Code finds one `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md`, it reads no `AGENTS.md` at all. This also holds when the file stands in a folder above the project, even outside the repository. It is said of files in the project and above it, not of your personal file for all projects, `~/.claude/CLAUDE.md`.
+You can put a project's rules in `AGENTS.md`, which Codex and Antigravity read as well, or in `CLAUDE.md`, which is Claude Code's own file. Do not use both. As soon as Claude Code finds any `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md`, it ignores `AGENTS.md` completely. That applies even when the file sits in a parent folder, even outside the repository. That rule applies to files in the project and its parent folders; your personal file for all projects, `~/.claude/CLAUDE.md`, does not trigger it.
 
 | Files Claude Code finds | What it reads |
 |---|---|
-| Only `AGENTS.md` | `AGENTS.md`, also those in the folders above |
+| Only `AGENTS.md` | `AGENTS.md`, including any in parent folders |
 | `AGENTS.md` and `CLAUDE.md` | Only `CLAUDE.md` |
 | `AGENTS.md` and `CLAUDE.local.md` | Only `CLAUDE.local.md` |
-| `AGENTS.md`, and a `CLAUDE.md` in a folder above | Only that `CLAUDE.md` |
+| `AGENTS.md`, and a `CLAUDE.md` in a parent folder | Only that `CLAUDE.md` |
 
-So when an agent does not follow your `AGENTS.md`, look for such a file first. `plasma doctor` warns about it on the line [`agents md`](/docs/health-checks/#agents-md), which also says how to change over.
+When an agent does not follow your `AGENTS.md`, check for one of those files first. `plasma doctor` warns about this on the [`agents md`](/docs/health-checks/#agents-md) line, which also tells you how to switch over.
 
-`AGENTS.local.md` is for rules of your own that the team does not need. It is read only when `AGENTS.md` names it, so add this line to `AGENTS.md`:
+`AGENTS.local.md` holds personal rules that the rest of the team does not need. Claude Code reads it only when `AGENTS.md` includes it, so add this line to `AGENTS.md`:
 
 ```markdown
 @AGENTS.local.md
 ```
 
-Keep `AGENTS.local.md` out of git with a line in `.gitignore`. In a project with `"writes_tracked_files": true`, `plasma sync shop --migrate --apply` does all this for you: it renames `CLAUDE.md` and `CLAUDE.local.md`, adds that line to `AGENTS.md`, and a line to `.gitignore`. It also writes `@[local](AGENTS.local.md)`, which says the same in another notation.
+Keep `AGENTS.local.md` out of git by listing it in `.gitignore`. In a project with `"writes_tracked_files": true`, `plasma sync shop --migrate --apply` handles all of this for you: it renames `CLAUDE.md` and `CLAUDE.local.md`, adds that include line to `AGENTS.md`, and adds an entry to `.gitignore`. It also writes `@[local](AGENTS.local.md)`, which means the same thing in another syntax.
 
 ## Codex
 

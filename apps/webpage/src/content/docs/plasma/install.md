@@ -13,7 +13,7 @@ Your computer needs:
 - **Git**: `git` on Linux and macOS; Git for Windows on Windows 11.
 - **Python**: 3.11.4 or newer.
 - **OS extras**: `curl`, `tar`, and `sha256sum` on Linux; Developer Mode on Windows 11.
-- **Node.js**, if you have it: Plasma installs without it, and leaves out the read scanner described [below](#what-the-installer-changes).
+- **Node.js**, optional: Plasma installs without it and skips the read scanner described [below](#what-the-installer-changes).
 
 Claude Code is needed to use Plasma, not to install it; without it, the script warns and continues.
 
@@ -52,7 +52,7 @@ install.sh: next steps for the agent, each a run of plasma (none writes into ~/s
 
 `cloned the engine` puts Plasma (the *engine*) in `~/.plasma/engine`, and `made the stack` creates your *stack* in `~/stack`; the script prints full paths where `~` is shown. It also checks and installs *mise*, used only for tools pinned in `config/toolchain.json`.
 
-The next steps it prints begin with `danitrrga/apex`. *Apex* is an optional plugin that plans, builds, and reviews larger pieces of work with agents. Plasma works without it; see [Apex](/docs/apex/).
+The printed next steps start with `danitrrga/apex`. *Apex* is an optional plugin that plans, builds, and reviews larger pieces of work with agents. Plasma works without it; see [Apex](/docs/apex/).
 
 If `~/.local/bin` is not already on `PATH`, the script appends it to `~/.profile`, and to `~/.bashrc` when it exists. In zsh or fish, add `~/.local/bin` yourself.
 
@@ -83,7 +83,7 @@ Install git with `xcode-select --install` from Apple's Command Line Tools, and P
 
 Run the same `install.sh`, `plasma --version`, and `plasma doctor` commands as on Linux. If `~/.local/bin` is not on `PATH`, the script appends it to `~/.zshrc`; in bash add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bash_profile`, and in fish add `fish_add_path ~/.local/bin` to `~/.config/fish/config.fish`.
 
-Start `claude` from a terminal, not from the Dock. Apps from the Dock miss your terminal's `PATH`, so Plasma's hooks pick up Apple's Python and fail, and the command guard then refuses every command. If that happens, close Claude Code and run `claude` from a terminal where `python3 --version` prints 3.11.4 or newer, including with `pyenv` or `nvm`.
+Start `claude` from a terminal rather than from the Dock. Apps launched from the Dock do not inherit your terminal's `PATH`, so Plasma's hooks pick up Apple's Python and fail, and the command guard then refuses every command. If that happens, close Claude Code and launch `claude` from a terminal where `python3 --version` prints 3.11.4 or newer, including setups using `pyenv` or `nvm`.
 
 ## Install on Windows 11
 
@@ -133,9 +133,9 @@ No service or scheduled task is created. The installer writes:
 - `~/.plasma/engine`: Plasma's program, a ~28 MB git clone.
 - `~/stack/`: your settings in `config/` and an empty `skills/` folder.
 - `~/.plasma/`: local *machine folder* for credentials, data, logs, state, and plugins; never in git.
-- `~/.claude/settings.json`: appends two hooks and a list of rules that keep agents from reading secret files, 25 on Windows and 23 on Linux and macOS. Your existing settings stay.
+- `~/.claude/settings.json`: appends two hooks and rules that block agents from reading secret files (25 on Windows, 23 on Linux and macOS). Your existing settings stay untouched.
 
-A *hook* is a program that Claude Code starts at a certain moment. The first one checks a project's settings when you start a session in it; see [Projects and sync](/docs/projects-and-sync/). The second is the *read scanner*, which warns your agent about files that try to give it orders; see [The guard](/docs/the-guard/#the-read-scanner). It runs on Node.js, so without `node` on your `PATH` only the first hook is written. After you install Node.js, `plasma sync --all --apply` adds the second.
+A *hook* is a program Claude Code runs at specific moments. The first hook checks a project's settings when you start a session there; see [Projects and sync](/docs/projects-and-sync/). The second is the *read scanner*, which warns your agent about files that try to give it instructions; see [The guard](/docs/the-guard/#the-read-scanner). Because it runs on Node.js, only the first hook is written when `node` is not on your `PATH`. After you install Node.js, `plasma sync --all --apply` adds the second.
 
 Tool servers you added for all projects with `claude mcp add -s user` are moved out of Claude Code's list; see [Connect a tool server](/docs/connect-a-tool-server/#servers-you-added-with-claude-mcp-add).
 

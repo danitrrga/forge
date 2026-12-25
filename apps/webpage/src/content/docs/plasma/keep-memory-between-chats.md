@@ -3,7 +3,7 @@ title: Keep memory between chats
 description: Connect a Claude Code project to claude-mem-lite or Hindsight so decisions carry across sessions.
 ---
 
-Every new chat starts empty: your agent reads project files, not what earlier chats found. Before adding another program, check what Claude Code includes. Put rules that must hold in `AGENTS.md` or `CLAUDE.md`, in one of the two, because Claude Code reads no `AGENTS.md` where it finds a `CLAUDE.md`; see [Coding agents](/docs/coding-agents/). Use auto memory under `~/.claude/projects/<project>/memory/` via `/memory` for short notes. Plasma does not touch those notes.
+Every new chat starts empty: your agent reads project files, not what earlier chats found. Before adding another program, check what Claude Code includes. Put rules that must always be followed in either `AGENTS.md` or `CLAUDE.md`, using only one of the two, because Claude Code ignores `AGENTS.md` whenever it finds a `CLAUDE.md`; see [Coding agents](/docs/coding-agents/). Use auto memory under `~/.claude/projects/<project>/memory/` via `/memory` for short notes. Plasma does not touch those notes.
 
 When you want automatic notes and search across sessions, Plasma connects a Claude Code project to one of two third-party *backends*: `claude-mem-lite` for one person on one computer with no server, or Hindsight for sharing notes across computers, teammates, or agents through a server. Each project uses at most one backend. Plasma wires neither for Codex, Antigravity, or git worktrees.
 
@@ -80,7 +80,7 @@ Because the installer enables Hindsight in every project, restrict it to chosen 
   ]
 ```
 
-Add the `hindsight` *tool server*, the program through which your agent asks for its notes, inside `"servers"` in your server list:
+Add the `hindsight` *tool server*, which lets your agent retrieve its notes, inside `"servers"` in your server list:
 
 `~/stack/config/mcp-registry.json`
 
@@ -129,7 +129,7 @@ python3 scripts/sync/memory_doctor.py --project shop
 py -3 scripts/sync/memory_doctor.py --project shop
 ```
 
-Once any project uses memory, `plasma doctor` prints a `WARN` for each project without one, including `plasma`. It is harmless; to silence it, list the project in `~/stack/config/memory-known-empty.json`:
+Once any project uses memory, `plasma doctor` prints a `WARN` for every project that does not use memory, including `plasma`. That warning is harmless; to silence it, list the project in `~/stack/config/memory-known-empty.json`:
 
 `~/stack/config/memory-known-empty.json`
 

@@ -103,14 +103,14 @@ Then run `plasma sync shop --apply`.
 
 ## Leave something out on one computer
 
-Both computers read the same stack, so by default both get everything in it. You can still have something on one of them only.
+Both computers read the same stack, so by default both get everything in it. You can still keep an item on only one computer:
 
-- **A tool server that needs a secret**: do not write the secret into `~/.plasma/credentials/secrets.json` on the other computer. The sync leaves that server out there, says so, and writes the rest.
-- **A tool server that is a program**: do not install the program on the other computer. On Windows the sync leaves the server out and says so. On Linux and macOS it does this only when `command` is a path.
-- **A pinned tool**: name the systems that get it, for example `"os": ["linux"]`, in its entry in `config/toolchain.json`. The other names are `macos` and `windows`. Two computers with the same system get the same tools.
+- **A tool server that needs a secret**: omit the secret from `~/.plasma/credentials/secrets.json` on the other computer. On that computer, the sync skips that server, says so in its output, and writes the rest.
+- **A tool server that runs a program**: leave the program uninstalled on the other computer. On Windows, the sync skips the server and reports it. On Linux and macOS, the sync skips it only when `command` is a path.
+- **A pinned tool**: list the systems that should get it, such as `"os": ["linux"]`, in its `config/toolchain.json` entry. The other names are `macos` and `windows`. Two computers with the same system get the same tools.
 - **A project**: do not clone it.
 
-A missing secret in the `env` field of a project file is different: the sync ends with an error until the secret is there; see [Project settings](/docs/project-settings/#env).
+A missing secret in a project file's `env` field behaves differently: the sync fails with an error until the secret is set; see [Project settings](/docs/project-settings/#env).
 
 ## Keep both computers in sync
 
@@ -126,7 +126,7 @@ plasma sync --all --apply
 plasma doctor
 ```
 
-`plasma update` does all of this in one command, but it also moves tools and plugins to versions the first computer may not have.
+`plasma update` does all of this in one command, but it also updates tools and plugins to versions the first computer may not have.
 
 ## If something goes wrong
 
@@ -144,14 +144,14 @@ An earlier install created `~/stack` with `config/plasma.json` (an uninitialized
 ! stack: ~/stack has local commits that its upstream lacks [...]
 ```
 
-Put your commits on top of the incoming ones, then push:
+Rebase your commits onto the incoming ones, then push:
 
 ```sh
 git -C ~/stack pull --rebase
 git -C ~/stack push
 ```
 
-If git stops with a conflict in `config/toolchain.json`, both computers updated the same part. Take the incoming version, because the next `plasma update` finds the newest one again:
+If git stops with a conflict in `config/toolchain.json`, both computers updated the same part. Keep the incoming version, because the next `plasma update` picks up the latest version again:
 
 ```sh
 git -C ~/stack checkout --ours config/toolchain.json
@@ -159,4 +159,4 @@ git -C ~/stack add config/toolchain.json
 git -C ~/stack rebase --continue
 ```
 
-Do the same for `config/plasma.lock.json` if git names it. During a rebase, `--ours` means the incoming version.
+Do the same for `config/plasma.lock.json` if git reports a conflict there. During a rebase, `--ours` refers to the incoming version.

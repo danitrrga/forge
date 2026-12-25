@@ -97,17 +97,17 @@ Runs in `plasma doctor` and `plasma doctor NAME`.
 
 Checks whether `AGENTS.md` reaches your agents without being shadowed by a `CLAUDE.md` in the project or an ancestor folder, and warns if a project folder is not on this machine or if `AGENTS.md` plus its includes exceeds 24,000 bytes (where Antigravity truncates it).
 
-Claude Code reads no `AGENTS.md` when it finds a `CLAUDE.md` or `CLAUDE.local.md` in the project or a folder above it. That is what `shadows` means. What to do depends on the files you have:
+Claude Code ignores `AGENTS.md` whenever it finds a `CLAUDE.md` or `CLAUDE.local.md` in the project or any folder above it. That is what `shadows` means. How to fix it depends on which files you have:
 
-- **Only `CLAUDE.md`**: nothing is broken, and Claude Code reads it. Do not delete it, since it holds your instructions. To give the same text to Codex and Antigravity, rename it with `git mv CLAUDE.md AGENTS.md` and commit. The warning is gone then.
-- **Both files**: move the text you need from `CLAUDE.md` into `AGENTS.md`, then delete `CLAUDE.md`.
-- **A `CLAUDE.md` in a folder above the project**: move it away if you no longer need it. You can also tell Claude Code to skip it with [`claude_md_excludes`](/docs/project-settings/#claude_md_excludes); the warning stays then, because this check does not look at that setting.
-- **`AGENTS.md` only leads to `CLAUDE.md`**, a `FAIL`: it is a link to that file, or it has a line `@CLAUDE.md`. Put the text itself into `AGENTS.md`. For a link, delete the link first and make a real file; for the line, take the line out. Then delete `CLAUDE.md`.
-- **`AGENTS.md` is too long**: shorten it or a file it includes.
+- **Only `CLAUDE.md`**: nothing is broken, and Claude Code reads it. Do not delete it, since it holds your instructions. To share the same instructions with Codex and Antigravity, rename it with `git mv CLAUDE.md AGENTS.md` and commit; the warning then disappears.
+- **Both files**: move the instructions you want to keep from `CLAUDE.md` into `AGENTS.md`, then delete `CLAUDE.md`.
+- **A `CLAUDE.md` in a folder above the project**: move or remove it if you no longer need it. You can also tell Claude Code to skip it with [`claude_md_excludes`](/docs/project-settings/#claude_md_excludes), though the warning stays because this check does not read that setting.
+- **`AGENTS.md` only points to `CLAUDE.md`** (a `FAIL`): it is a link to that file, or it contains a `@CLAUDE.md` line. Put the text directly into `AGENTS.md` (delete the link first and create a regular file, or remove the include line), then delete `CLAUDE.md`.
+- **`AGENTS.md` is too long**: shorten it or one of the files it includes.
 
-The line also says which of these fits your project. It names the command `plasma sync --migrate --apply shop` only where that command does the renaming for you: in a project with `"writes_tracked_files": true` that has no `AGENTS.md` yet. In a project registered the usual way it tells you to rename the file yourself.
+The warning line also tells you which case applies to your project. It suggests `plasma sync --migrate --apply shop` only when that command can do the renaming for you: in a project with `"writes_tracked_files": true` that has no `AGENTS.md` yet. In a project registered the usual way, it tells you to rename the file yourself.
 
-Your personal file for all projects, `~/.claude/CLAUDE.md`, gives no warning here. When it exists, the last line of this check mentions it in a note.
+Your personal file for all projects, `~/.claude/CLAUDE.md`, does not trigger a warning here. When it exists, the last line of this check mentions it in a note.
 
 Example:
 
@@ -167,7 +167,7 @@ FAIL  ponytail shop          the project runs ponytail_subagent.py under ['Subag
 
 Runs in `plasma doctor` and `plasma doctor NAME`.
 
-Checks each project's memory once any project uses one. A `WARN` names projects without a memory, which is fine if you want none; silence it under `known` in `~/stack/config/memory-known-empty.json` (for example `{"known": {"shop/memory-backend": {}}}`). On a `FAIL`, run the command after `details:` to see each project's problem. On Windows the line says `python` in place of `python3`; copy it as it is printed.
+Checks each project's memory once any project uses a memory backend. A `WARN` lists projects without memory, which is harmless if you want none; silence it under `known` in `~/stack/config/memory-known-empty.json` (for example `{"known": {"shop/memory-backend": {}}}`). On a `FAIL`, run the command after `details:` to see each project's problem. On Windows the line prints `python` instead of `python3`; copy the command as printed.
 
 Example:
 
@@ -185,7 +185,7 @@ python3 ~/.plasma/engine/scripts/sync/memory_doctor.py --verbose
 
 Runs in `plasma doctor`.
 
-Checks that the tools and Python packages pinned in `~/stack/config/toolchain.json` are installed at their pinned versions; prints `SKIP` when nothing is pinned, and on Linux and macOS checks the Python selected by `mise`. Run `plasma toolchain` to inspect each entry and `plasma toolchain --fix` to install missing items and tools that are there only in another version. A Python package in another version is left as it is and remains a `WARN`. The line names the `pip install` command that installs the pinned version; see [Stack settings](/docs/stack-settings/#what---fix-does). A `WARN` about a server's program means it is not on `PATH`: add the `shims` folder of `mise`.
+Checks that the tools and Python packages pinned in `~/stack/config/toolchain.json` are installed at their pinned versions; prints `SKIP` when nothing is pinned, and on Linux and macOS checks the Python selected by `mise`. Run `plasma toolchain` to inspect each entry and `plasma toolchain --fix` to install missing items and tools installed only at a different version. A Python package at a different version is left alone and remains a `WARN`; the line prints the `pip install` command for the pinned version (see [Stack settings](/docs/stack-settings/#what---fix-does)). A `WARN` about a server's program means it is not on `PATH`: add the `shims` folder of `mise`.
 
 Example:
 
@@ -233,7 +233,7 @@ FAIL  integrations           codex is on in config/plasma.json but not on PATH -
 
 Runs in `plasma doctor`.
 
-On Linux only (`SKIP` on Windows), verifies that the production consent prompt can open and refuses an unanswered push. On a `FAIL`, follow the repair hint on the line, such as adding `production` to a project, fixing `~/stack/config/gateway.json`, or installing `gum`. [Stack settings](/docs/stack-settings/#integrationsconsent) explains the window and `gateway.json`.
+On Linux only (`SKIP` on Windows), verifies that the production consent prompt can open and refuses an unanswered push. On a `FAIL`, follow the repair hint on the line, such as adding `production` to a project, fixing `~/stack/config/gateway.json`, or installing `gum`. [Stack settings](/docs/stack-settings/#integrationsconsent) explains the prompt and `gateway.json`.
 
 Example:
 
@@ -281,7 +281,7 @@ plasma sync --all --apply
 
 Runs in `plasma doctor`.
 
-While Codex is off, checks that nothing Plasma wrote for it is left in `~/.codex/hooks.json`, `~/.codex/skills`, or your projects' `.codex/` and `.agents/skills`. On a `FAIL`, run `plasma sync --all --apply`, and `plasma skills --apply` for links in `~/.codex/skills`; what the line calls `left alone` no sync removes, and it may hold secrets, so look at it and take it out by hand.
+While Codex is off, checks that nothing Plasma wrote for it remains in `~/.codex/hooks.json`, `~/.codex/skills`, or your projects' `.codex/` and `.agents/skills`. On a `FAIL`, run `plasma sync --all --apply`, and `plasma skills --apply` for links in `~/.codex/skills`; anything marked `left alone` is never removed by sync and may contain secrets, so inspect it and remove it by hand.
 
 Example:
 
@@ -449,7 +449,7 @@ plasma sync shop --apply
 
 Runs in `plasma doctor` and `plasma doctor NAME`.
 
-Informational check that never fails: prints `SKIP` listing unset Apex fields such as `protected_paths` and `checks_quick` so you can add them to the project file or ask your agent to propose them, and also names any listed plugin that is not installed. The text that `plasma project add --plugin apex` prints at its end lets your agent find the values; see [Apex](/docs/apex/#what-the-handover-is-for).
+Informational check that never fails: prints `SKIP` listing unset Apex fields such as `protected_paths` and `checks_quick` so you can add them to the project file or ask your agent to propose them, and also names any listed plugin that is not installed. The handover text printed at the end of `plasma project add --plugin apex` lets your agent figure out these values; see [Apex](/docs/apex/#what-the-handover-is-for).
 
 Example:
 
@@ -665,7 +665,7 @@ plasma sync --all --apply
 
 Runs in `plasma doctor`.
 
-Checks whether Plasma's engine repository still has `core.hooksPath` set so commits run the private-data check (relevant only if you commit inside `~/.plasma/engine` or a clone of it). Run `plasma init` to restore the git hook setting. On a computer that is already set up, `plasma init` normally refuses with `already initialised`; while this check fails, it repairs this one setting and changes nothing else.
+Checks whether Plasma's engine repository still has `core.hooksPath` set so commits run the private-data check (relevant only if you commit inside `~/.plasma/engine` or a clone of it). Run `plasma init` to restore the git hook setting. On a computer that is already set up, `plasma init` normally refuses with `already initialised`, except while this check is failing, when it repairs only this setting and changes nothing else.
 
 Example:
 
@@ -685,19 +685,19 @@ Runs in `plasma doctor`.
 
 When Orca is installed, counts merged worktrees that appear ready for cleanup (estimated offline without asking GitHub, so the count may differ slightly). Run `plasma prune` to review the list and `plasma prune --apply` to remove them.
 
-If leftovers come back often, let your computer run the command every hour. On Windows, type this once, with your own user name in the path:
+If leftovers build up often, schedule the command to run every hour. On Windows, run this once with your own user name in the path:
 
 ```powershell
 schtasks /create /tn "plasma prune" /sc hourly /tr "python C:\Users\you\.plasma\engine\bin\plasma prune --apply"
 ```
 
-On Linux and macOS, open your list of jobs with `crontab -e` and add this line:
+On Linux and macOS, open your crontab with `crontab -e` and add this line:
 
 ```text
 0 * * * * PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" python3 "$HOME/.plasma/engine/bin/plasma" prune --apply
 ```
 
-The part with `PATH` is needed because such a job does not get the `PATH` of your terminal. The command has to find three programs there: `python3` in version 3.11.4 or newer, `gh`, and `orca`. Ask your terminal where they are with `command -v python3 gh orca`, and add a folder that is missing in the line. `gh` has to be logged in, and Orca has to answer. If one of the two programs is missing or Orca does not answer, the job ends with exit code `77` and removes nothing.
+Setting `PATH` is required because cron jobs do not inherit your terminal's `PATH`. The command needs to find three programs there: `python3` 3.11.4 or newer, `gh`, and `orca`. Run `command -v python3 gh orca` in your terminal and add any missing folder to the line. `gh` must be logged in and Orca must respond; if either program is missing or Orca does not respond, the job exits with code `77` and removes nothing.
 
 Example:
 
@@ -715,7 +715,7 @@ plasma prune
 
 Runs in `plasma doctor NAME`.
 
-Verifies that the project file can be read and that every known field has the right type and warns about a field name it does not know, suggesting the closest one. On a `FAIL`, all other checks stop and sync skips the project until you fix the named field by hand.
+Verifies that the project file can be read and that every known field has the right type, and warns on unknown field names while suggesting the closest match. On a `FAIL`, all other checks stop and sync skips the project until you fix the named field by hand.
 
 Example:
 

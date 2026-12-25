@@ -5,7 +5,7 @@ description: Create a second toolset for a project with plasma new, start sessio
 
 A *profile* starts a Claude Code session with its own set of skills, plugins, and *tool servers* (also called MCP servers) without changing your project files; see [Profiles](/docs/profiles/) for how profiles work.
 
-This walkthrough adds a `@docs` profile to `shop`. Start with the linked skills `copy-check`, `release-notes`, and `database-check` in your stack, and `release-notes` kept in `shop`. Also write `payments-docs` and `orders` into your server list, `~/stack/config/mcp-registry.json`, and assign both to `shop`, because a server passed to `--server` must stand in that list first; see [Connect a tool server](/docs/connect-a-tool-server/).
+This walkthrough adds a `@docs` profile to `shop`. Start with the linked skills `copy-check`, `release-notes`, and `database-check` in your stack, with `release-notes` kept in `shop`. Also add `payments-docs` and `orders` to your server list in `~/stack/config/mcp-registry.json` and assign both to `shop`, because any server passed to `--server` must already be in that list; see [Connect a tool server](/docs/connect-a-tool-server/).
 
 Change into `shop`, because profile commands detect the project from your working folder:
 
@@ -37,7 +37,7 @@ The two `wrote` lines confirm what changed on disk:
 
 Omit `--apply` to preview first. Use `--server none` when a profile needs no servers. No `plasma sync` is needed because Plasma writes session files when you start the profile.
 
-On Linux and macOS you can also run `plasma new @docs` alone in a terminal and choose the skills and servers from lists. The arrow keys move, space switches an entry on or off, Enter confirms, and Esc leaves without a change. On Windows these lists do not exist, so pass `--skills` and `--server` as above.
+On Linux and macOS, you can also run `plasma new @docs` on its own in a terminal and pick skills and servers from lists. Use the arrow keys to move, space to toggle an entry, Enter to confirm, and Esc to exit without making changes. On Windows these lists are not available, so pass `--skills` and `--server` as above.
 
 Start Claude Code with `@docs`:
 
@@ -47,7 +47,7 @@ plasma start @docs
 
 Arguments after `@docs` pass to Claude Code, such as `--model opus` or `--resume ID`. Plain `claude` still starts `default`. Run `plasma start @docs --dry-run` to preview the session files under `~/.plasma/state/`.
 
-On Linux and macOS, `plasma shim --shell bash >> ~/.bashrc` (on macOS `~/.bash_profile`) adds a shell function so new terminals accept `claude @docs` (also supports `zsh` and `fish`). On Windows PowerShell, use `plasma start @docs`.
+On Linux and macOS, `plasma shim --shell bash >> ~/.bashrc` (or `~/.bash_profile` on macOS) adds a shell function so new terminals accept `claude @docs`; `zsh` and `fish` are supported too. On Windows PowerShell, use `plasma start @docs`.
 
 ## Check what a profile loads
 
@@ -144,9 +144,9 @@ Edit `~/stack/config/profile-defs/docs.json` directly to set `description`, `col
 
 ### Change the servers of a profile
 
-The definition names the *kinds* of server a profile needs, and each project says which of its servers fills that kind. In the simplest case both have the same name.
+The definition lists the *kinds* of server a profile needs, and each project maps each kind to one of its servers. In the simplest case, both use the same name.
 
-To give `@docs` the server `orders` as well, add the kind to the definition:
+To also give `@docs` the `orders` server, add that kind to the definition:
 
 `~/stack/config/profile-defs/docs.json`
 
@@ -157,7 +157,7 @@ To give `@docs` the server `orders` as well, add the kind to the definition:
   ]
 ```
 
-Then name the server in the project file, with the kind on the left and the name from your server list on the right:
+Then map the server in the project file, putting the kind on the left and the server name from your server list on the right:
 
 `~/stack/config/projects/shop.claude.json`
 
@@ -179,7 +179,7 @@ Then name the server in the project file, with the kind on the left and the name
   }
 ```
 
-Check it with `plasma list @docs`, which now shows both on the `servers` line. If you change only the project file, the same command says `the row assigns a server to the kind 'orders', which the definition does not list`.
+Check the change with `plasma list @docs`, which shows both servers on the `servers` line. If you edit only the project file, the same command prints `the row assigns a server to the kind 'orders', which the definition does not list`.
 
 ### Remove a profile
 
@@ -201,7 +201,7 @@ Prefix profile names with `@` and use lowercase kebab-case (`@docs`, not `@Docs`
 ! plasma start: profile 'docs' of project 'shop': unknown skill 'old-skill' (no folder of that name in ~/.claude/skills) (`plasma doctor shop` names what is wrong in each profile)
 ```
 
-A listed skill is not linked in `~/.claude/skills/`. Run `plasma skills --apply` if the folder is in `~/stack/skills/`, or take the name out with `plasma config @docs --off skill:old-skill --apply`.
+A listed skill is not linked in `~/.claude/skills/`. Run `plasma skills --apply` if the folder is in `~/stack/skills/`, or remove it with `plasma config @docs --off skill:old-skill --apply`.
 
 ### `plasma start` refuses a Claude flag
 

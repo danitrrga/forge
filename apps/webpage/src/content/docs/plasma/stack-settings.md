@@ -7,7 +7,7 @@ description: "Every key in ~/stack/config/plasma.json, what a new file starts wi
 
 `~/stack/config/plasma.json` holds settings that apply across all your projects, while per-project settings live in [Project settings](/docs/project-settings/). `plasma init` creates this file and enables the agents it detects; because your stack is shared across machines, write paths with `~/...`, and run `plasma sync --all --apply` (or `plasma skills --apply` for skills) after editing. Nearly every command stops if this file is missing. Unknown keys are ignored silently, except `integrations.hindsight` and `skill_keep.sets`, which stop nearly every command with what to use instead.
 
-At its end, this page also explains another file of your stack, the [pin list, `toolchain.json`](#the-pin-list-toolchainjson).
+The end of this page also covers the [pin list, `toolchain.json`](#the-pin-list-toolchainjson).
 
 ## `integrations`
 
@@ -31,25 +31,25 @@ Sets up Antigravity (`agy`) with skills, Plasma's guard hook, secret-read deny r
 
 In a new file: `false`.
 
-Opens a window that asks you before an agent pushes to a production branch or runs a production command. It works only on Linux with the Omarchy desktop and the program `gum`.
+Opens a prompt asking for your confirmation before an agent pushes to a production branch or runs a production command. It works only on Linux with the Omarchy desktop and `gum`.
 
-On Windows and macOS it stays off, also when this is `true`, so a stack that you share between computers can keep the switch on. On a Linux computer without Omarchy or `gum`, do not switch it on. The window cannot open there, so every push and every command it should ask about is refused with `CONSENT_ERROR:`, and `plasma doctor` shows a `FAIL` on the line `consent`.
+On Windows and macOS it stays off even when set to `true`, so a stack shared across computers can leave the switch enabled. On a Linux computer without Omarchy or `gum`, leave it off: the prompt cannot open there, so every matching push and command is refused with `CONSENT_ERROR:`, and `plasma doctor` reports `FAIL` on the `consent` check.
 
-What counts as production stands in the `production` field of each [project file](/docs/project-settings/#production). At least one project needs that field, or the check `consent` fails, because the window would never open. After you switch it on, run `plasma sync --all --apply`.
+Each project defines what counts as production in the `production` field of its [project file](/docs/project-settings/#production). At least one project must set that field, or the `consent` check fails because the prompt would never open. After enabling this switch, run `plasma sync --all --apply`.
 
-The window shows the command, what changes, and what can go wrong. "No" is chosen from the start. The call waits until you answer. If you do not answer in time, it is refused.
+The prompt displays the command, what it changes, and what can go wrong, with "No" selected by default. The call waits until you respond, and is refused if you do not answer in time.
 
-When a call is refused, the agent gets a line that begins with one of these words, and is told not to try again or work around it:
+When a call is refused, the agent receives a line starting with one of these prefixes and is instructed not to retry or work around the refusal:
 
-| Word | What happened |
+| Prefix | What happened |
 |---|---|
-| `CONSENT_DECLINED:` | You said no |
+| `CONSENT_DECLINED:` | You declined the prompt |
 | `CONSENT_TIMEOUT:` | Nobody answered in time |
-| `CONSENT_ERROR:` | The window could not open, or a file with the rules has a mistake |
+| `CONSENT_ERROR:` | The prompt could not open, or the rules file has an error |
 
-Each decision is one line in `~/.plasma/state/consent.log`, with the time, the project, and the command.
+Each decision is logged as one line in `~/.plasma/state/consent.log`, recording the timestamp, the project, and the command.
 
-The time and the texts of the window stand in a file that `plasma init` writes:
+The timeout and prompt text live in a file created by `plasma init`:
 
 `~/stack/config/gateway.json`
 
@@ -78,11 +78,11 @@ The time and the texts of the window stand in a file that `plasma init` writes:
 
 | Key | What it does |
 |---|---|
-| `adapter` | The program that shows the window. Keep `omarchy`. |
-| `timeout_s` | How many seconds the window waits for you, less than 300. |
-| `rules` | One entry for branches and one for commands. `match` says which, `label` is the title in the window, and `risks` the list of what can go wrong, which cannot be empty. |
+| `adapter` | The program that displays the prompt. Keep `omarchy`. |
+| `timeout_s` | How many seconds the prompt waits for an answer, under 300. |
+| `rules` | One entry for branches and one for commands. `match` selects which one, `label` sets the prompt title, and `risks` lists what can go wrong (must not be empty). |
 
-Changes in this file count at once, without a sync. A mistake in it is serious: while the window is on, every shell command and every tool-server call is refused until the file is right. To get out, set `integrations.consent` to `false` and run `plasma sync --all --apply`; this works with the broken file too.
+Edits to this file take effect immediately without a sync. A mistake in this file is serious: while consent is enabled, every shell command and every tool-server call is refused until the file is fixed. To recover, set `integrations.consent` to `false` and run `plasma sync --all --apply`, which still works even when the file is broken.
 
 ## `codex_harness`
 
@@ -106,9 +106,9 @@ Keys merged into `~/.claude/settings.json` across all projects (including `env` 
 
 In a new file: `[]`.
 
-Hooks of your own that run in every project. A *hook* is a program that the agent starts at a certain moment, for example when it has finished an answer. Plasma writes them into `~/.claude/settings.json` and, with `codex_harness: true`, for Codex too. Hooks for one project go into the `hooks` field of its [project file](/docs/project-settings/#hooks).
+Your own hooks that run in every project. A *hook* is a program the agent runs at specific moments, such as when it finishes a reply. Plasma writes these hooks into `~/.claude/settings.json` and, when `codex_harness: true` is set, configures them for Codex too. Hooks for a single project go in the `hooks` field of its [project file](/docs/project-settings/#hooks).
 
-This one plays a sound when Claude Code has finished:
+This example plays a sound when Claude Code finishes a reply:
 
 ```json
   "user_hooks": [
@@ -122,20 +122,20 @@ This one plays a sound when Claude Code has finished:
   ]
 ```
 
-On Windows, write `python` in place of `python3`, which usually does not exist there.
+On Windows, use `python` instead of `python3`, which is usually not installed there.
 
 | Key | Required | What it does |
 |---|---|---|
-| `event` | yes | The moment, by its name in Claude Code, such as `Stop`, `SessionStart`, or `PreToolUse` |
-| `command` | yes | What runs. `<ROOT>` stands for Plasma's engine folder and `<STACK>` for `~/stack` |
-| `timeout` | yes | Seconds until the agent gives up on it |
-| `marker` | yes | A piece of the command that stands in no other hook. Plasma finds its own entry by it when you change the row |
+| `event` | yes | The Claude Code hook event name, such as `Stop`, `SessionStart`, or `PreToolUse` |
+| `command` | yes | The command to run. `<ROOT>` expands to Plasma's engine folder and `<STACK>` to `~/stack` |
+| `timeout` | yes | Seconds before the agent stops waiting for the hook |
+| `marker` | yes | A unique substring of the command that appears in no other hook. Plasma uses it to find and update its own entry when you edit the row |
 | `agents` | yes | `"claude"`, `"codex"`, or both |
-| `matcher` | no | For which tools the hook runs, such as `"Bash"` |
-| `on` | no | `false` keeps the row and takes the hook out |
-| `needs` | no | A program or a path. A computer without it does not get the hook |
+| `matcher` | no | Which tools trigger the hook, such as `"Bash"` |
+| `on` | no | Setting `false` keeps the entry in config while removing the installed hook |
+| `needs` | no | A required program or path. Computers without it skip the hook |
 
-A row without a required key stops the sync. A script that does not exist fails the check `integrations`. Repair that soon when the hook runs before a prompt or a tool, because the agent's calls are then refused. When you delete a row, the next `plasma sync --all --apply` takes the hook out.
+Missing a required key stops the sync. A missing script fails the `integrations` check. Fix a missing script promptly if the hook runs before a prompt or tool call, because the agent's calls will be refused until you do. When you delete a row, the next `plasma sync --all --apply` removes the hook.
 
 ## `skill_keep`
 
@@ -147,7 +147,7 @@ Shared skills, plugins, permissions, and environment variables applied when proj
 
 In a new file: `{}`.
 
-Per-project skill lists keyed by project file name (such as `{"shop.claude.json": ["release-notes", "@writing"]}`), edited by `plasma config`; an unknown `@group` skips the project. Replaces the project's own `skills_keep` rather than adding to it. Most projects need no entry here, because `skills_keep` in the project file does the same; use this table if you want the lists of all projects side by side in one place. `plasma config shop --on set:writing` writes a whole group into this entry when the project has one, and into `skills_keep` of the project file when it has none.
+Per-project skill lists keyed by project file name (such as `{"shop.claude.json": ["release-notes", "@writing"]}`), edited by `plasma config`; an unknown `@group` skips the project. Replaces the project's own `skills_keep` rather than adding to it. Most projects need no entry here, since `skills_keep` in the project file does the same thing; use this table if you want every project's list side by side in one place. `plasma config shop --on set:writing` writes a group into this table when the project already has an entry here, or into `skills_keep` in the project file otherwise.
 
 ### `skill_keep.common_skills`
 
@@ -235,7 +235,7 @@ Has no effect: while non-empty, the `local plugins` check fails and `plasma sync
 
 ## The pin list, `toolchain.json`
 
-`~/stack/config/toolchain.json` is a file of its own beside `plasma.json`. It names the exact version of each plugin, tool, Python package, and online skill, so that every computer with your stack gets the same ones. `plasma plugin add` creates it, or you do; a longer example lies in `~/.plasma/engine/examples/toolchain.json`. [Your stack](/docs/your-stack/#pin-a-tool) shows the first tool step by step.
+`~/stack/config/toolchain.json` sits next to `plasma.json` as a separate file. It pins the exact version of each plugin, tool, Python package, and online skill so every computer sharing your stack gets the same versions. Either `plasma plugin add` creates it or you create it yourself; a longer example is in `~/.plasma/engine/examples/toolchain.json`. [Your stack](/docs/your-stack/#pin-a-tool) walks through adding your first tool.
 
 ```json
 {
@@ -263,45 +263,45 @@ Has no effect: while non-empty, the `local plugins` check fails and `plasma sync
 }
 ```
 
-The file has three lists, and each may be empty or missing:
+The file holds three lists, each of which may be empty or omitted:
 
-| List | What stands in it | Who installs it |
+| List | Contents | Installed by |
 |---|---|---|
-| `tools` | Programs, and the plugins that `plasma plugin add` pins | The program `mise`; plugins are downloaded by Plasma itself |
+| `tools` | Programs, plus plugins pinned by `plasma plugin add` | `mise` (plugins are downloaded by Plasma itself) |
 | `pip` | Python packages | `pip` |
-| `skills` | Online skills; see [Add someone else's skill](/docs/add-someone-elses-skill/#pin-a-skill-to-a-repository-commit) | Plasma copies them into `~/stack/skills/` |
+| `skills` | Online skills; see [Add someone else's skill](/docs/add-someone-elses-skill/#pin-a-skill-to-a-repository-commit) | Plasma, which copies them into `~/stack/skills/` |
 
-An entry in `tools` or `pip` has these keys:
+Each entry in `tools` or `pip` supports these keys:
 
 | Key | Required | What it does |
 |---|---|---|
-| `name` | yes | The name of the tool in `mise`, such as `jq`, `node`, `npm:pnpm` for an npm package, or `pipx:ruff` for a Python program. In `pip`, the name of the package. |
-| `version` | yes | One exact version. `latest` is refused. |
-| `why` | yes | A note for you on what needs it. |
-| `track` | no | `latest`, the default, lets `plasma update` move the version. `frozen` holds it. |
-| `os` | no | The systems that get it: `linux`, `macos`, `windows`. Only for `tools`. |
-| `when` | no | `{"integration": "codex"}` installs it only while that integration is on. Only for `tools`. |
-| `options` | no | Options that `mise` takes for this tool, such as the `url` and `checksum` of an archive. Only for `tools`. |
+| `name` | yes | The tool name in `mise`, such as `jq`, `node`, `npm:pnpm` for an npm package, or `pipx:ruff` for a Python tool. Under `pip`, the package name. |
+| `version` | yes | An exact version; `latest` is refused. |
+| `why` | yes | A note for you explaining what needs it. |
+| `track` | no | `latest` (the default) lets `plasma update` update the version; `frozen` holds it in place. |
+| `os` | no | Operating systems that install this entry: `linux`, `macos`, `windows`. For `tools` only. |
+| `when` | no | `{"integration": "codex"}` installs the entry only while that integration is enabled. For `tools` only. |
+| `options` | no | Extra options passed to `mise` for this tool, such as an archive's `url` and `checksum`. For `tools` only. |
 
-Do not edit the entry of a plugin by hand; `plasma plugin add` and `plasma update` write it.
+Do not edit a plugin's entry by hand; `plasma plugin add` and `plasma update` maintain it.
 
-`plasma toolchain` compares the list with your computer, and `plasma toolchain --fix` installs what is missing. It never uninstalls anything. It writes two files for the programs that do the work: `~/.config/mise/conf.d/plasma.toml` and `~/.default-python-packages`. Both are rewritten from your list, so do not edit them.
+`plasma toolchain` compares the pin list against your computer. Running `plasma toolchain --fix` installs what is missing and never uninstalls anything; it also writes two files for the underlying tools: `~/.config/mise/conf.d/plasma.toml` and `~/.default-python-packages`. Both are regenerated from your pin list, so do not edit them.
 
 ### What `--fix` does
 
-What happens depends on what is on your computer already:
+Behavior depends on what is already installed on your computer:
 
 | What `plasma toolchain` finds | What `--fix` does |
 |---|---|
-| Something is missing | Installs it at the version in your list |
-| A tool is there, but only in another version | Installs the version in your list beside it. The old one stays on the disk and is no longer used |
-| A tool for which a `mise` file of your own asks for another version | Leaves it, with a `WARN`. Take that request out of your own file if the list should decide |
-| A Python package is there in another version | Leaves it, with a `WARN` |
+| An item is missing | Installs the pinned version |
+| A tool is installed only at a different version | Installs the pinned version alongside it; the existing version stays on disk unused |
+| Your own `mise` config requests a different version of a tool | Leaves it alone with a `WARN`. Remove that request from your own config if the pin list should take precedence |
+| A Python package is installed at a different version | Leaves it alone with a `WARN` |
 
-For the last case, install the version yourself with the command that the `WARN` names. It uses the Python that `plasma toolchain` names in its first line after `python:`, for example:
+For the last case, install the pinned version yourself using the command printed in the `WARN` line. That command uses the Python reported on the first line of `plasma toolchain` after `python:`, for example:
 
 ```sh
 python3 -m pip install PyYAML==6.0.3
 ```
 
-On Windows with Smart App Control on, `mise` cannot run. Plugins work there all the same, and pinned tools do not. `plasma update` skips Python packages on Windows and macOS.
+On Windows with Smart App Control enabled, `mise` cannot run; plugins still work there, while pinned tools do not. `plasma update` skips Python packages on Windows and macOS.

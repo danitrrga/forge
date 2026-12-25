@@ -29,7 +29,7 @@ plasma project add shop: PLAN, nothing written (--apply makes it)
 
 Plasma names the project after the folder; pass `--name` for another.
 
-If you installed *Apex*, the optional plugin that plans, builds, and reviews larger work with agents, read the next line before you go on. Without it, the command writes only on your computer; see [Apex](/docs/apex/).
+If you installed *Apex*, the optional plugin that plans, builds, and reviews larger work with agents, read the warning below before continuing. Without Apex, the command writes only on your computer; see [Apex](/docs/apex/).
 
 Apply it:
 
@@ -56,13 +56,13 @@ SUMMARY: 9 passed, 0 warnings, 0 failures
 
 ### What `missing` means
 
-The output has one part for each thing Plasma sets up. The part called `missing` lists what it could not set up, and why.
+The output has a section for each part of the setup. The `missing` section lists anything Plasma could not set up, along with the reason.
 
-The line `review gate` stands there for everybody who does not use Apex. The *review gate* is a check on GitHub that comes with that plugin, so nothing is broken and you have nothing to do. If you do use Apex, the line stands there until `shop` is on GitHub; after that, run `plasma guard shop --apply` as described in [Protect a repository](/docs/protect-a-repository/).
+The `review gate` line appears for everyone who does not use Apex. The *review gate* is a GitHub check provided by that plugin, so nothing is broken and no action is needed. If you do use Apex, that line stays until `shop` is on GitHub; once it is, run `plasma guard shop --apply` as described in [Protect a repository](/docs/protect-a-repository/).
 
-Any other line names a step that could not be done and gives the reason. When GitHub or another program refused it, you read that program's own words. The rest of the setup went on, and `shop` is registered.
+Any other line names a step that could not run and gives the reason. When GitHub or another program refuses a step, Plasma prints that program's own message. The rest of the setup still completes, and `shop` is registered.
 
-When you register a project together with Apex, one more part follows at the very end, a text to paste into your agent; see [Apex](/docs/apex/#what-the-handover-is-for).
+When you register a project with Apex, one more section appears at the end with text to paste into your agent; see [Apex](/docs/apex/#what-the-handover-is-for).
 
 To create a new folder from a template instead, pass a name and `--template`; see [Projects and sync](/docs/projects-and-sync/).
 
@@ -85,7 +85,7 @@ guard_tool_use: BLOCKED - this command names a credential store (matched ~/.npmr
 
 The agent follows `Instead` or asks you. Shell commands writing into `~/stack` or `~/.plasma` are refused too; see [The guard](/docs/the-guard/).
 
-Every linked stack skill is available. A *tool server*, also called an MCP server, gives your agent extra tools. Plasma gives the project none until a server stands in `~/stack/config/mcp-registry.json` and is enabled for `shop`; see [Connect a tool server](/docs/connect-a-tool-server/). Servers from the repository or a plugin are not Plasma's.
+Every linked stack skill is available. A *tool server*, also called an MCP server, gives your agent extra tools. Plasma adds none to the project until a server is defined in `~/stack/config/mcp-registry.json` and enabled for `shop`; see [Connect a tool server](/docs/connect-a-tool-server/). Servers from the repository or a plugin are not managed by Plasma.
 
 ## What changed on disk
 
@@ -94,9 +94,9 @@ Registered this way, Plasma does not edit your code, `CLAUDE.md`, `AGENTS.md`, o
 - `~/stack/config/projects/shop.claude.json`: the project file listing what `shop` gets (`command_guard`, `servers`, `default_branch_protected`).
 - `~/code/shop/.claude/settings.local.json`: Claude Code's local settings with the guard hook, deny rules for `~/stack` and `~/.plasma`, and PowerShell disabled on Windows; existing files are merged with a `settings.local.json.bak` backup.
 
-A line in `~/code/shop/.git/info/exclude` keeps the second file out of git, for your clone only.
+A line in `~/code/shop/.git/info/exclude` keeps the second file out of git in your clone only.
 
-With the flag `--writes-tracked-files`, Plasma may also add a marked block to `AGENTS.md` and a line to `.gitignore`. That block tells your agent how this setup works; see [Your stack](/docs/your-stack/#instructions-for-the-agents-of-every-project).
+If you pass `--writes-tracked-files`, Plasma may also add a marked block to `AGENTS.md` and an entry to `.gitignore`. That block explains this setup to your agent; see [Your stack](/docs/your-stack/#instructions-for-the-agents-of-every-project).
 
 ## New files in your repository
 
@@ -104,7 +104,7 @@ For `shop`, Plasma adds the *repo kit* as untracked files: `.github/` (CI, Depen
 
 Plasma writes them once and commits nothing. Keep what you want, delete the rest, and commit.
 
-Once they are on GitHub, they run your project's own checks on each pull request. For that they need a lock file and a script such as `test`, or the first pull request is red; see [what the checks need](/docs/protect-a-repository/#what-the-checks-on-github-need).
+Once pushed to GitHub, they run your project's checks on each pull request. They need a lock file and a script such as `test`, or the first pull request will fail; see [what the checks need](/docs/protect-a-repository/#what-the-checks-on-github-need).
 
 ## Check the project
 
