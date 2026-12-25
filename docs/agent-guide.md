@@ -292,6 +292,7 @@ the plugins' commands in `~/.local/bin`, a project's `.agents/skills` links, the
 `--integration N` takes out one integration's share once it is off; `NAME` one frozen project's, its servers under a folder it was in before included. When its folder is not there (a link that is gone), what plasma wrote in it stays on record and the exit is 1: make the link again and run it again. Servers on record as another project's stay and are named. A folder another project file resolves to, frozen or not, is left whole and named on a line, and the user-scope files
 stay when the project's folder is the home or above it; while a project file cannot be read, `NAME` is refused: repair that file first. The checkout stays, and so do the
 install script's files in `~/.local/bin` and its PATH entry, the plugins' marketplace entries in Claude Code, a project's server that has a registry name and is not on the record, the credentials, the data and the stack: the command prints how to remove each one (on Windows for PowerShell) and never runs it.
+On Windows, remove the worktrees that hold a copy of a project's settings file first (`### doctor: worktree include`): the uninstall does not look in them, and the hooks in a copy start from plasma's folder, so once that folder is gone they fail there.
 
 ## 8. Setup recipes
 
@@ -460,6 +461,12 @@ with no one to ask must exit 2 with `CONSENT_UNATTENDED:`) fails. On Windows and
 ### doctor: powershell deny
 Windows only: each managed project's `settings.local.json` has the deny rule for Claude Code's PowerShell tool (Claude uses Git Bash, whose commands the guard reads). A FAIL names the project; fix: `plasma sync --apply NAME`.
 A SKIP elsewhere.
+
+### doctor: worktree include
+Windows only, a SKIP elsewhere: the main checkout of each managed project names `.claude/settings.local.json` in `.worktreeinclude`, the list of files that Orca and Claude Code copy into each new worktree before the agent starts, so the
+agent has the project's guard, permissions and plugins from its first message. `plasma sync` adds that one line, at the end of a file the person wrote, and has the clone's `.git/info/exclude` hide the settings file, and `.worktreeinclude` too when plasma made it
+(to commit that file, `git add -f`). A linked worktree, a project in a subfolder of its repository and a folder without git get no line. A copy is never refreshed: a change of the project's setup reaches the next worktree, not one that exists.
+The row says how many main checkouts it looked at; a WARN names each one without the line. Fix: `plasma sync --apply NAME`; in a file that git tracks or that is a link plasma writes nothing, so add the line there by hand (and commit it).
 
 ### doctor: codex hooks
 By `codex_harness` in `config/plasma.json`: false (the default), `~/.codex/hooks.json` must hold no command plasma wrote; true, it must hold every row plasma writes. A FAIL names the difference or a file that does not parse.

@@ -12,7 +12,7 @@ import re
 import shlex
 import sys
 
-from plasma import lib, mcp, owned, sysutil
+from plasma import gitblock, lib, mcp, owned, sysutil
 
 
 def skill_dirs(path):
@@ -778,6 +778,42 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     return Settings(slp, sl, sl_before, now, summary, from_secrets)
 
 
+LOCAL_SETTINGS = ".claude/settings.local.json"  # as git and .worktreeinclude spell it
+
+
+def worktree_include_state(ppath):
+    """Where <ppath>/.worktreeinclude stands: None when `ppath` is not the top of a main checkout, "has" with the line LOCAL_SETTINGS in it,
+    "link" or "tracked" for one without it that is not plasma's to write, "lacks" for any other. Raises lib.Unreadable."""
+    if not os.path.isdir(os.path.join(ppath, ".git")):  # a linked worktree's is a file
+        return None
+    path = os.path.join(ppath, ".worktreeinclude")
+    text = lib.read_text(path)
+    if text is not None and LOCAL_SETTINGS in (l.strip() for l in text.splitlines()):
+        return "has"
+    return "link" if os.path.islink(path) else "tracked" if lib.git_tracks(ppath, ".worktreeinclude") else "lacks"
+
+
+def worktree_include(ctx, prof, windows=None):
+    """On Windows (`windows` None is this host) the project's main checkout names its settings file in .worktreeinclude, whose files Orca and
+    Claude Code copy into each new worktree before an agent starts there. Returns the line to print, None when there is nothing to do."""
+    ppath = prof["project_path"]
+    if not (sysutil.WINDOWS if windows is None else windows) or worktree_include_state(ppath) != "lacks":
+        return None
+    path, owner = os.path.join(ppath, ".worktreeinclude"), prof.get("project") or ""
+    text = lib.read_text(path)
+    # The clone's exclude file counts in every worktree; a .gitignore that hides the settings file only from the commit that has it.
+    hide = [(LOCAL_SETTINGS + "*", "settings-local")] + ([(".worktreeinclude", "worktree-include")] if text is None else [])
+    for entry, part in hide:
+        added = lib._exclude_entry(ctx.apply, ppath, entry)
+        if added is None:
+            return "   ! .worktreeinclude NOT written: %s cannot be added to the clone's .git/info/exclude" % entry
+        owned.claim_ignore_line(ctx.apply, ppath, entry, added, True, part, owner)
+    if ctx.apply:
+        lib.write_text(path, gitblock.append(text or "", [LOCAL_SETTINGS]), mode=None if text is None else "keep")
+        owned.record(path, [owned.claim("item", ["line", LOCAL_SETTINGS], LOCAL_SETTINGS, owner)], True, part="worktree-include")
+    return "   %s.worktreeinclude (+%s)" % ("" if ctx.apply else "would write ", LOCAL_SETTINGS)
+
+
 def write_settings_local(ctx, prof, secrets=None, errors=None, plans=()):
     """Owns <project>/.claude/settings.local.json: writes settings_document's document there and records its claims
     (plasma/owned.py). Returns a one-line summary string, or what settings_document returns instead of a document; the `NOT written`
@@ -795,7 +831,7 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, plans=()):
         # refuses a dirty tree): ONE line in the clone's own .git/info/exclude covers both, for every project (a tracked .gitignore is
         # never edited for them). Where git cannot be made to ignore them (an unreadable .gitignore, an unwritable exclude), the file is
         # still written and no .bak is.
-        entry = ".claude/" + os.path.basename(slp) + "*"
+        entry = LOCAL_SETTINGS + "*"
         try:
             keep_bak, gi = lib.ensure_ignored(True, prof["project_path"], entry, True)
             owned.claim_ignore_line(True, prof["project_path"], entry, gi, True, "settings-local", prof.get("project") or "")
