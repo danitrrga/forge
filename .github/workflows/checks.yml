@@ -187,17 +187,20 @@ jobs:
   #   Windows) in a toy HOME; the mise version and SHA-256 values of both scripts are the ones in this file.
   #   tests/test_update_move.py: a checkout moved to a new version and back with real git; a file held open is a Windows case.
   #   tests/test_two_copies.py: the machine moved from a person's own folder to a clean clone and back, with links on Windows too.
-  #   plasma itself (part 4): plasma.lib imports and `bin/plasma --help` runs; secret files private by ACL; deny rules in the form Claude
+  #   plasma itself: plasma.lib imports and `bin/plasma --help` runs; secret files private by ACL; deny rules in the form Claude
   #   honours; the account's own profile written on Windows as elsewhere; Linux-only doctor rows SKIP; the node row; Developer Mode; Orca's
   #   rows kept; sysutil.
   portable:
-    name: Portable (${{ matrix.os }})
+    name: Portable (${{ matrix.os }}, ${{ matrix.part }}/${{ matrix.parts }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        include: # one row per runner; tests/test_portable_parts.py fails when a file runs in no part, or in two
+          - { os: windows-latest, part: 1, parts: 2 }
+          - { os: windows-latest, part: 2, parts: 2 }
+          - { os: macos-latest, part: 1, parts: 1 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -236,12 +239,12 @@ jobs:
           done
           exit $rc
       - name: a plugin's pin, against the real mise
-        if: ${{ runner.os == 'Windows' }}
+        if: ${{ runner.os == 'Windows' && matrix.part == 1 }}
         run: python tests/test_plugin_pin_mise.py
       # The suite's in-process Windows cases (the toolchain row, mise's file, the pip interpreter) run here; the part that drives a fake mise as
       # a shell script runs on Linux and macOS, and on Windows ends the file with NOT RUN, NOT ARMED (exit 77), neither a pass nor a fail.
       - name: the toolchain's Windows cases
-        if: ${{ runner.os == 'Windows' }}
+        if: ${{ runner.os == 'Windows' && matrix.part == 1 }}
         shell: bash
         run: |
           rc=0
@@ -251,7 +254,7 @@ jobs:
       # The kit's lefthook hook and githooks/ci-local on Windows, with the tools mise brings; the file's other cases are for Linux and macOS,
       # so it ends there with NOT RUN, NOT ARMED (exit 77). PyYAML is pinned as in `suite`.
       - name: the repo kit's Windows cases
-        if: ${{ runner.os == 'Windows' }}
+        if: ${{ runner.os == 'Windows' && matrix.part == 1 }}
         shell: bash
         run: |
           python -m pip install --require-hashes --only-binary :all: -r .github/requirements-ci.txt
@@ -260,26 +263,36 @@ jobs:
           if [ "$rc" -eq 77 ]; then rc=0; fi
           exit $rc
       - name: line endings and links
+        if: ${{ matrix.part == 1 }}
         run: python tests/test_gitattributes.py
       - name: the toy world's home
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 1 }}
         run: python tests/test_sandbox_env.py
       - name: the launchers
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 1 }}
         run: python tests/test_launchers.py
+      # The one list of files, dealt by turns: the 1st to part 1, the 2nd to part 2, and so on, so a file added here is in a part by itself.
+      # The slow ones come first, in an order that keeps the parts even (part 1 also has the steps above).
       - name: plasma itself
         if: ${{ !cancelled() }}
         shell: bash
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ matrix.parts }}
         run: |
-          rc=0
-          for t in tests/test_lib_portable.py tests/test_private_files.py tests/test_deny_paths.py tests/test_secret_deny.py \
-                   tests/test_write_refusal.py tests/test_doctor_platform.py tests/test_hooks_node.py tests/test_devmode.py \
-                   tests/test_orca_coexist.py tests/test_sysutil.py tests/test_adapters.py tests/test_hook_identity.py \
-                   tests/test_adapter_claude.py tests/test_install_scripts.py tests/test_update_move.py \
-                   tests/test_two_copies.py; do
+          rc=0 n=0 ran=0
+          for t in tests/test_adapter_claude.py tests/test_install_scripts.py tests/test_two_copies.py tests/test_update_move.py \
+                   tests/test_adapters.py tests/test_lib_portable.py tests/test_private_files.py tests/test_deny_paths.py \
+                   tests/test_secret_deny.py tests/test_write_refusal.py tests/test_doctor_platform.py tests/test_hooks_node.py \
+                   tests/test_devmode.py tests/test_orca_coexist.py tests/test_sysutil.py tests/test_hook_identity.py; do
+            n=$((n + 1))
+            [ $(((n - 1) % PARTS + 1)) -eq "$PART" ] || continue
+            ran=$((ran + 1))
             echo "== $t"
             python "$t" || rc=1
           done
+          echo "part $PART/$PARTS: $ran of $n test files"
+          [ "$ran" -gt 0 ] || rc=1
           exit $rc
 
   # A newcomer on macOS and Windows: a checkout with no data, then scripts/dev/newcomer.py: plasma init --yes, a secret-free registry

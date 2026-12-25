@@ -49,6 +49,7 @@ import subprocess
 import sys
 import tarfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fakebin  # noqa: E402
@@ -761,16 +762,18 @@ def ps_cases():
 try:
     test_pins()
     test_not_ignored()
+    groups = [test_ps]
     if SH and GIT:
-        test_sh_systems()
-        test_sh_probe()
-        test_sh_stop_names_the_way()
-        test_sh_macos_shell_file()
-        test_sh()
-        test_sh_kept_mise()
+        groups += [test_sh_kept_mise, test_sh, test_sh_systems, test_sh_macos_shell_file, test_sh_stop_names_the_way, test_sh_probe]
     else:
         notrun.append("install.sh: no sh or git on this machine")
-    test_ps()
+    if GIT:
+        toy_remote()  # made once, before the groups that share it
+    # Each group has toy homes of its own and waits on the programs it starts. On Windows, where one after another they took up to 8.5
+    # minutes on a CI runner, three run at once, the longest first; elsewhere one does.
+    with ThreadPoolExecutor(max_workers=3 if WINDOWS else 1) as pool:
+        for done in [pool.submit(group) for group in groups]:
+            done.result()
 except Exception as e:  # a crash is a failure with the ones found before it printed
     failures.append("the suite crashed: %s: %s" % (type(e).__name__, e))
 sandbox.cleanup(bool(failures))
