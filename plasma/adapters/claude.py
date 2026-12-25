@@ -117,12 +117,16 @@ def _sync_bots(p):
     """The lines of a bots file: the settings file of each folder of lib.setup_folders, the plugins' marketplaces once, and no key in
     ~/.claude.json, where a project's empty server list would switch off the servers the agents have there."""
     from plasma import lib, owned, plugins, sync
-    base = lib.short(p.prof["project_path"])
+    base, skipped = lib.short(p.prof["project_path"]), []
     try:
-        folders, left = lib.setup_folders(p.prof)
+        folders, left = lib.setup_folders(p.prof, lib.projects(skipped), skipped)
     except OSError as e:
         return ["   ! %s cannot be listed (%s) -- nothing written below it" % (base, e.strerror or e)]
     refused, out = plugins.refused(p.prof), []
+    if skipped:
+        out.append("   ! %s, so a folder below %s may be another project's: one that has a settings file stays as it is until every project "
+                   "file can be read, one that has none gets the setup" % (
+                       ", ".join("config/projects/%s could not be read (%s)" % s for s in skipped), base))
     for folder in folders:
         if refused and owned.previous(os.path.join(folder, ".claude", "settings.local.json"))[0]:
             out.append("   %s: what the last sync wrote stays until the plugin is fixed" % lib.short(folder))
@@ -132,9 +136,8 @@ def _sync_bots(p):
             out.append(inputs)
             continue
         out += inputs.notes + _write_settings(p, inputs)[0]
-    owned.forget_gone(p.prof["project_path"], p.ctx.apply)
-    out.append("   %s below %s" % ("%d folder(s)" % len(folders) if folders else "no folder", base)
-               + "".join("; %s left alone (%s)" % (os.path.basename(path), why) for path, why in left))
+    owned.forget_gone(p.prof["project_path"], p.prof.get("project") or "", p.ctx.apply)
+    out.append("   %s below %s%s" % ("%d folder(s)" % len(folders) if folders else "no folder", base, lib.left_alone(left)))
     return out + _write_plugins(p)
 
 
@@ -203,7 +206,7 @@ def worktree_include_row(only=None, windows=None):
     looked, lacking = 0, []
     for name, prof in sorted(lib.projects().items()):
         pp = prof.get("project_path") or ""
-        if (only and name != only) or prof.get("frozen") or lib.is_bots(prof):
+        if (only and name != only) or prof.get("frozen") or lib.is_bots(prof) or not os.path.isdir(pp):
             continue
         path = lib.short(os.path.join(pp, ".worktreeinclude"))
         try:

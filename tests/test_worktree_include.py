@@ -217,6 +217,16 @@ def main():
     level, detail = row("plain")
     want("the row of a project without the line", (level, "plasma sync --apply plain" in detail), ("WARN", True))
     want("the row of a folder inside a repository", (row("sub")[0], lib.NOT_ARMED in row("sub")[1]), ("SKIP", True))
+    # Seen failing first: the row of a project file with no project_path, asked from inside a repository = ('PASS', False), want ('SKIP', True)
+    write(os.path.join(PROJECTS, "nowhere.claude.json"), {"project": "nowhere"})
+    here = os.getcwd()
+    os.chdir(at("own"))
+    try:
+        level, detail = row("nowhere")
+    finally:
+        os.chdir(here)
+        os.remove(os.path.join(PROJECTS, "nowhere.claude.json"))
+    want("the row of a project file with no project_path, asked from inside a repository", (level, lib.NOT_ARMED in detail), ("SKIP", True))
     want("the row on another system", (row(windows=False)[0], lib.NOT_ARMED in row(windows=False)[1]), ("SKIP", True))
     want("plasma doctor NAME has the row", "worktree include" in [n for n, _, _ in cli.project_checks("plain", lib.projects()["plain"], None)], True)
     run_sync(True, "--apply")

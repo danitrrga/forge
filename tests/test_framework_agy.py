@@ -42,7 +42,7 @@ lib.SETTINGS = os.path.join(TOY, "plasma-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
 
-from plasma import adapters, uninstall  # noqa: E402
+from plasma import adapters, plugins, uninstall  # noqa: E402
 from plasma.adapters import agy as agyad  # noqa: E402
 
 assert lib.HOME == HOME, "plasma/lib.py saw the real HOME"
@@ -127,6 +127,20 @@ def test_off_state_controls():
     lines_b = agyad.sync_agy(lib.Ctx(True, None, True))
     check("off-control (no project lists the plugin): writes nothing to plugins.json or agents/",
           not os.path.exists(plugins_json) and not os.path.exists(agents_dir), lines_b)
+
+    # Case C: agy on, only a bots file lists a plugin for agy, or one whose file plasma refuses. A bots file is for Claude Code alone.
+    # Seen failing first: "off-control (only a bots file lists botplug): writes and says nothing -- ['   agy apex plugin -> ... (botplug, created)']",
+    # and "... lists broken): ... -- ['   agy apex -> left as it is: plasma refuses the file of broken']".
+    for name, manifest in (("botplug", '{"harness": ["claude", "agy"]}'), ("broken", "{")):
+        seed(os.path.join(plugins.folder(name), "plasma-plugin.json"), manifest)
+        set_projects({"p-bots": {"type": "bots", "project": "p-bots", "project_path": proj, "plugins": [name]}})
+        check("off-control (%s): the toy's bots file is read" % name, "p-bots" in lib.projects(), "")
+        lines_c = agyad.sync_agy(lib.Ctx(True, None, True))
+        check("off-control (only a bots file lists %s): writes and says nothing" % name,
+              lines_c == [] and not os.path.exists(plugins_json) and not os.path.exists(agents_dir), lines_c)
+        shutil.rmtree(plugins.folder(name))
+        if os.path.exists(plugins_json):  # so that a failure here is not one of the cases below too
+            os.remove(plugins_json)
     return True
 
 

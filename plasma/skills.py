@@ -417,15 +417,16 @@ def _prune_base_ref(sl, c, slp_short):
     return 1
 
 
-def _prune_excludes(sl, c, slp_short):
-    """Take the claimed claudeMdExcludes out of the file, when unchanged; an edited one stays and is named on one '  ! '
+def _prune_key(sl, c, slp_short):
+    """Take the top-level key claim `c` names out of the file, when unchanged; an edited one stays and is named on one '  ! '
     line. Returns 1 for one removed, else 0."""
-    if "claudeMdExcludes" not in sl:
+    key, = c["at"]
+    if key not in sl:
         return 0
-    if not owned.removable(c, sl["claudeMdExcludes"]):
-        print("  ! %s: claudeMdExcludes was edited by hand, left in place" % slp_short)
+    if not owned.removable(c, sl[key]):
+        print("  ! %s: %s was edited by hand, left in place" % (slp_short, key))
         return 0
-    del sl["claudeMdExcludes"]
+    del sl[key]
     return 1
 
 
@@ -471,7 +472,8 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     the project carries none of those keys and the
     file holds none of the three written only while declared (skillOverrides, enabledPlugins, env),
     which go when the project stops declaring them (enabledPlugins only when the record claims it whole, as above). A bots
-    file can declare neither skillOverrides nor env, so there both are the folder's own and stay.
+    file can declare neither skillOverrides nor env, so there both are the folder's own and stay, but for what the record claims
+    from a project file the folder had before.
 
     TRIMMING vs PASS-THROUGH (fixed): `skillOverrides` is written only when the
     project asks to be trimmed (`plugins_keep` and/or `skills_keep`). `permissions` and `env`
@@ -723,8 +725,8 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
             pruned += _prune_row(sl, c, slp_short)
         elif c["kind"] == "key" and c["at"] == ["worktree", "baseRef"]:
             pruned += _prune_base_ref(sl, c, slp_short)
-        elif c["kind"] == "key" and c["at"] == ["claudeMdExcludes"]:
-            pruned += _prune_excludes(sl, c, slp_short)
+        elif c["kind"] == "key" and (c["at"] == ["claudeMdExcludes"] or lib.is_bots(prof) and c["at"] in (["env"], ["skillOverrides"])):
+            pruned += _prune_key(sl, c, slp_short)  # below a bots folder: of the project file the folder had before
     pruned_summary = (", pruned %d" % pruned if pruned else "") + market_summary
 
     # .mcp.json approval, owned by the project when it declares `mcpjson_approved` (the list) or

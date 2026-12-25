@@ -30,6 +30,15 @@ Seen failing while a sync took out the `env` and the `skillOverrides` that a fol
   FAIL frozen: files that differ from before the sync = ['bot-a/.claude/settings.local.json'], want []
 Seen failing while a project file that could not be read was taken for one that is not there:
   FAIL other.claude.json with no JSON: files the sync of the bots changed = ['bot-a/.claude/settings.local.json', 'other/.claude/settings.local.json', ...
+Seen failing while a project file that could not be read kept the setup from every folder:
+  FAIL other.claude.json with no JSON: files the sync of the bots changed = [], want ['bot-a/.claude/settings.local.json']
+Seen failing while a folder kept the `env` and the `skillOverrides` plasma wrote there for a project file that is gone:
+  FAIL project file removed, unchanged: (guard entries, env and skillOverrides) of other = (1, {'env': {'TOY_ENV': '1',
+  'TOY_KEY': 'toy-value'}, 'skillOverrides': {'toy-skill': 'off'}}), want (1, {})
+Seen failing while a sync dropped every claim below the bots folder in a folder that is gone, another project's too:
+  FAIL files on record below the folders that are gone = [], want ['.../bots/theirs/.claude/settings.local.json', ...
+Seen failing while the guard row did not name the folders it left alone:
+  FAIL folders left alone: guard bots = PASS (looked at 1 folder(s), each with one canonical entry, ...), want PASS, looked at 1 folder(s), linked left alone (a link), ...
 Planted in every run of `write`, each has to fail with its line:
   Plasma's own exemption given to the bots file: deny rules on Plasma's folders in bot-a = 0, want 2 or more
   the skip of links and other projects' folders taken out: the other project's folder was written = True, want False
@@ -240,38 +249,90 @@ def scenario():
     code, _ = run_sync("--apply")
     want("a second run's exit code and changes", (code, sorted(p for p, b in files(HOME).items() if after.get(p) != b)), (0, []))
 
+    # Of two deleted folders, one had a project file of its own: its claims, the one on its backup included, are that project's.
+    theirs = os.path.join(BOTS, "theirs", SETTINGS)
+    owned.record(theirs, [owned.claim("key", ["env"], {}, "theirs")], True)
+    for slp in (theirs, os.path.join(BOTS, "bot-b", SETTINGS)):
+        owned.record(slp + ".bak", [owned.claim("file", [], "", "core")], True, part="bak")
     sandbox.rmtree(os.path.join(BOTS, "bot-b"))
     code, _ = run_sync("--apply")
     want("exit code after a folder is deleted", code, 0)
-    want("folders in the record after bot-b is deleted",
-         [n for n in ("bot-a", "bot-b") if any(os.path.join("bots", n) + os.sep in f for f in owned.load()[0])], ["bot-a"])
+    want("files on record below the folders that are gone",
+         sorted(f for f in owned.load()[0] if any(os.path.join("bots", n) + os.sep in f for n in ("bot-b", "theirs"))), [theirs, theirs + ".bak"])
+    want("bot-a is on record", os.path.join(BOTS, "bot-a", SETTINGS) in owned.load()[0], True)
     return bad
 
 
 def unreadable():
-    """The failures of a sync while the project file of a folder below the bots folder cannot be read: whose folder that is is not known."""
+    """The failures of a sync while the project file of a folder below the bots folder cannot be read: whose folder that is is not known,
+    so one with a settings file stays as it is, and one without, where nothing can be overwritten, gets the setup."""
     bad, path = [], os.path.join(PROJECTS, "other.claude.json")
     good = dict(load(path), command_guard=True, permissions={"allow": ["Bash(other:*)"]})
     write(path, good)
     bots_folder("bot-a", "other")
     code, out = run_sync("--apply", name="other")
-    before = files(BOTS)
-    if code or "other/" + SETTINGS.replace("\\", "/") not in before:
+    if code or "other/" + SETTINGS.replace("\\", "/") not in files(BOTS):
         return ["the sync of the other project = exit %s, want 0 and its settings file -- %s" % (code, out)]
-    for case, text in (("no JSON", json.dumps(good)[:-1]), ("a field of the wrong type", dict(good, servers="x"))):
+    tail = "/" + SETTINGS.replace("\\", "/")
+    for case, new, text in (("no JSON", "bot-a", json.dumps(good)[:-1]), ("a field of the wrong type", "bot-b", dict(good, servers="x"))):
         write(path, text)
+        write(os.path.join(BOTS, new, "AGENTS.md"), "# %s\n" % new)
+        before = files(BOTS)
         code, out = run_sync("--apply")
         changed = sorted(p for p, b in files(BOTS).items() if before.get(p) != b)
-        if changed:
-            bad.append("other.claude.json with %s: files the sync of the bots changed = %r, want []" % (case, changed))
-        named = [l for l in out.splitlines() if l.startswith("   ! ") and "other.claude.json" in l and "nothing written below" in l]
-        if (code, len(named)) != (1, 1):
-            bad.append("other.claude.json with %s: exit code and ! lines that name it = %r, want (1, 1) -- %s" % (case, (code, len(named)), out))
+        if changed != [new + tail]:
+            bad.append("other.claude.json with %s: files the sync of the bots changed = %r, want %r" % (case, changed, [new + tail]))
+        elif len(guards(load(os.path.join(BOTS, new, SETTINGS)))) != 1:
+            bad.append("other.claude.json with %s: the new folder has no guard entry" % case)
+        named = [l for l in out.splitlines() if l.startswith("   ! ") and "other.claude.json" in l and "stays as it is" in l and "gets the setup" in l]
+        if (code, len(named), "cannot be listed" in out) != (1, 1, False):
+            bad.append("other.claude.json with %s: exit code, ! lines that name it and say both, 'cannot be listed' = %r, want (1, 1, False) -- %s"
+                       % (case, (code, len(named), "cannot be listed" in out), out))
     write(path, good)
+    write(os.path.join(BOTS, "bot-a", SETTINGS), OWN_KEYS)  # a settings file that waited for the repair
+    before = files(BOTS)
     code, _ = run_sync("--apply")
-    changed = sorted(p.split("/")[0] for p, b in files(BOTS).items() if before.get(p) != b)
+    changed = sorted(p.split("/")[0] for p, b in files(BOTS).items() if before.get(p) != b and p.endswith(tail))
     if (code, changed) != (0, ["bot-a"]):
         bad.append("other.claude.json repaired: exit code and folders written = %r, want (0, ['bot-a'])" % ((code, changed),))
+    write(path, {"project": "other", "project_path": "~/bots/other"})
+    return bad
+
+
+def taken_over():
+    """The failures of a sync of the bots over a folder that had a project file of its own: the `env` and `skillOverrides` that plasma
+    wrote for that project go, unless they were edited since, and what another folder's file had of its own stays."""
+    bad, path, secrets = [], os.path.join(PROJECTS, "other.claude.json"), os.path.join(MACHINE, "credentials", "secrets.json")
+    slp, skills = os.path.join(OTHER, SETTINGS), [os.path.join(HOME, ".claude", "skills", n) for n in ("toy-common", "toy-skill")]
+    write(secrets, {"toy_key": "toy-value"})
+    for d in skills:
+        write(os.path.join(d, "SKILL.md"), "---\nname: %s\ndescription: x\n---\n" % os.path.basename(d))
+    for case in ("unchanged", "edited"):
+        bots_folder("bot-a", "other")
+        write(os.path.join(BOTS, "bot-a", SETTINGS), OWN_KEYS)
+        write(path, {"project": "other", "project_path": "~/bots/other", "env": {"TOY_KEY": "${toy_key}"}, "skills_keep": []})
+        code, out = run_sync("--apply", name="other")
+        doc = load(slp) or {}
+        if code or doc.get("env", {}).get("TOY_KEY") != "toy-value" or doc.get("skillOverrides", {}).get("toy-skill") != "off":
+            return bad + ["the sync of the other project = exit %s, want 0, its env and its skillOverrides -- %s" % (code, out)]
+        kept = {}
+        if case == "edited":
+            kept = {"env": dict(doc["env"], MINE="1"), "skillOverrides": dict(doc["skillOverrides"], mine="off")}
+            write(slp, dict(doc, **kept))
+        os.remove(path)
+        runs = [run_sync("--apply") for _ in range(2)]
+        # An edited key is named once, as every edited leftover is: it may still hold a secret.
+        got = [(code, [k for k in OWN_KEYS if "%s was edited by hand, left in place" % k in out]) for code, out in runs]
+        if got != [(1, list(OWN_KEYS)) if kept else (0, []), (0, [])]:
+            bad.append("project file removed, %s: exit code and keys named as edited, of two syncs = %r" % (case, got))
+        for n, wanted in (("other", kept), ("bot-a", OWN_KEYS)):
+            doc = load(os.path.join(BOTS, n, SETTINGS)) or {}
+            got = (len(guards(doc)), {k: doc[k] for k in OWN_KEYS if k in doc})
+            if got != (1, wanted):
+                bad.append("project file removed, %s: (guard entries, env and skillOverrides) of %s = %r, want %r" % (case, n, got, (1, wanted)))
+    write(secrets, {})
+    for d in skills:
+        sandbox.rmtree(d)
     write(path, {"project": "other", "project_path": "~/bots/other"})
     return bad
 
@@ -324,7 +385,7 @@ def group_write():
     code, out = run_sync("--apply")
     if code or "no folder" not in out or files(BOTS):
         bad.append("an empty bots folder = exit %s, files %s, want exit 0, no file and a line that says so -- %s" % (code, sorted(files(BOTS)), out))
-    return bad + unreadable() + refusals()
+    return bad + unreadable() + taken_over() + refusals()
 
 
 def start_row(env, folder):
@@ -532,6 +593,17 @@ def group_doctor():
     write(bots, bots_file())
     want("no folder below", cli.command_guard_smoke("bots"), ("SKIP", "NOT RUN, NOT ARMED", "no folder"))
     deny("no folder below", ("SKIP", "NOT RUN, NOT ARMED", "no folder"))
+
+    # The folders that get nothing from the bots file are named, each with its reason.
+    bots_folder("bot-a", "other")
+    write(os.path.join(BOTS, "tree", ".git"), "gitdir: %s\n" % os.path.join(TOY, "nowhere", ".git", "worktrees", "tree"))
+    write(os.path.join(OUTSIDE, "AGENTS.md"), "# outside\n")
+    sandbox.link_dir(OUTSIDE, os.path.join(BOTS, "linked"))
+    left = ("linked left alone (a link)", "other left alone (the folder of other)", "tree left alone (a linked worktree)")
+    run_sync("--apply")
+    want("folders left alone", cli.command_guard_smoke("bots"), ("PASS", "looked at 1 folder(s)", *left))
+    sandbox.rmtree(os.path.join(BOTS, "bot-a"))
+    want("only folders left alone", cli.command_guard_smoke("bots"), ("SKIP", "NOT RUN, NOT ARMED", "no folder", *left))
     return bad
 
 

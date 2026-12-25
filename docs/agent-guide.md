@@ -104,6 +104,7 @@ On each machine, add the file only after `plasma update` has brought a version t
   plasma's own folders. No server, secret, environment or skill choice of a project arrives there, and nothing else in the folder changes, but for one line in the `.git/info/exclude` of a folder that is a repository.
 - **Which folders:** the disk is the list. A folder made later gets the setup when a chat first starts there: in that first chat the hooks, the guard among them, follow a few seconds after the start,
   and a plugin loads from the next start. A link, a linked worktree and a folder with a project file of its own are left alone; the sync names each.
+  While any project file cannot be read, a folder that has a settings file stays as it is too, since it may be that project's; one that has none still gets the setup.
 - **A setup of its own for one bot:** give its folder a project file. It then has that one alone, and nothing of the bots file.
 - **Claude Code only.** A bot that runs on another agent program gets nothing from this file. On Windows Bash is the shell there: Claude Code's PowerShell tool is denied, since the guard does not read it.
 
@@ -435,7 +436,7 @@ one, move what it lacks into it and then remove the CLAUDE.md. For the size, tri
 ### doctor: command guard
 For every project with `command_guard: true`: the PreToolUse entry of `hooks/guard_tool_use.py` is in its `settings.local.json`, the guard's config in the stack (`config/guard/NAME.json`) parses, and the wired command
 refuses a canary (`cat ~/.npmrc`) and allows `git status`. The line is named `guard NAME`. For a bots file (section 5) the entry is looked at in every folder
-below it: a FAIL line for each folder that is not in order, a PASS that says how many it looked at, a SKIP while there is no folder. Fix: `plasma sync --apply NAME`; if the entry is there, `hooks/guard_tool_use.py` itself does not refuse and the engine is at fault.
+below it: a FAIL line for each folder that is not in order, a PASS that says how many it looked at, a SKIP while there is no folder; both name the folders the file leaves alone. Fix: `plasma sync --apply NAME`; if the entry is there, `hooks/guard_tool_use.py` itself does not refuse and the engine is at fault.
 
 ### doctor: worktree guard
 For every project with `worktree_guard` on: exactly the canonical entry (matcher included) is wired and a probe in a toy worktree is refused as it should. A FAIL when no project turns it on and it was asked for.
