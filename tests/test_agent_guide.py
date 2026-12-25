@@ -14,6 +14,7 @@ Checks:
      the heading, computed here on its own) names a heading of the guide and the row's section; a PASS, SKIP or WARN line carries none.
   4. `AGENTS.md` and `examples/AGENT-SYSTEM.md` link the guide, and git does not ignore the guide (the engine's `.gitignore` is a
      plain ignore file: it lists the credential, generated and cache paths, so a guide under docs/ is tracked).
+  5. The guide has one section on a folder of agents (a bots file), and it names the example to copy, examples/bots.claude.json.
 
 Each check below has a negative control that proves it can fail, and it was seen failing first, on the base of 14.5/T3:
   no guide: "FAIL: docs/agent-guide.md is not there"; the guide with `### doctor: pr guard` deleted: "FAIL: doctor row pr guard has no
@@ -254,6 +255,11 @@ def main():
     check("control: a pointer to no heading is named", len(pointer_problems([dead], anchors, rows)) >= 1, pointer_problems([dead], anchors, rows))
     check("control: a PASS line with a pointer is named",
           len(pointer_problems(["PASS  skills  fine | doc: docs/agent-guide.md#doctor-skills"], anchors, rows)) == 1)
+
+    # The bots file. Seen failing without the section: "FAIL: the guide names examples/bots.claude.json".
+    bots = [body for _, title, body in sections(text) if "bots" in title.lower().split()]
+    check("the guide names examples/bots.claude.json", len(bots) == 1 and "examples/bots.claude.json" in bots[0], "%d section(s) on bots" % len(bots))
+    check("the file the guide names is there", os.path.isfile(os.path.join(sandbox.PLASMA, "examples", "bots.claude.json")))
 
     # The links, and git.
     for rel in ("AGENTS.md", "examples/AGENT-SYSTEM.md"):

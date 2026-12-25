@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A bots file (`"type": "bots"` in a project file) gives every folder directly below its `project_path` one setup.
 
-  test_bots.py [write] [session] [uninstall]    the named groups, or all of them
+  test_bots.py [write] [session] [uninstall] [doctor]    the named groups, or all of them
 
   write    the engine's examples/bots.claude.json as the bots file of a toy home whose bots folder holds two agents' folders (one a
            repository), a link, a linked worktree and a folder with a project file of its own: which settings files are written, what
@@ -12,6 +12,8 @@
   uninstall  `plasma uninstall` with the bots file frozen, with it deleted, and of everything: each time over a folder that had a
            settings file of its own before the sync, a repository, and a folder deleted since the sync. What is left has to be what was
            there before the sync: the settings file by its content, every other file byte for byte.
+  doctor   the rows of `plasma doctor` for a bots file: every folder in order, one guard entry edited, one settings file gone, no folder
+           below, the file frozen; and that no other row of `plasma doctor` or `plasma doctor bots` warns about the bots file.
 
 The home is a toy (tests/sandbox.py) and `claude` a stand-in that knows one command.
 
@@ -19,6 +21,8 @@ Seen failing without the bots type:
   FAIL settings files written = ['bots'], want ['bots/bot-a', 'bots/bot-b']
   FAIL settings file of the new folder = missing, want the guard entry, the plugin and the deny rules
   FAIL frozen: guard entries left below = 2, want 0
+Seen failing while the doctor looked at the bots folder itself:
+  FAIL all right: guard bots = FAIL (the settings file of the bots folder itself), want PASS, looked at 2 folder(s)
 Planted in every run of `write`, each has to fail with its line:
   Plasma's own exemption given to the bots file: deny rules on Plasma's folders in bot-a = 0, want 2 or more
   the skip of links and other projects' folders taken out: the other project's folder was written = True, want False
@@ -30,6 +34,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -408,7 +413,86 @@ def group_uninstall():
     return bad
 
 
-GROUPS = {"write": group_write, "session": group_session, "uninstall": group_uninstall}
+def rows_of(res):
+    """What a row function of the doctor gave, as a list."""
+    return res if isinstance(res, list) else [res]
+
+
+def group_doctor():
+    from plasma import cli, swap  # here, not at the top: they read config/plasma.json when they are imported, and home() writes that
+    from plasma.adapters import claude, codex
+    bad, bots = [], os.path.join(PROJECTS, "bots.claude.json")
+
+    def where(detail):
+        own = os.path.join(BOTS, SETTINGS)
+        return "the settings file of the bots folder itself" if own in detail or lib.short(own) in detail else detail
+
+    def want(case, res, *wanted):
+        """`res`: a row's results. `wanted`: for each, its level and the words its detail has to hold."""
+        got = rows_of(res)
+        if len(got) != len(wanted):
+            bad.append("%s: %d result(s), want %d -- %s" % (case, len(got), len(wanted), got))
+        for row, (level, *words) in zip(got, wanted):
+            if row.level != level or [w for w in words if w not in row.detail]:
+                bad.append("%s: %s = %s (%s), want %s, %s" % (case, row.name, row.level, where(row.detail), level, ", ".join(words)))
+
+    def deny(case, *wanted):
+        want(case, claude.deny_row("bots"), *(wanted if os.name == "nt" else [("SKIP", "NOT RUN, NOT ARMED")]))
+    write(bots, bots_file())
+    bots_folder("bot-a", "bot-b")
+    a, b = (os.path.join(BOTS, n, SETTINGS) for n in ("bot-a", "bot-b"))
+    code, out = run_sync("--apply")
+    if code:
+        return ["the sync before the doctor = exit %s, want 0 -- %s" % (code, out)]
+
+    tries, answers = [], swap.guard_answers
+    with patched(swap, "guard_answers", lambda *args, **kw: tries.append(args) or answers(*args, **kw)):
+        want("all right", cli.command_guard_smoke("bots"), ("PASS", "looked at 2 folder(s)"))
+    if bad:
+        return bad
+    if len(tries) != 1:
+        bad.append("times the live guard was tried for two folders = %d, want 1" % len(tries))
+    deny("all right", ("PASS", "looked at 2 folder(s)"))
+
+    # What each run of the whole doctor says about the bots file outside its own rows.
+    for name in (None, "bots"):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            cli.cmd_doctor(argparse.Namespace(project=name))
+        lines = out.getvalue().splitlines()
+        named = [l for l in lines if l.startswith(("WARN", "FAIL")) and re.search(r"\bbots\b", l.replace(TOY, "").replace(lib.short(OTHER), ""))]
+        if len(lines) < 15 or not [l for l in lines if l.startswith("PASS  guard bots")]:
+            bad.append("plasma doctor %s = %d line(s), want 15 or more and a PASS of guard bots -- %s" % (name or "", len(lines), lines))
+        if named:
+            bad.append("lines of plasma doctor %s that warn about the bots file = %s, want none" % (name or "", named))
+    want("Codex's trust row, asked for the bots file", codex.trust_row("bots"), ("SKIP", "NOT RUN, NOT ARMED"))
+
+    doc = load(a)
+    guards(doc)[0]["timeout"] = 1
+    doc["permissions"]["deny"] = [x for x in doc["permissions"]["deny"] if x != "PowerShell"]
+    write(a, doc)
+    want("one entry edited", cli.command_guard_smoke("bots"), ("FAIL", a, "plasma sync --apply bots"))
+    deny("one rule taken out", ("FAIL", a, "plasma sync --apply bots"))
+    os.remove(b)
+    want("one edited, one file gone", cli.command_guard_smoke("bots"), ("FAIL", a), ("FAIL", b))
+
+    write(bots, bots_file(frozen=True))
+    want("frozen", cli.frozen_drift("bots"), ("WARN", "bot-a: hooks", "bot-b: ", "2 folder(s)"))
+    want("frozen", cli.command_guard_smoke("bots"), ("PASS", "frozen"))
+    write(bots, bots_file())
+    run_sync("--apply")
+    write(bots, bots_file(frozen=True))
+    want("frozen, nothing edited", cli.frozen_drift("bots"), ("PASS", "2 folder(s)"))
+
+    bots_folder()
+    want("frozen, no folder below", cli.frozen_drift("bots"), ("SKIP", "NOT RUN, NOT ARMED", "no folder"))
+    write(bots, bots_file())
+    want("no folder below", cli.command_guard_smoke("bots"), ("SKIP", "NOT RUN, NOT ARMED", "no folder"))
+    deny("no folder below", ("SKIP", "NOT RUN, NOT ARMED", "no folder"))
+    return bad
+
+
+GROUPS = {"write": group_write, "session": group_session, "uninstall": group_uninstall, "doctor": group_doctor}
 
 
 def main(argv):
