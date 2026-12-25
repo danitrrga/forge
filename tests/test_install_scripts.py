@@ -48,7 +48,9 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fakebin  # noqa: E402
@@ -65,10 +67,12 @@ GIT = shutil.which("git")
 failures = []
 notrun = []
 looked = [0]
+lock = threading.Lock()  # the cases of install.ps1 run in threads
 
 
 def check(label, ok, detail=""):
-    looked[0] += 1
+    with lock:
+        looked[0] += 1
     if not ok:
         failures.append("%s%s" % (label, " -- " + detail if detail else ""))
 
@@ -593,7 +597,14 @@ def test_ps():
         return
     saved = real_user_path()
     try:
-        ps_cases()
+        # Each group has toy homes of its own. On a CI runner every start of PowerShell indexes the runner's modules, about 20 s of one core,
+        # and one after another these cases took most of the Windows job's time: three groups run at once.
+        toy_remote()  # made once, before the groups that share it
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            for done in [pool.submit(group) for group in (ps_missing, ps_full, ps_stops, ps_refusals, ps_probe)]:
+                crash = done.exception()
+                if crash:  # each one is said, and the other groups still run
+                    failures.append("the suite crashed: %s: %s" % (type(crash).__name__, crash))
     finally:
         # control: no case may change the real user PATH; one that did is a FAIL, and the value is put back
         after = real_user_path()
@@ -620,8 +631,8 @@ def ps_probe():
     want("install.ps1 with a Python that does not know -P: the probe", (rc, out.strip()), (0, "probe: False"))
 
 
-def ps_cases():
-    ps_probe()
+def ps_missing():
+    """A tool or a system that install.ps1 cannot do without."""
     w = PsWorld("nogit", git=False, python=True)
     rc, out = w.run()
     one_line_stop("install.ps1 without git or winget", w, out, rc, "https://git-scm.com/download/win", forbid=("winget",))
@@ -637,6 +648,10 @@ def ps_cases():
     w = PsWorld("arm")
     rc, out = w.run(env=dict(w.env, PROCESSOR_ARCHITECTURE="ARM64", PROCESSOR_ARCHITEW6432="ARM64"))
     one_line_stop("install.ps1 on ARM64", w, out, rc, "x64", forbid=())
+
+
+def ps_stops():
+    """Developer Mode off, a wrong archive, Smart App Control on."""
     # Developer Mode off: stops before cloning with the line that turns it on
     w = PsWorld("devmode")
     rc, out = w.run("function Test-DeveloperMode { $false }", source=True)
@@ -667,7 +682,10 @@ def ps_cases():
           "rc %s, mise.exe there=%s, downloads=%s, out=%r" % (rc, os.path.lexists(w.path(".local", "bin", "mise.exe")), downloads, out[-400:]))
     check("install.ps1 Smart App Control on: the engine and plasma are still installed",
           os.path.isfile(w.path(".plasma", "engine", "bin", "plasma")) and os.path.isfile(w.path(".local", "bin", "plasma.cmd")))
-    # the whole run
+
+
+def ps_full():
+    """The whole run, a second and a third one, and plasma in each shell."""
     w = PsWorld("full")
     archive = os.path.join(w.top, "mise.zip")
     sha = mise_archive(archive, windows=True)
@@ -736,6 +754,10 @@ def ps_cases():
     r = subprocess.run([os.path.join(bin_home, "plasma.cmd"), "skills", "--apply"], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     check("install.ps1: `plasma skills --apply` runs (rc %s)" % r.returncode, r.returncode == 0, (r.stdout + r.stderr)[-300:])
     check("install.ps1: `plasma skills --apply` leaves plasma and plasma.cmd in place", all(os.path.isfile(os.path.join(bin_home, n)) for n in ("plasma", "plasma.cmd")))
+
+
+def ps_refusals():
+    """A plasma init that fails, and a plasma in ~/.local/bin that is not the engine's."""
     w = PsWorld("noinit")
     os.makedirs(w.path(".local", "bin"))
     with open(w.path(".local", "bin", "mise.exe"), "wb") as fh:
