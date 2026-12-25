@@ -501,19 +501,18 @@ def worktree_guard_on(prof):
 
 
 @functools.lru_cache(maxsize=None)
-def _production_error():
-    """production_error of hooks/consent_guard.py, the one definition of a valid `production` (the consent window
-    reads the same field at run time). Loaded by path and not imported by name: hooks/ is not a package, and the
-    module is read only when a project carries the field. A file that is missing or cannot be loaded makes every
-    `production` invalid with one error naming it (projects() then reports the project as skipped), never a traceback
-    out of every projects() caller."""
+def _hook_check(field, script):
+    """`<field>_error` of hooks/<script>, the one definition of a valid `field`: the hook reads the same field at run
+    time. Loaded by path and not imported by name: hooks/ is not a package, and the module is read only when a project
+    carries the field. A file that is missing or cannot be loaded makes every value of the field invalid with one error
+    naming it (projects() then reports the project as skipped), never a traceback out of every projects() caller."""
     try:
-        check = load_module("plasma_consent_guard", os.path.join(ROOT, "hooks", "consent_guard.py")).production_error
+        check = getattr(load_module("plasma_" + script[:-3], os.path.join(ROOT, "hooks", script)), field + "_error")
         if not callable(check):
-            raise TypeError("production_error is not a function")
+            raise TypeError("%s_error is not a function" % field)
     except Exception as e:
-        why = ("production was not checked: hooks/consent_guard.py could not be loaded (%s: %s) -- restore it "
-               "(git checkout hooks/consent_guard.py)" % (type(e).__name__, re.sub(r"\s+", " ", str(e))[:160]))
+        why = ("%s was not checked: hooks/%s could not be loaded (%s: %s) -- restore it (git checkout hooks/%s)"
+               % (field, script, type(e).__name__, re.sub(r"\s+", " ", str(e))[:160], script))
         return lambda value: why
     return check
 
@@ -670,7 +669,7 @@ def project_error(prof):
         if why:
             return why
     if "production" in prof:
-        why = _production_error()(prof["production"])
+        why = _hook_check("production", "consent_guard.py")(prof["production"])
         if why:
             return why
     if "profiles" in prof:
@@ -735,10 +734,13 @@ def project_error(prof):
         name = prof["ui_image"]["dockerfile"]
         if os.path.isabs(name) or ".." in name.replace("\\", "/").split("/"):
             return "ui_image.dockerfile is not a relative name without .."
-    # `on` of a worktree_guard object is read as `is True`, so "true" or 1 would silently be off.
-    wt = prof.get("worktree_guard")
-    if isinstance(wt, dict) and "on" in wt and not isinstance(wt["on"], bool):
-        return "worktree_guard.on is not a boolean"
+    # What the hook would refuse makes it refuse every call in a worktree. A boolean needs no look, so the hook is not loaded for it, and
+    # with `"on": false` it is not wired (an `on` that is no boolean is one of the things it refuses).
+    params = prof.get("worktree_guard")
+    if isinstance(params, dict) and params.get("on") is not False:
+        why = _hook_check("worktree_guard", "worktree_guard.py")(params)
+        if why:
+            return why
     # A guard's command is `--project <project>` (skills.guard_command), and the hook reads the
     # project or guard config by that name: without it sync wrote `--project None`.
     for guard, on in (("command_guard", prof.get("command_guard") is True), ("worktree_guard", worktree_guard_on(prof))):

@@ -227,7 +227,8 @@ def scan(path, data, deny, docs=False):
     """[(line or 0, rule, text)] for one file's bytes. LICENSE is exempt from the private list: it
     must name a holder. A file under DATED_DATA, or any file with `docs` (the docs branch's mode and an issue's: their
     text holds dates), is exempt from its date patterns only. Bytes with a NUL are read as UTF-16 in both byte orders
-    (Windows PowerShell 5.1 writes it with `>`): in the wrong order, as in a binary file, they give characters no rule matches."""
+    (Windows PowerShell 5.1 writes it with `>`), and as UTF-8 without the NULs: what is read the wrong way, as a binary file is, gives
+    characters no rule matches. A hit that two readings give counts once."""
     out = []
     if os.path.splitext(path)[1].lower() in ASSET_EXT and PUBLIC_ASSETS.get(path) != hashlib.sha256(data).hexdigest():
         out.append((0, "binary asset", os.path.splitext(path)[1].lower()))
@@ -236,8 +237,9 @@ def scan(path, data, deny, docs=False):
     private = None if path == "LICENSE" else deny
     if private and (docs or path.startswith(DATED_DATA)):
         private = [(n, pat) for n, pat in private if not pat.search(SAMPLE_DATE)]
-    encodings = ("utf-16-le", "utf-16-be") if b"\0" in data else ("utf-8",)
-    for n, line in (numbered for enc in encodings for numbered in enumerate(data.decode(enc, "replace").splitlines(), 1)):
+    texts = [data.replace(b"\0", b"").decode("utf-8", "replace")]
+    texts += [data.decode(enc, "replace") for enc in ("utf-16-le", "utf-16-be") if b"\0" in data]
+    for n, line in (numbered for text in texts for numbered in enumerate(text.splitlines(), 1)):
         for kind, pat in TOKEN_RES.items():
             line, found = pat.subn(" ", line)
             if found:
@@ -254,13 +256,17 @@ def scan(path, data, deny, docs=False):
             if m:  # one private hit per line is enough to name it
                 out.append((n, "private list", m.group(0)))
                 break
-    return out
+    return list(dict.fromkeys(out))
 
 
-def git(args, check=True, binary=False, root=None, input=None):
-    """git in `root`, else in this checkout, reading the objects themselves and not what a replace ref shows for them."""
+def git(args, check=True, binary=False, root=None, input=None, index=False):
+    """git in `root`, whatever repository the environment names, else in this checkout or the one a hook's environment names. It reads the
+    objects themselves and not what a replace ref shows for them."""
+    env = lib.git_env() if root else dict(os.environ)
+    if root and index and "GIT_INDEX_FILE" in os.environ:
+        env["GIT_INDEX_FILE"] = os.environ["GIT_INDEX_FILE"]
     r = subprocess.run(["git", "-C", root or lib.ROOT] + args, capture_output=True, text=not binary, input=input,
-                       env=dict(os.environ, GIT_NO_REPLACE_OBJECTS="1"))
+                       env=dict(env, GIT_NO_REPLACE_OBJECTS="1"))
     if check and r.returncode:
         err = r.stderr if not binary else r.stderr.decode("utf-8", "replace")
         raise CheckError("git %s: %s" % (" ".join(args[:3]), err.strip()))
@@ -268,13 +274,14 @@ def git(args, check=True, binary=False, root=None, input=None):
 
 
 def raw_entries(out):
-    """[(mode, blob sha, path)] from `git diff --raw -z` or `git diff-tree --raw -z` output."""
+    """[(mode, blob sha, path)] of the files that the commit holds, from git's `--raw -z` output; an entry begins with one colon per parent."""
     toks, ents, i = out.split("\0"), [], 0
     while i + 1 < len(toks):
         if toks[i].startswith(":"):
-            f = toks[i][1:].split()
-            if f[1] != "160000":
-                ents.append((f[1], f[3], toks[i + 1]))
+            f = toks[i].lstrip(":").split()
+            parents = toks[i].count(":")
+            if f[parents] not in ("000000", "160000"):  # gone, or a submodule: no blob to read
+                ents.append((f[parents], f[2 * parents + 1], toks[i + 1]))
             i += 2
         else:
             i += 1
@@ -291,8 +298,8 @@ def engine_files(root=None):
 
 
 def source_staged(root=None):
-    return [("", p, ("blob", sha)) for _, sha, p in raw_entries(git(["diff", "--cached", "--raw", "-z", "--no-renames",
-                                                                      "--diff-filter=ACMR"], root=root))], 0
+    # index: `git commit PATH` hands its hook a temporary one that holds PATH alone, and pre-commit names the root
+    return [("", p, ("blob", sha)) for _, sha, p in raw_entries(git(["diff", "--cached", "--raw", "-z", "--no-renames"], root=root, index=True))], 0
 
 
 def source_all(root=None):
@@ -340,13 +347,16 @@ def source_range(spec, root=None):
         url, tip = m.groups()
         args = ["--stdin"]
         stdin = "\n".join([tip] + ["^" + h for h in remote_has(url, root)]) + "\n"
-    revs = git(["rev-list", "--reverse"] + args, root=root, input=stdin).split()
+    revs = git(["rev-list", "--reverse", "--parents"] + args, root=root, input=stdin).splitlines()
     items = []
-    for c in revs:
+    for c, *parents in (r.split() for r in revs):
         tag = c[:7]
         items.append((tag, "(message)", ("bytes", git(["log", "-1", "--format=%B", c], binary=True, root=root))))
-        for _, sha, p in raw_entries(git(["diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-commit-id", "--root",
-                                          "--diff-filter=ACMR", c], root=root)):
+        # Of a merge, what it adds itself and not what came clean from a parent: git makes a merge of two again and compares. A merge of more
+        # it does not make again: there, the files that differ from every parent.
+        how = (["show", "--remerge-diff", "--format=", "--no-show-signature", "--no-abbrev"] if len(parents) == 2 else
+               ["diff-tree", "-c", "-r", "--no-commit-id", "--root"])
+        for _, sha, p in raw_entries(git(how + ["--raw", "-z", "--no-renames", c], root=root)):
             items.append((tag, p, ("blob", sha)))
     return items, len(revs)
 

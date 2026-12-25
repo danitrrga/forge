@@ -490,6 +490,8 @@ def utf16_cases():
         want("UTF-16, " + label, [h[:2] for h in plasma_publish.scan("a.md", mark + text.encode(enc), deny)], rules)
         want("UTF-16, %s, clean" % label, plasma_publish.scan("a.md", mark + "clean \u2014 caf\u00e9\r\nmore\r\n".encode(enc), deny), [])
     want("a binary file (control)", plasma_publish.scan("a.bin", bytes(range(256)) * 40, deny), [])
+    # Text in UTF-8 with a NUL byte in it. Control, such bytes read as UTF-16 only: "UTF-8 with a NUL byte = [], want [(2, 'home path'), ...]".
+    want("UTF-8 with a NUL byte", [h[:2] for h in plasma_publish.scan("a.md", b"\0" + text.encode(), deny)], rules)
     root = toy("utf16")
     write(root, "a.txt", "clean\n")
     commit_files(root, "one", "a.txt")
@@ -766,6 +768,59 @@ def range_cases():
     want("a missing message file = exit", code, 2)
 
 
+def merge_range_cases():
+    """`lint --range` reads what a merge commit adds itself: a file typed while a conflict is resolved, one that neither side has, and of a
+    merge of three the files that differ from every parent. A clean merge adds none, not even a file both sides changed.
+    Controls: with no file listed for a merge, "a merge, typed text = exit = 0, want 1" and the same for a merge of three; with the files that
+    differ from every parent for a merge of two as well, "a clean merge = exit = 1, want 0"."""
+    root = toy("range-merge")
+    planted, lines = "path " + HOME_DIR + "alice/x\n", "".join("line %d\n" % n for n in range(20))
+    write(root, "both.txt", "top\n" + lines + "end\n")
+    write(root, "conflict.txt", "one\n")
+    commit_files(root, "base", "both.txt", "conflict.txt")
+    git_out(root, "switch", "-q", "-c", "side")
+    write(root, "both.txt", "top of side\n" + lines + "end\n")
+    write(root, "conflict.txt", "side\n")
+    commit_files(root, "side", "both.txt", "conflict.txt")
+    side = head(root)
+    git_out(root, "switch", "-q", "master")
+    write(root, "both.txt", "top\n" + lines + planted)  # what the default branch holds already
+    commit_files(root, "main", "both.txt")
+    main = head(root)
+    git_out(root, "switch", "-q", "side")
+    git_out(root, "merge", "-q", "--no-edit", main)
+    lint = lambda spec: plasma(root, "lint", "--range", spec)  # noqa: E731
+    git_out(root, "update-ref", "refs/remotes/origin/master", main)
+    git_out(root, "update-ref", "refs/remotes/origin/side", side)
+    code, out = lint("0" * 40 + "..HEAD")
+    want("a clean merge = exit", code, 0)
+    has("a clean merge", out, "PASS lint: 1 file(s) checked", "1 commit(s)")  # its message
+    # the same merge with a conflict in it
+    git_out(root, "switch", "-q", "master")
+    write(root, "conflict.txt", "main\n")
+    commit_files(root, "main again", "conflict.txt")
+    main = head(root)
+    git_out(root, "update-ref", "refs/remotes/origin/master", main)
+    git_out(root, "switch", "-q", "side")
+    git_out(root, "reset", "-q", "--hard", side)
+    g(root, "merge", "-q", "--no-edit", main)
+    write(root, "conflict.txt", "side and main\n" + planted)
+    write(root, "typed.txt", planted)
+    commit_files(root, "merge", "conflict.txt", "typed.txt")
+    want("a merge, typed text: its parents", len(git_out(root, "rev-parse", "HEAD^@").split()), 2)
+    code, out = lint("0" * 40 + "..HEAD")
+    want("a merge, typed text = exit", code, 1)
+    has("a merge, typed text", out, ":conflict.txt:2 [home path]", ":typed.txt:1 [home path]", "FAIL lint: 2 hit(s)", "1 commit(s)")
+    # a merge of three: git makes none again, so its files are those that differ from every parent
+    tree = git_out(root, "rev-parse", "HEAD^{tree}")
+    other = git_out(root, "commit-tree", side + "^{tree}", "-p", side, "-m", "other")
+    git_out(root, "update-ref", "refs/remotes/origin/other", other)
+    octopus = git_out(root, "commit-tree", tree, "-p", side, "-p", main, "-p", other, "-m", "three")
+    code, out = lint("0" * 40 + ".." + octopus)
+    want("a merge of three = exit", code, 1)
+    has("a merge of three", out, ":conflict.txt:2 [home path]", ":typed.txt:1 [home path]", "1 commit(s)")
+
+
 # --- 4a. the text of an issue, read before it is published
 def issue_cases():
     """A text that could not really be checked is exit 2, never a pass. Red with the mode built on `--message` as it is: "issue, a home
@@ -883,6 +938,18 @@ def root_cases():
     code, out = plasma(fg, "lint", "--root", empty, "--all")
     want("--root, an empty repository --all = exit", code, 1)
     has("--root, an empty repository --all", out, "FAIL lint: 0 file(s) checked")
+    # A tracked file that becomes a link is read as what it holds, its target. Control, a change of type left out: "--root --staged, a file that
+    # becomes a link = exit = 0, want 1".
+    commit_files(clean, "one", "a.txt", "src/b.txt")
+    write(clean, "target", HOME_DIR + "alice/x")
+    git_out(clean, "update-index", "--cacheinfo", "120000," + git_out(clean, "hash-object", "-w", "target") + ",a.txt")
+    code, out = plasma(fg, "lint", "--root", clean, "--staged")
+    want("--root --staged, a file that becomes a link = exit", code, 1)
+    has("--root --staged, a file that becomes a link", out, "a.txt:1 [home path]")
+    git_out(clean, "commit", "-q", "-m", "two")
+    code, out = plasma(fg, "lint", "--root", clean, "--range", "HEAD^..HEAD")
+    want("--root --range, a file that becomes a link = exit", code, 1)
+    has("--root --range, a file that becomes a link", out, "a.txt:1 [home path]")
     # Not a repository, or no such directory: the check could not run.
     notrepo = os.path.join(TMP, "root-notrepo")
     os.makedirs(notrepo)
@@ -894,6 +961,37 @@ def root_cases():
     code, out = plasma(fg, "lint", "--root", os.path.join(TMP, "root-missing"), "--message", mf)
     want("--root, a missing directory with --message = exit", code, 2)
     has("--root, a missing directory with --message", out, "plasma lint: --root")
+
+
+def root_env_cases():
+    """`lint --root DIR` reads DIR whatever repository the environment names, and its staged files from the index git hands a hook: `git commit
+    PATH` commits from a temporary one. Without --root the variables of a hook hold.
+    Controls: with the whole environment kept, "--root --range with another GIT_DIR = exit = 2, want 1"; with GIT_INDEX_FILE dropped too,
+    "a commit of one path, the other staged = (exit, moved) = (1, False), want (0, True)"."""
+    root, other = toy("root-env"), toy("root-env-other")
+    write(root, "a.txt", "path " + HOME_DIR + "alice/x\n")
+    commit_files(root, "one", "a.txt")
+    write(other, "b.txt", "clean\n")
+    commit_files(other, "two", "b.txt")
+    env = dict(ENV, GIT_DIR=os.path.join(other, ".git"), GIT_WORK_TREE=other)
+    script = [sys.executable, os.path.join(root, "bin", "plasma"), "lint"]
+    for mode in (("--range", "0" * 40 + ".." + head(root)), ("--all",)):
+        code, out = run(script + ["--root", root] + list(mode), other, env)
+        want("--root %s with another GIT_DIR = exit" % mode[0], code, 1)
+        has("--root %s with another GIT_DIR" % mode[0], out, "a.txt:1 [home path]")
+    code, out = run(script + ["--range", "0" * 40 + ".." + head(other)], other, env)
+    want("--range without --root, the repository of GIT_DIR = exit", code, 0)
+    has("--range without --root, the repository of GIT_DIR", out, "PASS lint", "1 commit(s)")
+    # the hook: what is staged and not committed is not read, and what is committed is
+    git_out(root, "config", "core.hooksPath", "githooks")
+    write(root, "staged.txt", "path " + HOME_DIR + "bob/x\n")
+    write(root, "named.txt", "clean\n")
+    git_out(root, "add", "staged.txt", "named.txt")
+    for label, name, moves in (("a commit of one path, the other staged", "named.txt", True), ("a commit of the other path", "staged.txt", False)):
+        before = head(root)
+        code, out = g(root, "commit", "-q", "-m", "x", name)
+        want(label + " = (exit, moved)", (code, head(root) != before), (0 if moves else 1, moves))
+        has(label, out, "PASS lint: 1 file(s) checked" if moves else "staged.txt:1 [home path]")
 
 
 # --- 6. the hooks, only in toy repositories
@@ -1846,8 +1944,10 @@ def main():
     plasma_commit_gone_cases()
     own_files_cases()
     range_cases()
+    merge_range_cases()
     issue_cases()
     root_cases()
+    root_env_cases()
     hook_cases()
     posix_scan_cases()
     push_scope_cases()

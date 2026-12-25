@@ -508,7 +508,8 @@ def case_pr():
     check(sev == "critical", "protected path infra/firewall/rules.v4 classifies %s under the guard's catalogue, want critical" % sev)
     check(cat_json.get("owner_merges") == "medium", "a production branch did not give owner_merges: medium: %s" % cat_json.get("owner_merges"))
     sev = parcel(cat_json, "secret/key.txt") if cat else None
-    check(sev != "critical", "an ignored protected path (never in a PR) was added to the catalogue")
+    # Control, a pattern written only for a file tracked today: "a protected path that no tracked file matches: secret/key.txt classifies medium"
+    check(sev == "critical", "a protected path that no tracked file matches: secret/key.txt classifies %s, want critical" % sev)
     # red against the mutated guard.py (the `< critical` filter deleted, so every tracked protected path is added): the second check
     # printed `a path a tag already holds at critical (.claude/apex.json, area:gate) was added again: ['.claude/apex.json', 'docs/**', ...]`;
     # the first is unconditional, so a catalogue that never gained docs/** fails it
@@ -525,6 +526,13 @@ def case_pr():
     r["prs"][0]["state"] = "closed"
     code, out = run(top, hub, projects, apply=True)
     check("nothing to change" in out and len(hub.writes()) == n, "after the merge the guard still had something to change: %s" % out)
+    # the same with that path in a critical tag of the repository's own: it is protected already
+    moved = json.loads(cat)
+    moved["tags"][guard.PROTECTED_TAG]["paths"].remove("secret/**")
+    moved["tags"]["area:keys"] = {"floor": "critical", "paths": ["secret/**"]}
+    r["files"]["main"][".github/tags.json"] = json.dumps(moved)
+    code, out = run(top, hub, projects, apply=True)
+    check("nothing to change" in out and len(hub.writes()) == n, "a path in a critical tag of the repository's own was added again: %s" % out)
     # a changed recorded pin re-pins through the same branch (a newer commit of plasma's own checkout moves nothing)
     write(os.path.join(e, "README.md"), "y\n")
     git(e, "update-ref", "refs/remotes/origin/main", commit(e, "gate again"))
@@ -623,15 +631,14 @@ def case_pr():
 
 
 def case_shared_repository():
-    """Two projects on one repository: the catalogue takes the protected paths and the production branches of both, each project's paths
-    looked for in its own checkout, whichever of the two is named, and the doctor's row asks for the same.
+    """Two projects on one repository: the catalogue takes the protected paths and the production branches of both, whichever of the two is
+    named, and the doctor's row asks for the same.
     Red (seen): "plasma guard (all): the protected paths are ['one/**'], want ['one/**', 'two/**']", "plasma guard (all): owner_merges None, want
-    medium", the same for the name a, "plasma guard b: the protected paths are ['two/**']" and the row's PASS for a catalogue without two/**.
-    Control: only-two/**, a path of project a that only the checkout of b holds, is in no catalogue."""
+    medium", the same for the name a, "plasma guard b: the protected paths are ['two/**']" and the row's PASS for a catalogue without two/**."""
     top, _, _ = toy()
     url = "https://github.com/o/a.git"
-    projects = {"a": prof(project_repo(top, "a", url, {"one/x.md": "x\n"}), protected_paths=["one/**", "only-two/**"]),
-                "b": prof(project_repo(top, "b", url, {"two/x.md": "x\n", "only-two/x.md": "x\n"}), protected_paths=["two/**"],
+    projects = {"a": prof(project_repo(top, "a", url, {"one/x.md": "x\n"}), protected_paths=["one/**"]),
+                "b": prof(project_repo(top, "b", url, {"two/x.md": "x\n"}), protected_paths=["two/**"],
                           production={"branches": ["main"], "commands": []})}
     for name in (None, "a", "b"):
         hub = Hub()
@@ -649,13 +656,18 @@ def case_shared_repository():
     for name in (None, "a", "b"):
         res = row(top, hub, projects, name)
         check(res.level == "FAIL" and "lacks the protected paths two/**" in res.detail, "the row of %s: want a FAIL naming two/**, got %s %s" % (name, res.level, res.detail))
+    # the dry-run names the pattern that the catalogue on the default branch lacks, and only that one. Red (seen): "the dry-run's step does not
+    # name two/** alone: ['  would: open the guard PR on plasma/pr-guard (.github/tags.json, pin cccccccccc)']"
+    r["prs"][0]["state"] = "closed"
+    step = [line for line in run(top, hub, projects)[1].splitlines() if "the guard PR on" in line]
+    check(len(step) == 1 and "two/**" in step[0] and "one/**" not in step[0], "the dry-run's step does not name two/** alone: %s" % step)
 
 
 def case_nested_project():
     """A project whose folder is a subfolder of its repository: its protected paths are in the catalogue as paths from the repository's root.
     Red (seen): "a nested project: the protected paths are ['deploy/**'], want ['apps/web/deploy/**']" and "apps/web/deploy/run.sh
     classifies medium, want critical".
-    Control: docs/**, which only a folder at the repository's root answers to, is not added."""
+    docs/**, which no file of the project's folder matches, is added as a path of that folder too, never as the root's docs/**."""
     top, _, _ = toy()
     hub = Hub()
     r = hub.add("o/a")
@@ -663,9 +675,26 @@ def case_nested_project():
     code, out = run(top, hub, {"web": prof(os.path.join(p, "apps", "web"), protected_paths=["deploy/**", "docs/**"])}, apply=True)
     cat = json.loads(read_branch(r, ".github/tags.json") or "{}")
     paths = (cat.get("tags", {}).get(guard.PROTECTED_TAG) or {}).get("paths")
-    check(paths == ["apps/web/deploy/**"], "a nested project: the protected paths are %s, want ['apps/web/deploy/**']: %s" % (paths, out))
+    check(paths == ["apps/web/deploy/**", "apps/web/docs/**"],
+          "a nested project: the protected paths are %s, want ['apps/web/deploy/**', 'apps/web/docs/**']: %s" % (paths, out))
     sev = parcel(cat, "apps/web/deploy/run.sh")
     check(sev == "critical", "apps/web/deploy/run.sh classifies %s, want critical" % sev)
+
+
+def case_protected_path_without_files():
+    """Protected paths that no tracked file matches, beside a critical tag of the repository's own. `.env` names one file, which `**/.env`
+    holds, so it is not written; `db/**` is a pattern of which `db/*` holds only a part, so it is.
+    Red (seen): "protected paths without files: the protected paths are ['.env', 'db/**'], want ['db/**']"."""
+    top, _, _ = toy()
+    hub = Hub()
+    r = hub.add("o/a")
+    own = json.loads(open(os.path.join(TOY_GATE, GATE["catalogue"]), encoding="utf-8").read())
+    own["tags"]["area:keys"] = {"floor": "critical", "paths": ["**/.env", "db/*"]}
+    r["files"]["main"][".github/tags.json"] = json.dumps(own)
+    p = project_repo(top, "a", "https://github.com/o/a.git")
+    code, out = run(top, hub, {"a": prof(p, protected_paths=[".env", "db/**"])}, apply=True)
+    paths = (json.loads(read_branch(r, ".github/tags.json") or "{}").get("tags", {}).get(guard.PROTECTED_TAG) or {}).get("paths")
+    check(paths == ["db/**"], "protected paths without files: the protected paths are %s, want ['db/**']: %s" % (paths, out))
 
 
 def case_accented_folder():
@@ -1428,7 +1457,7 @@ def case_catalogue_path():
     check(ctl.stdout.strip() == "imported", "control: a module beside the package is not importable once its folder is on sys.path: %s" % ctl.stderr[-200:])
 
 
-for case in (case_find, case_stages, case_pr, case_shared_repository, case_nested_project, case_accented_folder, case_name_not_utf8, case_guard_branch_in_use, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
+for case in (case_find, case_stages, case_pr, case_shared_repository, case_nested_project, case_protected_path_without_files, case_accented_folder, case_name_not_utf8, case_guard_branch_in_use, case_provider, case_own_gate, case_catalogue_path, case_writes, case_sync_calls, case_row, case_row_no_provider, case_row_open_guard_pr, case_unreadable, case_stage2_late, case_pin, case_bad_catalogue, case_policy):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where

@@ -514,7 +514,7 @@ def _ruleset_steps(repo, gh, base, default, eng, steps, notes):
 
 
 def _catalogue(repo, gh, base, default, eng):
-    """The catalogue the repository should have, as a dict: its own or the provider's default, plus the tracked protected paths no tag holds at
+    """The catalogue the repository should have, as a dict: its own or the provider's default, plus the protected paths no tag holds at
     critical, plus owner_merges medium for a production branch (a stricter one is kept). A catalogue the provider rejects is a GuardError."""
     provider = eng.provider()
     tags, globs = _catalogue_code(provider)
@@ -532,19 +532,29 @@ def _build_catalogue(repo, gh, base, default, provider, tags, globs):
         with open(provider.path("catalogue"), encoding="utf-8") as f:
             cat = json.load(f)
     cat = tags.validate(cat, "the catalogue of %s" % repo.slug)
+    held = {g for t in cat["tags"].values() if t["floor"] == "critical" for g in t["paths"]}
     new = set()
     for path, prof in repo.checkouts:
         prefix = _git(path, "rev-parse", "--show-prefix")[1]  # the project's folder in its repository: the catalogue's paths start at the root
         rc, listing = _git(path, "ls-files", "-z", "--full-name")  # -z: without it git quotes a name that is not plain ASCII
         tracked = [p for p in listing.split("\0") if p] if rc == 0 else []
-        new |= {g for g in (prefix + g for g in (prof.get("protected_paths") or []) if isinstance(g, str))
-                if any(tags.rank(tags.classify([p], cat)["severity"]) < tags.rank("critical") for p in tracked if globs.matches(p, g, nocase=True))}
+        for g in (prefix + g for g in (prof.get("protected_paths") or []) if isinstance(g, str)):
+            # with no file yet: a path without a wildcard is judged as the file it names, and a pattern is written, so that what comes
+            # later is protected from its first file
+            files = [p for p in tracked if globs.matches(p, g, nocase=True)] or ([] if any(c in g for c in "*?[") else [g])
+            if g not in held and (not files or any(tags.rank(tags.classify([p], cat)["severity"]) < tags.rank("critical") for p in files)):
+                new.add(g)
         if default in ((prof.get("production") or {}).get("branches") or []) and tags.rank(tags.owner_merges(cat)) > tags.rank("medium"):
             cat["owner_merges"] = "medium"  # only tightened: a stricter threshold (low) is the repository's own
     if new:
         cat["tags"][PROTECTED_TAG] = {"floor": "critical", "paths": sorted(set(cat["tags"].get(PROTECTED_TAG, {}).get("paths", [])) | new),
                                       "description": "the project's protected_paths, which the gate cannot read from plasma's private project file"}
     return tags.validate(cat, "the catalogue of %s" % repo.slug)
+
+
+def protected_paths(cat):
+    """The patterns a catalogue holds under PROTECTED_TAG, as a set."""
+    return set(((cat.get("tags") or {}).get(PROTECTED_TAG) or {}).get("paths", []))
 
 
 def _pr_steps(repo, gh, base, default, eng, steps):
@@ -605,7 +615,11 @@ def _pr_steps(repo, gh, base, default, eng, steps):
                                          "body": "Written by `plasma guard`: the caller of the gate workflow, pinned to %s of %s "
                                                 "(the commit that holds the gate's %d files), and the catalogue.\n" % (pin, provider.slug, len(provider.files))})
 
-    steps.append(Step("%s the guard PR on %s (%s, pin %s)" % ("update" if open_pr else "open", BRANCH, ", ".join(todo), pin[:10]), go))
+    # the patterns come from a private project file and the repository may be public: a person reads them before --apply
+    held = protected_paths(json.loads(on_default[CATALOGUE][0])) if on_default[CATALOGUE] else set()
+    added = sorted(protected_paths(json.loads(catalogue)) - held) if CATALOGUE in todo else []
+    steps.append(Step("%s the guard PR on %s (%s, pin %s)%s" % ("update" if open_pr else "open", BRANCH, ", ".join(todo), pin[:10],
+                                                              "; it adds the protected paths " + ", ".join(added) if added else ""), go))
 
 
 def plan(repo, gh, eng, pr=True):

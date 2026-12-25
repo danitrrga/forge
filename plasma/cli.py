@@ -1453,9 +1453,9 @@ def _guard_pr_problems(guard, r, ask, eng):
     have, want = json.loads(have[0]), guard._catalogue(r, ask, base, r.default, eng)
     if want.get("owner_merges") and have.get("owner_merges") != want["owner_merges"]:
         problems.append("the catalogue lacks owner_merges: %s" % want["owner_merges"])
-    paths = lambda cat: set(((cat.get("tags") or {}).get(guard.PROTECTED_TAG) or {}).get("paths", []))  # noqa: E731
-    if paths(want) - paths(have):
-        problems.append("the catalogue lacks the protected paths %s" % ", ".join(sorted(paths(want) - paths(have))))
+    lacking = guard.protected_paths(want) - guard.protected_paths(have)
+    if lacking:
+        problems.append("the catalogue lacks the protected paths %s" % ", ".join(sorted(lacking)))
     return problems
 
 
