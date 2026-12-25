@@ -277,8 +277,7 @@ writes nothing.
   named with what to run and undoes nothing.
 - **An open run stops it.** Before it touches anything it asks your plugins whether work is running. An open run is named, and so is a plugin
   that does not answer, with what repairs it, and a project whose file cannot be read, with the file to repair. A plugin that
-  cannot be asked is named and stops nothing: Apex is asked only once its own version has the key for it (`busy`), so until then finish
-  your Apex runs before you update.
+  cannot be asked is named and stops nothing: look for its open work yourself.
 - **What is yours stays.** An engine or a plugin that is a folder of your own does not move, and the command says so first. A stack with
   commits or edits of yours in the way stays as it is, with the commands to type. New pins are written into the stack and never committed:
   the end of the update names the files to commit and push.

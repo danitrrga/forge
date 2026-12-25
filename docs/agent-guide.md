@@ -215,7 +215,7 @@ is the probe the function asks. Nothing is installed: the person writes the outp
 **Before anything moves** it names what is a folder of the person's own and so stays (an engine that is not a clone under `~/.plasma`, a plugin linked with `--edit`), and asks each plugin through its
 `busy` key (section 1). An open run stops the update: finish or drop it as its line says. A plugin that does not answer stops it too, with the project and the command's own error: repair
 that, or run `plasma plugin add OWNER/REPO` with the pin's own repository, which moves a pinned plugin without asking. A project whose file cannot be read stops it as well, since its plugins cannot be asked: the message names the file to repair. No option goes on without an answer. A plugin without the key is
-named as not asked and stops nothing; apex is asked only once its own version has the key, so until then see to its open runs yourself.
+named as not asked and stops nothing: see to its open work yourself.
 
 **The new version is broken** when `plasma skills --apply` or `plasma sync --apply --all` fails and did not before, when `plasma doctor` ends without its `SUMMARY:` line, or when a row it printed
 before has more FAILs than before. An old problem does not count. A row that is new, `toolchain` and `pr guard` are reported with their fix and undo nothing; so is a tool that does not install, which keeps its new pin. An engine whose command guard fails
@@ -332,8 +332,7 @@ python3 scripts/maintenance/two_copies.py --undo           # look at the way bac
 python3 scripts/maintenance/two_copies.py --undo --apply   # go back
 ```
 
-1. **Before.** Finish or drop open runs: one stops the script, and so does a plugin that does not answer. A plugin it names as not asked is the person's to check. For apex, until its own version answers, run
-   `apex wave list` in the folder of each project that uses it: a line that says `active` is an open run, also when its process is `dead`. The clone comes from the folder's `origin`, so work that is not merged there
+1. **Before.** Finish or drop open runs: one stops the script, and so does a plugin that does not answer. A plugin it names as not asked is the person's to check. The clone comes from the folder's `origin`, so work that is not merged there
    is not in it.
 2. **The move.** In the stack it writes a `project_path` that starts with `<ROOT>` as `~/...`, so a building folder outside the home folder stops it. It then clones (a clone that is there already is brought up to date with
    `git pull --ff-only`, and what git refuses stops it), sets the clone's git hooks and writes down there which folder the machine came from (`plasma.from`), points the SessionStart row of
