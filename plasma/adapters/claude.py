@@ -207,7 +207,7 @@ def worktree_include_row(only=None, windows=None):
     looked, lacking = 0, []
     for name, prof in sorted(lib.projects().items()):
         pp = prof.get("project_path") or ""
-        if (only and name != only) or prof.get("frozen") or lib.is_bots(prof):
+        if (only and name != only) or prof.get("frozen") or lib.is_bots(prof) or not os.path.isdir(pp):
             continue
         path = lib.short(os.path.join(pp, ".worktreeinclude"))
         try:
