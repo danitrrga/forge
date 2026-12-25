@@ -956,12 +956,6 @@ def _name_key(name):
         return name.casefold()
 
 
-def _is_link_or_junction(path):
-    """True when `path` is a symbolic link or a Windows directory junction."""
-    isjunction = getattr(os.path, "isjunction", None)
-    return os.path.islink(path) or (callable(isjunction) and isjunction(path))
-
-
 def agents_skills_dir(ppath):
     """Return `(dst, error)` for `<ppath>/.agents/skills`, refusing any symlink or junction at `.agents`
     or `.agents/skills`, any non-directory there, or any resolved path outside `os.path.realpath(ppath)`.
@@ -972,7 +966,7 @@ def agents_skills_dir(ppath):
     for sub, where in ((".agents", agents), (os.path.join(".agents", "skills"), dst)):
         if not os.path.lexists(where):
             continue
-        if _is_link_or_junction(where):
+        if sysutil.is_link(where):
             return dst, "%s is a symlink or junction" % sub
         if not os.path.isdir(where):
             return dst, "%s is not a directory" % sub
