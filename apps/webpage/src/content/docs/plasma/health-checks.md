@@ -105,14 +105,14 @@ Claude Code reads no `AGENTS.md` when it finds a `CLAUDE.md` or `CLAUDE.local.md
 - **`AGENTS.md` only leads to `CLAUDE.md`**, a `FAIL`: it is a link to that file, or it has a line `@CLAUDE.md`. Put the text itself into `AGENTS.md`. For a link, delete the link first and make a real file; for the line, take the line out. Then delete `CLAUDE.md`.
 - **`AGENTS.md` is too long**: shorten it or a file it includes.
 
-The command that the line names, `plasma sync --migrate --apply shop`, does the renaming for you, but only in a project with `"writes_tracked_files": true`. In a project registered the usual way it says `up to date` and changes nothing, so rename the file yourself there.
+The line also says which of these fits your project. It names the command `plasma sync --migrate --apply shop` only where that command does the renaming for you: in a project with `"writes_tracked_files": true` that has no `AGENTS.md` yet. In a project registered the usual way it tells you to rename the file yourself.
 
 Your personal file for all projects, `~/.claude/CLAUDE.md`, gives no warning here. When it exists, the last line of this check mentions it in a note.
 
 Example:
 
 ```text
-WARN  agents md              shop: ~/code/shop/CLAUDE.md shadows AGENTS.md in Claude Code -- run `plasma sync --migrate --apply shop` or remove/rename ~/code/shop/CLAUDE.md
+WARN  agents md              shop: ~/code/shop/CLAUDE.md shadows AGENTS.md in Claude Code -- rename it to ~/code/shop/AGENTS.md
 ```
 
 ## `command guard`
@@ -185,7 +185,7 @@ python3 ~/.plasma/engine/scripts/sync/memory_doctor.py --verbose
 
 Runs in `plasma doctor`.
 
-Checks that the tools and Python packages pinned in `~/stack/config/toolchain.json` are installed at their pinned versions; prints `SKIP` when nothing is pinned, and on Linux and macOS checks the Python selected by `mise`. Run `plasma toolchain` to inspect each entry and `plasma toolchain --fix` to install missing items and tools that are there only in another version. A Python package in another version is left as it is and remains a `WARN`; [Stack settings](/docs/stack-settings/#what---fix-does) says what to do. A `WARN` about a server's program means it is not on `PATH`: add the `shims` folder of `mise`.
+Checks that the tools and Python packages pinned in `~/stack/config/toolchain.json` are installed at their pinned versions; prints `SKIP` when nothing is pinned, and on Linux and macOS checks the Python selected by `mise`. Run `plasma toolchain` to inspect each entry and `plasma toolchain --fix` to install missing items and tools that are there only in another version. A Python package in another version is left as it is and remains a `WARN`. The line names the `pip install` command that installs the pinned version; see [Stack settings](/docs/stack-settings/#what---fix-does). A `WARN` about a server's program means it is not on `PATH`: add the `shims` folder of `mise`.
 
 Example:
 

@@ -37,7 +37,7 @@ If your stack has a remote, push the commit as well. With an unpushed commit, th
 git -C ~/stack push
 ```
 
-Finish work that Apex is building before you continue, because Plasma cannot see an open Apex run. Then update; this command downloads the newer versions and writes them into your setup:
+Let work that Apex is building finish first. Plasma asks each plugin whether a run is open and changes nothing while there is one. Apex does not see a run in its first minutes, while it still makes its first checks, nor the last seconds in which it closes a phase, so do not update right after you started a build. Then update; this command downloads the newer versions and writes them into your setup:
 
 ```sh
 plasma update
@@ -163,13 +163,13 @@ plasma doctor
 
 The line above it names the project and the reason. There are three:
 
-- **A plugin is working in that project right now.** The line says `a run of plugin NAME is open`. Finish or drop that work.
+- **A plugin is working in that project right now.** The line says `a run of plugin NAME is open`. A run that was paused or cut off counts too, until it is resumed to its end or removed. The rest of the line names the commands for that. Finish or drop that work.
 - **A plugin gave no answer.** The line says `did not answer whether a run is open` and gives the error. Repair what it names, or run the command `plasma plugin add OWNER/REPO` that stands below it, which installs the plugin's newest version.
 - **A project file cannot be read.** Plasma then does not know which plugins the project uses. Repair the file it names.
 
 Then run `plasma update` again.
 
-Not every plugin can report this. Plasma names those it could not ask, and Apex is one of them, so finish its work yourself before you update.
+Not every plugin can report this, and an old version of Apex cannot either. Plasma names those it could not ask and updates all the same, so look for their open work yourself before you update.
 
 ### `has files of your own or local edits in the way`
 

@@ -29,7 +29,7 @@ plasma sync shop --apply
 | Flag | What it does |
 |---|---|
 | `--apply` | Write changes to disk instead of doing a dry run; requires a project `NAME` or `--all` so you do not overwrite everything by mistake. |
-| `--migrate` | Convert `CLAUDE.md` to `AGENTS.md` and `CLAUDE.local.md` to `AGENTS.local.md` without running other sync steps, only in projects with `writes_tracked_files: true`; use when the `agents md` check reports shadowing, and add `--apply` with a project `NAME` or `--all` to write. |
+| `--migrate` | Convert `CLAUDE.md` to `AGENTS.md` and `CLAUDE.local.md` to `AGENTS.local.md` without running other sync steps, only in projects with `writes_tracked_files: true`; use when the line of the `agents md` check names this command, and add `--apply` with a project `NAME` or `--all` to write. |
 | `--all` | Include every project and user-scope files such as `~/.claude/settings.json`; cannot be combined with a project `NAME`. |
 
 ## `plasma skills`
@@ -156,11 +156,11 @@ Toggle skills, groups of skills, servers, or options for a project without editi
 
 On Linux and macOS, the command without flags opens a list in the terminal. The arrow keys move, space switches an entry on or off, Enter confirms, and Esc leaves without a change. On Windows this list does not exist, so use `--on` and `--off`.
 
-A *group* is a folder of skills, and the command line calls it `set:`. For a profile, `--on set:writing` and `--off set:writing` both work. For a project, `--off set:writing` takes out an `"@writing"` that stands in `skills_keep`. `--on set:writing` is refused there with `has no skill_keep.extras row`, unless the project has an entry in [`skill_keep.extras`](/docs/stack-settings/#skill_keepextras); add `"@writing"` to `skills_keep` in the project file instead.
+A *group* is a folder of skills, and the command line calls it `set:`. `--on set:writing` and `--off set:writing` work for a profile and for a project. For a project, they write `"@writing"` into its `skills_keep` or take it out. If the project has an entry in [`skill_keep.extras`](/docs/stack-settings/#skill_keepextras), they change that entry instead. A project that keeps every skill has the group already, so `--on set:writing` answers `already kept` and writes nothing.
 
-After a change it prints the command that undoes it. Where no command can, such as after `--off set:writing` in a project, it prints what stood there, so that you can write it back.
+After a change it prints the command that undoes it. In the rare case that no command can, it prints what stood there, so that you can write it back.
 
-A single skill cannot be switched off while its group is on. For a profile, the command refuses and prints the two commands that work. For a project with `"@writing"` in `skills_keep`, it prints `nothing to change (skill:proofread already off)`, although the skill stays on. In both cases, take the group out and name the skills to keep: `plasma config blog --off set:writing --on skill:headline --apply`.
+A single skill cannot be switched off while its group is on. The command refuses with exit code `2` and prints the two commands that work, for a project as for a profile. One takes out the whole group. The other also names the skills to keep: `plasma config blog --off set:writing --on skill:headline`. If the skill is also listed by its own name, both commands begin with `--off skill:proofread`. Add `--apply` to the one you choose.
 
 ```sh
 plasma config shop --on skill:release-notes --apply
@@ -224,7 +224,7 @@ plasma update --dry-run
 | `--dry-run` | Show what would move and write nothing. |
 | `--apply` | With a `NAME`, move only that part; after a plugin or `plasma`, run `plasma skills --apply` and `plasma sync --all --apply` yourself. |
 | `--all` | Alone, the same as `--dry-run`; with `--apply`, the same as `plasma update` without flags. Cannot be combined with a `NAME`. |
-| `--check` | Print current versions offline without writing anything; fails if `~/stack/config/plasma.lock.json` does not exist. |
+| `--check` | Print current versions offline without writing anything; fails if `~/stack/config/plasma.lock.json` does not exist. When nothing is pinned, it prints `NOT RUN, NOT ARMED: [...]` and exits `0`. |
 | `--md` | With `--check`, format the output as Markdown tables ready for release notes. |
 
 ## `plasma init`

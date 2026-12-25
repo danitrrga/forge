@@ -147,7 +147,7 @@ Shared skills, plugins, permissions, and environment variables applied when proj
 
 In a new file: `{}`.
 
-Per-project skill lists keyed by project file name (such as `{"shop.claude.json": ["release-notes", "@writing"]}`), edited by `plasma config`; an unknown `@group` skips the project. Replaces the project's own `skills_keep` rather than adding to it. Most projects need no entry here, because `skills_keep` in the project file does the same; use this table if you want the lists of all projects side by side in one place. Only a project with an entry can switch a whole group on with `plasma config shop --on set:writing`.
+Per-project skill lists keyed by project file name (such as `{"shop.claude.json": ["release-notes", "@writing"]}`), edited by `plasma config`; an unknown `@group` skips the project. Replaces the project's own `skills_keep` rather than adding to it. Most projects need no entry here, because `skills_keep` in the project file does the same; use this table if you want the lists of all projects side by side in one place. `plasma config shop --on set:writing` writes a whole group into this entry when the project has one, and into `skills_keep` of the project file when it has none.
 
 ### `skill_keep.common_skills`
 
@@ -298,7 +298,7 @@ What happens depends on what is on your computer already:
 | A tool for which a `mise` file of your own asks for another version | Leaves it, with a `WARN`. Take that request out of your own file if the list should decide |
 | A Python package is there in another version | Leaves it, with a `WARN` |
 
-For the last case, install the version yourself, with the Python that `plasma toolchain` names in its first line after `python:`, for example:
+For the last case, install the version yourself with the command that the `WARN` names. It uses the Python that `plasma toolchain` names in its first line after `python:`, for example:
 
 ```sh
 python3 -m pip install PyYAML==6.0.3

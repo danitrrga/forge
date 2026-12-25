@@ -108,9 +108,9 @@ synced: agent config
 
 On Linux and macOS, `plasma config blog` without flags opens a list in the terminal. The arrow keys move, space switches an entry on or off, Enter confirms, and Esc leaves without a change. On Windows this list does not exist, so use `--on` and `--off` there.
 
-A folder of skills is a *group*. To keep the whole group `writing`, add `"@writing"` to `skills_keep` in the file yourself, then sync. `plasma config blog --off set:writing --apply` takes it out again; `set:` is the word for a group on the command line. Switching a group on with `--on set:writing` works for a [profile](/docs/make-a-profile/#change-or-remove-a-profile), and is refused in a project like `blog`.
+A folder of skills is a *group*. `plasma config blog --on set:writing --apply` keeps the whole group `writing`; `set:` is the word for a group on the command line. It writes `"@writing"` into `skills_keep`. You can also add that to the file yourself and sync. `--off set:writing` takes the group out again. Both work for a [profile](/docs/make-a-profile/#change-or-remove-a-profile) too. A project that keeps every skill has the group already, so there the command answers `already kept` and writes nothing.
 
-You cannot switch off one skill of a group. With `"@writing"` in `skills_keep`, `plasma config blog --off skill:proofread --apply` prints `nothing to change (skill:proofread already off)`, but the skill stays on. Take the group out and name the skills you want to keep, in one command:
+You cannot switch off one skill of a group. With `"@writing"` in `skills_keep`, `plasma config blog --off skill:proofread --apply` is refused and prints the two commands that work. The first takes out the whole group. The second also names the other skills of the group, so that they stay:
 
 ```sh
 plasma config blog --off set:writing --on skill:headline --apply

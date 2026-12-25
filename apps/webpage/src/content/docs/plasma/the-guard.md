@@ -56,7 +56,7 @@ guard_tool_use: BLOCKED - --no-verify bypasses the git hooks (pre-commit, pre-pu
 
 There is no switch for one refused command; run it yourself. If the guard errors, it refuses the call.
 
-Each refused command that names a secret is noted in `~/.plasma/logs/alerts.jsonl` with its time and its first 200 characters. Look there when you want to know what an agent tried. Lines with `cat ~/.npmrc` usually come from `plasma doctor`, which tests the guard with that command.
+Each refused command that names a secret is noted in `~/.plasma/logs/alerts.jsonl` with its time and its first 200 characters. Look there when you want to know what an agent tried. `plasma doctor` tests the guard with `cat ~/.npmrc`. That test writes no line here, though an older line may still come from one.
 
 ## The read scanner
 
