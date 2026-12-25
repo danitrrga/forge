@@ -272,38 +272,54 @@ def load_config(argv):
     if not repo:
         raise ValueError("%s: project_path %s is in no git checkout" % (path, pp))
     root = main_root(repo[2])
-    params = prof.get("worktree_guard", False)
+    try:
+        roots, prefixes, dirs, dir_prefixes = guard_folders(prof.get("worktree_guard", False))
+    except ValueError as e:
+        raise ValueError("%s: %s" % (path, e))
+    return Config(root, roots, prefixes, [os.path.join(root, ".claude", "worktrees")] + dirs, dir_prefixes)
+
+
+def guard_folders(params):
+    """The folders a project's `worktree_guard` names, as (roots, prefixes, dirs, dir_prefixes); ValueError says what is wrong."""
     params = {} if isinstance(params, bool) else params
     if not isinstance(params, dict):
-        raise ValueError("%s: worktree_guard is neither a boolean nor an object" % path)
+        raise ValueError("worktree_guard is neither a boolean nor an object")
     unknown = sorted(k for k in params if k not in PARAM_KEYS and not k.startswith("_"))
-    if unknown or not isinstance(params.get("on", True), bool):
-        raise ValueError("%s: worktree_guard has unknown key(s) %s or a non-boolean on; the keys are %s"
-                         % (path, unknown, sorted(PARAM_KEYS)))
-    roots, prefixes, dirs, dir_prefixes = [], [], [os.path.join(root, ".claude", "worktrees")], []
+    if unknown:
+        raise ValueError("worktree_guard has unknown key(s) %s; the keys are %s" % (unknown, sorted(PARAM_KEYS)))
+    if not isinstance(params.get("on", True), bool):
+        raise ValueError("worktree_guard.on is not a boolean")
+    roots, prefixes, dirs, dir_prefixes = [], [], [], []
     for key, fields in PARAM_KEYS.items():
         if not fields:
             continue
         entries = params.get(key, [])
         if not isinstance(entries, list):
-            raise ValueError("%s: worktree_guard.%s is not a list" % (path, key))
+            raise ValueError("worktree_guard.%s is not a list" % key)
         for e in entries:
             field = [f for f in fields if isinstance(e, dict) and f in e]
             if (len(field) != 1 or set(e) != {field[0], "why"}
                     or not all(isinstance(v, str) and v.strip() for v in e.values())):
-                raise ValueError("%s: each worktree_guard.%s entry is {%s, \"why\"} with non-empty strings, got %r"
-                                 % (path, key, " or ".join('"%s"' % f for f in fields), e))
+                raise ValueError("each worktree_guard.%s entry is {%s, \"why\"} with non-empty strings, got %r"
+                                 % (key, " or ".join('"%s"' % f for f in fields), e))
             p = _absolute(e[field[0]], "worktree_guard.%s %s" % (key, field[0]))
             if field[0] == "prefix":
                 stem = os.path.basename(p)
                 if not stem:
-                    raise ValueError("%s: worktree_guard.%s prefix %r ends in /, not in a name"
-                                     % (path, key, e["prefix"]))
+                    raise ValueError("worktree_guard.%s prefix %r ends in /, not in a name" % (key, e["prefix"]))
                 (prefixes if key == "write_roots" else dir_prefixes).append(
                     os.path.join(os.path.realpath(os.path.dirname(p)), stem))
             else:
                 (roots if key == "write_roots" else dirs).append(os.path.realpath(p))
-    return Config(root, roots, prefixes, dirs, dir_prefixes)
+    return roots, prefixes, dirs, dir_prefixes
+
+
+def worktree_guard_error(params):
+    """None when the guard accepts `params` as a project's `worktree_guard`, else what is wrong: plasma's project_error asks it here."""
+    try:
+        guard_folders(params)
+    except ValueError as e:
+        return str(e)
 
 
 def in_prefix(real, prefix, direct=False):

@@ -89,6 +89,10 @@ ci.yml: exit 0, want 128 with 'Invalid revision range': commits in range:  (1111
 The full history reads a file with a NUL byte. Seen failing first: "ci gitleaks, a token in a file with a NUL byte, full history, the
 kit's ci.yml: exit 0, want 1 with 'leaks found: 1'". Control: it still reads every ref, not only the checked-out one.
 githooks/ci-local scans with the base's rules, as both ci.yml do, over at least one commit.
+plasma's own ci.yml runs the base's githooks/gitleaks.sh with the binary of the pinned image (DOCKER_FRONT stands in for docker), so it
+reads messages and the files gitleaks skips by name too, and refuses a merge of three. Controls: with the script taken from the PR, "ci
+gitleaks, a PR that brings its own scan, plasma's own ci.yml: exit 1, want 1 with 'leaks found: 1'"; with `set -e` left on, a clean PR
+exits 1; gitleaks alone, by the same options, exits 0 on a token in a message or in a lock file.
 Not covered, and not tested: a `pull_request` run uses the PR's own ci.yml, so a PR that also rewrites
 this step is not bound by it; a base .gitleaks.toml that `extend`s a file in the repo no longer finds
 it, since only .git is mounted.
@@ -414,6 +418,17 @@ def test_lefthook():
                             % (rc, out.strip()))
 
 
+# docker for plasma's own ci.yml, which takes the binary out of the image: `create` prints a container, `cp` writes a program that starts the
+# local gitleaks 8.30.1. Anything else is the kit's `docker run`, DOCKER_STUB.
+DOCKER_FRONT = """#!/bin/sh
+case "$1 $#" in
+"create 2") case $2 in ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:*) echo toy-box ;; *) echo "docker stub: $*" >&2; exit 1 ;; esac ;;
+"cp 3") [ "$2" = toy-box:/usr/bin/gitleaks ] || { echo "docker stub: $*" >&2; exit 1; }
+    printf '#!/bin/sh\\nexec mise x gitleaks@8.30.1 -- gitleaks "$@"\\n' >"$3" && chmod +x "$3" ;;
+*) exec "$(dirname "$0")/docker-run" "$@" ;;
+esac
+"""
+
 DOCKER_STUB = """#!/usr/bin/env python3
 import os, shutil, subprocess, sys, tempfile
 a = sys.argv[1:]
@@ -461,7 +476,10 @@ def run_step(step, d, base, head, bin_dir):
     if unknown:
         failures.append("ci.yml gitleaks step %r reads env %s, which the test does not set" % (step["name"], unknown))
         return 1, ""
-    e = dict(env(), PATH=bin_dir + os.pathsep + os.environ["PATH"], RUNNER_TEMP=sandbox.mkdtemp("kit-runner-"),
+    temp = sandbox.mkdtemp("kit-runner-")
+    if os.name == "nt":  # /c/x and not C:/x: the step puts a folder of it on PATH, where a colon separates
+        temp = "/" + temp[0].lower() + temp[2:].replace("\\", "/")
+    e = dict(env(), PATH=bin_dir + os.pathsep + os.environ["PATH"], RUNNER_TEMP=temp,
              **{k: values[k] for k in step.get("env", {})})
     shell = shutil.which("sh") if os.name == "nt" else "bash"  # Windows' own bash.exe is another system's
     r = subprocess.run([shell, "-e", "-c", step["run"]], cwd=d, env=e, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -491,8 +509,10 @@ def test_ci_gitleaks():
     new_commits, history = gitleaks_steps(ci)
     own_new_commits, own_history = gitleaks_steps(load(PLASMA, ".github/workflows/ci.yml"))
     bin_dir = sandbox.mkdtemp("kit-docker-")
-    write(bin_dir, "docker", DOCKER_STUB)
-    os.chmod(os.path.join(bin_dir, "docker"), 0o755)
+    for name, text in (("docker", DOCKER_FRONT), ("docker-run", DOCKER_STUB)):
+        write(bin_dir, name, text)
+        os.chmod(os.path.join(bin_dir, name), 0o755)
+    scanner = load(PLASMA, "githooks/gitleaks.sh")  # what plasma's own ci.yml takes from the base
     # The shape of a GitHub token, random, made here and never written in this file.
     token = "ghp_" + "".join(random.SystemRandom().choice(string.ascii_letters + string.digits) for _ in range(36))
     secret = 'token = "%s"\n' % token
@@ -501,7 +521,7 @@ def test_ci_gitleaks():
     def world(base_files, *pr_commits):
         """(checkout on `pr`, base sha, sha after each PR commit); each commit is a {path: text}."""
         d = repo("main")
-        for rel, text in {"README.md": "toy\n", **base_files}.items():
+        for rel, text in {"README.md": "toy\n", "githooks/gitleaks.sh": scanner, **base_files}.items():
             write(d, rel, text)
         base = committed(d, "base")
         run(["git", "-C", d, "switch", "-q", "-c", "pr"])
@@ -568,7 +588,7 @@ mise() { case "$*" in *gitleaks*) command mise "$@" ;; esac; }
             ("a PR that baselines its own token", self_cleared(lambda text, fps: {".github/gitleaks-baseline.json": text})),
             ("a PR that lists its own token in .gitleaksignore",
              self_cleared(lambda text, fps: {".gitleaksignore": "".join(fp + "\n" for fp in fps)}))):
-        for where, which in (("the kit's ci.yml", new_commits), ("githooks/ci-local", local)):
+        for where, which in (("the kit's ci.yml", new_commits), ("plasma's own ci.yml", own_new_commits), ("githooks/ci-local", local)):
             step("%s, %s" % (label, where), which, w, 1, "leaks found: 1")
     for label, files in (
             ("a PR that allows its own token inline", {"settings.txt": secret.rstrip("\n") + "  # gitleaks:allow\n"}),
@@ -577,6 +597,26 @@ mise() { case "$*" in *gitleaks*) command mise "$@" ;; esac; }
         w = world({}, files)
         for where, which in (("the kit's ci.yml", new_commits), ("plasma's own ci.yml", own_new_commits), ("githooks/ci-local", local)):
             step("%s, %s" % (label, where), which, w, 1, "leaks found: 1")
+    # What plasma's own ci.yml reads by the base's githooks/gitleaks.sh: messages and the files gitleaks skips by name. A PR's own copy of the
+    # script is not the one that runs.
+    said = world({}, {"a.txt": "hello\n"})
+    said[2].append(committed(said[0], "key " + token, "--allow-empty"))
+    for label, w in (("a token in a commit message", said), ("a token in a lock file", world({}, {"package-lock.json": secret})),
+                     ("a PR that brings its own scan", world({}, {"githooks/gitleaks.sh": "scan() { :; }\n", "settings.txt": secret}))):
+        step("%s, plasma's own ci.yml" % label, own_new_commits, w, 1, "leaks found: 1")
+    # The step passes only when the scan ran: a base whose script fails, or defines no scan, fails it. Control, without the two `|| exit 1`
+    # of the step: "a base whose scan script fails, plasma's own ci.yml: exit 0, want 1 with 'commits in range: 1'", and the same for no scan.
+    logs = {"scan.log": "toy\n", "text.log": "toy\n"}
+    for label, script in (("a base whose scan script fails", "return 1\n"), ("a base whose scan script defines no scan", ":\n")):
+        step("%s, plasma's own ci.yml" % label, own_new_commits, world({"githooks/gitleaks.sh": script}, logs), 1, "commits in range: 1")
+    step("control: no base and no token, plasma's own ci.yml", own_new_commits, (said[0], "0" * 40, said[2][:1]), 0, "commits in range: 2")
+    d, base, shas = world({"settings.txt": secret}, {"a.txt": "hello\n"})
+    step("no base, plasma's own ci.yml", own_new_commits, (d, "0" * 40, shas), 1, "leaks found: 1")
+    step("no commit after the base, plasma's own ci.yml", own_new_commits, (d, shas[0], shas), 0, "commits in range: 0")
+    tree = ["git", "-C", d, "commit-tree", base + "^{tree}", "-m", "x", "-p"]
+    sides = [run(tree + [parent])[1].strip() for parent in (base, shas[0])]
+    three = run(tree + [shas[0], "-p", sides[0], "-p", sides[1]])[1].strip()
+    step("a merge of three, plasma's own ci.yml", own_new_commits, (d, base, [three]), 1, "merges more than two branches")
     # Text that only a merge commit adds: in the conflict git asked about, and in a file neither side has.
     typed = {"a.txt": "both\n" + secret, "z.txt": secret}
     # The rest of the merge is main's, which the base's own scan read: an old token there is not this PR's.
@@ -588,7 +628,8 @@ mise() { case "$*" in *gitleaks*) command mise "$@" ;; esac; }
     unwritable = "GIT_OBJECT_DIRECTORY=%s GIT_ALTERNATE_OBJECT_DIRECTORIES=$GIT_DIR/objects command mise" % os.path.join(bin_dir, "docker").replace("\\", "/")
     for where, which, old, new in (
             ("the kit's ci.yml", new_commits, '/repo/.git"', '/repo/.git:ro"'),
-            ("plasma's own ci.yml", own_new_commits, '/repo/.git"', '/repo/.git:ro"'),
+            ("plasma's own ci.yml", own_new_commits, "mise() { return 1; }",
+             "mise() { return 1; }; gitleaks() { %s; }" % unwritable.replace("command mise", 'command gitleaks "$@"')),
             ("githooks/ci-local", local, "command mise", unwritable)):
         step("a git that fails inside gitleaks, %s" % where, dict(which, run=which["run"].replace(old, new)), no_noise, 1, "git failed")
     # Controls: the scan still works, and what the base itself holds still applies.
@@ -597,11 +638,12 @@ mise() { case "$*" in *gitleaks*) command mise "$@" ;; esac; }
             ("control: a PR that commits a token", world({}, {"settings.txt": secret}), 1, "leaks found: 1"),
             ("control: the base allowlists the token", world({".gitleaks.toml": allow.replace("paths = ['secret.txt']", "regexes = ['ghp_']")},
                                                              {"secret.txt": secret}), 0, "no leaks found")):
-        for where, which in (("the kit's ci.yml", new_commits), ("githooks/ci-local", local)):
+        for where, which in (("the kit's ci.yml", new_commits), ("plasma's own ci.yml", own_new_commits), ("githooks/ci-local", local)):
             step("%s, %s" % (label, where), which, w, want, needle)
-    # An allowlist by path holds for the file; ci-local reads the text without its path too.
+    # An allowlist by path holds for the file; plasma's own ci.yml and ci-local read the text without its path too.
     by_path = world({".gitleaks.toml": allow}, {"secret.txt": secret})
     step("control: the base allowlists secret.txt, the kit's ci.yml", new_commits, by_path, 0, "no leaks found")
+    step("the base allowlists secret.txt, plasma's own ci.yml", own_new_commits, by_path, 1, "leaks found: 1")
     step("the base allowlists secret.txt, githooks/ci-local", local, by_path, 1, "leaks found: 1")
     d, base, shas = world({}, {"a.txt": "hello\n"})
     step("a base that is no commit, githooks/ci-local", local, (d, "nowhere", shas), 1, "nowhere is not a commit")
@@ -1043,9 +1085,9 @@ def write(d, rel, text):
         f.write(text)
 
 
-def committed(d, msg):
+def committed(d, msg, *opts):
     run(["git", "-C", d, "add", "-A"])
-    run(["git", "-C", d, "commit", "-q", "--no-verify", "-m", msg])
+    run(["git", "-C", d, "commit", "-q", "--no-verify", "-m", msg, *opts])
     return run(["git", "-C", d, "rev-parse", "HEAD"])[1].strip()
 
 
@@ -1676,7 +1718,7 @@ def main():
     if os.name == "nt":
         test_ci_gitleaks() if shutil.which("sh") else not_run.append("NOT RUN, NOT ARMED: sh is not on PATH, so githooks/ci-local was not run")
         test_lefthook()
-        not_run.append("NOT RUN, NOT ARMED: the other cases compare POSIX paths and start POSIX stand-ins, so on Windows only the concurrency groups, githooks/ci-local and the lefthook hook are looked at")
+        not_run.append("NOT RUN, NOT ARMED: the other cases compare POSIX paths and start POSIX stand-ins, so on Windows only the concurrency groups, the new commits' scan of plasma's own ci.yml, githooks/ci-local and the lefthook hook are looked at")
         return report()
     test_tracked()
     fixtures = test_render()

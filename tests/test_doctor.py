@@ -863,13 +863,17 @@ def guard_cases(tmp):
 # (exit 2, the hook's own stderr prefix) a Write outside the payload's cwd, and only when that cwd
 # is a real linked worktree (a `.git` file) and WORKTREE_GUARD_SCRATCH is empty. A check that
 # builds no worktree, or leaves the hook believing its /tmp toy is scratch, gets 0 and fails.
+# worktree_guard_error is what lib.project_error asks the hook about an object.
 STUB_WT_GUARD = """import json, os, sys
-d = json.load(sys.stdin)
-cwd, p = d["cwd"], d["tool_input"]["file_path"]
-if os.path.isfile(os.path.join(cwd, ".git")) and os.environ.get("WORKTREE_GUARD_SCRATCH") == "" \\
-        and not p.startswith(cwd + os.sep):
-    sys.stderr.write("worktree_guard: BLOCKED - outside this worktree\\n")
-    sys.exit(2)
+def worktree_guard_error(value):
+    return None if isinstance(value.get("on", True), bool) else "worktree_guard.on is not a boolean"
+if __name__ == "__main__":
+    d = json.load(sys.stdin)
+    cwd, p = d["cwd"], d["tool_input"]["file_path"]
+    if os.path.isfile(os.path.join(cwd, ".git")) and os.environ.get("WORKTREE_GUARD_SCRATCH") == "" \\
+            and not p.startswith(cwd + os.sep):
+        sys.stderr.write("worktree_guard: BLOCKED - outside this worktree\\n")
+        sys.exit(2)
 """
 WT_MATCHER = "Write|Edit|MultiEdit|NotebookEdit|Bash"
 
@@ -914,6 +918,9 @@ def wtguard_cases(tmp):
     # is configured and checked by nothing, and stays a FAIL (below, "a frozen project is not checked").
     off = os.path.join(tmp, "off")
     os.makedirs(os.path.join(off, "config", "projects"))
+    os.makedirs(os.path.join(off, "hooks"))
+    with open(os.path.join(off, "hooks", "worktree_guard.py"), "w") as fh:
+        fh.write(STUB_WT_GUARD)
     for n, extra in (("a", {"worktree_guard": False}), ("b", {}), ("c", {"worktree_guard": {"on": False}})):
         put_project(off, n, dict(extra, project=n, project_path=os.path.join(off, n)))
     rows = smoke(off, "worktree_guard_smoke")

@@ -6,7 +6,7 @@ which is the engine's own script;
 everything else passes. The rules, the window and the log are described where they start, below.
 
 consent_config() and production_error() are the one definition of a valid gateway.json and `production`:
-plasma/lib.py (`_production_error`) and `plasma doctor` (`_consent_guard`) load this file by path for them.
+plasma/lib.py (`_hook_check`) and `plasma doctor` (`_consent_guard`) load this file by path for them.
 
 Moved out of guard_tool_use.py byte for byte, with a byte-for-byte copy of the guard's helpers it calls (the shell
 parsers, the prose and heredoc blanking, ROOT/PLASMA/PROJECT/HOME); neither file imports the other, and an ordinary

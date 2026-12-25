@@ -46,8 +46,8 @@ jobs:
   # Every PR, whatever it touches: the local hook scans only what is staged, and a commit
   # that skipped it (another machine, a hook that did not run, a rebase, which runs no
   # pre-commit hook) is caught here. It scans the commits the PR adds, or the push adds to
-  # the default branch, and what was typed while resolving a merge of two branches. Not read:
-  # what was typed in a merge of three or more (an octopus), which git leaves out.
+  # the default branch, and what was typed while resolving a merge of two branches. A merge of
+  # three or more (an octopus), of which git shows nothing, fails it.
   gitleaks:
     name: Secrets (gitleaks)
     runs-on: ubuntu-latest
@@ -60,34 +60,17 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # The range reaches the script through env, never interpolated into it. An all-zero
-      # "before" has no range, so everything reachable from the head is scanned. --verbose
-      # prints each finding's file, line, rule and commit (the secret itself stays redacted):
-      # without it the log said only "leaks found: 1".
-      #
-      # The rules are the base's, never the PR's. gitleaks takes its config, its ignore file and
-      # the baseline (findings recorded and redacted before the scan began) from the checkout,
-      # so a PR that carried an allowlist for its own token, or a baseline entry or an ignore
-      # line for it, would scan itself clean. The three files are copied from the commit the
-      # range starts at into a directory outside the workspace, and the container is given that
-      # directory and the repo's .git, never the checkout: a --config or --baseline-path flag
-      # alone left the checkout's .gitleaksignore in force (measured with this image).
-      # A base without a config gets the default rules, passed explicitly. With no base there is
-      # nothing to trust, and the head's own files are used. --ignore-gitleaks-allow: an inline
-      # `gitleaks:allow` sits in the PR's own lines, so it would clear the PR's own secret.
-      # --text: without it git prints a file that holds a NUL byte as binary, and gitleaks reads
-      # nothing of it.
-      # --remerge-diff: without it git prints nothing for a merge commit. It redoes the merge and
-      # prints only what the commit changed in the result, so a merge of the default branch does
-      # not bring that branch's old text here again, as -m would. git writes the redone merge under
-      # .git/objects, so .git is not mounted read-only. In a file that had a conflict gitleaks gives
-      # the path as b/PATH: an allowlist path anchored with ^ does not match there.
-      # gitleaks prints an error of its git as "[git] ..." and exits 0, so the step looks for one.
-      # A false positive gets an [[allowlists]] entry in .gitleaks.toml, through a PR of its own,
-      # merged first; not a line in .gitleaksignore, which names a commit (a rebase or a squash
-      # changes it) or a line number (any secret on that line then passes). A new .gitleaks.toml
-      # starts with `[extend]` and `useDefault = true`: without them no default rule runs, and
-      # every secret passes.
+      # The scan is githooks/gitleaks.sh, which pre-push and ci-local run too: what it reads (the
+      # files, and messages, file names and added lines as text) and what it refuses is written
+      # there. The script and its rules (the config, the ignore list and the baseline of recorded
+      # findings) come from the commit the range starts at, never from the PR, which could clear
+      # its own token with them. With no base (an all-zero "before") there is nothing to trust:
+      # everything reachable from the head is scanned, by the head's own files.
+      # gitleaks is the binary of the image pinned by its digest; the script would try mise first.
+      # A false positive gets an [[allowlists]] entry in .gitleaks.toml, by `regexes` or
+      # `stopwords` (one by `paths` or `commits`, or a line in .gitleaksignore, holds for the
+      # files and not for the text), through a PR of its own, merged first. A new .gitleaks.toml
+      # starts with `[extend]` and `useDefault = true`: without them no default rule runs.
       - name: gitleaks, new commits
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -96,28 +79,25 @@ jobs:
           range="$BASE..$HEAD"
           from="$BASE"
           case "$BASE" in ""|0000000000000000000000000000000000000000) range="$HEAD"; from="$HEAD" ;; esac
-          trusted=$(mktemp -d "$RUNNER_TEMP/gitleaks-rules.XXXXXX")
-          for f in .gitleaks.toml .gitleaksignore .github/gitleaks-baseline.json; do
-            git show "$from:$f" > "$trusted/${f##*/}" 2>/dev/null || rm -f "$trusted/${f##*/}"
-          done
-          if [ ! -f "$trusted/.gitleaks.toml" ]; then
-            printf '[extend]\nuseDefault = true\n' > "$trusted/.gitleaks.toml"
-          fi
-          rules=(--config /trusted/.gitleaks.toml --gitleaks-ignore-path /trusted)
-          if [ -f "$trusted/gitleaks-baseline.json" ]; then
-            rules+=(--baseline-path /trusted/gitleaks-baseline.json)
-          fi
           count=$(git rev-list --count "$range") # on its own line: a base git does not know stops the step here
           echo "commits in range: $count ($range)"
-          set -o pipefail
-          docker run --rm -v "$PWD/.git:/repo/.git" -v "$trusted:/trusted:ro" -w /repo \
-            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            git --redact --verbose --no-banner --ignore-gitleaks-allow "${rules[@]}" --log-opts="--text --remerge-diff $range" . \
-            2>&1 | tee "$RUNNER_TEMP/gitleaks.log"
-          if grep -qF '[git] ' "$RUNNER_TEMP/gitleaks.log"; then
-            echo "git failed inside gitleaks, so not every commit was read"
-            exit 1
-          fi
+          [ "$count" -gt 0 ] || exit 0
+          tools=$(mktemp -d "$RUNNER_TEMP/gitleaks.XXXXXX")
+          git show "$from:githooks/gitleaks.sh" > "$tools/gitleaks.sh"
+          image=$(docker create ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f)
+          docker cp "$image:/usr/bin/gitleaks" "$tools/gitleaks"
+          PATH="$tools:$PATH"
+          mise() { return 1; }
+          set +e # the script reads the exit codes itself
+          (
+            . "$tools/gitleaks.sh" || exit 1
+            for f in .gitleaks.toml .gitleaksignore .github/gitleaks-baseline.json; do
+              there=$(git ls-tree "$from" "$f") || exit 1
+              [ -z "$there" ] || git show "$from:$f" > "$rules/${f##*/}" || exit 1
+            done
+            scan "the secrets scan" "$range" || exit 1
+            cat scan.log text.log
+          )
       # The whole history, every fetched ref, only when the range changes the baseline or a
       # gitleaks config: that is the change that can turn an old commit into a new finding.
       # A step and not a job of its own, because a small repo's history scans in seconds
