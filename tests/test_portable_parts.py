@@ -8,7 +8,8 @@ on every machine.
 
 Red before the job had parts: "FAIL the matrix has rows of os, part and parts -- got []".
 Controls, each planted in a copy of the text on every run and wanted red: the row of part 2 taken out, a row given twice, a step of part 1
-moved to a part no row has, and the step dealing without its last file.
+moved to a part no row has, the step given `parts` as its part, an `if`, a system and a row this
+test cannot read, and the step passing over one file.
 """
 import os
 import re
@@ -35,7 +36,9 @@ def steps(body):
     out = []
     for s in re.split(r"^      - ", body[body.find("    steps:\n"):], flags=re.M)[1:]:
         s = re.sub(r"^\s*#.*\n", "", s, flags=re.M)
-        name, cond = re.search(r"^(?:name|uses): (.*)$", s, re.M), re.search(r"^ +if: \$\{\{ (.*) \}\}$", s, re.M)
+        name, cond = re.search(r"^(?:name|uses): (.*)$", s, re.M), re.search(r"^ +if: \$\{\{ ([^{}#]*) \}\}$", s, re.M)
+        if re.search(r"^ *if\s*:", s, re.M) and not cond:
+            raise ValueError("an `if` this test cannot read in the step %r" % (name.group(1) if name else s[:60]))
         out.append((name.group(1) if name else "", cond.group(1) if cond else "", s))
     return out
 
@@ -46,7 +49,7 @@ def runs_on(cond, row):
         if term == "!cancelled()":
             continue
         m = re.fullmatch(r"(runner\.os|matrix\.part) == '?(\w+)'?", term)
-        if not m:
+        if not m or m.group(1) == "runner.os" and m.group(2) not in SYSTEMS.values():
             raise ValueError("an `if` this test cannot read: %r" % term)
         if m.group(2) != (SYSTEMS[row[0]] if m.group(1) == "runner.os" else row[1]):
             return False
@@ -54,18 +57,32 @@ def runs_on(cond, row):
 
 
 def problems(text):
-    """What is wrong with the parts in this text of checks.yml, one line each; and the number of files looked at."""
+    """What is wrong with the parts in this text of checks.yml, one line each; and the number of files looked at. A form this test cannot
+    read is a problem too."""
+    try:
+        return read_parts(text)
+    except ValueError as e:
+        return [str(e)], 0
+
+
+def read_parts(text):
     body = job(text)
     rows = re.findall(r"^ +- \{ os: ([\w-]+), part: (\d+), parts: (\d+) \}$", body, re.M)
     if not rows:
         return ["the matrix has rows of os, part and parts -- got []"], 0
+    items = re.findall(r"^ {10,}- ", body[:body.find("    steps:\n")], re.M)
+    if len(items) != len(rows):
+        raise ValueError("every row of the matrix has the form { os: O, part: I, parts: N } -- got %d of %d" % (len(rows), len(items)))
     bad = ["a row for each system -- got %s" % sorted({r[0] for r in rows})] if {r[0] for r in rows} != set(SYSTEMS) else []
     found = steps(body)
     dealt = [s for n, _, s in found if n == STEP]
     if len(dealt) != 1:
         return bad + ["one step named %r -- got %d" % (STEP, len(dealt))], 0
+    for line in ("PART: ${{ matrix.part }}", "PARTS: ${{ matrix.parts }}"):  # what the runs below give the step
+        if not re.search(r"^ +%s$" % re.escape(line), dealt[0], re.M):
+            bad.append("the step's env holds %s -- got no such line" % line)
     script = re.sub(r"^ {10}", "", dealt[0].split("run: |\n", 1)[1], flags=re.M)
-    listed = re.findall(r"tests/test_\w+\.py", script)
+    listed = re.findall(r"\S*test_\w+\.py", script)
     single = [(n, c, re.findall(r"^[^#\n]*python (\S*test_\w+\.py)", s, re.M)) for n, c, s in found if n != STEP]
     for system in SYSTEMS:
         ran = Counter()
@@ -101,6 +118,10 @@ if not failures:
     part1 = re.search(r"^ +if: .*matrix\.part == 1.*\n", TEXT, re.M).group(0)
     for label, planted in (("no row for part 2", TEXT.replace(row2, "")), ("a row given twice", TEXT.replace(row2, row2 * 2)),
                            ("a step in a part no row has", TEXT.replace(part1, part1.replace("part == 1", "part == 9"), 1)),
+                           ("a step given the wrong part", TEXT.replace("PART: ${{ matrix.part }}", "PART: ${{ matrix.parts }}")),
+                           ("an `if` of another form", TEXT.replace(part1, "        if: false\n", 1)),
+                           ("a system that is none", TEXT.replace("runner.os == 'Windows' && matrix.part", "runner.os == 'Win' && matrix.part", 1)),
+                           ("a row of another form", TEXT.replace(row2, row2 + row2.rstrip() + " # again\n")),
                            ("a file the step passes over", TEXT.replace(STEP + "\n", STEP + "\n", 1).replace('python "$t" ||', '[ "$n" -eq 3 ] || python "$t" ||'))):
         if planted == TEXT or not problems(planted)[0]:
             failures.append("control: %s is found -- got nothing" % label)

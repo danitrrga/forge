@@ -48,6 +48,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
@@ -66,10 +67,12 @@ GIT = shutil.which("git")
 failures = []
 notrun = []
 looked = [0]
+lock = threading.Lock()  # the groups of cases run in threads
 
 
 def check(label, ok, detail=""):
-    looked[0] += 1
+    with lock:
+        looked[0] += 1
     if not ok:
         failures.append("%s%s" % (label, " -- " + detail if detail else ""))
 
@@ -773,7 +776,9 @@ try:
     # minutes on a CI runner, three run at once, the longest first; elsewhere one does.
     with ThreadPoolExecutor(max_workers=3 if WINDOWS else 1) as pool:
         for done in [pool.submit(group) for group in groups]:
-            done.result()
+            crash = done.exception()
+            if crash:  # each one is said, and the other groups still run
+                failures.append("the suite crashed: %s: %s" % (type(crash).__name__, crash))
 except Exception as e:  # a crash is a failure with the ones found before it printed
     failures.append("the suite crashed: %s: %s" % (type(e).__name__, e))
 sandbox.cleanup(bool(failures))
