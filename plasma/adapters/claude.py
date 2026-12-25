@@ -50,16 +50,17 @@ def start(ctx):
 
 def sync_project(p):
     """The project's ~/.claude.json key and settings.local.json, then the lines of the plugins it lists. Stopped when its inputs fail (the
-    memory invariant, plasma's write deny): then nothing is written for the project; and, after its key, when a listed plugin is refused."""
-    from plasma import lib, owned, plugins, skills, sync
+    memory invariant, plasma's write deny): then nothing is written for the project; and, after its key, when a listed plugin is refused.
+    A bots file goes its own way (_sync_bots)."""
+    from plasma import lib, owned, plugins, sync
     from plasma.adapters.base import Stopped
     ctx, prof = p.ctx, p.prof
+    if lib.is_bots(prof):
+        return _sync_bots(p)
     inputs = sync.settings_inputs(ctx, p.name, prof, p.pf, p.sel, p.registry, p.secrets)
     if isinstance(inputs, str):
         return Stopped([inputs])
     out = list(inputs.notes)
-    denied = inputs.denied
-    deny_lines = sync._deny_lines(prof, denied)
 
     # The record names the owner of each server: a file without a `project` field goes by its name, as plasma uninstall NAME looks for it.
     _run["cj"].project(dict(prof, project=prof.get("project") or p.name), p.sel, p.registry, p.secrets, p.errors)
@@ -70,26 +71,63 @@ def sync_project(p):
     if refused and owned.previous(os.path.join(prof["project_path"], ".claude", "settings.local.json"))[0]:
         return Stopped(out + ["   ! plugin %s -> %s: what the last sync wrote in this project stays, and only its servers are written, until the "
                               "file is fixed" % r for r in refused] + [""])
+    lines, settings_ok = _write_settings(p, inputs)
+    return out + lines + (_write_plugins(p) if settings_ok else [])
 
-    env_errors = []
+
+def _write_settings(p, inputs):
+    """(the lines of the settings.local.json in the folder `inputs.prof` names, whether that file could be read)."""
+    from plasma import lib, skills, sync
+    out, env_errors = [], []
+    deny_lines = sync._deny_lines(inputs.prof, inputs.denied)
     # settings.local.json carries part of what a listed plugin wants (its enabledPlugins entry, its marketplace, its env,
     # its permissions); the plugins' own lines come after.
     settings_ok = True
     try:
-        ov = skills.write_settings_local(ctx, inputs.prof, p.secrets, env_errors, inputs.plans)
+        ov = skills.write_settings_local(p.ctx, inputs.prof, p.secrets, env_errors, inputs.plans)
     except lib.Unreadable as e:
         ov, settings_ok = sync._unreadable(e), False
     if ov:
         out.append(ov)
     out += ["   ! " + e for e in env_errors]
-    if settings_ok:
-        if not lib.BANG.match(ov or ""):  # a refused file got no rule
-            out += deny_lines
-        untouched = _run["cj"].untouched()
-        out += list(plugins.write(ctx, p.name, prof, p.secrets))
-        if untouched and not _run["cj"].untouched():  # registering a plugin starts `claude`, which writes the file too
-            _run["cj"] = _run["cj"].reopened(ctx)
+    if settings_ok and not lib.BANG.match(ov or ""):  # a refused file got no rule
+        out += deny_lines
+    return out, settings_ok
+
+
+def _write_plugins(p):
+    """The lines of the plugins the project file lists."""
+    from plasma import plugins
+    untouched = _run["cj"].untouched()
+    out = list(plugins.write(p.ctx, p.name, p.prof, p.secrets))
+    if untouched and not _run["cj"].untouched():  # registering a plugin starts `claude`, which writes the file too
+        _run["cj"] = _run["cj"].reopened(p.ctx)
     return out
+
+
+def _sync_bots(p):
+    """The lines of a bots file: the settings file of each folder of lib.setup_folders, the plugins' marketplaces once, and no key in
+    ~/.claude.json, where a project's empty server list would switch off the servers the agents have there."""
+    from plasma import lib, owned, plugins, sync
+    base = lib.short(p.prof["project_path"])
+    try:
+        folders, left = lib.setup_folders(p.prof)
+    except OSError as e:
+        return ["   ! %s cannot be listed (%s) -- nothing written below it" % (base, e.strerror or e)]
+    refused, out = plugins.refused(p.prof), []
+    for folder in folders:
+        if refused and owned.previous(os.path.join(folder, ".claude", "settings.local.json"))[0]:
+            out.append("   %s: what the last sync wrote stays until the plugin is fixed" % lib.short(folder))
+            continue
+        inputs = sync.settings_inputs(p.ctx, p.name, dict(p.prof, project_path=folder), p.pf, p.sel, p.registry, p.secrets)
+        if isinstance(inputs, str):
+            out.append(inputs)
+            continue
+        out += inputs.notes + _write_settings(p, inputs)[0]
+    owned.forget_gone(p.prof["project_path"], p.ctx.apply)
+    out.append("   %s below %s" % ("%d folder(s)" % len(folders) if folders else "no folder", base)
+               + "".join("; %s left alone (%s)" % (os.path.basename(path), why) for path, why in left))
+    return out + _write_plugins(p)
 
 
 def finish(ctx):

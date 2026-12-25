@@ -1371,7 +1371,10 @@ def layered(prof, fn):
     """`prof` (a project file's dict, as written) with the layers of config/plasma.json's skill_keep on it, computed here at every load and
     never written back. A project with a shared file is resolved with the fields that file sets and only its own keys keep the result:
     a key the shared file sets is the team's, whole (the shared file's merge overrides it afterwards). `_skills_written` is the list a person
-    wrote for this project (its extras row, else its skills_keep), before the common skills joined it: unknown_names reads it."""
+    wrote for this project (its extras row, else its skills_keep), before the common skills joined it: unknown_names reads it.
+    A bots file comes back as it is: it takes nothing from a project, the common tables included."""
+    if lib.is_bots(prof):
+        return prof
     shared, why = lib.shared_fields(prof) if "shared" in prof else (None, None)
     if why:  # a refused shared file: the loader names why, on the project as it is written
         return prof
