@@ -105,7 +105,7 @@ You have two options:
 
 - Add `"protected_paths"` to your project file, such as `["db/migrations/**"]`, and run `plasma guard shop --apply`. That command opens a pull request for you to merge. Those paths become `critical`, so you merge every pull request that touches them.
 
-  A pattern takes effect only once a matching file exists in the repository. Before your first migration exists, `db/migrations/**` is silently omitted. Once you add the first matching file to git, run `plasma guard shop --apply` again and merge the pull request it opens.
+  A pattern takes effect from its first matching file, so you can add `db/migrations/**` before your first migration exists. In a public repository, anyone can read these patterns. Without `--apply`, the command lists the patterns it would add.
 - Edit `.github/tags.json` in a pull request. That lets you pick the severity yourself, such as `high`, so two reviewers review the change and GitHub merges it.
 
 If the main branch is listed in `production.branches` in your project file, `plasma guard` also writes `"owner_merges": "medium"` into `.github/tags.json`, so you merge every change rated `medium` or higher yourself. The Apex page [What the gate lets through](https://apex.danitrrga.com/docs/what-the-gate-lets-through/) explains that file.

@@ -137,7 +137,7 @@ plasma sync shop --apply
 
 Runs in `plasma doctor` and `plasma doctor NAME`.
 
-Tests each project with `worktree_guard` (printed as `worktree guard NAME`) in a temporary repository to verify that writes from a worktree to the main folder are blocked. Run `plasma sync NAME --apply`, or remove `frozen` if the project is frozen while requesting the guard. When the line says `worktree_guard has unknown key(s)`, the field in the project file has the wrong shape; see [Project settings](/docs/project-settings/#worktree_guard).
+Tests each project with `worktree_guard` (printed as `worktree guard NAME`) in a temporary repository to verify that writes from a worktree to the main folder are blocked. Run `plasma sync NAME --apply`, or remove `frozen` if the project is frozen while requesting the guard. When the line says `worktree_guard has unknown key(s)`, the field in the project file has the wrong structure, and every sync skips the project until you fix it; see [Project settings](/docs/project-settings/#worktree_guard).
 
 Example:
 
@@ -473,7 +473,7 @@ FAIL  framework tags         looked at 0 project(s): shop: apex failed: apex tag
 
 Runs in `plasma doctor` and `plasma doctor NAME`.
 
-Asks GitHub via `gh` whether default-branch protection is complete for each project with `default_branch_protected: true` (`SKIP` if `gh` is missing, not logged in, or no installed plugin provides the review gate). On a `FAIL`, run `plasma guard NAME --apply` or merge the waiting guard pull request it names, checking first that a private repository has GitHub Actions minutes available.
+Asks GitHub via `gh` whether default-branch protection is complete for each project with `default_branch_protected: true` (`SKIP` if `gh` is missing, not logged in, or no installed plugin provides the review gate). It also fails if `.github/tags.json` on GitHub is missing a pattern from `protected_paths` that no other critical tag covers, even when no file matches it yet. On a `FAIL`, run `plasma guard NAME --apply` or merge the waiting guard pull request it names, checking first that a private repository has GitHub Actions minutes available.
 
 Example:
 

@@ -135,7 +135,7 @@ On Windows, use `python` instead of `python3`, which is usually not installed th
 | `on` | no | Setting `false` keeps the entry in config while removing the installed hook |
 | `needs` | no | A required program or path. Computers without it skip the hook |
 
-Missing a required key stops the sync. A missing script fails the `integrations` check. Fix a missing script promptly if the hook runs before a prompt or tool call, because the agent's calls will be refused until you do. When you delete a row, the next `plasma sync --all --apply` removes the hook.
+A missing required key stops the sync. A missing script fails the `integrations` check. Fix a missing script promptly if the hook runs before a prompt or tool call, because the agent's calls will be refused until you do. When you delete a row, the next `plasma sync --all --apply` removes the hook.
 
 ## `skill_keep`
 
