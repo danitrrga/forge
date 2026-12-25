@@ -257,7 +257,7 @@ def trust_row(only=None):
     have `trust_level = "trusted"` under `[projects."<path>"]` in `~/.codex/config.toml`. Returns SKIP when
     Codex or `codex_harness` is off, WARN when `~/.codex/config.toml` does not exist yet (e.g. right after
     `plasma init --yes` before opening Codex), and FAIL when `~/.codex/config.toml` exists and marks a project
-    untrusted or omits managed projects."""
+    untrusted or omits managed projects. A bots file is a setup of Claude Code's alone, so it is not one of them."""
     from plasma import lib, sysutil
     if not lib.on("codex"):
         return lib.Result("SKIP", "codex trust", lib.NOT_ARMED + "codex is off in config/plasma.json")
@@ -266,7 +266,7 @@ def trust_row(only=None):
     managed = []
     for name, prof in sorted(lib.projects().items()):
         pp = prof.get("project_path") or ""
-        if (only and name != only) or prof.get("frozen") or not os.path.isdir(pp):
+        if (only and name != only) or prof.get("frozen") or lib.is_bots(prof) or not os.path.isdir(pp):
             continue
         managed.append((name, pp))
     if not managed:

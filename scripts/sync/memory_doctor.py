@@ -466,6 +466,11 @@ def main() -> int:
     # --hook (a project whose backend nobody looked at is not a pass).
     skipped_files: list = []
     every_project = lib.projects(skipped_files)
+    if lib.is_bots(every_project.get(args.project, {})):
+        if not QUIET:
+            print("%s%s is a bots file, which has no memory of its own" % (lib.NOT_ARMED, args.project))
+        return 0
+    every_project = {n: p for n, p in every_project.items() if not lib.is_bots(p)}
     projects = [(n, p) for n, p in every_project.items() if not args.project or n == args.project]
 
     if args.project and not projects:
