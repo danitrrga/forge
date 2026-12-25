@@ -1539,20 +1539,15 @@ def resolve_project(path, profs=None):
     return best[0]
 
 
-def setup_folders(prof, profs=None):
+def setup_folders(prof, profs, skipped=()):
     """([the folders the setup of project file `prof` belongs in], [(folder left alone, why)]). A project's is its own folder. A bots
     file's are the real folders directly below its project_path, by name, where a session belongs to it (resolve_project, `profs` as
-    there): the disk is the only list, and a project_path that is not on this machine has none. Raises OSError when it cannot be listed,
-    and, without `profs` (the caller that writes), while a project file is left out: any of the folders may be that project's."""
+    there): the disk is the only list, and a project_path that is not on this machine has none. `skipped`, from the caller that writes:
+    the project files projects() left out. Any of the folders may be one of theirs, so while there is one a folder that has a settings
+    file is left alone; in one that has none nothing can be overwritten. Raises OSError when project_path cannot be listed."""
     base = prof["project_path"]
     if not is_bots(prof):
         return [base], []
-    if profs is None:
-        skipped = []
-        profs = projects(skipped)
-        if skipped:
-            raise OSError(None, "a folder there may be another project's: %s" % ", ".join(
-                "config/projects/%s could not be read (%s)" % s for s in skipped))
     folders, left = [], []
     for path in (os.path.join(base, n) for n in (sorted(os.listdir(base)) if os.path.isdir(base) else ())):
         if not os.path.isdir(path):
@@ -1563,10 +1558,12 @@ def setup_folders(prof, profs=None):
         owner = resolve_project(path, profs)
         if owner is None:
             left.append((path, "a linked worktree"))
-        elif is_bots(profs[owner]) and profs[owner]["project_path"] == base:
-            folders.append(path)
-        else:
+        elif not (is_bots(profs[owner]) and profs[owner]["project_path"] == base):
             left.append((path, "the folder of %s" % owner))
+        elif skipped and os.path.lexists(os.path.join(path, ".claude", "settings.local.json")):
+            left.append((path, "it may be another project's"))
+        else:
+            folders.append(path)
     return folders, left
 
 

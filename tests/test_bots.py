@@ -30,6 +30,8 @@ Seen failing while a sync took out the `env` and the `skillOverrides` that a fol
   FAIL frozen: files that differ from before the sync = ['bot-a/.claude/settings.local.json'], want []
 Seen failing while a project file that could not be read was taken for one that is not there:
   FAIL other.claude.json with no JSON: files the sync of the bots changed = ['bot-a/.claude/settings.local.json', 'other/.claude/settings.local.json', ...
+Seen failing while a project file that could not be read kept the setup from every folder:
+  FAIL other.claude.json with no JSON: files the sync of the bots changed = [], want ['bot-a/.claude/settings.local.json']
 Planted in every run of `write`, each has to fail with its line:
   Plasma's own exemption given to the bots file: deny rules on Plasma's folders in bot-a = 0, want 2 or more
   the skip of links and other projects' folders taken out: the other project's folder was written = True, want False
@@ -249,27 +251,35 @@ def scenario():
 
 
 def unreadable():
-    """The failures of a sync while the project file of a folder below the bots folder cannot be read: whose folder that is is not known."""
+    """The failures of a sync while the project file of a folder below the bots folder cannot be read: whose folder that is is not known,
+    so one with a settings file stays as it is, and one without, where nothing can be overwritten, gets the setup."""
     bad, path = [], os.path.join(PROJECTS, "other.claude.json")
     good = dict(load(path), command_guard=True, permissions={"allow": ["Bash(other:*)"]})
     write(path, good)
     bots_folder("bot-a", "other")
     code, out = run_sync("--apply", name="other")
-    before = files(BOTS)
-    if code or "other/" + SETTINGS.replace("\\", "/") not in before:
+    if code or "other/" + SETTINGS.replace("\\", "/") not in files(BOTS):
         return ["the sync of the other project = exit %s, want 0 and its settings file -- %s" % (code, out)]
-    for case, text in (("no JSON", json.dumps(good)[:-1]), ("a field of the wrong type", dict(good, servers="x"))):
+    tail = "/" + SETTINGS.replace("\\", "/")
+    for case, new, text in (("no JSON", "bot-a", json.dumps(good)[:-1]), ("a field of the wrong type", "bot-b", dict(good, servers="x"))):
         write(path, text)
+        write(os.path.join(BOTS, new, "AGENTS.md"), "# %s\n" % new)
+        before = files(BOTS)
         code, out = run_sync("--apply")
         changed = sorted(p for p, b in files(BOTS).items() if before.get(p) != b)
-        if changed:
-            bad.append("other.claude.json with %s: files the sync of the bots changed = %r, want []" % (case, changed))
-        named = [l for l in out.splitlines() if l.startswith("   ! ") and "other.claude.json" in l and "nothing written below" in l]
-        if (code, len(named)) != (1, 1):
-            bad.append("other.claude.json with %s: exit code and ! lines that name it = %r, want (1, 1) -- %s" % (case, (code, len(named)), out))
+        if changed != [new + tail]:
+            bad.append("other.claude.json with %s: files the sync of the bots changed = %r, want %r" % (case, changed, [new + tail]))
+        elif len(guards(load(os.path.join(BOTS, new, SETTINGS)))) != 1:
+            bad.append("other.claude.json with %s: the new folder has no guard entry" % case)
+        named = [l for l in out.splitlines() if l.startswith("   ! ") and "other.claude.json" in l and "stays as it is" in l and "gets the setup" in l]
+        if (code, len(named), "cannot be listed" in out) != (1, 1, False):
+            bad.append("other.claude.json with %s: exit code, ! lines that name it and say both, 'cannot be listed' = %r, want (1, 1, False) -- %s"
+                       % (case, (code, len(named), "cannot be listed" in out), out))
     write(path, good)
+    write(os.path.join(BOTS, "bot-a", SETTINGS), OWN_KEYS)  # a settings file that waited for the repair
+    before = files(BOTS)
     code, _ = run_sync("--apply")
-    changed = sorted(p.split("/")[0] for p, b in files(BOTS).items() if before.get(p) != b)
+    changed = sorted(p.split("/")[0] for p, b in files(BOTS).items() if before.get(p) != b and p.endswith(tail))
     if (code, changed) != (0, ["bot-a"]):
         bad.append("other.claude.json repaired: exit code and folders written = %r, want (0, ['bot-a'])" % ((code, changed),))
     write(path, {"project": "other", "project_path": "~/bots/other"})

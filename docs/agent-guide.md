@@ -104,6 +104,7 @@ On each machine, add the file only after `plasma update` has brought a version t
   plasma's own folders. No server, secret, environment or skill choice of a project arrives there, and nothing else in the folder changes, but for one line in the `.git/info/exclude` of a folder that is a repository.
 - **Which folders:** the disk is the list. A folder made later gets the setup when a chat first starts there: in that first chat the hooks, the guard among them, follow a few seconds after the start,
   and a plugin loads from the next start. A link, a linked worktree and a folder with a project file of its own are left alone; the sync names each.
+  While any project file cannot be read, a folder that has a settings file stays as it is too, since it may be that project's; one that has none still gets the setup.
 - **A setup of its own for one bot:** give its folder a project file. It then has that one alone, and nothing of the bots file.
 - **Claude Code only.** A bot that runs on another agent program gets nothing from this file. On Windows Bash is the shell there: Claude Code's PowerShell tool is denied, since the guard does not read it.
 
