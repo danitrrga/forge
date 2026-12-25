@@ -661,14 +661,14 @@ def guard_problems(name, prof, folders):
         return ["the project's hooks block also runs %s; command_guard is the one way to turn it on" % skills.GUARD_SCRIPT]
     if folders is None:
         return ["the project has no project_path"]
-    bad = [why for why in (guard_entry_problem(name, folder) for folder in folders) if why]
+    bad = [why for why in (guard_problem(name, folder) for folder in folders) if why]
     if bad:
         return bad
     why = guard_config_error(name) or swap.guard_answers(skills.guard_command(name), dict(os.environ, CLAUDE_PROJECT_DIR=folders[0]))
     return [why] if why else []
 
 
-def guard_entry_problem(name, folder):
+def guard_problem(name, folder):
     """What is wrong with the guard entry in the settings file of `folder`, or None."""
     slp, entries, why = settings_guard_entries(folder, skills.GUARD_SCRIPT)
     if why:
