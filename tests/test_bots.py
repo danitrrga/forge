@@ -454,13 +454,16 @@ def group_doctor():
         bad.append("times the live guard was tried for two folders = %d, want 1" % len(tries))
     deny("all right", ("PASS", "looked at 2 folder(s)"))
 
-    # What each run of the whole doctor says about the bots file outside its own rows.
+    # What each run of the whole doctor says about the bots file outside its own rows. The memory row names the files without a memory
+    # only once a project has one.
+    app = os.path.join(PROJECTS, "app.claude.json")
+    write(app, dict(load(app), memory={"backend": "hindsight", "url": "http://localhost:9", "bank": "toy"}))
     for name in (None, "bots"):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             cli.cmd_doctor(argparse.Namespace(project=name))
         lines = out.getvalue().splitlines()
-        named = [l for l in lines if l.startswith(("WARN", "FAIL")) and re.search(r"\bbots\b", l.replace(TOY, "").replace(lib.short(OTHER), ""))]
+        named = [l for l in lines if l.startswith(("WARN", "FAIL")) and re.search(r"\bbots\b", l.replace(os.path.basename(TOY), "").replace(lib.short(OTHER), ""))]
         if len(lines) < 15 or not [l for l in lines if l.startswith("PASS  guard bots")]:
             bad.append("plasma doctor %s = %d line(s), want 15 or more and a PASS of guard bots -- %s" % (name or "", len(lines), lines))
         if named:
@@ -469,6 +472,7 @@ def group_doctor():
 
     doc = load(a)
     guards(doc)[0]["timeout"] = 1
+    del doc["enabledPlugins"]
     doc["permissions"]["deny"] = [x for x in doc["permissions"]["deny"] if x != "PowerShell"]
     write(a, doc)
     want("one entry edited", cli.command_guard_smoke("bots"), ("FAIL", a, "plasma sync --apply bots"))
@@ -477,7 +481,7 @@ def group_doctor():
     want("one edited, one file gone", cli.command_guard_smoke("bots"), ("FAIL", a), ("FAIL", b))
 
     write(bots, bots_file(frozen=True))
-    want("frozen", cli.frozen_drift("bots"), ("WARN", "bot-a: hooks", "bot-b: ", "2 folder(s)"))
+    want("frozen", cli.frozen_drift("bots"), ("WARN", "bot-a: enabledPlugins", "bot-b: ", "2 folder(s)"))
     want("frozen", cli.command_guard_smoke("bots"), ("PASS", "frozen"))
     write(bots, bots_file())
     run_sync("--apply")

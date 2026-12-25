@@ -155,32 +155,42 @@ def sync_user(ctx):
 
 def deny_row(only=None):
     """The `powershell deny` row: on Windows, each managed project (not frozen, its folder there; `only` one name) whose
-    settings.local.json lacks the PowerShell deny sync renders (sync.WINDOWS_TOOL_DENY) is a FAIL naming the fix; elsewhere a SKIP."""
+    settings.local.json lacks the PowerShell deny sync renders (sync.WINDOWS_TOOL_DENY) is a FAIL naming the fix; elsewhere a SKIP.
+    A bots file has a line of its own, for the folders below it."""
     import json
     from plasma import lib, sync, sysutil
     if not sysutil.WINDOWS:
         return lib.Result("SKIP", "powershell deny", lib.NOT_ARMED + "Claude Code's PowerShell tool is denied on Windows only")
-    out, looked = [], 0
-    for name, prof in sorted(lib.projects().items()):
+    out, below, looked, profs = [], [], 0, lib.projects()
+    for name, prof in sorted(profs.items()):
         pp = prof.get("project_path") or ""
         if (only and name != only) or prof.get("frozen") or not os.path.isdir(pp):
             continue
-        looked += 1
-        slp = os.path.join(pp, ".claude", "settings.local.json")
-        try:
-            with open(slp, encoding="utf-8") as fh:
-                deny = ((json.load(fh).get("permissions") or {}).get("deny") or [])
-        except (OSError, ValueError, AttributeError):
-            deny = []
-        if not isinstance(deny, list):  # Claude Code reads a list; a string holding the word denies nothing
-            deny = []
-        missing = [r for r in sync.tool_deny(windows=True) if r not in deny]
-        if missing:
-            out.append(lib.Result("FAIL", "powershell deny", "%s does not deny %s, so Claude Code's PowerShell tool runs commands the "
-                                  "guard does not read -- plasma sync --apply %s" % (slp, ", ".join(missing), name)))
-    if not looked:
-        return lib.Result("SKIP", "powershell deny", lib.NOT_ARMED + "no managed project folder to look at")
-    return out or lib.Result("PASS", "powershell deny", "%d managed project(s) deny the PowerShell tool" % looked)
+        folders, bad = lib.setup_folders(prof, profs)[0], []
+        for folder in folders:
+            slp = os.path.join(folder, ".claude", "settings.local.json")
+            try:
+                with open(slp, encoding="utf-8") as fh:
+                    deny = ((json.load(fh).get("permissions") or {}).get("deny") or [])
+            except (OSError, ValueError, AttributeError):
+                deny = []
+            if not isinstance(deny, list):  # Claude Code reads a list; a string holding the word denies nothing
+                deny = []
+            missing = [r for r in sync.tool_deny(windows=True) if r not in deny]
+            if missing:
+                bad.append(lib.Result("FAIL", "powershell deny", "%s does not deny %s, so Claude Code's PowerShell tool runs commands the "
+                                      "guard does not read -- plasma sync --apply %s" % (slp, ", ".join(missing), name)))
+        if not lib.is_bots(prof):
+            looked += 1
+            out += bad
+        elif folders:
+            below += bad or [lib.Result("PASS", "powershell deny", "looked at %d folder(s) below %s, each denies the PowerShell tool" % (
+                len(folders), lib.short(pp)))]
+        else:
+            below.append(lib.Result("SKIP", "powershell deny", lib.NOT_ARMED + "no folder below %s to look at" % lib.short(pp)))
+    if looked and not out:
+        out.append(lib.Result("PASS", "powershell deny", "%d managed project(s) deny the PowerShell tool" % looked))
+    return out + below or lib.Result("SKIP", "powershell deny", lib.NOT_ARMED + "no managed project folder to look at")
 
 
 def worktree_include_row(only=None, windows=None):

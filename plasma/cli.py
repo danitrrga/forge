@@ -239,7 +239,8 @@ def frozen_drift(only=None):
     7); with no frozen project there is nothing to compare, a PASS. Frozen means plasma writes nothing,
     not that the file does not change: Claude Code rewrites settings.local.json itself (approvals,
     permissions), and one frozen project's file approved 5 .mcp.json servers where its project said none
-    (measured). Read-only. With `only`, that project's row (plasma doctor NAME)."""
+    (measured). Read-only. With `only`, that project's row (plasma doctor NAME). A frozen bots file is compared in each folder below it;
+    with no folder there and nothing else frozen the row is a SKIP."""
     profs = lib.projects()
     if only and not profs.get(only, {}).get("frozen"):
         return lib.Result("SKIP", "frozen drift", "%s is not frozen, so plasma writes its settings and the generated row covers them" % only)
@@ -254,27 +255,34 @@ def frozen_drift(only=None):
     # row prints a key's size, never a value.
     from plasma import mcp
     secrets = mcp.load_secrets(quiet=True)
-    drifts, unread, compared = [], [], 0
+    drifts, unread, compared, below, places = [], [], 0, 0, []
     for name, prof in sorted(frozen.items()):
         if not prof.get("project_path") or not os.path.isdir(prof["project_path"]):
             unread.append(name)
-            continue
+        else:
+            places += [(name, dict(prof, project_path=folder)) for folder in lib.setup_folders(prof, profs)[0]]
+    if not places and not unread:
+        return lib.Result("SKIP", "frozen drift", NOT_ARMED + "no folder below the frozen bots file(s) %s to compare" % ", ".join(sorted(frozen)))
+    for name, prof in places:
+        bots = lib.is_bots(prof)
+        label = "%s/%s" % (name, os.path.basename(prof["project_path"])) if bots else name
         slp = os.path.join(prof["project_path"], ".claude", "settings.local.json")
         try:
             disk = lib.read_owned(slp)
             wanted = settings_plasma_would_write(name, prof, registry, secrets)
         except lib.Unreadable as e:
-            unread.append("%s (%s)" % (name, e.reason))
+            unread.append("%s (%s)" % (label, e.reason))
             continue
-        compared += 1
+        compared, below = compared + (not bots), below + bots
         wanted = disk if wanted is None else wanted
         keys = sorted(k for k in set(disk) | set(wanted) if disk.get(k, ABSENT) != wanted.get(k, ABSENT))
         if keys:
-            drifts.append("%s: %s" % (name, ", ".join("%s (%s on disk, %s from plasma)" % (k, drift_size(disk, k), drift_size(wanted, k))
+            drifts.append("%s: %s" % (label, ", ".join("%s (%s on disk, %s from plasma)" % (k, drift_size(disk, k), drift_size(wanted, k))
                                                       for k in keys)))
-    count = "compared %d frozen project(s)" % compared
+    count = "compared %s" % " and ".join((["%d frozen project(s)" % compared] if compared or not below else [])
+                                         + (["%d folder(s) below a frozen bots file" % below] if below else []))
     note = "not read, no project_path, no such directory or an unreadable settings file: %s" % ", ".join(unread) if unread else ""
-    if not compared:
+    if not compared and not below:
         return lib.Result("FAIL", "frozen drift", "%s, and a check that saw nothing is not a pass; %s" % (count, note))
     if drifts or unread:
         return lib.Result("WARN", "frozen drift", "; ".join(drifts + ([note] if note else []) + [count]))
@@ -629,10 +637,10 @@ def guard_hook_entries(hooks, script):
             if script in lib.hook_text(h)]
 
 
-def settings_guard_entries(prof, script):
-    """The guard entries of the project's settings.local.json: (path, entries, None), the
+def settings_guard_entries(folder, script):
+    """The guard entries of the settings.local.json in `folder`: (path, entries, None), the
     entries as guard_hook_entries lists them, or (path, None, why) when the file cannot be read."""
-    slp = os.path.join(prof["project_path"], ".claude", "settings.local.json")
+    slp = os.path.join(folder, ".claude", "settings.local.json")
     try:
         with open(slp, encoding="utf-8") as fh:
             return slp, guard_hook_entries(json.load(fh).get("hooks"), script), None
@@ -645,14 +653,24 @@ def settings_guard_entries(prof, script):
 GUARD_ALL_TOOLS = (None, "", "*")
 
 
-def guard_problem(name, prof):
-    """Why this guarded project's guard would not hold in a session, or None: the first thing wrong
-    among the project's own hooks block, the settings file, the config file and the live command."""
+def guard_problems(name, prof, folders):
+    """Why this guarded project's guard would not hold in a session, [] when it would: its own hooks block, else what is wrong in the
+    settings file of each of `folders` (lib.setup_folders, None without a project_path), else the config file or the live command, which
+    are the same for all of them."""
     if guard_hook_entries(prof.get("hooks"), skills.GUARD_SCRIPT):
-        return "the project's hooks block also runs %s; command_guard is the one way to turn it on" % skills.GUARD_SCRIPT
-    if not prof.get("project_path"):
-        return "the project has no project_path"
-    slp, entries, why = settings_guard_entries(prof, skills.GUARD_SCRIPT)
+        return ["the project's hooks block also runs %s; command_guard is the one way to turn it on" % skills.GUARD_SCRIPT]
+    if folders is None:
+        return ["the project has no project_path"]
+    bad = [why for why in (guard_entry_problem(name, folder) for folder in folders) if why]
+    if bad:
+        return bad
+    why = guard_config_error(name) or swap.guard_answers(skills.guard_command(name), dict(os.environ, CLAUDE_PROJECT_DIR=folders[0]))
+    return [why] if why else []
+
+
+def guard_entry_problem(name, folder):
+    """What is wrong with the guard entry in the settings file of `folder`, or None."""
+    slp, entries, why = settings_guard_entries(folder, skills.GUARD_SCRIPT)
     if why:
         return why
     found = [h for _, h in entries]
@@ -663,10 +681,7 @@ def guard_problem(name, prof):
             NOT_CANONICAL if [lib.hook_line(h) for h in found] == [command] else "")
     if entries[0][0] not in GUARD_ALL_TOOLS:
         return "%s runs the guard behind matcher %s, want none (every tool): %s" % (slp, entries[0][0], command)
-    bad = guard_config_error(name)
-    if bad:
-        return bad
-    return swap.guard_answers(command, dict(os.environ, CLAUDE_PROJECT_DIR=prof["project_path"]))
+    return None
 
 
 def guard_project_errors(field, only=None):
@@ -680,16 +695,22 @@ def guard_project_errors(field, only=None):
 
 def command_guard_smoke(only=None):
     """One result per project that sets command_guard (a frozen one gets no settings, so it is not
-    guarded), named `guard <project>`; one PASS when none does. With `only`, that project alone."""
-    rows = []
-    for name, prof in sorted(lib.projects().items()):
+    guarded), named `guard <project>`; one PASS when none does. With `only`, that project alone. A bots file has a FAIL for each folder
+    below it that is not in order, and a SKIP while there is none."""
+    rows, profs = [], lib.projects()
+    for name, prof in sorted(profs.items()):
         if only in (None, name) and prof.get("command_guard") is True and not prof.get("frozen"):
             if lib.not_here(prof):
                 rows.append(lib.not_here_result("guard " + name, name))
                 continue
-            why = guard_problem(name, prof)
-            rows.append(lib.Result("FAIL", "guard " + name, GUARD_FIX % (why, name, skills.GUARD_SCRIPT)) if why else lib.Result(
-                "PASS", "guard " + name, "one canonical entry, config ok, `%s` refused, `%s` allowed" % (swap.CANARY, swap.BENIGN)))
+            folders = lib.setup_folders(prof, profs)[0] if prof.get("project_path") else None
+            if folders == []:
+                rows.append(lib.Result("SKIP", "guard " + name, NOT_ARMED + "no folder below %s to look at" % lib.short(prof["project_path"])))
+                continue
+            bad = guard_problems(name, prof, folders)
+            rows += [lib.Result("FAIL", "guard " + name, GUARD_FIX % (why, name, skills.GUARD_SCRIPT)) for why in bad] or [lib.Result(
+                "PASS", "guard " + name, "%sone canonical entry, config ok, `%s` refused, `%s` allowed" % (
+                    "looked at %d folder(s), each with " % len(folders) if lib.is_bots(prof) else "", swap.CANARY, swap.BENIGN))]
     rows += [lib.Result("FAIL", "guard " + n, "%s -- fix config/projects/%s.claude.json" % (why, n)) for n, why in guard_project_errors("command_guard", only)]
     return rows or lib.Result("PASS", "command guard", "%s does not turn it on, or is frozen" % only if only
                               else "no project turns it on")
@@ -740,7 +761,7 @@ def worktree_guard_problem(name, prof):
     """Why this project's worktree guard would not hold in a session, or None."""
     if not prof.get("project_path"):
         return "the project has no project_path"
-    slp, found, why = settings_guard_entries(prof, WT_SCRIPT)
+    slp, found, why = settings_guard_entries(prof["project_path"], WT_SCRIPT)
     if why:
         return why
     command = skills.guard_command(name, WT_SCRIPT)
