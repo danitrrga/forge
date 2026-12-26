@@ -537,8 +537,9 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
             sl.pop("enabledPlugins", None)
         have = sl.get("enabledPlugins")
         if have is None or isinstance(have, dict):
+            sl["enabledPlugins"] = have = have or {}  # the key may be there and null
             for pl in plans:
-                sl.setdefault("enabledPlugins", {})[pl.plugin] = True
+                have[pl.plugin] = True
                 written.append(("key", ["enabledPlugins", pl.plugin], True, None))
             pl_summary = "plugin %s on, the others as they were" % ", ".join(pl.plugin for pl in plans)
         elif errors is not None:
@@ -569,7 +570,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
         have = sl.get("extraKnownMarketplaces")
         if have is None or isinstance(have, dict):
             decl = {"source": copy.deepcopy(pl.source)}
-            sl.setdefault("extraKnownMarketplaces", {})[pl.name] = decl
+            sl["extraKnownMarketplaces"] = dict(have or {}, **{pl.name: decl})
             written.append(("key", ["extraKnownMarketplaces", pl.name], decl, None))
             market_summary += ", marketplace %s" % pl.name
         elif errors is not None:
@@ -577,7 +578,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     if any(pl.worktrees for pl in plans):
         have = sl.get("worktree")
         if have is None or isinstance(have, dict):
-            sl.setdefault("worktree", {})["baseRef"] = "head"
+            sl["worktree"] = dict(have or {}, baseRef="head")
             written.append(("key", ["worktree", "baseRef"], "head", None))
             market_summary += ", worktree.baseRef head"
         elif errors is not None:
@@ -627,18 +628,19 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
                         if errors is not None:
                             errors.append("%s: permissions.%s is not a list, left alone" % (lib.short(slp), k))
                         continue
-                    cur[k] = list(dict.fromkeys((cur.get(k) or []) + list(perms[k])))
+                    cur[k] = union(cur.get(k), perms[k])
             for k, v in perms.items():
                 if k == "additionalDirectories" and isinstance(v, list) and isinstance(cur.get(k) or [], list):
                     # Union, like allow/deny/ask: a directory added by hand, or by another plasma step that
                     # claimed it, stays; claimed element by element (_claims), so only plasma's own go when stale.
-                    cur[k] = list(dict.fromkeys((cur.get(k) or []) + v))
+                    cur[k] = union(cur.get(k), v)
                 elif k not in ("allow", "deny", "ask"):
                     cur[k] = v
                     if k != "additionalDirectories":  # a list, claimed element by element (_claims)
                         written.append(("key", ["permissions", k], v, None))
             sl["permissions"] = cur
-            perm_summary = ", perms allow %d" % len(cur.get("allow") or [])
+            allow = cur.get("allow")
+            perm_summary = ", perms allow %d" % (len(allow) if isinstance(allow, list) else 0)
 
     # env pass-through (project memory/plugin routing). Claude Code applies settings `env` to every
     # session AND to the subprocesses it spawns -- which is how plugin hooks inherit it, and how
@@ -707,6 +709,9 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     # every entry that runs one of its guards, which the append-only merge above could never remove.
     for row in GUARDS:
         hooks_summary += _own_guard(sl, prof, row)
+    unguarded = [label for script, _, is_on, label, _ in GUARDS if is_on(prof) and not _holds(sl, lambda cmd: _runs_plasma_guard(cmd, script))]
+    if unguarded and errors is not None:
+        errors.append("%s: hooks has the wrong shape, left alone, so there is no %s" % (lib.short(slp), " and no ".join(unguarded)))
 
     # What the project declared last time and no longer does goes, if it is still what plasma wrote: plasma
     # cannot tell its leftovers from the user's in-session approvals in the same lists, so only an element
@@ -798,9 +803,11 @@ def worktree_include_state(ppath):
 
 def worktree_include(ctx, prof, windows=None):
     """On Windows (`windows` None is this host) the project's main checkout names its settings file in .worktreeinclude, whose files Orca and
-    Claude Code copy into each new worktree before an agent starts there. Returns the line to print, None when there is nothing to do."""
+    Claude Code copy into each new worktree before an agent starts there, and the clone's exclude file hides that copy, whoever wrote the
+    line. Returns the line to print, None when there is nothing to say."""
     ppath = prof["project_path"]
-    if not (sysutil.WINDOWS if windows is None else windows) or worktree_include_state(ppath) != "lacks":
+    state = worktree_include_state(ppath) if (sysutil.WINDOWS if windows is None else windows) else None
+    if state not in ("lacks", "has"):
         return None
     path, owner = os.path.join(ppath, ".worktreeinclude"), prof.get("project") or ""
     text = lib.read_text(path)
@@ -809,8 +816,11 @@ def worktree_include(ctx, prof, windows=None):
     for entry, part in hide:
         added = lib._exclude_entry(ctx.apply, ppath, entry)
         if added is None:
-            return "   ! .worktreeinclude NOT written: %s cannot be added to the clone's .git/info/exclude" % entry
+            return "   ! %s: %s cannot be added to the clone's .git/info/exclude" % (
+                ".worktreeinclude NOT written" if state == "lacks" else "a new worktree may show its settings file as untracked", entry)
         owned.claim_ignore_line(ctx.apply, ppath, entry, added, True, part, owner)
+    if state == "has":
+        return None
     if ctx.apply:
         lib.write_text(path, gitblock.append(text or "", [LOCAL_SETTINGS]), mode=None if text is None else "keep")
         owned.record(path, [owned.claim("item", ["line", LOCAL_SETTINGS], LOCAL_SETTINGS, owner)], True, part="worktree-include")
@@ -1263,8 +1273,13 @@ def drop_agents_links(ctx, prof, links):
 # here sorts. `~` in a common_env value is written as it is (read as this HOME's), and `@NAME` in an extras row is the group folder NAME of skills/ (its leaves), in place.
 
 def union(existing, additions):
-    """Order-preserving union: keep what's there, append what's missing."""
-    return list(dict.fromkeys(list(existing or []) + list(additions)))
+    """Order-preserving union: keep what's there, append what's missing. An entry may be of any type: a hand-edited settings file can
+    hold an object or a list where a rule belongs, which no set or dict takes."""
+    out = []
+    for v in [*(existing or []), *additions]:
+        if v not in out:
+            out.append(v)
+    return out
 
 
 def expand_extras(rows, table):

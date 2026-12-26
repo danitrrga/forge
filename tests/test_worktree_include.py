@@ -4,10 +4,13 @@ copy into each new worktree, and git shows no change for it.
 
 A toy home (tests/sandbox.py) with one project for each kind of folder: no file yet, a person's own file, one that holds the line, one that
 git tracks, one that is a link, a linked worktree, a folder inside a repository, a folder without git, a repository whose tracked .gitignore
-hides the settings file, and a bots file. The system is an argument, so every system runs all of it.
+hides the settings file, three such repositories whose .worktreeinclude holds the line already (a person's own file, one that git tracks, a
+link), and a bots file. The system is an argument, so every system runs all of it.
 
 Seen failing without the step:
   FAIL .worktreeinclude of the main checkout = missing, want ['.claude/settings.local.json']
+Seen failing while only a line that Plasma adds had the settings file hidden in the clone's exclude file:
+  FAIL git status in the worktree of named on the older commit = ['?? .claude/settings.local.json'], want []
 """
 import argparse
 import contextlib
@@ -129,28 +132,34 @@ def run_sync(windows, *flags):
 
 
 def home():
-    """The toy home; returns (the projects' names, the commit of `hidden` from before its .gitignore, whether a link could be made)."""
+    """The toy home; returns (the projects' names, {repository: its commit from before its .gitignore}, whether a link could be made)."""
     for n in os.listdir(PROJECTS):
         os.remove(os.path.join(PROJECTS, n))
     write(os.path.join(HOME, ".plasma", "credentials", "secrets.json"), {})
     for name in ("plain", "own", "has", "mono", "link"):
         commit(name, README=b"toy\n")
     commit("tracked", _worktreeinclude=b"local.env\n")
-    older = commit("hidden", README=b"toy\n")
-    commit("hidden", _gitignore=b".claude/\n")
+    older = {n: commit(n, README=b"toy\n") for n in ("hidden", "named", "named-link")}
+    older["named-tracked"] = commit("named-tracked", _worktreeinclude=HAS)
+    for name in older:
+        commit(name, _gitignore=b".claude/\n")
+    write(at("named", ".worktreeinclude"), HAS)
     write(at("own", ".worktreeinclude"), OWN)
     write(at("has", ".worktreeinclude"), HAS)
     sandbox.git(at("plain"), "worktree", "add", "-q", "--detach", at("linked"))
     os.makedirs(at("mono", "sub"))
     os.makedirs(at("folder"))
     write(os.path.join(TOY, "elsewhere"), b"local.env\n")
+    write(os.path.join(TOY, "elsewhere-named"), HAS)
     linkable = True
     try:
         sandbox.link(os.path.join(TOY, "elsewhere"), at("link", ".worktreeinclude"))
+        sandbox.link(os.path.join(TOY, "elsewhere-named"), at("named-link", ".worktreeinclude"))
     except OSError as e:
         linkable = False
+        del older["named-link"]
         print("a .worktreeinclude that is a link: %s(%s)" % (lib.NOT_ARMED, e))
-    names = ["plain", "own", "has", "tracked", "hidden", "linked", "folder"] + (["link"] if linkable else [])
+    names = ["plain", "own", "has", "tracked", "hidden", "linked", "folder", "named", "named-tracked"] + (["link", "named-link"] if linkable else [])
     for name in names:
         project(name)
     project("sub", "mono/sub")
@@ -186,7 +195,7 @@ def main():
     want("git status of the main checkout", status(at("plain")), [])
     want("the person's own file", read(at("own", ".worktreeinclude")), OWN + b".claude/settings.local.json\r\n")
     want("git status beside the person's own file", status(at("own")), ["?? .worktreeinclude"])
-    for name in ("has", "tracked") + (("link",) if linkable else ()):
+    for name in ("has", "tracked", "named", "named-tracked") + (("link", "named-link") if linkable else ()):
         want(".worktreeinclude of %s" % name, read(at(name, ".worktreeinclude")), before[name][".worktreeinclude"])
     want("git status of the repository that tracks the file", status(at("tracked")), [])
     for name in ("linked", "mono", "mono/sub", "folder", "bots", "bots/bot-a"):
@@ -194,24 +203,25 @@ def main():
         if name != "bots" and name != "mono":
             want("the settings file of %s" % name, os.path.exists(at(name, SETTINGS)), True)
 
-    # A .gitignore hides the settings file only from the commit that has it: the worktree below stands on an older one.
+    # A .gitignore hides the settings file only from the commit that has it: each worktree below stands on an older one.
     # Seen failing without the exclude step: git status in the worktree on the older commit = ['?? .claude/settings.local.json'], want []
-    tree = os.path.join(TOY, "tree")
-    sandbox.git(at("hidden"), "worktree", "add", "-q", "--detach", tree, older)
-    os.makedirs(os.path.join(tree, ".claude"))
-    shutil.copyfile(at("hidden", SETTINGS), os.path.join(tree, SETTINGS))
-    want("git status in the worktree on the older commit", status(tree), [])
+    for name, old in older.items():
+        tree = os.path.join(TOY, "tree-" + name)
+        sandbox.git(at(name), "worktree", "add", "-q", "--detach", tree, old)
+        os.makedirs(os.path.join(tree, ".claude"))
+        shutil.copyfile(at(name, SETTINGS), os.path.join(tree, SETTINGS))
+        want("git status in the worktree of %s on the older commit" % name, status(tree), [])
 
     synced = {n: state(n) for n in before}
     code, out = run_sync(True, "--apply")
     want("a second sync: exit code, files changed, lines", (code, [n for n in before if state(n) != synced[n]], [l for l in out if "worktreeinclude" in l]),
          (0, [], []))
 
-    # The doctor. Six main checkouts, five without a link; one that git tracks and one that is a link lack the line.
-    count = "%d main checkout(s)" % (6 if linkable else 5)
+    # The doctor. Nine main checkouts, seven without the links; one that git tracks and one that is a link lack the line.
+    count = "%d main checkout(s)" % (9 if linkable else 7)
     level, detail = row()
     want("the row over every project", (level, count in detail, "tracked" in detail and SETTINGS in detail and "commit" in detail,
-                                        [n for n in ("plain", "own", "has", "hidden") if n in detail]), ("WARN", True, True, []))
+                                        [n for n in ("plain", "own", "has", "hidden", "named") if n in detail]), ("WARN", True, True, []))
     want("the row of a project with the line", (row("plain")[0], "1 main checkout(s)" in row("plain")[1]), ("PASS", True))
     os.remove(at("plain", ".worktreeinclude"))
     level, detail = row("plain")
@@ -232,7 +242,7 @@ def main():
     run_sync(True, "--apply")
     want("the line after the next sync", include("plain"), [SETTINGS])
 
-    for name in added + ["has"]:
+    for name in added + ["has"] + [n for n in older if n != "hidden"]:
         project(name, frozen=True)
         with contextlib.redirect_stdout(io.StringIO()) as out:
             code = uninstall.main(argparse.Namespace(integration=None, project=name, apply=True))

@@ -131,11 +131,11 @@ def _sync_bots(p):
         if refused and owned.previous(os.path.join(folder, ".claude", "settings.local.json"))[0]:
             out.append("   %s: what the last sync wrote stays until the plugin is fixed" % lib.short(folder))
             continue
-        inputs = sync.settings_inputs(p.ctx, p.name, dict(p.prof, project_path=folder), p.pf, p.sel, p.registry, p.secrets)
-        if isinstance(inputs, str):
-            out.append(inputs)
-            continue
-        out += inputs.notes + _write_settings(p, inputs)[0]
+        try:
+            inputs = sync.settings_inputs(p.ctx, p.name, dict(p.prof, project_path=folder), p.pf, p.sel, p.registry, p.secrets)
+            out += [inputs] if isinstance(inputs, str) else inputs.notes + _write_settings(p, inputs)[0]
+        except Exception as e:  # an agent writes in its own folder: whatever is wrong there must not keep the setup from the others
+            out.append("   ! %s: not set up (%s: %s)" % (lib.short(folder), type(e).__name__, e))
     owned.forget_gone(p.prof["project_path"], p.prof.get("project") or "", p.ctx.apply)
     out.append("   %s below %s%s" % ("%d folder(s)" % len(folders) if folders else "no folder", base, lib.left_alone(left)))
     return out + _write_plugins(p)

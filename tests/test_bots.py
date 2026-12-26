@@ -39,6 +39,14 @@ Seen failing while a sync dropped every claim below the bots folder in a folder 
   FAIL files on record below the folders that are gone = [], want ['.../bots/theirs/.claude/settings.local.json', ...
 Seen failing while the guard row did not name the folders it left alone:
   FAIL folders left alone: guard bots = PASS (looked at 1 folder(s), each with one canonical entry, ...), want PASS, looked at 1 folder(s), linked left alone (a link), ...
+Seen failing while something wrong in one folder ended the whole run:
+  FAIL entries that are not strings: the sync ended with TypeError: unhashable type: 'dict'
+  FAIL an allow that is a number: the sync ended with TypeError: object of type 'int' has no len()
+  FAIL plugin keys that are null: the sync ended with TypeError: 'NoneType' object does not support item assignment
+  FAIL a file called .claude: the sync ended with FileExistsError: [WinError 183] Cannot create a file when that file already exists: ...
+  FAIL an error nobody foresaw: the sync ended with KeyError: 'toy'
+Seen failing while a folder left without its guard was said on the summary line alone, with exit code 0:
+  FAIL hooks of the wrong shape, {"PreToolUse": null}: ! lines and settings of bot-a = ([], {'hooks': {'PreToolUse': None}, ...
 Planted in every run of `write`, each has to fail with its line:
   Plasma's own exemption given to the bots file: deny rules on Plasma's folders in bot-a = 0, want 2 or more
   the skip of links and other projects' folders taken out: the other project's folder was written = True, want False
@@ -74,7 +82,7 @@ for var in ("CLAUDE_PROJECT_DIR", "PLASMA_WRITE_LOG", "XDG_CONFIG_HOME", "CLAUDE
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.path.insert(0, sandbox.PLASMA)
-from plasma import lib, owned, sync, sysutil  # noqa: E402
+from plasma import lib, owned, skills, sync, sysutil  # noqa: E402
 
 sandbox.assert_toy_homes(lib, HOME)
 lib.may_write = lambda: (True, "")  # this checkout may be a linked worktree, which never writes
@@ -363,6 +371,82 @@ def refusals():
     return bad
 
 
+def one_bad_folder():
+    """The failures of a sync over bot-a, whose settings file or folder has something wrong in it, and bot-b after it."""
+    bad, path = [], os.path.join(PROJECTS, "bots.claude.json")
+    rules = dict(OWN_RULES, ask=["Bash(toy-ask:*)"], additionalDirectories=["/srv/toy/shared"])
+    write(path, bots_file(permissions=rules))
+    odd = {"allow": [{"tool": "Bash"}, "Bash(mine:*)"], "deny": [["Bash(rm:*)"], None], "ask": [{}], "additionalDirectories": [{"path": "/srv"}]}
+    slp = {n: os.path.join(BOTS, n, SETTINGS) for n in ("bot-a", "bot-b")}
+
+    def set_up(n):
+        """(guard entries, whether Plasma's folders are denied, the rules of the bots file that are missing) of folder `n`."""
+        doc = load(slp[n]) or {}
+        perms = doc.get("permissions", {})
+        return len(guards(doc)), rule(STACK) in perms.get("deny", []), [r for k in rules for r in rules[k] if r not in perms.get(k, [])]
+
+    def synced(case):
+        """The '!' lines of a sync, which has to end by itself and to set bot-b up."""
+        try:
+            code, out = run_sync("--apply")
+        except Exception as e:
+            bad.append("%s: the sync ended with %s: %s" % (case, type(e).__name__, e))
+            return []
+        bangs = [l for l in out.splitlines() if lib.BANG.match(l)]
+        if (code, set_up("bot-b")) != (1 if bangs else 0, (1, True, [])):
+            bad.append("%s: exit code and the setup of bot-b = %r, want %r" % (case, (code, set_up("bot-b")), (1 if bangs else 0, (1, True, []))))
+        return bangs
+
+    bots_folder("bot-a", "bot-b")
+    write(slp["bot-a"], {"permissions": odd})
+    for case in ("entries that are not strings", "entries that are not strings, a second sync"):
+        bangs = synced(case)
+        perms = load(slp["bot-a"])["permissions"]
+        if (bangs, set_up("bot-a"), {k: perms[k][:len(odd[k])] for k in odd}) != ([], (1, True, []), odd):
+            bad.append("%s: ! lines, setup and permissions of bot-a = %r, want none, (1, True, []) and its own entries first" % (
+                case, (bangs, set_up("bot-a"), perms)))
+
+    bots_folder("bot-a", "bot-b")
+    write(slp["bot-a"], {"permissions": {"allow": 5}})
+    bangs = synced("an allow that is a number")
+    if (len(bangs), "bot-a" in "".join(bangs), len(guards(load(slp["bot-a"]))), load(slp["bot-a"])["permissions"].get("allow")) != (1, True, 1, 5):
+        bad.append("an allow that is a number: ! lines and settings of bot-a = %r, want one that names it, the guard and the 5" % ((bangs, load(slp["bot-a"])),))
+
+    bots_folder("bot-a", "bot-b")
+    write(slp["bot-a"], {"enabledPlugins": None, "extraKnownMarketplaces": None})
+    bangs, doc = synced("plugin keys that are null"), load(slp["bot-a"])
+    if (bangs, set_up("bot-a"), doc["enabledPlugins"], list(doc["extraKnownMarketplaces"] or ())) != ([], (1, True, []), {"toyplug@toyplug": True}, ["toyplug"]):
+        bad.append("plugin keys that are null: ! lines and settings of bot-a = %r, want none, the setup and the plugin" % ((bangs, doc),))
+
+    for hooks in ([], {"PreToolUse": None}, {"PreToolUse": [{"hooks": "x"}]}):
+        case = "hooks of the wrong shape, %s" % json.dumps(hooks)
+        bots_folder("bot-a", "bot-b")
+        write(slp["bot-a"], {"hooks": hooks})
+        bangs, doc = synced(case), load(slp["bot-a"])
+        if (len(bangs), "bot-a" in "".join(bangs), "guard" in "".join(bangs), doc["hooks"], rule(STACK) in doc.get("permissions", {}).get("deny", [])) != (
+                1, True, True, hooks, True):
+            bad.append("%s: ! lines and settings of bot-a = %r, want one that names it and the guard, the hooks as they were and the deny rules" % (
+                case, (bangs, doc)))
+
+    real = skills.write_settings_local
+
+    def broken(ctx, prof, *rest):
+        if os.path.basename(prof["project_path"]) == "bot-a":
+            raise KeyError("toy")
+        return real(ctx, prof, *rest)
+    for case, fault in (("a file called .claude", contextlib.nullcontext()), ("an error nobody foresaw", patched(skills, "write_settings_local", broken))):
+        bots_folder("bot-a", "bot-b")
+        if case == "a file called .claude":
+            sandbox.rmtree(os.path.join(BOTS, "bot-a", ".claude"))
+            write(os.path.join(BOTS, "bot-a", ".claude"), "a file\n")
+        with fault:
+            bangs = synced(case)
+        if (len(bangs), "bot-a" in "".join(bangs)) != (1, True):
+            bad.append("%s: ! lines = %r, want one that names bot-a" % (case, bangs))
+    write(path, bots_file())
+    return bad
+
+
 def group_write():
     bad = scenario()
     if bad:
@@ -385,7 +469,7 @@ def group_write():
     code, out = run_sync("--apply")
     if code or "no folder" not in out or files(BOTS):
         bad.append("an empty bots folder = exit %s, files %s, want exit 0, no file and a line that says so -- %s" % (code, sorted(files(BOTS)), out))
-    return bad + unreadable() + taken_over() + refusals()
+    return bad + unreadable() + taken_over() + one_bad_folder() + refusals()
 
 
 def start_row(env, folder):
