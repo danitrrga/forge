@@ -537,8 +537,9 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
             sl.pop("enabledPlugins", None)
         have = sl.get("enabledPlugins")
         if have is None or isinstance(have, dict):
+            sl["enabledPlugins"] = have = have or {}  # the key may be there and null
             for pl in plans:
-                sl.setdefault("enabledPlugins", {})[pl.plugin] = True
+                have[pl.plugin] = True
                 written.append(("key", ["enabledPlugins", pl.plugin], True, None))
             pl_summary = "plugin %s on, the others as they were" % ", ".join(pl.plugin for pl in plans)
         elif errors is not None:
@@ -569,7 +570,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
         have = sl.get("extraKnownMarketplaces")
         if have is None or isinstance(have, dict):
             decl = {"source": copy.deepcopy(pl.source)}
-            sl.setdefault("extraKnownMarketplaces", {})[pl.name] = decl
+            sl["extraKnownMarketplaces"] = dict(have or {}, **{pl.name: decl})
             written.append(("key", ["extraKnownMarketplaces", pl.name], decl, None))
             market_summary += ", marketplace %s" % pl.name
         elif errors is not None:
@@ -577,7 +578,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     if any(pl.worktrees for pl in plans):
         have = sl.get("worktree")
         if have is None or isinstance(have, dict):
-            sl.setdefault("worktree", {})["baseRef"] = "head"
+            sl["worktree"] = dict(have or {}, baseRef="head")
             written.append(("key", ["worktree", "baseRef"], "head", None))
             market_summary += ", worktree.baseRef head"
         elif errors is not None:
@@ -627,18 +628,19 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
                         if errors is not None:
                             errors.append("%s: permissions.%s is not a list, left alone" % (lib.short(slp), k))
                         continue
-                    cur[k] = list(dict.fromkeys((cur.get(k) or []) + list(perms[k])))
+                    cur[k] = union(cur.get(k), perms[k])
             for k, v in perms.items():
                 if k == "additionalDirectories" and isinstance(v, list) and isinstance(cur.get(k) or [], list):
                     # Union, like allow/deny/ask: a directory added by hand, or by another plasma step that
                     # claimed it, stays; claimed element by element (_claims), so only plasma's own go when stale.
-                    cur[k] = list(dict.fromkeys((cur.get(k) or []) + v))
+                    cur[k] = union(cur.get(k), v)
                 elif k not in ("allow", "deny", "ask"):
                     cur[k] = v
                     if k != "additionalDirectories":  # a list, claimed element by element (_claims)
                         written.append(("key", ["permissions", k], v, None))
             sl["permissions"] = cur
-            perm_summary = ", perms allow %d" % len(cur.get("allow") or [])
+            allow = cur.get("allow")
+            perm_summary = ", perms allow %d" % (len(allow) if isinstance(allow, list) else 0)
 
     # env pass-through (project memory/plugin routing). Claude Code applies settings `env` to every
     # session AND to the subprocesses it spawns -- which is how plugin hooks inherit it, and how
@@ -1263,8 +1265,13 @@ def drop_agents_links(ctx, prof, links):
 # here sorts. `~` in a common_env value is written as it is (read as this HOME's), and `@NAME` in an extras row is the group folder NAME of skills/ (its leaves), in place.
 
 def union(existing, additions):
-    """Order-preserving union: keep what's there, append what's missing."""
-    return list(dict.fromkeys(list(existing or []) + list(additions)))
+    """Order-preserving union: keep what's there, append what's missing. An entry may be of any type: a hand-edited settings file can
+    hold an object or a list where a rule belongs, which no set or dict takes."""
+    out = []
+    for v in [*(existing or []), *additions]:
+        if v not in out:
+            out.append(v)
+    return out
 
 
 def expand_extras(rows, table):
