@@ -45,6 +45,8 @@ Seen failing while something wrong in one folder ended the whole run:
   FAIL plugin keys that are null: the sync ended with TypeError: 'NoneType' object does not support item assignment
   FAIL a file called .claude: the sync ended with FileExistsError: [WinError 183] Cannot create a file when that file already exists: ...
   FAIL an error nobody foresaw: the sync ended with KeyError: 'toy'
+Seen failing while a folder left without its guard was said on the summary line alone, with exit code 0:
+  FAIL hooks of the wrong shape, {"PreToolUse": null}: ! lines and settings of bot-a = ([], {'hooks': {'PreToolUse': None}, ...
 Planted in every run of `write`, each has to fail with its line:
   Plasma's own exemption given to the bots file: deny rules on Plasma's folders in bot-a = 0, want 2 or more
   the skip of links and other projects' folders taken out: the other project's folder was written = True, want False
@@ -415,6 +417,16 @@ def one_bad_folder():
     bangs, doc = synced("plugin keys that are null"), load(slp["bot-a"])
     if (bangs, set_up("bot-a"), doc["enabledPlugins"], list(doc["extraKnownMarketplaces"] or ())) != ([], (1, True, []), {"toyplug@toyplug": True}, ["toyplug"]):
         bad.append("plugin keys that are null: ! lines and settings of bot-a = %r, want none, the setup and the plugin" % ((bangs, doc),))
+
+    for hooks in ([], {"PreToolUse": None}, {"PreToolUse": [{"hooks": "x"}]}):
+        case = "hooks of the wrong shape, %s" % json.dumps(hooks)
+        bots_folder("bot-a", "bot-b")
+        write(slp["bot-a"], {"hooks": hooks})
+        bangs, doc = synced(case), load(slp["bot-a"])
+        if (len(bangs), "bot-a" in "".join(bangs), "guard" in "".join(bangs), doc["hooks"], rule(STACK) in doc.get("permissions", {}).get("deny", [])) != (
+                1, True, True, hooks, True):
+            bad.append("%s: ! lines and settings of bot-a = %r, want one that names it and the guard, the hooks as they were and the deny rules" % (
+                case, (bangs, doc)))
 
     real = skills.write_settings_local
 

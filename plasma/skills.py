@@ -709,6 +709,9 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     # every entry that runs one of its guards, which the append-only merge above could never remove.
     for row in GUARDS:
         hooks_summary += _own_guard(sl, prof, row)
+    unguarded = [label for script, _, is_on, label, _ in GUARDS if is_on(prof) and not _holds(sl, lambda cmd: _runs_plasma_guard(cmd, script))]
+    if unguarded and errors is not None:
+        errors.append("%s: hooks has the wrong shape, left alone, so there is no %s" % (lib.short(slp), " and no ".join(unguarded)))
 
     # What the project declared last time and no longer does goes, if it is still what plasma wrote: plasma
     # cannot tell its leftovers from the user's in-session approvals in the same lists, so only an element
