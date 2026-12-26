@@ -800,9 +800,11 @@ def worktree_include_state(ppath):
 
 def worktree_include(ctx, prof, windows=None):
     """On Windows (`windows` None is this host) the project's main checkout names its settings file in .worktreeinclude, whose files Orca and
-    Claude Code copy into each new worktree before an agent starts there. Returns the line to print, None when there is nothing to do."""
+    Claude Code copy into each new worktree before an agent starts there, and the clone's exclude file hides that copy, whoever wrote the
+    line. Returns the line to print, None when there is nothing to say."""
     ppath = prof["project_path"]
-    if not (sysutil.WINDOWS if windows is None else windows) or worktree_include_state(ppath) != "lacks":
+    state = worktree_include_state(ppath) if (sysutil.WINDOWS if windows is None else windows) else None
+    if state not in ("lacks", "has"):
         return None
     path, owner = os.path.join(ppath, ".worktreeinclude"), prof.get("project") or ""
     text = lib.read_text(path)
@@ -811,8 +813,11 @@ def worktree_include(ctx, prof, windows=None):
     for entry, part in hide:
         added = lib._exclude_entry(ctx.apply, ppath, entry)
         if added is None:
-            return "   ! .worktreeinclude NOT written: %s cannot be added to the clone's .git/info/exclude" % entry
+            return "   ! %s: %s cannot be added to the clone's .git/info/exclude" % (
+                ".worktreeinclude NOT written" if state == "lacks" else "a new worktree may show its settings file as untracked", entry)
         owned.claim_ignore_line(ctx.apply, ppath, entry, added, True, part, owner)
+    if state == "has":
+        return None
     if ctx.apply:
         lib.write_text(path, gitblock.append(text or "", [LOCAL_SETTINGS]), mode=None if text is None else "keep")
         owned.record(path, [owned.claim("item", ["line", LOCAL_SETTINGS], LOCAL_SETTINGS, owner)], True, part="worktree-include")
