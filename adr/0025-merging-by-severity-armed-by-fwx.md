@@ -10,3 +10,5 @@ login, via agents". This revises 0004 on one point: fwx now starts the merge of 
 Rejected: an agent merging by hand on green (the practice before); a GitHub App or a stored token arming every PR from the workflow.
 
 Source: .apex/milestones/v2/phases/15-pr-guard/context.md D1, D5, D9
+
+Revised by 0032 on one point: the bot that leads the lanes may merge a critical pull request after the owner's explicit yes to it.

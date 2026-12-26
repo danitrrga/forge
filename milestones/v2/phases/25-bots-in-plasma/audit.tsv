@@ -1,0 +1,20 @@
+date	kind	sha	detail	rc
+2026-12-25T20:55:35Z	stage	f7b8d6a1f9f74bd48eba18d1e79a76f3c15f758d	premortem the owner: "Build it without the assignment; you merge after my yes"	
+2026-12-25T21:08:35Z	stage	f7b8d6a1f9f74bd48eba18d1e79a76f3c15f758d	planning the pre-mortem and the claim check are read; their points are settled in context.md; nothing changes what the owner agreed to	
+2026-12-25T21:15:47Z	stage	f7b8d6a1f9f74bd48eba18d1e79a76f3c15f758d	postmortem the plan is written: 1 part, 5 tasks, 3 waves	
+2026-12-25T21:23:29Z	stage	f7b8d6a1f9f74bd48eba18d1e79a76f3c15f758d	executing part 1 branch apex/v2-25-bots-in-plasma	
+2026-12-25T22:32:43Z	evidence	1df0d75a872d187bf9604ce1f528d0e46601a9be	{"sha": "1df0d75a872d187bf9604ce1f528d0e46601a9be", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51857342760:Project / Engine suite (2/4)", "rc": 1}, {"cmd": "ci:.github/workflows/ci.yml:run-51857342760:All checks", "rc": 1}], "rc": 1}	1
+2026-12-25T22:43:41Z	evidence	f8972e9b3f899458db438a525401a3757e8eb843	{"sha": "f8972e9b3f899458db438a525401a3757e8eb843", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51858515345", "rc": 0}], "rc": 0}	0
+2026-12-25T23:11:37Z	evidence	ccfc34f43679ca7b3e6c8edf7271587afdf062a5	{"sha": "ccfc34f43679ca7b3e6c8edf7271587afdf062a5", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51861653453", "rc": 0}], "rc": 0}	0
+2026-12-25T23:11:48Z	stage	f7b8d6a1f9f74bd48eba18d1e79a76f3c15f758d	reviewing part 1 private: 0	
+2026-12-25T23:11:49Z	stage	f7b8d6a1f9f74bd48eba18d1e79a76f3c15f758d	phase-review part 1	
+2026-12-25T23:39:40Z	evidence	293e83f6ab054dfc90c32a56e4f13a5c8212794c	{"sha": "293e83f6ab054dfc90c32a56e4f13a5c8212794c", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51864862489", "rc": 0}], "rc": 0}	0
+2026-12-25T23:45:15Z	stage	f7b8d6a1f9f74bd48eba18d1e79a76f3c15f758d	executing part 1 corrections; filed: plasma/scripts/dev/posix_calls.py - 605; plasma/cli.py - 606	
+2026-12-26T00:04:50Z	evidence	42edd61b0f1ca6a23ca73a2a22a3271aba19f52c	{"sha": "42edd61b0f1ca6a23ca73a2a22a3271aba19f52c", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51867547576", "rc": 0}], "rc": 0}	0
+2026-12-26T00:05:32Z	stage	f7b8d6a1f9f74bd48eba18d1e79a76f3c15f758d	reviewing part 1	
+2026-12-26T00:05:34Z	stage	f7b8d6a1f9f74bd48eba18d1e79a76f3c15f758d	phase-review part 1	
+2026-12-26T00:24:24Z	stage	f7b8d6a1f9f74bd48eba18d1e79a76f3c15f758d	executing part 1 corrections	
+2026-12-26T00:44:55Z	evidence	f8cb2220f7fe177dad61c262575d89db9d354905	{"sha": "f8cb2220f7fe177dad61c262575d89db9d354905", "clean": true, "source": "ci", "commands": [{"cmd": "ci:.github/workflows/ci.yml:run-51872110703", "rc": 0}], "rc": 0}	0
+2026-12-26T00:45:04Z	stage	f7b8d6a1f9f74bd48eba18d1e79a76f3c15f758d	reviewing part 1	
+2026-12-26T00:45:05Z	stage	f7b8d6a1f9f74bd48eba18d1e79a76f3c15f758d	phase-review part 1	
+2026-12-26T05:16:21Z	stage	f7b8d6a1f9f74bd48eba18d1e79a76f3c15f758d	closed PR https://github.com/danitrrga/plasma/pull/603 https://github.com/danitrrga/plasma/pull/604 filed: #605 #606 #607	
