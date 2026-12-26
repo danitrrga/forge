@@ -97,16 +97,21 @@ def _denied_paths(home, ppath):
     return out, notes
 
 
+def own_project(name, prof):
+    """Whether `prof` is Plasma's own project: by its name, or because its folder is the engine. A bots file never is, whatever its name."""
+    return not lib.is_bots(prof) and (name == PLASMA_PROJECT or sysutil.same(prof.get("project_path") or os.curdir, lib.ROOT))
+
+
 def plasma_deny(name, prof):
     """(rules, error, notes) for the project `name`: `<Tool>(//<home>/**)` for the stack, the machine folder and the engine checkout
     (`lib.STACK`, `lib.MACHINE`, `lib.ROOT`, read at call time; a home reached through a link gets a rule for each of its two paths;
-    the engine only when no machine rule covers it), minus the exempt ones of the comment above. Plasma's own project (by name, or
-    whose project is the engine) gets none, and so does a project whose folder does not exist. `error` is the `!` line of a home
+    the engine only when no machine rule covers it), minus the exempt ones of the comment above. Plasma's own project (own_project)
+    gets none, and so does a project whose folder does not exist. `error` is the `!` line of a home
     whose path no rule can name: nothing is written for the project. `notes` are the `!` lines of the siblings inside a home that
     no rule can name (a ')' in the name) and of the levels that cannot be listed: the other rules are written."""
     engine = os.path.realpath(lib.ROOT)
     ppath = prof.get("project_path") or ""
-    if name == PLASMA_PROJECT or sysutil.same(ppath or os.curdir, engine) or not os.path.isdir(ppath):
+    if own_project(name, prof) or not os.path.isdir(ppath):
         # a project folder that is not there gets nothing: writing the file would make the folder and hide the `!` line
         # the codex step prints for it
         return [], None, []
@@ -309,6 +314,8 @@ def _run(argv, rule, world):
         # fail) ends it there: no later harness writes for it, and its own lines close the section.
         p = adapters.base.Project(ctx, name, pf, prof, sel, registry, secrets, errors)
         for a in adapters.registry():
+            if lib.is_bots(prof) and a.NAME != "claude":  # a bots file is a setup of Claude Code's alone
+                continue
             lines = a.sync_project(p) if not a.OPTIONAL or lib.on(a.NAME) else a.off_project(p)
             for line in lines:
                 print(line)

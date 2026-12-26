@@ -12,7 +12,7 @@ import re
 import shlex
 import sys
 
-from plasma import lib, mcp, owned, sysutil
+from plasma import gitblock, lib, mcp, owned, sysutil
 
 
 def skill_dirs(path):
@@ -417,15 +417,16 @@ def _prune_base_ref(sl, c, slp_short):
     return 1
 
 
-def _prune_excludes(sl, c, slp_short):
-    """Take the claimed claudeMdExcludes out of the file, when unchanged; an edited one stays and is named on one '  ! '
+def _prune_key(sl, c, slp_short):
+    """Take the top-level key claim `c` names out of the file, when unchanged; an edited one stays and is named on one '  ! '
     line. Returns 1 for one removed, else 0."""
-    if "claudeMdExcludes" not in sl:
+    key, = c["at"]
+    if key not in sl:
         return 0
-    if not owned.removable(c, sl["claudeMdExcludes"]):
-        print("  ! %s: claudeMdExcludes was edited by hand, left in place" % slp_short)
+    if not owned.removable(c, sl[key]):
+        print("  ! %s: %s was edited by hand, left in place" % (slp_short, key))
         return 0
-    del sl["claudeMdExcludes"]
+    del sl[key]
     return 1
 
 
@@ -470,7 +471,9 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     Returns a Settings; the `NOT written` line when the file is a link elsewhere and secrets would go into it; or None if
     the project carries none of those keys and the
     file holds none of the three written only while declared (skillOverrides, enabledPlugins, env),
-    which go when the project stops declaring them (enabledPlugins only when the record claims it whole, as above).
+    which go when the project stops declaring them (enabledPlugins only when the record claims it whole, as above). A bots
+    file can declare neither skillOverrides nor env, so there both are the folder's own and stay, but for what the record claims
+    from a project file the folder had before.
 
     TRIMMING vs PASS-THROUGH (fixed): `skillOverrides` is written only when the
     project asks to be trimmed (`plugins_keep` and/or `skills_keep`). `permissions` and `env`
@@ -534,8 +537,9 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
             sl.pop("enabledPlugins", None)
         have = sl.get("enabledPlugins")
         if have is None or isinstance(have, dict):
+            sl["enabledPlugins"] = have = have or {}  # the key may be there and null
             for pl in plans:
-                sl.setdefault("enabledPlugins", {})[pl.plugin] = True
+                have[pl.plugin] = True
                 written.append(("key", ["enabledPlugins", pl.plugin], True, None))
             pl_summary = "plugin %s on, the others as they were" % ", ".join(pl.plugin for pl in plans)
         elif errors is not None:
@@ -566,7 +570,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
         have = sl.get("extraKnownMarketplaces")
         if have is None or isinstance(have, dict):
             decl = {"source": copy.deepcopy(pl.source)}
-            sl.setdefault("extraKnownMarketplaces", {})[pl.name] = decl
+            sl["extraKnownMarketplaces"] = dict(have or {}, **{pl.name: decl})
             written.append(("key", ["extraKnownMarketplaces", pl.name], decl, None))
             market_summary += ", marketplace %s" % pl.name
         elif errors is not None:
@@ -574,7 +578,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     if any(pl.worktrees for pl in plans):
         have = sl.get("worktree")
         if have is None or isinstance(have, dict):
-            sl.setdefault("worktree", {})["baseRef"] = "head"
+            sl["worktree"] = dict(have or {}, baseRef="head")
             written.append(("key", ["worktree", "baseRef"], "head", None))
             market_summary += ", worktree.baseRef head"
         elif errors is not None:
@@ -584,7 +588,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     elif trim and not all_skills:
         sl["skillOverrides"] = overrides
         written.append(("key", ["skillOverrides"], overrides, None))
-    elif sl.pop("skillOverrides", None) is not None and not trim:
+    elif not lib.is_bots(prof) and sl.pop("skillOverrides", None) is not None and not trim:  # a bots file: as for env below
         # Under the wildcard, dropped silently as it always was: writing an empty map is harmless,
         # but a STALE one left from before would keep every skill off. Absent == all available.
         # Untrimmed, the same stale map hid the skills of a project that stopped trimming.
@@ -624,18 +628,19 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
                         if errors is not None:
                             errors.append("%s: permissions.%s is not a list, left alone" % (lib.short(slp), k))
                         continue
-                    cur[k] = list(dict.fromkeys((cur.get(k) or []) + list(perms[k])))
+                    cur[k] = union(cur.get(k), perms[k])
             for k, v in perms.items():
                 if k == "additionalDirectories" and isinstance(v, list) and isinstance(cur.get(k) or [], list):
                     # Union, like allow/deny/ask: a directory added by hand, or by another plasma step that
                     # claimed it, stays; claimed element by element (_claims), so only plasma's own go when stale.
-                    cur[k] = list(dict.fromkeys((cur.get(k) or []) + v))
+                    cur[k] = union(cur.get(k), v)
                 elif k not in ("allow", "deny", "ask"):
                     cur[k] = v
                     if k != "additionalDirectories":  # a list, claimed element by element (_claims)
                         written.append(("key", ["permissions", k], v, None))
             sl["permissions"] = cur
-            perm_summary = ", perms allow %d" % len(cur.get("allow") or [])
+            allow = cur.get("allow")
+            perm_summary = ", perms allow %d" % (len(allow) if isinstance(allow, list) else 0)
 
     # env pass-through (project memory/plugin routing). Claude Code applies settings `env` to every
     # session AND to the subprocesses it spawns -- which is how plugin hooks inherit it, and how
@@ -661,7 +666,7 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
         sl["env"] = {k: got.get(k, prof_env[k]) for k in sorted(prof_env) if k not in refs or k in got}
         env_summary = ", env %d%s" % (len(prof_env), " (%d from secrets)" % from_secrets if from_secrets else "")
         written.append(("key", ["env"], sl["env"], None))  # only its digest is kept (owned.claim): it holds secrets
-    elif sl.pop("env", None) is not None:
+    elif not lib.is_bots(prof) and sl.pop("env", None) is not None:  # a bots file may not set it: the folder's is its own
         # The key is generator-owned in both directions: a project with no env gets none. Only
         # overwriting when the project had one left a project capturing into a retired
         # claude-mem store for days after it stopped declaring it (found in use).
@@ -704,6 +709,9 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     # every entry that runs one of its guards, which the append-only merge above could never remove.
     for row in GUARDS:
         hooks_summary += _own_guard(sl, prof, row)
+    unguarded = [label for script, _, is_on, label, _ in GUARDS if is_on(prof) and not _holds(sl, lambda cmd: _runs_plasma_guard(cmd, script))]
+    if unguarded and errors is not None:
+        errors.append("%s: hooks has the wrong shape, left alone, so there is no %s" % (lib.short(slp), " and no ".join(unguarded)))
 
     # What the project declared last time and no longer does goes, if it is still what plasma wrote: plasma
     # cannot tell its leftovers from the user's in-session approvals in the same lists, so only an element
@@ -722,8 +730,8 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
             pruned += _prune_row(sl, c, slp_short)
         elif c["kind"] == "key" and c["at"] == ["worktree", "baseRef"]:
             pruned += _prune_base_ref(sl, c, slp_short)
-        elif c["kind"] == "key" and c["at"] == ["claudeMdExcludes"]:
-            pruned += _prune_excludes(sl, c, slp_short)
+        elif c["kind"] == "key" and (c["at"] == ["claudeMdExcludes"] or lib.is_bots(prof) and c["at"] in (["env"], ["skillOverrides"])):
+            pruned += _prune_key(sl, c, slp_short)  # below a bots folder: of the project file the folder had before
     pruned_summary = (", pruned %d" % pruned if pruned else "") + market_summary
 
     # .mcp.json approval, owned by the project when it declares `mcpjson_approved` (the list) or
@@ -778,6 +786,47 @@ def settings_document(prof, secrets=None, errors=None, plans=()):
     return Settings(slp, sl, sl_before, now, summary, from_secrets)
 
 
+LOCAL_SETTINGS = ".claude/settings.local.json"  # as git and .worktreeinclude spell it
+
+
+def worktree_include_state(ppath):
+    """Where <ppath>/.worktreeinclude stands: None when `ppath` is not the top of a main checkout, "has" with the line LOCAL_SETTINGS in it,
+    "link" or "tracked" for one without it that is not plasma's to write, "lacks" for any other. Raises lib.Unreadable."""
+    if not os.path.isdir(os.path.join(ppath, ".git")):  # a linked worktree's is a file
+        return None
+    path = os.path.join(ppath, ".worktreeinclude")
+    text = lib.read_text(path)
+    if text is not None and LOCAL_SETTINGS in (l.strip() for l in text.splitlines()):
+        return "has"
+    return "link" if os.path.islink(path) else "tracked" if lib.git_tracks(ppath, ".worktreeinclude") else "lacks"
+
+
+def worktree_include(ctx, prof, windows=None):
+    """On Windows (`windows` None is this host) the project's main checkout names its settings file in .worktreeinclude, whose files Orca and
+    Claude Code copy into each new worktree before an agent starts there, and the clone's exclude file hides that copy, whoever wrote the
+    line. Returns the line to print, None when there is nothing to say."""
+    ppath = prof["project_path"]
+    state = worktree_include_state(ppath) if (sysutil.WINDOWS if windows is None else windows) else None
+    if state not in ("lacks", "has"):
+        return None
+    path, owner = os.path.join(ppath, ".worktreeinclude"), prof.get("project") or ""
+    text = lib.read_text(path)
+    # The clone's exclude file counts in every worktree; a .gitignore that hides the settings file only from the commit that has it.
+    hide = [(LOCAL_SETTINGS + "*", "settings-local")] + ([(".worktreeinclude", "worktree-include")] if text is None else [])
+    for entry, part in hide:
+        added = lib._exclude_entry(ctx.apply, ppath, entry)
+        if added is None:
+            return "   ! %s: %s cannot be added to the clone's .git/info/exclude" % (
+                ".worktreeinclude NOT written" if state == "lacks" else "a new worktree may show its settings file as untracked", entry)
+        owned.claim_ignore_line(ctx.apply, ppath, entry, added, True, part, owner)
+    if state == "has":
+        return None
+    if ctx.apply:
+        lib.write_text(path, gitblock.append(text or "", [LOCAL_SETTINGS]), mode=None if text is None else "keep")
+        owned.record(path, [owned.claim("item", ["line", LOCAL_SETTINGS], LOCAL_SETTINGS, owner)], True, part="worktree-include")
+    return "   %s.worktreeinclude (+%s)" % ("" if ctx.apply else "would write ", LOCAL_SETTINGS)
+
+
 def write_settings_local(ctx, prof, secrets=None, errors=None, plans=()):
     """Owns <project>/.claude/settings.local.json: writes settings_document's document there and records its claims
     (plasma/owned.py). Returns a one-line summary string, or what settings_document returns instead of a document; the `NOT written`
@@ -795,7 +844,7 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, plans=()):
         # refuses a dirty tree): ONE line in the clone's own .git/info/exclude covers both, for every project (a tracked .gitignore is
         # never edited for them). Where git cannot be made to ignore them (an unreadable .gitignore, an unwritable exclude), the file is
         # still written and no .bak is.
-        entry = ".claude/" + os.path.basename(slp) + "*"
+        entry = LOCAL_SETTINGS + "*"
         try:
             keep_bak, gi = lib.ensure_ignored(True, prof["project_path"], entry, True)
             owned.claim_ignore_line(True, prof["project_path"], entry, gi, True, "settings-local", prof.get("project") or "")
@@ -919,12 +968,6 @@ def _name_key(name):
         return name.casefold()
 
 
-def _is_link_or_junction(path):
-    """True when `path` is a symbolic link or a Windows directory junction."""
-    isjunction = getattr(os.path, "isjunction", None)
-    return os.path.islink(path) or (callable(isjunction) and isjunction(path))
-
-
 def agents_skills_dir(ppath):
     """Return `(dst, error)` for `<ppath>/.agents/skills`, refusing any symlink or junction at `.agents`
     or `.agents/skills`, any non-directory there, or any resolved path outside `os.path.realpath(ppath)`.
@@ -935,7 +978,7 @@ def agents_skills_dir(ppath):
     for sub, where in ((".agents", agents), (os.path.join(".agents", "skills"), dst)):
         if not os.path.lexists(where):
             continue
-        if _is_link_or_junction(where):
+        if sysutil.is_link(where):
             return dst, "%s is a symlink or junction" % sub
         if not os.path.isdir(where):
             return dst, "%s is not a directory" % sub
@@ -1230,8 +1273,13 @@ def drop_agents_links(ctx, prof, links):
 # here sorts. `~` in a common_env value is written as it is (read as this HOME's), and `@NAME` in an extras row is the group folder NAME of skills/ (its leaves), in place.
 
 def union(existing, additions):
-    """Order-preserving union: keep what's there, append what's missing."""
-    return list(dict.fromkeys(list(existing or []) + list(additions)))
+    """Order-preserving union: keep what's there, append what's missing. An entry may be of any type: a hand-edited settings file can
+    hold an object or a list where a rule belongs, which no set or dict takes."""
+    out = []
+    for v in [*(existing or []), *additions]:
+        if v not in out:
+            out.append(v)
+    return out
 
 
 def expand_extras(rows, table):
@@ -1371,7 +1419,10 @@ def layered(prof, fn):
     """`prof` (a project file's dict, as written) with the layers of config/plasma.json's skill_keep on it, computed here at every load and
     never written back. A project with a shared file is resolved with the fields that file sets and only its own keys keep the result:
     a key the shared file sets is the team's, whole (the shared file's merge overrides it afterwards). `_skills_written` is the list a person
-    wrote for this project (its extras row, else its skills_keep), before the common skills joined it: unknown_names reads it."""
+    wrote for this project (its extras row, else its skills_keep), before the common skills joined it: unknown_names reads it.
+    A bots file comes back as it is: it takes nothing from a project, the common tables included."""
+    if lib.is_bots(prof):
+        return prof
     shared, why = lib.shared_fields(prof) if "shared" in prof else (None, None)
     if why:  # a refused shared file: the loader names why, on the project as it is written
         return prof

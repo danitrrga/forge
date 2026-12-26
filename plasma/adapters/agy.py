@@ -539,9 +539,9 @@ def _resolve_agy_server(name, regdef, secrets, errors):
 
 def _realpath_safe(ppath, path):
     """True when neither `.agents` nor `mcp_config.json` is a symlink/junction resolving outside `ppath`."""
-    from plasma import skills, sysutil
+    from plasma import sysutil
     agents_dir = os.path.join(ppath, ".agents")
-    if skills._is_link_or_junction(agents_dir) or skills._is_link_or_junction(path):
+    if sysutil.is_link(agents_dir) or sysutil.is_link(path):
         return False
     want = os.path.join(os.path.realpath(ppath), ".agents", "mcp_config.json")
     where = os.path.realpath(path)
@@ -762,11 +762,11 @@ def _agy_agents_unsafe():
     """None when `~/.gemini/config/agents` may be written and cleaned, else why not: neither it nor `~/.gemini/config` may be a symlink
     or a Windows directory junction (a write or a delete through one lands in the folder it points at), and a folder that exists
     must resolve to `agents` under the resolved `config`."""
-    from plasma import skills, sysutil
+    from plasma import sysutil
     dst = agy_agents_dir()
     cfg = os.path.dirname(dst)
     for where in (cfg, dst):
-        if os.path.lexists(where) and skills._is_link_or_junction(where):
+        if os.path.lexists(where) and sysutil.is_link(where):
             return "%s is a symlink or junction" % lib.short(where)
     if os.path.lexists(dst):
         if not os.path.isdir(dst):
@@ -873,10 +873,15 @@ def _agy_entry_matches(entry, target_parent, plugin_name, claimed):
 
 
 
+def _agy_projects():
+    """The project files whose plugins agy loads: each that is not frozen, but for a bots file, a setup of Claude Code's alone."""
+    return [p for p in lib.projects().values() if not p.get("frozen") and not lib.is_bots(p)]
+
+
 def _agy_listed():
-    """The names of the installed plugins whose manifest says `agy` that at least one non-frozen managed project lists."""
+    """The names of the installed plugins whose manifest says `agy` that at least one of _agy_projects lists."""
     from plasma import plugins
-    wanted = {n for p in lib.projects().values() if not p.get("frozen") for n in p.get("plugins") or []}
+    wanted = {n for p in _agy_projects() for n in p.get("plugins") or []}
     return [n for n in plugins.installed() if n in wanted and "agy" in (plugins.load(n)[0] or {}).get("harness", ())]
 
 
@@ -902,7 +907,7 @@ def sync_agy(ctx):
     """Register each plugin whose manifest says `agy` in ~/.gemini/config/plugins.json and write its translated agent files into
     ~/.gemini/config/agents/, when at least one non-frozen project lists it; otherwise remove them."""
     from plasma import plugins
-    refused = sorted({n for p in lib.projects().values() if not p.get("frozen") for n, _ in plugins.refused(p)})
+    refused = sorted({n for p in _agy_projects() for n, _ in plugins.refused(p)})
     if refused:
         return ["   agy apex -> left as it is: plasma refuses the file of %s" % ", ".join(refused)]
     active = _agy_listed()

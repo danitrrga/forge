@@ -391,6 +391,10 @@ A project file, `config/projects/<name>.claude.json`, holds the project's path, 
 and their types are `PROJECT_FIELDS` in `plasma/lib.py`, and `plasma sync` names a field of the wrong type,
 or one it does not know, instead of guessing.
 
+A folder of agents, with one folder for each, takes a single file for all of them (`"type": "bots"`): every folder directly
+below gets the same guard, plugins and permissions, a new one at its first chat. Start from `examples/bots.claude.json`;
+[the agent guide](docs/agent-guide.md#a-folder-of-bots) says what such a file may hold.
+
 `plasma sync` writes the per-project keys in `~/.claude.json`, each project's `.claude/settings.local.json`,
 the hook rows in `~/.claude/settings.json` (merged, never replaced) and, with Codex on, `~/.codex/` and each
 project's `.codex/config.toml`. `plasma skills` writes what belongs to the user rather than to a project: the

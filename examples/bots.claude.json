@@ -1,0 +1,12 @@
+{
+  "_doc": "One setup for a folder of agents: copy this file to config/projects/bots.claude.json of the stack, write the folder that holds the agents' folders in project_path (absolute or ~/...), and plasma sync writes the setup into every folder directly below it, as .claude/settings.local.json. A folder made later gets it when a chat first starts there. Keys that start with _ are documentation. type: \"bots\" is what makes the file one for a folder of agents. A bots file may hold only type, project, project_path, command_guard, plugins, permissions and frozen; any other field is refused, and the common tables of config/plasma.json (skill_keep) do not reach it. project: the name in the command guard's command and in config/guard/<project>.json. command_guard true: the guard runs before every shell command. plugins: names of plasma's own plugins to switch on in each folder; one whose plasma-plugin.json has settings, ignore, worktrees or env is refused here. permissions: allow, deny and ask rules for every folder; plasma adds the deny rules on its own folders itself. If you build Plasma in a folder of your own, add an Edit deny rule for that folder to permissions.deny, in the absolute form with two slashes (for example \"Edit(//srv/code/plasma/**)\", on Windows \"Edit(//c/code/plasma/**)\"): the generated rules cover the installed copy, not that folder. Left alone: a link, a linked worktree, and a folder with a project file of its own. It is for Claude Code only.",
+  "type": "bots",
+  "project": "bots",
+  "project_path": "",
+  "command_guard": true,
+  "plugins": [],
+  "permissions": {
+    "allow": [],
+    "deny": []
+  }
+}
